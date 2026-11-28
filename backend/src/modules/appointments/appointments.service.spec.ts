@@ -29,6 +29,7 @@ describe('AppointmentsService.create', () => {
   const txMock: any = {
     $executeRaw: jest.fn(),
     user: { findUnique: jest.fn().mockResolvedValue(null) },
+    room: { findFirst: jest.fn() },
     doctorWorkingHours: { findMany: jest.fn().mockResolvedValue([]) },
     doctorTimeOff: { findMany: jest.fn().mockResolvedValue([]) },
     appointment: {
@@ -85,10 +86,10 @@ describe('AppointmentsService.create', () => {
   it('throws NotFound when room provided but not found', async () => {
     prismaMock.patient.findFirst.mockResolvedValue({ id: 'patient-1' });
     prismaMock.user.findFirst.mockResolvedValue({ id: 'doctor-1' });
-    prismaMock.room.findFirst.mockResolvedValue(null);
+    txMock.room.findFirst.mockResolvedValue(null);
 
     await expect(service.create(buildDto({ roomId: 'room-1' }), branchId)).rejects.toBeInstanceOf(NotFoundException);
-    expect(prismaMock.room.findFirst).toHaveBeenCalled();
+    expect(txMock.room.findFirst).toHaveBeenCalled();
   });
 
   it('throws BadRequest for invalid slot format', async () => {
@@ -153,7 +154,7 @@ describe('AppointmentsService.create', () => {
   it('creates appointment successfully and sends notifications', async () => {
     prismaMock.patient.findFirst.mockResolvedValue({ id: 'patient-1' });
     prismaMock.user.findFirst.mockResolvedValue({ id: 'doctor-1', firstName: 'Do', lastName: 'Ctor', metadata: '{}' });
-    prismaMock.room.findFirst.mockResolvedValue({ id: 'room-1', isActive: true });
+    txMock.room.findFirst.mockResolvedValue({ id: 'room-1', isActive: true });
     jest.spyOn<any, any>(service as any, 'checkSchedulingConflicts').mockResolvedValue([]);
 
     // Transaction mocks

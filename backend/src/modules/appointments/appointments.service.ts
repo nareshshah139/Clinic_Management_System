@@ -136,16 +136,6 @@ export class AppointmentsService {
 
     await this.assertNoTimeOff(doctorId, date, slot, branchId);
 
-    // Validate room if provided
-    if (roomId) {
-      const room = await this.prisma.room.findFirst({
-        where: { id: roomId, branchId, isActive: true },
-      });
-      if (!room) {
-        throw new NotFoundException('Room not found or inactive');
-      }
-    }
-
     const appointment = await this.withTokenRetry(() =>
       this.prisma.$transaction((tx) => this.bookInTransaction(tx, createAppointmentDto, branchId)),
     );
@@ -163,6 +153,7 @@ export class AppointmentsService {
     branchId: string,
   ) {
     const { patientId, doctorId, roomId, date, slot, visitType, notes, source, reviewOfVisitId, reviewRequestedFor, reviewRequestedProcedure, calendar = 'SCHEDULED', allowOverbook = false } = dto;
+    await this.assertRoomInBranch(tx, roomId, branchId);
     await this.lockSchedule(tx, branchId, doctorId, roomId ?? null, date);
     await this.assertSlotBookable(tx, 'Scheduling conflict detected', doctorId, roomId ?? null, date, slot, branchId, { allowOverbook, calendar });
     const tokenNumber = await this.nextDoctorToken(tx, branchId, doctorId, date);
@@ -196,6 +187,17 @@ export class AppointmentsService {
         },
       },
     });
+  }
+
+  private async assertRoomInBranch(
+    db: Pick<Prisma.TransactionClient, 'room'>,
+    roomId: string | null | undefined,
+    branchId: string,
+    { allowInactive = false }: { allowInactive?: boolean } = {},
+  ) {
+    if (!roomId) return;
+    const room = await db.room.findFirst({ where: { id: roomId, branchId, ...(allowInactive ? {} : { isActive: true }) }, select: { id: true } });
+    if (!room) throw new NotFoundException('Room not found or inactive');
   }
 
   async notifyBooked(appointment: BookedAppointment, branchId: string, callerUserId?: string) {
@@ -330,6 +332,7 @@ export class AppointmentsService {
     if (!calendar) return undefined;
     const date = appointment.date.toISOString().slice(0, 10);
     for (const roomId of roomIds) {
+      await this.assertRoomInBranch(tx, roomId, branchId);
       await this.lockSchedule(tx, branchId, appointment.doctorId, roomId, date);
       try {
         await this.assertSlotBookable(tx, 'Scheduling conflict detected', appointment.doctorId, roomId, date, appointment.slot, branchId, {
@@ -515,18 +518,11 @@ export class AppointmentsService {
     const { allowOverbook = false, ...changes } = updateAppointmentDto;
     const appointment = await this.findOne(id, branchId);
 
-    // Validate room if provided
-    if (changes.roomId) {
-      const room = await this.prisma.room.findFirst({
-        where: {
-          id: changes.roomId,
-          branchId,
-          isActive: true,
-        },
-      });
-      if (!room) {
-        throw new NotFoundException('Room not found or inactive');
-      }
+    const keptRoomId = changes.roomId === undefined ? appointment.roomId : changes.roomId;
+    const roomChanged = changes.roomId !== undefined && changes.roomId !== appointment.roomId;
+    const staysBooked = (changes.roomId !== undefined || changes.status !== undefined) && isMovable(changes.status ?? appointment.status);
+    if (roomChanged || staysBooked) {
+      await this.assertRoomInBranch(this.prisma, keptRoomId, branchId, { allowInactive: keptRoomId === appointment.roomId });
     }
 
     const include = {
@@ -615,6 +611,8 @@ export class AppointmentsService {
       await this.lockSchedule(tx, branchId, appointment.doctorId, newRoomId, rescheduleDto.date);
       const current = await tx.appointment.findFirst({ where: { id, branchId } });
       if (!current) throw new NotFoundException('Appointment not found');
+      const targetRoomId = rescheduleDto.roomId ?? current.roomId;
+      await this.assertRoomInBranch(tx, targetRoomId, branchId, { allowInactive: targetRoomId === current.roomId });
       const sameDay = current.date.toISOString().slice(0, 10) === rescheduleDto.date.slice(0, 10);
       const alreadyThere = calendarOf(current.status) === calendar && sameDay && current.slot === rescheduleDto.slot &&
         (rescheduleDto.roomId === undefined || rescheduleDto.roomId === current.roomId);
