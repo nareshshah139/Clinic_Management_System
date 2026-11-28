@@ -59,6 +59,6 @@ export class ProceduresController {
     await this.access.assertCanRecord(branchId, req.user.role);
     const visit = await this.visits.findOne(id, branchId);
     if (!isRecordedProcedure(visit.plan?.dermatology?.procedures?.[0])) throw new NotFoundException('Procedure not found');
-    return this.visits.update(id, dto, branchId, req.user.id);
+    return this.visits.update(id, { ...dto, version: dto.version ?? visit.version }, branchId, req.user.id);
   }
 }

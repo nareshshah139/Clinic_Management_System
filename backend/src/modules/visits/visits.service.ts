@@ -488,7 +488,8 @@ export class VisitsService {
   /**
    * @cc [owner:nareshshah139,label:product] clinical-save-fence
    * Omitted fields MUST remain unchanged; explicit empty or null values clear
-   * the supplied field. A concurrent or stale version save MUST fail with 409.
+   * the supplied field. A save that sends a stale version MUST fail with 409. A save
+   * that sends no version MUST merge onto the latest saved visit, never over a concurrent save.
    */
   /**
    * @cc [owner:nareshshah139,label:product] completed-visit-amend
@@ -497,6 +498,16 @@ export class VisitsService {
    * MUST NOT change its appointment. Model: verification/state-machines/appointment-visit.
    */
   async update(id: string, updateVisitDto: UpdateVisitDto, branchId: string, actorId?: string) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.updateOnce(id, updateVisitDto, branchId, actorId);
+      } catch (error) {
+        if (updateVisitDto.version !== undefined || attempt >= 5 || !(error instanceof ConflictException)) throw error;
+      }
+    }
+  }
+
+  private async updateOnce(id: string, updateVisitDto: UpdateVisitDto, branchId: string, actorId?: string) {
     const visit = await this.findOne(id, branchId);
     if (updateVisitDto.version !== undefined && updateVisitDto.version !== visit.version) {
       throw new ConflictException('Visit changed; reload before saving');

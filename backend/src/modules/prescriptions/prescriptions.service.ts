@@ -160,6 +160,11 @@ export class PrescriptionsService {
         },
       },
     });
+    }).catch(error => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('Prescription already exists for this visit');
+      }
+      throw error;
     });
 
     try {
