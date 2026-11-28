@@ -241,7 +241,7 @@ export class ReportsService {
     const [patients, newPatientsCount, visitsInRange, totalPatientsCount] = await Promise.all([
       this.prisma.patient.findMany({ where: wherePatients }),
       this.prisma.patient.count({ where: { ...wherePatients, createdAt: dateRange.instants } }),
-      this.prisma.visit.findMany({ where: { createdAt: dateRange.instants, patient: { branchId } }, select: { patientId: true } }),
+      this.prisma.visit.findMany({ where: { createdAt: dateRange.instants, deletedAt: null, patient: { branchId } }, select: { patientId: true } }),
       this.prisma.patient.count({ where: wherePatients }),
     ]);
 
@@ -351,7 +351,7 @@ export class ReportsService {
   private async getTopVisitingPatients(branchId: string, dateRange: ReportRange): Promise<TopVisitingPatientDto[]> {
     const visits = await this.prisma.visit.groupBy({
       by: ['patientId'],
-      where: { createdAt: dateRange.instants, patient: { branchId } },
+      where: { createdAt: dateRange.instants, deletedAt: null, patient: { branchId } },
       _count: { patientId: true },
     });
     const top = visits.sort((a, b) => b._count.patientId - a._count.patientId).slice(0, 10);
@@ -361,7 +361,7 @@ export class ReportsService {
     const [patients, lastVisits, payments] = await Promise.all([
       this.prisma.patient.findMany({ where: { id: { in: patientIds } }, select: { id: true, name: true } }),
       this.prisma.visit.findMany({
-        where: { patientId: { in: patientIds }, createdAt: dateRange.instants },
+        where: { patientId: { in: patientIds }, createdAt: dateRange.instants, deletedAt: null },
         orderBy: { createdAt: 'desc' },
         select: { patientId: true, createdAt: true },
       }),
