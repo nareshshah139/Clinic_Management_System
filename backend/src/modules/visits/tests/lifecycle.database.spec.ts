@@ -14,6 +14,8 @@ import { randomUUID } from 'crypto';
 import { execFileSync } from 'child_process';
 import { resolve } from 'path';
 import { VisitsService } from '../visits.service';
+import { ProceduresController } from '../procedures.controller';
+import { ProcedureAccessService } from '../procedure-access';
 import { PrescriptionsService } from '../../prescriptions/prescriptions.service';
 import { PrismaService } from '../../../shared/database/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
@@ -300,6 +302,36 @@ databaseTests('Visit and prescription lifecycle against PostgreSQL', () => {
     expect(JSON.parse(saved.plan!)).toEqual({ notes: 'Keep', followUpInstructions: 'Review in 2 weeks', dermatology: { labResults: { CBC: 'saved' } } });
     expect(saved.version).toBe(3);
     expect((await db.prescription.findUniqueOrThrow({ where: { id: p.id } })).instructions).toBe('Review in 2 weeks');
+  });
+
+  it('refuses a procedure save that sent no version when the doctor removes the procedure after the access check', async () => {
+    const v = await visit({ plan: '{"dermatology":{"procedures":[{"machine":"CO2"}]},"notes":"Original"}' });
+    const procedures = new ProceduresController(new ProcedureAccessService(db as PrismaService), visits);
+    const request = { branchId, user: { id: doctor.id, branchId, role: 'DOCTOR' } };
+    const realFindOne = visits.findOne.bind(visits);
+    let read!: () => void;
+    let resume!: () => void;
+    const reached = new Promise<void>(resolve => { read = resolve; });
+    const release = new Promise<void>(resolve => { resume = resolve; });
+    const findOne = jest.spyOn(visits, 'findOne').mockImplementationOnce(async (...args) => {
+      const snapshot = await realFindOne(...args);
+      read();
+      await release;
+      return snapshot;
+    });
+    let outcome: Promise<unknown>;
+    try {
+      outcome = procedures.update(v.id, { treatmentPlan: { dermatology: { procedures: [{ machine: 'CO2', sessionNo: 2 }] }, notes: 'Restored by a stale save' } }, request).then(() => 'saved', (error: Error) => error.message);
+      await reached;
+      await visits.update(v.id, { version: 0, treatmentPlan: { dermatology: { procedures: [] }, notes: 'Doctor notes' } }, branchId);
+    } finally {
+      resume();
+      findOne.mockRestore();
+    }
+    expect(await outcome).toBe('Visit changed; reload before saving');
+    const saved = await db.visit.findUniqueOrThrow({ where: { id: v.id } });
+    expect(JSON.parse(saved.plan!)).toEqual({ dermatology: { procedures: [] }, notes: 'Doctor notes' });
+    expect(saved.version).toBe(1);
   });
 
   it('does not mutate saved attachment documents or timestamps while listing', async () => {
