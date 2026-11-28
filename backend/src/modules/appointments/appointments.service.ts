@@ -46,7 +46,6 @@ import {
   istClock,
   istDayEnd,
   istDayStart,
-  minutesToHhmm,
   overlaps,
   slotLimit,
   slotToMinutes,
@@ -789,7 +788,11 @@ export class AppointmentsService {
       : day.working;
 
     const allSlots = workingIntervals.flatMap((interval) =>
-      this.slotsWithin(interval, durationMinutes),
+      SchedulingUtils.generateSlotsBetween(
+        interval.start,
+        interval.end,
+        durationMinutes,
+      ),
     );
 
     const now = istClock(new Date());
@@ -1190,14 +1193,6 @@ export class AppointmentsService {
     const start = Math.max(0, Math.min(23, startHour ?? doctorStart));
     const end = Math.max(start + 1, Math.min(24, endHour ?? doctorEnd));
     return { start: start * 60, end: end * 60 };
-  }
-
-  private slotsWithin(interval: MinuteInterval, duration: number): string[] {
-    const slots: string[] = [];
-    for (let m = interval.start; m < interval.end; m += duration) {
-      slots.push(`${minutesToHhmm(m)}-${minutesToHhmm(m + duration)}`);
-    }
-    return slots;
   }
 
   // Slots are IST wall-clock times on the clinic day.

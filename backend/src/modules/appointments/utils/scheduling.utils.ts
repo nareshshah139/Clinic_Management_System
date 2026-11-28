@@ -1,4 +1,5 @@
 import { AppointmentStatus } from '@prisma/client';
+import { minutesToHhmm } from '../../doctor-availability/availability';
 
 export interface TimeSlot {
   start: string; // HH:MM format
@@ -63,23 +64,39 @@ export class SchedulingUtils {
   /**
    * @cc [owner:nareshshah139,label:calculation] generated-slots-tile-the-clinic-day
    * Generated slots MUST start at the start hour, be contiguous (each starts where the previous
-   * ends), have the requested length, use zero-padded HH:MM, and start before the end hour. A
-   * length that does not divide the hours evenly makes the last slot end after the end hour.
+   * ends), have the requested length, use zero-padded HH:MM, and end no later than the end hour.
+   * A length that does not divide the hours evenly leaves the remainder before the end hour
+   * unoffered, so a slot is never offered past closing; one that ends exactly at the end hour is
+   * kept.
    */
   static generateTimeSlots(
     startHour: number = 9,
     endHour: number = 18,
     slotDuration: number = 30,
   ): string[] {
+    return this.generateSlotsBetween(
+      Math.round(startHour * 60),
+      Math.round(endHour * 60),
+      slotDuration,
+    );
+  }
+
+  /** The one place slots are cut from an opening interval, in minutes since midnight. */
+  static generateSlotsBetween(
+    startMinute: number,
+    endMinute: number,
+    slotDuration: number,
+  ): string[] {
     const slots: string[] = [];
-    const durationHours = slotDuration / 60;
-
-    for (let hour = startHour; hour < endHour; hour += durationHours) {
-      const startTime = this.formatTime(hour);
-      const endTime = this.formatTime(hour + durationHours);
-      slots.push(`${startTime}-${endTime}`);
+    for (
+      let minute = startMinute;
+      minute + slotDuration <= endMinute;
+      minute += slotDuration
+    ) {
+      slots.push(
+        `${minutesToHhmm(minute)}-${minutesToHhmm(minute + slotDuration)}`,
+      );
     }
-
     return slots;
   }
 
