@@ -114,6 +114,29 @@ databaseTests('Room branch ownership on PostgreSQL', () => {
     expect(moved.slot).toBe('12:10-12:20');
   });
 
+  it('never blocks cancelling, no-show or check-in on a foreign room, but refuses to bring it back into a calendar', async () => {
+    const withForeignRoom = async (slot: string) => {
+      const booking = await book(slot, '2099-05-09');
+      await db.appointment.update({ where: { id: booking.id }, data: { roomId: 'room-branch-b' } });
+      return booking.id;
+    };
+    const cancelled = await withForeignRoom('13:00-13:10');
+    expect((await service.update(cancelled, { status: 'CANCELLED' } as any, 'branch-a')).status).toBe('CANCELLED');
+    expect(await roomOf(cancelled)).toBe('room-branch-b');
+    await expect(service.update(cancelled, { status: 'SCHEDULED' } as any, 'branch-a')).rejects.toMatchObject({ status: 404 });
+    await expect(service.update(cancelled, { status: 'CONFIRMED' } as any, 'branch-a')).rejects.toMatchObject({ status: 404 });
+    expect((await db.appointment.findUniqueOrThrow({ where: { id: cancelled } })).status).toBe('CANCELLED');
+
+    const missed = await withForeignRoom('13:10-13:20');
+    expect((await service.update(missed, { status: 'NO_SHOW' } as any, 'branch-a')).status).toBe('NO_SHOW');
+    const checkedIn = await withForeignRoom('13:20-13:30');
+    expect((await service.update(checkedIn, { status: 'CHECKED_IN' } as any, 'branch-a')).status).toBe('CHECKED_IN');
+    const resent = await withForeignRoom('13:30-13:40');
+    expect((await service.update(resent, { status: 'CANCELLED', roomId: 'room-branch-b' } as any, 'branch-a')).status).toBe('CANCELLED');
+    const edited = await withForeignRoom('13:40-13:50');
+    expect((await service.update(edited, { notes: 'called' } as any, 'branch-a')).notes).toBe('called');
+  });
+
   it('never offers an inactive room as a new choice from firstFreeRoom or the procedure room list', async () => {
     const booking = await book('11:30-11:40', '2099-05-07');
     const row = await db.appointment.findUniqueOrThrow({ where: { id: booking.id } });
