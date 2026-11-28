@@ -190,9 +190,14 @@ export class AppointmentsService {
     });
   }
 
-  private async assertRoomInBranch(db: Pick<Prisma.TransactionClient, 'room'>, roomId: string | null | undefined, branchId: string) {
+  private async assertRoomInBranch(
+    db: Pick<Prisma.TransactionClient, 'room'>,
+    roomId: string | null | undefined,
+    branchId: string,
+    { allowInactive = false }: { allowInactive?: boolean } = {},
+  ) {
     if (!roomId) return;
-    const room = await db.room.findFirst({ where: { id: roomId, branchId, isActive: true }, select: { id: true } });
+    const room = await db.room.findFirst({ where: { id: roomId, branchId, ...(allowInactive ? {} : { isActive: true }) }, select: { id: true } });
     if (!room) throw new NotFoundException('Room not found or inactive');
   }
 
@@ -514,7 +519,10 @@ export class AppointmentsService {
     const { allowOverbook = false, ...changes } = updateAppointmentDto;
     const appointment = await this.findOne(id, branchId);
 
-    if (changes.roomId !== appointment.roomId) await this.assertRoomInBranch(this.prisma, changes.roomId, branchId);
+    const keptRoomId = changes.roomId === undefined ? appointment.roomId : changes.roomId;
+    if (changes.roomId !== undefined || changes.status !== undefined) {
+      await this.assertRoomInBranch(this.prisma, keptRoomId, branchId, { allowInactive: keptRoomId === appointment.roomId });
+    }
 
     const include = {
       patient: { select: { id: true, name: true, phone: true } },
@@ -602,7 +610,8 @@ export class AppointmentsService {
       await this.lockSchedule(tx, branchId, appointment.doctorId, newRoomId, rescheduleDto.date);
       const current = await tx.appointment.findFirst({ where: { id, branchId } });
       if (!current) throw new NotFoundException('Appointment not found');
-      if (rescheduleDto.roomId !== current.roomId) await this.assertRoomInBranch(tx, rescheduleDto.roomId, branchId);
+      const targetRoomId = rescheduleDto.roomId ?? current.roomId;
+      await this.assertRoomInBranch(tx, targetRoomId, branchId, { allowInactive: targetRoomId === current.roomId });
       const sameDay = current.date.toISOString().slice(0, 10) === rescheduleDto.date.slice(0, 10);
       const alreadyThere = calendarOf(current.status) === calendar && sameDay && current.slot === rescheduleDto.slot &&
         (rescheduleDto.roomId === undefined || rescheduleDto.roomId === current.roomId);

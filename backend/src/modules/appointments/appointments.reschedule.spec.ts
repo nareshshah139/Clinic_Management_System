@@ -12,6 +12,7 @@ describe('AppointmentsService.reschedule', () => {
     doctorWorkingHours: { findMany: jest.fn().mockResolvedValue([]) },
     doctorTimeOff: { findMany: jest.fn().mockResolvedValue([]) },
     user: { findUnique: jest.fn().mockResolvedValue(null) },
+    room: { findFirst: jest.fn().mockResolvedValue({ id: 'room-1' }) },
     appointment: {
       findFirst: jest.fn(),
       updateMany: jest.fn(),
