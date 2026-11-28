@@ -26,6 +26,7 @@ function setup({ limit, booked, roomBooked = false, moving = false }: { limit: u
   const tx: any = {
     $executeRaw: jest.fn(async () => { events.push('lock'); }),
     user: { findUnique: jest.fn(async () => { events.push('limit'); return { maxBookingsPerSlot: limit }; }) },
+    room: { findFirst: jest.fn().mockResolvedValue({ id: 'room-1' }) },
     appointment: {
       findMany: jest.fn(async (args: any) => { events.push('count'); return findMany(args); }),
       findFirst: jest.fn(async ({ where }: any) => (where.id === MOVING ? movingRow : { tokenNumber: 9 })),
