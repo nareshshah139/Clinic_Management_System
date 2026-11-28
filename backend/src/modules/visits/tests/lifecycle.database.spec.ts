@@ -304,6 +304,34 @@ databaseTests('Visit and prescription lifecycle against PostgreSQL', () => {
     expect((await db.prescription.findUniqueOrThrow({ where: { id: p.id } })).instructions).toBe('Review in 2 weeks');
   });
 
+  it('answers 409 to the second of two concurrent prescriptions for one visit, never a database error', async () => {
+    const v = await visit();
+    const item = { drugName: 'Doxycycline 100', dosageUnit: 'TABLET', frequency: 'ONCE_DAILY', duration: 30, durationUnit: 'DAYS' };
+    const realFindOne = VisitsService.prototype.findOne;
+    let arrived = 0;
+    let bothRead!: () => void;
+    const bothReadVisit = new Promise<void>(resolve => { bothRead = resolve; });
+    const findOne = jest.spyOn(VisitsService.prototype, 'findOne').mockImplementation(async function (this: VisitsService, ...args) {
+      const snapshot = await realFindOne.apply(this, args);
+      if (++arrived <= 2) {
+        if (arrived === 2) bothRead();
+        await bothReadVisit;
+      }
+      return snapshot;
+    });
+    let results: PromiseSettledResult<unknown>[];
+    try {
+      const create = () => prescriptions.createPrescription({ patientId: patient.id, doctorId: doctor.id, visitId: v.id, items: [item] } as any, branchId);
+      results = await Promise.allSettled([create(), create()]);
+    } finally {
+      findOne.mockRestore();
+    }
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(rejected.map(r => [r.reason?.status, r.reason?.message])).toEqual([[409, 'Prescription already exists for this visit']]);
+    expect(await db.prescription.count({ where: { visitId: v.id } })).toBe(1);
+  });
+
   it('refuses a procedure save that sent no version when the doctor removes the procedure after the access check', async () => {
     const v = await visit({ plan: '{"dermatology":{"procedures":[{"machine":"CO2"}]},"notes":"Original"}' });
     const procedures = new ProceduresController(new ProcedureAccessService(db as PrismaService), visits);
