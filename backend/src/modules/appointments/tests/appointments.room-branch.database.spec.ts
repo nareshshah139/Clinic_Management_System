@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { execFileSync } from 'child_process';
 import { resolve } from 'path';
 import { AppointmentsService } from '../appointments.service';
+import { procedureRoomIds } from '../procedure-room';
 
 const databaseTests = process.env.APPOINTMENT_TOKEN_TEST_DATABASE_URL ? describe : describe.skip;
 databaseTests('Room branch ownership on PostgreSQL', () => {
@@ -74,6 +75,33 @@ databaseTests('Room branch ownership on PostgreSQL', () => {
       .rejects.toMatchObject({ status: 404 });
     expect(await roomOf(booking.id)).toBeNull();
     expect(await db.appointment.count({ where: { roomId: 'room-branch-b' } })).toBe(0);
+  });
+
+  it('keeps a booked room that was deactivated later when the caller sends it back unchanged', async () => {
+    await db.room.create({ data: { id: 'room-a-closing', name: 'Closing', type: 'CONSULTATION', branchId: 'branch-a' } });
+    const booking = await service.create({ patientId: 'patient-branch-a', doctorId: 'doctor-branch-a', date: '2099-05-07', slot: '11:00-11:10', roomId: 'room-a-closing' } as any, 'branch-a');
+    await db.room.update({ where: { id: 'room-a-closing' }, data: { isActive: false } });
+
+    const moved = await service.reschedule(booking.id, { date: '2099-05-07', slot: '11:10-11:20', roomId: 'room-a-closing' } as any, 'branch-a');
+    expect(moved.roomId).toBe('room-a-closing');
+    const confirmed = await service.update(booking.id, { status: 'CONFIRMED', roomId: 'room-a-closing' } as any, 'branch-a');
+    expect(confirmed.status).toBe('CONFIRMED');
+    expect(confirmed.roomId).toBe('room-a-closing');
+    expect(await roomOf(booking.id)).toBe('room-a-closing');
+
+    await expect(service.reschedule(booking.id, { date: '2099-05-07', slot: '11:20-11:30', roomId: 'room-a-inactive' } as any, 'branch-a'))
+      .rejects.toMatchObject({ status: 404 });
+    await expect(service.update(booking.id, { roomId: 'room-branch-b' } as any, 'branch-a')).rejects.toMatchObject({ status: 404 });
+    expect(await roomOf(booking.id)).toBe('room-a-closing');
+  });
+
+  it('never offers an inactive room as a new choice from firstFreeRoom or the procedure room list', async () => {
+    const booking = await book('11:30-11:40', '2099-05-07');
+    const row = await db.appointment.findUniqueOrThrow({ where: { id: booking.id } });
+    await expect(db.$transaction((tx) => service.firstFreeRoom(tx, row, ['room-a-inactive'], 'branch-a'))).rejects.toMatchObject({ status: 404 });
+    await db.room.create({ data: { id: 'room-a-proc-closed', name: 'Proc closed', type: 'PROCEDURE', branchId: 'branch-a', isActive: false } });
+    await db.room.create({ data: { id: 'room-a-proc', name: 'Proc', type: 'PROCEDURE', branchId: 'branch-a' } });
+    expect(await db.$transaction((tx) => procedureRoomIds(tx, 'branch-a'))).toEqual(['room-a-proc']);
   });
 
   it('never offers a foreign room from firstFreeRoom', async () => {
