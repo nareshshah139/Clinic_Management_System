@@ -119,6 +119,18 @@ databaseTests('Reports over live billing tables on PostgreSQL', () => {
     expect(report.topVisitingPatients).toEqual([expect.objectContaining({ patientId: 'p', totalRevenue: 1481 })]);
   });
 
+  it('does not list a patient whose only visit was deleted among the top visiting patients', async () => {
+    await db.patient.create({ data: { id: 'z', name: 'Synthetic Z', gender: 'F', phone: '9000000009', branchId: 'A', createdAt: new Date('2020-01-01') } });
+    await db.visit.create({ data: { id: 'vz', patientId: 'z', doctorId: 'd1', complaints: '[]', deletedAt: new Date() } });
+    try {
+      const report = await reports.generatePatientReport(range as any, 'A');
+      expect(report.topVisitingPatients.map((p) => p.patientId)).toEqual(['p']);
+    } finally {
+      await db.visit.delete({ where: { id: 'vz' } });
+      await db.patient.delete({ where: { id: 'z' } });
+    }
+  });
+
   it('averages the recorded ages of the branch patients, skipping patients with no age', async () => {
     const report = await reports.generatePatientReport(range as any, 'A');
 
