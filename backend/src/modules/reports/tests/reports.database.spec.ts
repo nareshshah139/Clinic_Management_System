@@ -131,6 +131,20 @@ databaseTests('Reports over live billing tables on PostgreSQL', () => {
     }
   });
 
+  it('counts a returning patient who visits even when a new registration only has a deleted visit', async () => {
+    await db.patient.create({ data: { id: 'e', name: 'Synthetic E', gender: 'F', phone: '9000000010', branchId: 'A', createdAt: new Date('2020-01-01') } });
+    await db.patient.create({ data: { id: 'n', name: 'Synthetic N', gender: 'F', phone: '9000000011', branchId: 'A' } });
+    await db.visit.create({ data: { id: 've', patientId: 'e', doctorId: 'd1', complaints: '[]' } });
+    await db.visit.create({ data: { id: 'vn', patientId: 'n', doctorId: 'd1', complaints: '[]', deletedAt: new Date() } });
+    try {
+      const report = await reports.generatePatientReport(range as any, 'A');
+      expect(report.returningPatients).toBe(1);
+    } finally {
+      await db.visit.deleteMany({ where: { id: { in: ['ve', 'vn'] } } });
+      await db.patient.deleteMany({ where: { id: { in: ['e', 'n'] } } });
+    }
+  });
+
   it('averages the recorded ages of the branch patients, skipping patients with no age', async () => {
     const report = await reports.generatePatientReport(range as any, 'A');
 
