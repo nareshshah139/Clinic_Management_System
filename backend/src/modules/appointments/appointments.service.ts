@@ -514,7 +514,7 @@ export class AppointmentsService {
     const { allowOverbook = false, ...changes } = updateAppointmentDto;
     const appointment = await this.findOne(id, branchId);
 
-    await this.assertRoomInBranch(this.prisma, changes.roomId, branchId);
+    if (changes.roomId !== appointment.roomId) await this.assertRoomInBranch(this.prisma, changes.roomId, branchId);
 
     const include = {
       patient: { select: { id: true, name: true, phone: true } },
@@ -599,10 +599,10 @@ export class AppointmentsService {
       room: { select: { id: true, name: true, type: true } },
     } as const;
     const rescheduledAppointment = await this.withTokenRetry(() => this.prisma.$transaction(async (tx) => {
-      await this.assertRoomInBranch(tx, rescheduleDto.roomId, branchId);
       await this.lockSchedule(tx, branchId, appointment.doctorId, newRoomId, rescheduleDto.date);
       const current = await tx.appointment.findFirst({ where: { id, branchId } });
       if (!current) throw new NotFoundException('Appointment not found');
+      if (rescheduleDto.roomId !== current.roomId) await this.assertRoomInBranch(tx, rescheduleDto.roomId, branchId);
       const sameDay = current.date.toISOString().slice(0, 10) === rescheduleDto.date.slice(0, 10);
       const alreadyThere = calendarOf(current.status) === calendar && sameDay && current.slot === rescheduleDto.slot &&
         (rescheduleDto.roomId === undefined || rescheduleDto.roomId === current.roomId);
