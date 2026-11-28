@@ -243,6 +243,34 @@ databaseTests('Visit and prescription lifecycle against PostgreSQL', () => {
     expect((await db.visit.findUniqueOrThrow({ where: { id: v.id } })).version).toBe(1);
   });
 
+  it('merges a save that sent no version onto the plan another save wrote after it was read', async () => {
+    const v = await visit({ plan: '{"notes":"Keep","dermatology":{"counseling":"Keep"}}' });
+    const realFindOne = visits.findOne.bind(visits);
+    let read!: () => void;
+    let resume!: () => void;
+    const reached = new Promise<void>(resolve => { read = resolve; });
+    const release = new Promise<void>(resolve => { resume = resolve; });
+    const findOne = jest.spyOn(visits, 'findOne').mockImplementationOnce(async (...args) => {
+      const snapshot = await realFindOne(...args);
+      read();
+      await release;
+      return snapshot;
+    });
+    try {
+      const paused = visits.update(v.id, { treatmentPlan: { followUpInstructions: 'Review in 2 weeks' } }, branchId);
+      await reached;
+      await visits.update(v.id, { treatmentPlan: { dermatology: { labResults: { CBC: 'saved' } } } }, branchId);
+      resume();
+      await paused;
+    } finally {
+      resume();
+      findOne.mockRestore();
+    }
+    const saved = await db.visit.findUniqueOrThrow({ where: { id: v.id } });
+    expect(JSON.parse(saved.plan!)).toEqual({ notes: 'Keep', followUpInstructions: 'Review in 2 weeks', dermatology: { counseling: 'Keep', labResults: { CBC: 'saved' } } });
+    expect(saved.version).toBe(2);
+  });
+
   it('does not mutate saved attachment documents or timestamps while listing', async () => {
     const v = await visit({ attachments: '["/outside/no-such-file.jpg"]' });
     expect(await visits.listAttachments(v.id, branchId)).toEqual({ attachments: [], items: [], visitVersion: 0 });
