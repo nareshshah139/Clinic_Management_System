@@ -238,10 +238,10 @@ export class ReportsService {
     if (gender) wherePatients.gender = gender;
     if (city) wherePatients.city = city;
 
-    const [patients, newPatientsCount, visitsInRange, totalPatientsCount] = await Promise.all([
+    const [patients, newPatientsCount, returningVisits, totalPatientsCount] = await Promise.all([
       this.prisma.patient.findMany({ where: wherePatients }),
       this.prisma.patient.count({ where: { ...wherePatients, createdAt: dateRange.instants } }),
-      this.prisma.visit.findMany({ where: { createdAt: dateRange.instants, deletedAt: null, patient: { branchId } }, select: { patientId: true } }),
+      this.prisma.visit.findMany({ where: { createdAt: dateRange.instants, deletedAt: null, patient: { branchId, createdAt: { lt: dateRange.instants.gte } } }, select: { patientId: true } }),
       this.prisma.patient.count({ where: wherePatients }),
     ]);
 
@@ -314,8 +314,7 @@ export class ReportsService {
       registrations: d.count,
     }));
 
-    const distinctPatientsInVisits = new Set(visitsInRange.map((v) => v.patientId));
-    const returningPatients = Math.max(0, distinctPatientsInVisits.size - newPatientsCount);
+    const returningPatients = new Set(returningVisits.map((v) => v.patientId)).size;
 
     return {
       totalPatients: totalPatientsCount,
