@@ -520,7 +520,9 @@ export class AppointmentsService {
     const appointment = await this.findOne(id, branchId);
 
     const keptRoomId = changes.roomId === undefined ? appointment.roomId : changes.roomId;
-    if (changes.roomId !== undefined || changes.status !== undefined) {
+    const roomChanged = changes.roomId !== undefined && changes.roomId !== appointment.roomId;
+    const staysBooked = (changes.roomId !== undefined || changes.status !== undefined) && isMovable(changes.status ?? appointment.status);
+    if (roomChanged || staysBooked) {
       await this.assertRoomInBranch(this.prisma, keptRoomId, branchId, { allowInactive: keptRoomId === appointment.roomId });
     }
 
