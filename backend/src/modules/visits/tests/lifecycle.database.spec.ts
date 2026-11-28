@@ -271,6 +271,37 @@ databaseTests('Visit and prescription lifecycle against PostgreSQL', () => {
     expect(saved.version).toBe(2);
   });
 
+  it('commits a prescription save that sent no visit version when an autosave lands in the middle of it', async () => {
+    const v = await visit({ plan: '{"notes":"Keep"}' });
+    const item = { drugName: 'Doxycycline 100', dosageUnit: 'TABLET', frequency: 'ONCE_DAILY', duration: 30, durationUnit: 'DAYS' };
+    const p = await prescriptions.createPrescription({ patientId: patient.id, doctorId: doctor.id, visitId: v.id, items: [item] } as any, branchId);
+    const realFindOne = VisitsService.prototype.findOne;
+    let read!: () => void;
+    let resume!: () => void;
+    const reached = new Promise<void>(resolve => { read = resolve; });
+    const release = new Promise<void>(resolve => { resume = resolve; });
+    const findOne = jest.spyOn(VisitsService.prototype, 'findOne').mockImplementationOnce(async function (this: VisitsService, ...args) {
+      const snapshot = await realFindOne.apply(this, args);
+      read();
+      await release;
+      return snapshot;
+    });
+    try {
+      const prescriptionSave = prescriptions.updatePrescription(p.id, { followUpInstructions: 'Review in 2 weeks' } as any, branchId);
+      await reached;
+      await visits.update(v.id, { version: 1, treatmentPlan: { dermatology: { labResults: { CBC: 'saved' } } } }, branchId);
+      resume();
+      await prescriptionSave;
+    } finally {
+      resume();
+      findOne.mockRestore();
+    }
+    const saved = await db.visit.findUniqueOrThrow({ where: { id: v.id } });
+    expect(JSON.parse(saved.plan!)).toEqual({ notes: 'Keep', followUpInstructions: 'Review in 2 weeks', dermatology: { labResults: { CBC: 'saved' } } });
+    expect(saved.version).toBe(3);
+    expect((await db.prescription.findUniqueOrThrow({ where: { id: p.id } })).instructions).toBe('Review in 2 weeks');
+  });
+
   it('does not mutate saved attachment documents or timestamps while listing', async () => {
     const v = await visit({ attachments: '["/outside/no-such-file.jpg"]' });
     expect(await visits.listAttachments(v.id, branchId)).toEqual({ attachments: [], items: [], visitVersion: 0 });
