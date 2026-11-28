@@ -96,4 +96,49 @@ describe('AppointmentsService.getAvailableSlots', () => {
     expect(result.availableSlots).toEqual(['10:30-11:00']);
     expect(result.timeOff).toEqual([expect.objectContaining({ kind: 'BLOCKED', reason: 'Rounds', start: 600, end: 630 })]);
   });
+
+  describe('slots never end after the working interval closes', () => {
+    const weekday = new Date('2099-12-01T00:00:00.000Z').getUTCDay();
+
+    it('offers only 09:00-09:45 for a 45-minute visit when hours end at 10:00', async () => {
+      prismaMock.user.findFirst.mockResolvedValue({ id: 'doctor-1', metadata: null });
+      prismaMock.appointment.findMany.mockReset().mockResolvedValue([]);
+      prismaMock.doctorWorkingHours.findMany.mockResolvedValueOnce([{ weekday, startMinute: 540, endMinute: 600 }]);
+
+      const result = await service.getAvailableSlots(baseQuery({ durationMinutes: 45 }), branchId);
+      expect(result.availableSlots).toEqual(['09:00-09:45']);
+    });
+
+    it('keeps a slot that ends exactly at closing', async () => {
+      prismaMock.user.findFirst.mockResolvedValue({ id: 'doctor-1', metadata: null });
+      prismaMock.appointment.findMany.mockReset().mockResolvedValue([]);
+      prismaMock.doctorWorkingHours.findMany.mockResolvedValueOnce([{ weekday, startMinute: 540, endMinute: 630 }]);
+
+      const result = await service.getAvailableSlots(baseQuery({ durationMinutes: 45 }), branchId);
+      expect(result.availableSlots).toEqual(['09:00-09:45', '09:45-10:30']);
+    });
+
+    it('closes each interval on its own when a lunch break splits the day', async () => {
+      prismaMock.user.findFirst.mockResolvedValue({ id: 'doctor-1', metadata: null });
+      prismaMock.appointment.findMany.mockReset().mockResolvedValue([]);
+      prismaMock.doctorWorkingHours.findMany.mockResolvedValueOnce([
+        { weekday, startMinute: 540, endMinute: 720 },
+        { weekday, startMinute: 840, endMinute: 960 },
+      ]);
+
+      const result = await service.getAvailableSlots(baseQuery({ durationMinutes: 45 }), branchId);
+      expect(result.availableSlots).toEqual([
+        '09:00-09:45', '09:45-10:30', '10:30-11:15', '11:15-12:00',
+        '14:00-14:45', '14:45-15:30',
+      ]);
+    });
+
+    it('clips an explicit endHour override the same way', async () => {
+      prismaMock.user.findFirst.mockResolvedValue({ id: 'doctor-1', metadata: null });
+      prismaMock.appointment.findMany.mockReset().mockResolvedValue([]);
+
+      const result = await service.getAvailableSlots(baseQuery({ durationMinutes: 45, startHour: 9, endHour: 10 }), branchId);
+      expect(result.availableSlots).toEqual(['09:00-09:45']);
+    });
+  });
 });

@@ -51,6 +51,7 @@ describe('generated-slots-tile-the-clinic-day', () => {
         const { start, end } = SchedulingUtils.parseTimeSlot(slot);
         expect(toMinutes(end) - toMinutes(start)).toBe(length);
         expect(toMinutes(start)).toBeLessThan(endHour * 60);
+        expect(toMinutes(end)).toBeLessThanOrEqual(endHour * 60);
         if (i > 0) expect(start).toBe(slots[i - 1].split('-')[1]);
       });
     },
@@ -63,11 +64,31 @@ describe('generated-slots-tile-the-clinic-day', () => {
     expect(slots[17]).toBe('17:30-18:00');
   });
 
-  it('lets the last slot run past the end hour when the length does not divide evenly', () => {
+  it('does not generate a slot ending after closing', () => {
+    expect(
+      SchedulingUtils.generateTimeSlots(9, 10, 45)
+        .map((slot) => slot.split('-')[1])
+        .filter((end) => end > '10:00'),
+    ).toEqual([]);
+  });
+
+  it('drops the part-slot at closing when the length does not divide evenly', () => {
     expect(SchedulingUtils.generateTimeSlots(9, 10, 45)).toEqual([
+      '09:00-09:45',
+    ]);
+    expect(SchedulingUtils.generateTimeSlots(9, 11, 45)).toEqual([
       '09:00-09:45',
       '09:45-10:30',
     ]);
+  });
+
+  it('keeps a slot that ends exactly at closing', () => {
+    expect(SchedulingUtils.generateTimeSlots(9, 10, 30).pop()).toBe('09:30-10:00');
+    expect(SchedulingUtils.generateTimeSlots(9, 10, 60)).toEqual(['09:00-10:00']);
+  });
+
+  it('returns no slot when the length is longer than the whole day window', () => {
+    expect(SchedulingUtils.generateTimeSlots(9, 10, 90)).toEqual([]);
   });
 
   it('returns no slots when the start is not before the end', () => {
