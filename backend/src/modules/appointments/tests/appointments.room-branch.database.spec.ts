@@ -95,6 +95,25 @@ databaseTests('Room branch ownership on PostgreSQL', () => {
     expect(await roomOf(booking.id)).toBe('room-a-closing');
   });
 
+  it('does not let an appointment keep a room of another branch through a move or an edit', async () => {
+    const booking = await book('12:00-12:10', '2099-05-08');
+    await db.appointment.update({ where: { id: booking.id }, data: { roomId: 'room-branch-b' } });
+
+    await expect(service.reschedule(booking.id, { date: '2099-05-08', slot: '12:10-12:20', roomId: 'room-branch-b' } as any, 'branch-a'))
+      .rejects.toMatchObject({ status: 404, message: 'Room not found or inactive' });
+    await expect(service.reschedule(booking.id, { date: '2099-05-08', slot: '12:10-12:20' } as any, 'branch-a'))
+      .rejects.toMatchObject({ status: 404 });
+    await expect(service.update(booking.id, { roomId: 'room-branch-b' } as any, 'branch-a')).rejects.toMatchObject({ status: 404 });
+    await expect(service.update(booking.id, { status: 'CONFIRMED' } as any, 'branch-a')).rejects.toMatchObject({ status: 404 });
+    const row = await db.appointment.findUniqueOrThrow({ where: { id: booking.id } });
+    expect([row.slot, row.status]).toEqual(['12:00-12:10', 'SCHEDULED']);
+
+    const cleared = await service.update(booking.id, { roomId: null } as any, 'branch-a');
+    expect(cleared.roomId).toBeNull();
+    const moved = await service.reschedule(booking.id, { date: '2099-05-08', slot: '12:10-12:20' } as any, 'branch-a');
+    expect(moved.slot).toBe('12:10-12:20');
+  });
+
   it('never offers an inactive room as a new choice from firstFreeRoom or the procedure room list', async () => {
     const booking = await book('11:30-11:40', '2099-05-07');
     const row = await db.appointment.findUniqueOrThrow({ where: { id: booking.id } });
