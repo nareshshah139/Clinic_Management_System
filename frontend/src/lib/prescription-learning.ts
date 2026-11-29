@@ -246,7 +246,7 @@ export function scoreDiagnosisMatch(query: string, candidate: string): number {
 function diagnosisKey(value: string): string {
   const phrases = normalizeWhitespace(value)
     .split(DIAGNOSIS_DELIMITER)
-    .map((phrase) => [...new Set(expandDiagnosisAliases(phrase).split(WORD_DELIMITER).filter(Boolean))].sort().join(' '))
+    .map((phrase) => expandDiagnosisAliases(phrase).split(WORD_DELIMITER).filter(Boolean).join(' '))
     .filter(Boolean);
   return [...new Set(phrases)].sort().join('|');
 }
@@ -422,7 +422,7 @@ function normalizeItems(value: unknown): Array<Record<string, unknown>> {
 }
 
 function buildSignature(items: Array<Record<string, unknown>>, productKey: ProductKey): string {
-  return [...new Set(items.map((item) => buildMedicationSignature(item, productKey)))].sort().join('\n');
+  return items.map((item) => buildMedicationSignature(item, productKey)).sort().join('\n');
 }
 
 function extractComboDrugNames(items: Array<Record<string, unknown>>): string[] {
@@ -435,17 +435,18 @@ function buildMedicationSignature(item: Record<string, unknown>, productKey: Pro
     typeof durationRaw === 'number'
       ? String(durationRaw)
       : normalizeWhitespace(durationRaw);
+  const field = (value: unknown) => normalizeWhitespace(value).toLowerCase();
   return [
     productKey(item),
     normalizeWhitespace(item.dosage),
-    normalizeText(item.dosageUnit),
-    normalizeText(item.frequency),
-    normalizeText(item.dosePattern || item.dose_pattern),
-    normalizeText(item.timing),
+    field(item.dosageUnit),
+    field(item.frequency),
+    field(item.dosePattern || item.dose_pattern),
+    field(item.timing),
     duration,
-    normalizeText(item.durationUnit),
-    normalizeText(item.instructions),
-    normalizeText(item.route),
+    field(item.durationUnit),
+    field(item.instructions),
+    field(item.route),
   ].join('|');
 }
 
@@ -657,8 +658,9 @@ function buildDoctorPatternRecords(
         return b.createdAtMs - a.createdAtMs;
       })[0];
       const avgScore = group.reduce((sum, record) => sum + record.diagnosisScore, 0) / group.length;
-      const followUpInstructions = mostCommonString(group.map((record) => record.followUpInstructions)) || representative.followUpInstructions;
-      const reviewDays = mostCommonNumber(group.map((record) => record.reviewDays)) ?? representative.reviewDays;
+      const advisors = representative.exactDiagnosis ? group.filter((record) => record.exactDiagnosis) : group;
+      const followUpInstructions = mostCommonString(advisors.map((record) => record.followUpInstructions)) || representative.followUpInstructions;
+      const reviewDays = mostCommonNumber(advisors.map((record) => record.reviewDays)) ?? representative.reviewDays;
       const evidenceCount = group.length;
 
       return {
@@ -675,7 +677,7 @@ function buildDoctorPatternRecords(
         evidenceCount,
         followUpInstructions,
         reviewDays,
-        investigations: mergeInvestigations(group),
+        investigations: mergeInvestigations(advisors),
       };
     })
     .sort((a, b) => {
@@ -832,15 +834,18 @@ function rankMedicationCandidate(candidate: FlatMedicationRecord): number {
 /**
  * @cc [owner:nareshshah139,label:safety] learned-regimens-group-only-identical-lines
  * Prescriptions MUST count toward one learned plan, and share its signature, only when their lines
- * agree in medicine (any batch of it), dose, frequency, dose pattern (dosePattern or dose_pattern),
- * timing, duration, duration unit, instructions and route. A prescription that differs in any of
- * them MUST NOT raise another's evidenceCount.
+ * agree line for line, repeats included, in medicine (any batch of it), dose, frequency, dose
+ * pattern (dosePattern or dose_pattern), timing, duration, duration unit, instructions and route,
+ * ignoring only case and spacing. A prescription that differs in any of them, even by a fraction
+ * sign such as ½, MUST NOT raise another's evidenceCount.
  */
 /**
  * @cc [owner:nareshshah139,label:safety] plan-reports-exact-or-partial-diagnosis-match
  * A suggestion MUST report diagnosisMatch exact only when the typed and source diagnoses list the
- * same diagnoses, ignoring case, spacing, punctuation, order and known shorthand; a source that
- * lists more or fewer diagnoses, or a longer description of one, MUST report partial.
+ * same diagnoses, ignoring case, spacing, punctuation, the order of the diagnoses and known
+ * shorthand; a source that lists more or fewer diagnoses, a longer description of one, or the same
+ * words in another order within one diagnosis MUST report partial. An exact plan MUST take its
+ * follow-up, review days and investigations only from sources whose diagnosis matches exactly.
  */
 /**
  * @cc [owner:nareshshah139,label:safety] ignores-other-doctors-prescriptions
@@ -902,7 +907,9 @@ export function buildLearnedPrescriptionPlan(input: {
   const primary = candidates[0];
   if (!primary || primary.confidence < 0.52) return null;
 
-  const fallbackFields = candidates.filter((entry) => entry.signature !== primary.signature);
+  const fallbackFields = candidates.filter(
+    (entry) => entry.signature !== primary.signature && (!primary.exactDiagnosis || entry.exactDiagnosis),
+  );
   const followUpInstructions =
     primary.followUpInstructions ||
     fallbackFields.map((entry) => entry.followUpInstructions).find(Boolean) ||

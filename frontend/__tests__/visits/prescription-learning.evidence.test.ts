@@ -48,6 +48,17 @@ describe('prescriptions count as one learned regimen only when every line is the
     expect(plan?.evidenceCount).toBe(1);
   });
 
+  it('does not count instructions that differ only in a fraction as the same regimen', () => {
+    const plan = learn([rx('a', { instructions: 'Apply ½ mL' }), rx('b', { instructions: 'Apply ¼ mL' })]);
+    expect(plan?.evidenceCount).toBe(1);
+  });
+
+  it('does not count a prescription that repeats a line as the same regimen as one that gives it once', () => {
+    const line = { drugName: 'Synthetic', duration: 7, durationUnit: 'DAYS' };
+    const plan = learn([rx('a', {}), rx('b', {}, { items: [line, line] })]);
+    expect(plan?.evidenceCount).toBe(1);
+  });
+
   it('suggests a different plan signature when the regimen changes', () => {
     const week = learn([rx('a', { duration: 7 })]);
     const fortnight = learn([rx('a', { duration: 14 })]);
@@ -64,8 +75,37 @@ describe('the suggestion says whether its diagnosis matches exactly', () => {
     ['an extra diagnosis in the source', 'Acne vulgaris', 'Acne vulgaris; Psoriasis', 'partial'],
     ['an extra diagnosis in the query', 'Acne vulgaris, Psoriasis', 'Acne vulgaris', 'partial'],
     ['a longer description of the source', 'Acne vulgaris', 'Acne vulgaris with scarring', 'partial'],
+    ['the same words with swapped qualifiers', 'severe acne with mild rosacea', 'mild acne with severe rosacea', 'partial'],
   ])('%s is %s', (_label, typed, saved, expected) => {
     expect(learn([rx('a', {}, { diagnosis: saved })], typed)?.diagnosisMatch).toBe(expected);
+  });
+
+  it('takes no advice for an exact plan from a pooled prescription whose diagnosis only partly matches', () => {
+    const plan = learn([
+      rx('exact', {}, { createdAt: '2026-02-01T00:00:00Z' }),
+      rx('partial', {}, { diagnosis: 'Acne vulgaris; Psoriasis', followUpInstructions: 'Review in 7 days', createdAt: '2026-03-01T00:00:00Z' }),
+    ]);
+    expect([plan?.diagnosisMatch, plan?.evidenceCount, plan?.followUpInstructions]).toEqual(['exact', 2, '']);
+  });
+
+  it('takes no advice for an exact plan from another source whose diagnosis only partly matches', () => {
+    const plan = buildLearnedPrescriptionPlan({
+      diagnosis: 'Acne vulgaris',
+      doctorId: 'doctor-one',
+      patientVisits: [{ id: 'v', createdAt: '2026-03-01T00:00:00Z', diagnosis: 'Acne vulgaris', prescriptionItems: [{ drugName: 'Synthetic', duration: 28, durationUnit: 'DAYS' }] }],
+      doctorPrescriptions: [rx('partial', { duration: 14 }, { diagnosis: 'Acne vulgaris; Psoriasis', followUpInstructions: 'Review in 7 days' })],
+    });
+    expect([plan?.sourceKind, plan?.diagnosisMatch, plan?.followUpInstructions]).toEqual(['patient-last-plan', 'exact', '']);
+  });
+
+  it('still takes advice for an exact plan from another source whose diagnosis matches exactly', () => {
+    const plan = buildLearnedPrescriptionPlan({
+      diagnosis: 'Acne vulgaris',
+      doctorId: 'doctor-one',
+      patientVisits: [{ id: 'v', createdAt: '2026-03-01T00:00:00Z', diagnosis: 'Acne vulgaris', prescriptionItems: [{ drugName: 'Synthetic', duration: 28, durationUnit: 'DAYS' }] }],
+      doctorPrescriptions: [rx('exact', { duration: 14 }, { followUpInstructions: 'Review in 7 days' })],
+    });
+    expect([plan?.sourceKind, plan?.diagnosisMatch, plan?.followUpInstructions]).toEqual(['patient-last-plan', 'exact', 'Review in 7 days']);
   });
 
   it('is exact when any prescription of the learned regimen matches exactly', () => {
