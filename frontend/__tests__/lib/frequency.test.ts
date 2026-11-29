@@ -120,4 +120,12 @@ describe('timing-inferred-only-from-single-slot-patterns', () => {
       expect(inferTimingFromDosePattern(pattern as string)).toBeNull();
     },
   );
+
+  it.each(['text 1 x 0 x 0', 'take 1 then 0 then 0', '1-0-0 after food', '1.5-0-0', '1/2-0-0'])(
+    'text that is not an N-N-N slot pattern %j returns null',
+    (pattern) => {
+      expect(inferFrequencyFromDosePattern(pattern)).toBeNull();
+      expect(inferTimingFromDosePattern(pattern)).toBeNull();
+    },
+  );
 });

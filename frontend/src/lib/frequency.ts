@@ -239,24 +239,19 @@ export function inferFrequencyFromDosePattern(pattern: string): FrequencyOption 
 
 /**
  * @cc [owner:nareshshah139,label:safety] timing-inferred-only-from-single-slot-patterns
- * Timing MUST be inferred only when the first three numbers of the pattern have exactly one slot
- * non-zero (morning gives AM, afternoon or evening gives PM); every other input MUST return null
- * so a multi-dose or unrecognised pattern never gets a single-period timing.
+ * Timing MUST be inferred only from an N-N-N slot pattern whose first three slots have exactly one
+ * non-zero (morning gives AM, afternoon or evening gives PM); every other input, including prose
+ * that merely contains digits, MUST return null so it never gets a single-period timing.
  */
 export function inferTimingFromDosePattern(pattern: string): string | null {
-  const raw = (pattern || '').trim().toLowerCase();
-  if (!raw) return null;
-
-  // Try to infer AM/PM from simple 3-part patterns
-  const tokens = raw.split(/[^0-9]+/).filter(Boolean);
-  if (tokens.length >= 3) {
-    const [m, a, e] = tokens.slice(0, 3).map((t) => Number(t));
-    if (Number.isFinite(m) && Number.isFinite(a) && Number.isFinite(e)) {
-      if ((m > 0) && a === 0 && e === 0) return 'AM';
-      if (m === 0 && (a > 0) && e === 0) return 'PM';
-      if (m === 0 && a === 0 && (e > 0)) return 'PM';
-    }
-  }
+  const raw = (pattern || '').trim();
+  if (!SLOT_PATTERN.test(raw)) return null;
+  const slots = raw.split('-').map(Number);
+  if (slots.length < 3) return null;
+  const [m, a, e] = slots;
+  if (m > 0 && a === 0 && e === 0) return 'AM';
+  if (m === 0 && a > 0 && e === 0) return 'PM';
+  if (m === 0 && a === 0 && e > 0) return 'PM';
   return null;
 }
 
