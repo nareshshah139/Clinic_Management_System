@@ -190,13 +190,15 @@ export const DOSE_PATTERN_OPTIONS = [
   'prn',
 ] as const;
 
+const SLOT_PATTERN = /^\d+(?:\s*-\s*\d+)+$/;
+
 /**
- * @cc [owner:nareshshah139,label:safety;target] unknown-dose-text-never-becomes-a-frequency
+ * @cc [owner:nareshshah139,label:safety] unknown-dose-text-never-becomes-a-frequency
  * Known codes (od, qd, hs, bd, bid, tid, qid, qNh, prn and the spelled-out forms) MUST map to their
  * exact frequency regardless of case and outer spacing, and blank or all-zero input MUST return null.
  * Text that is neither a known code nor an N-N-N slot pattern (tds, sos, q3h, every 5 hours, 1.5-0-1)
- * MUST return null so the doctor picks the frequency. This is a target obligation, not a pass claim:
- * any unknown text containing digits is counted as slots (q3h gives ONCE_DAILY).
+ * MUST return null so the doctor picks the frequency. Prescription screens MUST read a dose pattern
+ * through this function and not through their own parser.
  */
 export function inferFrequencyFromDosePattern(pattern: string): FrequencyOption | null {
   const raw = (pattern || '').trim().toLowerCase();
@@ -226,21 +228,13 @@ export function inferFrequencyFromDosePattern(pattern: string): FrequencyOption 
   };
   if (map[raw]) return map[raw];
 
-  const tokens = raw.split(/[^0-9]+/).filter(Boolean);
-  if (tokens.length > 0) {
-    const doses = tokens
-      .map((t) => Number(t))
-      .filter((n) => !Number.isNaN(n) && Number.isFinite(n));
-    if (doses.length > 0) {
-      const total = doses.reduce((a, b) => a + (b > 0 ? 1 : 0), 0);
-      if (total <= 0) return null;
-      if (total === 1) return 'ONCE_DAILY';
-      if (total === 2) return 'TWICE_DAILY';
-      if (total === 3) return 'THREE_TIMES_DAILY';
-      return 'FOUR_TIMES_DAILY';
-    }
-  }
-  return null;
+  if (!SLOT_PATTERN.test(raw)) return null;
+  const doses = raw.split('-').filter((slot) => Number(slot) > 0).length;
+  if (doses === 0) return null;
+  if (doses === 1) return 'ONCE_DAILY';
+  if (doses === 2) return 'TWICE_DAILY';
+  if (doses === 3) return 'THREE_TIMES_DAILY';
+  return 'FOUR_TIMES_DAILY';
 }
 
 /**

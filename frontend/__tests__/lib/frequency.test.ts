@@ -86,12 +86,21 @@ describe('unknown-dose-text-never-becomes-a-frequency', () => {
     },
   );
 
-  it.failing.each(['q3h', 'every 5 hours', 'q2h', '1.5-0-1', 'twice a day 2 weeks'])(
-    'target: unknown text with digits (%s) returns null',
+  it.each(['q3h', 'every 5 hours', 'q2h', '1.5-0-1', '1/2-0-1/2', 'twice a day 2 weeks', '1-0-1 after food', '5'])(
+    'unknown text with digits (%s) returns null',
     (input) => {
       expect(inferFrequencyFromDosePattern(input)).toBeNull();
     },
   );
+
+  it.each([
+    ['1-0-1', 'TWICE_DAILY'],
+    [' 1 - 0 - 1 ', 'TWICE_DAILY'],
+    ['1-0', 'ONCE_DAILY'],
+    ['10-0-10', 'TWICE_DAILY'],
+  ])('slot pattern %j still infers %s', (input, freq) => {
+    expect(inferFrequencyFromDosePattern(input)).toBe(freq);
+  });
 });
 
 describe('timing-inferred-only-from-single-slot-patterns', () => {
