@@ -34,6 +34,11 @@ export class BillingService {
    * A supplied visit MUST belong to the invoice patient in the authenticated branch;
    * a missing or mismatched visit MUST fail before any invoice is written.
    */
+  /**
+   * @cc [owner:nareshshah139,label:product] invoice-recurring-unsupported
+   * A bill keeps no billing cycle, so a request that sets isRecurring or gives a recurringFrequency
+   * MUST fail with a 400 and nothing written, instead of creating a one-off bill that drops the cycle.
+   */
   async createInvoice(createInvoiceDto: CreateInvoiceDto, branchId: string) {
     try {
       console.log('🔧 BillingService.createInvoice called with:', {
@@ -43,11 +48,14 @@ export class BillingService {
         discount: createInvoiceDto.discount
       });
 
-      const { patientId, visitId, appointmentId, items, discount, discountReason, notes, dueDate, metadata, mode, gstin, hsn } = createInvoiceDto as any;
+      const { patientId, visitId, appointmentId, items, discount, discountReason, notes, dueDate, metadata, mode, gstin, hsn, isRecurring, recurringFrequency } = createInvoiceDto as any;
 
       if (!items || items.length === 0) {
         console.error('❌ No items provided for invoice');
         throw new BadRequestException('Invoice must have at least one item');
+      }
+      if (isRecurring || recurringFrequency) {
+        throw new BadRequestException('Recurring invoices are not supported, so a bill cannot be created with a billing cycle.');
       }
 
       console.log('📋 Invoice items:', items);
@@ -771,7 +779,11 @@ export class BillingService {
   }
 
   // Private helper methods
-  /** Builds new_invoice_items rows, creating an ad-hoc Service for any line without one. */
+  /**
+   * @cc [owner:nareshshah139,label:product] invoice-line-service-in-branch
+   * Every line MUST reference a Service created here in the caller's branch; a caller-supplied
+   * serviceId MUST be ignored, so no invoice line can name another branch's service.
+   */
   private async buildInvoiceItems(items: any[], branchId: string) {
     const invoiceItemsData = [] as Array<{ 
       serviceId: string; 
@@ -792,28 +804,22 @@ export class BillingService {
       const name: string = (it.name || it.description || 'Service') as string;
       const description: string = it.description || it.name || '';
       
-      // Create a simple Service if not provided
-      let serviceId: string = it.serviceId as string;
-      if (!serviceId) {
-        console.log('🔧 Creating new service:', { name, unitPrice, gstRate, branchId });
-        try {
-          const createdService = await this.prisma.service.create({
-            data: {
-              name,
-              type: 'Consult',
-              taxable: gstRate > 0,
-              gstRate: gstRate,
-              priceMrp: unitPrice,
-              priceNet: unitPrice,
-              branchId,
-            },
-          });
-          serviceId = createdService.id;
-          console.log('✅ Service created:', serviceId);
-        } catch (serviceError) {
-          console.error('❌ Failed to create service:', serviceError);
-          throw new BadRequestException(`Failed to create service: ${serviceError.message}`);
-        }
+      let serviceId: string;
+      try {
+        const createdService = await this.prisma.service.create({
+          data: {
+            name,
+            type: 'Consult',
+            taxable: gstRate > 0,
+            gstRate: gstRate,
+            priceMrp: unitPrice,
+            priceNet: unitPrice,
+            branchId,
+          },
+        });
+        serviceId = createdService.id;
+      } catch (serviceError) {
+        throw new BadRequestException(`Failed to create service: ${serviceError.message}`);
       }
       
       // Calculate item total with discount
@@ -912,6 +918,11 @@ export class BillingService {
   }
 
   // Generate sample invoices for existing patients with dermatology offers/packages
+  /**
+   * @cc [owner:nareshshah139,label:calculation;concurrency] sample-payment-credit
+   * A sample payment MUST be stored COMPLETED only together with the credit to its invoice's
+   * received and balance, in one transaction, so a failed credit leaves no payment the bill never received.
+   */
   async generateSampleInvoices(
     options: { maxPatients?: number; perPatient?: number } = {},
     branchId: string,
@@ -1017,34 +1028,38 @@ export class BillingService {
         if (paymentRoll < 0.5) {
           // Full payment
           const paymentDate = new Date(createdAt.getTime() + randInt(1, 7) * 24 * 60 * 60 * 1000);
-          await this.prisma.newPayment.create({
-            data: {
-              invoiceId: invoice.id,
-              amount: invoice.total,
-              mode: PaymentMode.CASH,
-              reference: 'SAMPLE',
-              createdAt: paymentDate,
-              receivedAt: paymentDate,
-              reconStatus: 'COMPLETED',
-            },
-          });
-          await this.prisma.newInvoice.update({ where: { id: invoice.id }, data: { received: invoice.total, balance: 0 } });
+          await this.prisma.$transaction([
+            this.prisma.newPayment.create({
+              data: {
+                invoiceId: invoice.id,
+                amount: invoice.total,
+                mode: PaymentMode.CASH,
+                reference: 'SAMPLE',
+                createdAt: paymentDate,
+                receivedAt: paymentDate,
+                reconStatus: 'COMPLETED',
+              },
+            }),
+            this.prisma.newInvoice.update({ where: { id: invoice.id }, data: { received: invoice.total, balance: 0 } }),
+          ]);
         } else if (paymentRoll < 0.8) {
           // Partial payment 30-70%
           const part = Math.round(invoice.total * (randInt(30, 70) / 100));
           const paymentDate = new Date(createdAt.getTime() + randInt(1, 10) * 24 * 60 * 60 * 1000);
-          await this.prisma.newPayment.create({
-            data: {
-              invoiceId: invoice.id,
-              amount: part,
-              mode: PaymentMode.UPI,
-              reference: 'SAMPLE',
-              createdAt: paymentDate,
-              receivedAt: paymentDate,
-              reconStatus: 'COMPLETED',
-            },
-          });
-          await this.prisma.newInvoice.update({ where: { id: invoice.id }, data: { received: part, balance: Math.max(invoice.total - part, 0) } });
+          await this.prisma.$transaction([
+            this.prisma.newPayment.create({
+              data: {
+                invoiceId: invoice.id,
+                amount: part,
+                mode: PaymentMode.UPI,
+                reference: 'SAMPLE',
+                createdAt: paymentDate,
+                receivedAt: paymentDate,
+                reconStatus: 'COMPLETED',
+              },
+            }),
+            this.prisma.newInvoice.update({ where: { id: invoice.id }, data: { received: part, balance: Math.max(invoice.total - part, 0) } }),
+          ]);
         }
 
         createdInvoices.push(invoice);
