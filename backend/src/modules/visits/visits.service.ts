@@ -95,6 +95,11 @@ export class VisitsService {
    * clinical content. Missing or non-array complaints MUST fail before writes;
    * patient, doctor, appointment and consultation-consent checks still apply.
    */
+  /**
+   * @cc [owner:nareshshah139,label:product] active-doctor-on-create
+   * A new visit MUST be assigned only to a DOCTOR of the request branch whose isActive is true;
+   * any other doctorId MUST fail with NotFoundException before any visit, patient or appointment write.
+   */
   async create(createVisitDto: CreateVisitDto, branchId: string, actorId?: string) {
     const consultation = consultationPatch(createVisitDto, undefined, actorId);
     const {
@@ -125,7 +130,7 @@ export class VisitsService {
     }
 
     const doctor = await this.prisma.user.findFirst({
-      where: { id: doctorId, branchId, role: 'DOCTOR' },
+      where: { id: doctorId, branchId, role: 'DOCTOR', isActive: true },
     });
     if (!doctor) {
       throw new NotFoundException('Doctor not found in this branch');
