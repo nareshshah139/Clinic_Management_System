@@ -84,12 +84,12 @@ const DIAGNOSIS_ALIAS_REPLACEMENTS: Array<{ pattern: RegExp; replacement: string
   { pattern: /\bpih\b/g, replacement: 'post inflammatory hyperpigmentation' },
   { pattern: /\bpost acne marks\b/g, replacement: 'post inflammatory hyperpigmentation' },
   { pattern: /\bav\b/g, replacement: 'acne vulgaris' },
-  { pattern: /\bacne\b/g, replacement: 'acne vulgaris' },
+  { pattern: /\bacne\b(?! vulgaris\b)/g, replacement: 'acne vulgaris' },
   { pattern: /\bad\b/g, replacement: 'atopic dermatitis' },
   { pattern: /\bsd\b/g, replacement: 'seborrheic dermatitis' },
   { pattern: /\bseb[\s-]*derm(?:atitis)?\b/g, replacement: 'seborrheic dermatitis' },
   { pattern: /\blp\b/g, replacement: 'lichen planus' },
-  { pattern: /\btinea\b/g, replacement: 'tinea corporis' },
+  { pattern: /\btinea\b(?! corporis\b)/g, replacement: 'tinea corporis' },
 ];
 
 function parseUnknown(value: unknown): unknown {
@@ -436,7 +436,7 @@ function buildMedicationSignature(item: Record<string, unknown>, productKey: Pro
       ? String(durationRaw)
       : normalizeWhitespace(durationRaw);
   const field = (value: unknown) => normalizeWhitespace(value).toLowerCase();
-  return [
+  return JSON.stringify([
     productKey(item),
     normalizeWhitespace(item.dosage),
     field(item.dosageUnit),
@@ -447,7 +447,7 @@ function buildMedicationSignature(item: Record<string, unknown>, productKey: Pro
     field(item.durationUnit),
     field(item.instructions),
     field(item.route),
-  ].join('|');
+  ]);
 }
 
 function mostCommonString(values: string[]): string {

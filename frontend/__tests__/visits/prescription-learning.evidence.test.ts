@@ -53,6 +53,14 @@ describe('prescriptions count as one learned regimen only when every line is the
     expect(plan?.evidenceCount).toBe(1);
   });
 
+  it('does not count text that moves across fields at a pipe as the same regimen', () => {
+    const plan = learn([
+      rx('a', { dosePattern: '1-0-1|as needed', timing: 'after meals' }),
+      rx('b', { dosePattern: '1-0-1', timing: 'as needed|after meals' }),
+    ]);
+    expect(plan?.evidenceCount).toBe(1);
+  });
+
   it('does not count a prescription that repeats a line as the same regimen as one that gives it once', () => {
     const line = { drugName: 'Synthetic', duration: 7, durationUnit: 'DAYS' };
     const plan = learn([rx('a', {}), rx('b', {}, { items: [line, line] })]);
@@ -76,6 +84,8 @@ describe('the suggestion says whether its diagnosis matches exactly', () => {
     ['an extra diagnosis in the query', 'Acne vulgaris, Psoriasis', 'Acne vulgaris', 'partial'],
     ['a longer description of the source', 'Acne vulgaris', 'Acne vulgaris with scarring', 'partial'],
     ['the same words with swapped qualifiers', 'severe acne with mild rosacea', 'mild acne with severe rosacea', 'partial'],
+    ['a shorthand whose expansion the source already spells out', 'Acne', 'Acne vulgaris', 'exact'],
+    ['another shorthand whose expansion the source already spells out', 'Tinea', 'Tinea corporis', 'exact'],
   ])('%s is %s', (_label, typed, saved, expected) => {
     expect(learn([rx('a', {}, { diagnosis: saved })], typed)?.diagnosisMatch).toBe(expected);
   });
