@@ -853,6 +853,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
   // Change detection refs to prevent flickering - track if initial render is done and last content hash
   const initialRenderDoneRef = useRef(false);
   const lastContentHashRef = useRef<string | null>(null);
+  const requestedContentHashRef = useRef<string | null>(null);
   const [showRefillStamp, setShowRefillStamp] = useState<boolean>(false);
   const { showSignature, setShowSignature, signatureUrl, signatureWidth, signatureHeight, signatureLoading, signatureError, reloadSignature } = usePrescriptionSignature(visitData?.doctor?.id || doctorId, previewOpen);
   const [renderedSignatureUrl, setRenderedSignatureUrl] = useState<string | null>(null);
@@ -3540,6 +3541,18 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     removePreviewPrintHost();
   }, [removePreviewPrintHost]);
 
+  const previewPaginationIsCurrent = useCallback(
+    () => !pagedJsRunningRef.current && lastContentHashRef.current === requestedContentHashRef.current,
+    [],
+  );
+
+  /**
+   * @cc [owner:nareshshah139,label:product] print-needs-current-pagination
+   * Once the save before print resolves, browser print MUST dispatch only if
+   * pagination is idle and its last result was built from the current preview
+   * content. Otherwise it MUST NOT open the print dialog or leave a print host,
+   * and MUST tell the clinician to print again.
+   */
   const printPreviewInPlace = useCallback(async () => {
     if (exportPreviewPending || pagedJsProcessing) return;
     const container = pagedJsContainerRef.current || document.getElementById('pagedjs-container');
@@ -3549,6 +3562,10 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     }
 
     if (!await saveBeforeExport()) return;
+    if (!previewPaginationIsCurrent()) {
+      toast({ variant: 'destructive', title: 'Print failed', description: 'The preview changed while saving. Print again once pagination finishes.' });
+      return;
+    }
     cleanupPreviewPrintMode();
 
     const printHost = createPreviewPrintHost();
@@ -3586,10 +3603,15 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
         }
       });
     });
-  }, [cleanupPreviewPrintMode, createPreviewPrintHost, saveBeforeExport, toast, exportPreviewPending, pagedJsProcessing]);
+  }, [cleanupPreviewPrintMode, createPreviewPrintHost, saveBeforeExport, toast, exportPreviewPending, pagedJsProcessing, previewPaginationIsCurrent]);
 
+  /**
+   * @cc [owner:nareshshah139,label:product] pdf-needs-current-pagination
+   * A PDF for download, WhatsApp or email MUST be rendered only while pagination is idle and its
+   * last result was built from the current preview content; otherwise it MUST throw before capturing pages.
+   */
   const renderPreviewPdf = async () => {
-    if (exportPreviewPending || pagedJsProcessing) throw new Error('Wait for the prescription preview to finish updating.');
+    if (exportPreviewPending || pagedJsProcessing || !previewPaginationIsCurrent()) throw new Error('Wait for the prescription preview to finish updating.');
     const container = document.getElementById('pagedjs-container');
     if (!container?.querySelector('.pagedjs_page')) throw new Error('No paginated preview is ready yet.');
     const stylesheets = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')).map(element => element.outerHTML);
@@ -3792,6 +3814,8 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
       bleedSafe,
     });
     
+    requestedContentHashRef.current = contentHash;
+
     // Skip processing if: initial render is done AND content hash hasn't changed
     if (initialRenderDoneRef.current && lastContentHashRef.current === contentHash) {
       console.log('⏭️ Skipping Paged.js - content unchanged');
