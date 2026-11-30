@@ -51,7 +51,7 @@ describe('GitHub client reading what shipped', () => {
     expect([blank.issuesRepo, blank.codeRepo]).toEqual([unset.issuesRepo, unset.codeRepo]);
   });
 
-  it('lists the commits between two deploys by their first line, with the full count', async () => {
+  it('lists the commits between two deploys, with the full count', async () => {
     reply.body = {
       total_commits: 300,
       commits: [
@@ -63,8 +63,8 @@ describe('GitHub client reading what shipped', () => {
     await expect(client.compareCommits('old', 'new')).resolves.toEqual({
       total: 300,
       commits: [
-        { sha: 'a1', subject: 'feat(print): logo on every bill (#245)' },
-        { sha: 'b2', subject: 'Merge branch main' },
+        { sha: 'a1' },
+        { sha: 'b2' },
       ],
     });
     expect(urls).toEqual(['https://api.github.com/repos/acme/clinic/compare/old...new']);

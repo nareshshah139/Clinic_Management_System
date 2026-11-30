@@ -16,7 +16,6 @@ export interface Notice {
 }
 
 const HTML_COMMENT = /<!--[\s\S]*?-->/g;
-const TRAILING_PR = /\(#([1-9]\d{0,8})\)\s*$/;
 const REPO_PATH = '[\\w.-]+/[\\w.-]+';
 const CLOSING_REF = new RegExp(
   `\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \\t]+(?:(?<named>${REPO_PATH})#|https://github\\.com/(?<linked>${REPO_PATH})/issues/|#)(?<number>[1-9]\\d{0,8})\\b`,
@@ -27,11 +26,6 @@ const ANY_SECTION_HEADING = /^##[ \t]/;
 
 const visibleLines = (body: string | null) =>
   (body ?? '').replace(/\r\n?/g, '\n').replace(HTML_COMMENT, '').split('\n');
-
-export function prNumbersFromSubject(subject: string): number[] {
-  const match = TRAILING_PR.exec(subject);
-  return match ? [Number(match[1])] : [];
-}
 
 const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 

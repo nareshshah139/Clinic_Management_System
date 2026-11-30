@@ -7,7 +7,7 @@ import {
 } from '../../shared/github/github-issues.client';
 import { CLAUDE_AUTHOR } from '../inbox/inbox.view';
 import { InboxService } from '../inbox/inbox.service';
-import { planNotices, prNumbersFromSubject } from './deploy-notice.plan';
+import { planNotices } from './deploy-notice.plan';
 
 export type AnnounceResult =
   | { status: 'skipped' }
@@ -105,11 +105,11 @@ export class DeployNoticesService implements OnApplicationBootstrap {
     }
     const numbers = new Set<number>();
     for (const commit of commits) {
-      const fromSubject = prNumbersFromSubject(commit.subject);
-      const found = fromSubject.length
-        ? fromSubject
-        : await this.github.mergedPullNumbersForCommit(commit.sha);
-      found.forEach((number) => numbers.add(number));
+      for (const number of await this.github.mergedPullNumbersForCommit(
+        commit.sha,
+      )) {
+        numbers.add(number);
+      }
     }
     const pulls: PullRequestRecord[] = [];
     for (const number of numbers) {

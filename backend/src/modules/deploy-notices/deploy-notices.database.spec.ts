@@ -41,16 +41,16 @@ databaseTests('Deploy notices against PostgreSQL', () => {
   };
   const slowly = () => new Promise((done) => setTimeout(done, 15));
   const ship = (
-    commits: { sha: string; subject: string }[],
+    commits: { sha: string; subject: string; prs?: number[] }[],
     pulls: ShippedPulls,
-    withoutNumber: Record<string, number[]> = {},
   ) => {
     github.compareCommits.mockResolvedValue({
       commits,
       total: commits.length,
     });
     github.mergedPullNumbersForCommit.mockImplementation(
-      async (sha: string) => withoutNumber[sha] ?? [],
+      async (sha: string) =>
+        commits.find((commit) => commit.sha === sha)?.prs ?? [],
     );
     github.getPullRequest.mockImplementation(async (number: number) => {
       await slowly();
@@ -233,10 +233,18 @@ databaseTests('Deploy notices against PostgreSQL', () => {
     await deployAs('sha-1');
     ship(
       [
-        { sha: 'c1', subject: 'fix(visits): keep both saves (#240)' },
-        { sha: 'c2', subject: 'feat(print): logo on every bill (#241)' },
-        { sha: 'c3', subject: 'fix: rebased without a number' },
-        { sha: 'c4', subject: 'refactor: no issue (#243)' },
+        {
+          sha: 'c1',
+          subject: 'fix(visits): keep both saves (#240)',
+          prs: [240],
+        },
+        {
+          sha: 'c2',
+          subject: 'feat(print): logo on every bill (#241)',
+          prs: [241],
+        },
+        { sha: 'c3', subject: 'fix: rebased without a number', prs: [242] },
+        { sha: 'c4', subject: 'refactor: no issue (#243)', prs: [243] },
       ],
       {
         240: {
@@ -246,14 +254,18 @@ databaseTests('Deploy notices against PostgreSQL', () => {
         242: { body: 'Closes #237' },
         243: { body: 'Only tidies code.' },
       },
-      { c3: [242] },
     );
 
     const result = await deployAs('sha-2');
 
     expect(result).toEqual({ status: 'announced', planned: 4, delivered: 3 });
     expect(github.compareCommits).toHaveBeenCalledWith('sha-1', 'sha-2');
-    expect(github.mergedPullNumbersForCommit.mock.calls).toEqual([['c3']]);
+    expect(github.mergedPullNumbersForCommit.mock.calls).toEqual([
+      ['c1'],
+      ['c2'],
+      ['c3'],
+      ['c4'],
+    ]);
     expect((await noticesOn(237)).map((m) => [m.externalId, m.body])).toEqual([
       ['deployed:237:240', 'Saving a visit twice no longer loses edits.'],
       ['deployed:237:242', DEFAULT_STAFF_NOTE],
@@ -285,11 +297,20 @@ databaseTests('Deploy notices against PostgreSQL', () => {
     await report(238);
     await report(239);
     await deployAs('sha-1');
-    ship([{ sha: 'c1', subject: 'fix(visits): keep both saves (#240)' }], {
-      240: {
-        body: 'Fixes acme/clinic-issues#237\nFixes #238\nFixes https://github.com/acme/clinic-issues/issues/239\nFixes acme/clinic#300',
+    ship(
+      [
+        {
+          sha: 'c1',
+          subject: 'fix(visits): keep both saves (#240)',
+          prs: [240],
+        },
+      ],
+      {
+        240: {
+          body: 'Fixes acme/clinic-issues#237\nFixes #238\nFixes https://github.com/acme/clinic-issues/issues/239\nFixes acme/clinic#300',
+        },
       },
-    });
+    );
 
     const result = await deployAs('sha-2');
 
@@ -308,9 +329,18 @@ databaseTests('Deploy notices against PostgreSQL', () => {
     github.issuesRepo = 'acme/clinic-issues';
     const current = await report(237);
     await deployAs('sha-1');
-    ship([{ sha: 'c1', subject: 'fix(visits): keep both saves (#240)' }], {
-      240: { body: 'Fixes acme/clinic-issues#237' },
-    });
+    ship(
+      [
+        {
+          sha: 'c1',
+          subject: 'fix(visits): keep both saves (#240)',
+          prs: [240],
+        },
+      ],
+      {
+        240: { body: 'Fixes acme/clinic-issues#237' },
+      },
+    );
 
     await expect(deployAs('sha-2')).resolves.toEqual({
       status: 'announced',
@@ -329,7 +359,7 @@ databaseTests('Deploy notices against PostgreSQL', () => {
   it('posts nothing when the same deploy starts again', async () => {
     await report(237);
     await deployAs('sha-1');
-    ship([{ sha: 'c1', subject: 'fix: saves (#240)' }], {
+    ship([{ sha: 'c1', subject: 'fix: saves (#240)', prs: [240] }], {
       240: { body: 'Fixes #237' },
     });
     await deployAs('sha-2');
@@ -349,8 +379,8 @@ databaseTests('Deploy notices against PostgreSQL', () => {
     await deployAs('sha-1');
     ship(
       [
-        { sha: 'c1', subject: 'fix: one (#240)' },
-        { sha: 'c2', subject: 'fix: two (#241)' },
+        { sha: 'c1', subject: 'fix: one (#240)', prs: [240] },
+        { sha: 'c2', subject: 'fix: two (#241)', prs: [241] },
       ],
       { 240: { body: 'Fixes #237' }, 241: { body: 'Fixes #238' } },
     );
@@ -374,8 +404,8 @@ databaseTests('Deploy notices against PostgreSQL', () => {
     await deployAs('sha-1');
     ship(
       [
-        { sha: 'c1', subject: 'fix: one (#240)' },
-        { sha: 'c2', subject: 'fix: two (#241)' },
+        { sha: 'c1', subject: 'fix: one (#240)', prs: [240] },
+        { sha: 'c2', subject: 'fix: two (#241)', prs: [241] },
       ],
       { 240: { body: 'Fixes #237' }, 241: { body: 'Fixes #238' } },
     );
@@ -406,7 +436,7 @@ databaseTests('Deploy notices against PostgreSQL', () => {
 
   it('skips an issue nobody reported through the app and still records the deploy', async () => {
     await deployAs('sha-1');
-    ship([{ sha: 'c1', subject: 'fix: thing (#240)' }], {
+    ship([{ sha: 'c1', subject: 'fix: thing (#240)', prs: [240] }], {
       240: { body: 'Fixes #4040' },
     });
 
@@ -420,6 +450,41 @@ databaseTests('Deploy notices against PostgreSQL', () => {
     expect(await announced()).toEqual(['sha-1', 'sha-2']);
   });
 
+  it('announces the pull request GitHub associates with a commit, not the number its subject ends with', async () => {
+    await report(237);
+    await report(238);
+    await deployAs('sha-1');
+    ship([{ sha: 'c1', subject: 'fix: rebased thing (#27)', prs: [90] }], {
+      27: { body: 'Fixes #238' },
+      90: { body: 'Fixes #237' },
+    });
+
+    await expect(deployAs('sha-2')).resolves.toEqual({
+      status: 'announced',
+      planned: 1,
+      delivered: 1,
+    });
+
+    expect(github.getPullRequest.mock.calls).toEqual([[90]]);
+    expect((await noticesOn(237)).map((m) => m.externalId)).toEqual([
+      'deployed:237:90',
+    ]);
+    expect(await noticesOn(238)).toHaveLength(0);
+  });
+
+  it('announces nothing for a commit GitHub associates with no merged pull request', async () => {
+    await report(237);
+    await deployAs('sha-1');
+    ship([{ sha: 'c1', subject: 'fix: direct push (#240)' }], {
+      240: { body: 'Fixes #237' },
+    });
+
+    await expect(deployAs('sha-2')).resolves.toMatchObject({ planned: 0 });
+
+    expect(github.getPullRequest).not.toHaveBeenCalled();
+    expect(await noticesOn(237)).toHaveLength(0);
+  });
+
   it('ignores a number that is not a pull request and a pull request that never merged', async () => {
     await report(237);
     await report(238);
@@ -427,7 +492,7 @@ databaseTests('Deploy notices against PostgreSQL', () => {
     ship(
       [
         { sha: 'c1', subject: 'mentions an issue (#237)' },
-        { sha: 'c2', subject: 'closed unmerged (#241)' },
+        { sha: 'c2', subject: 'closed unmerged (#241)', prs: [241] },
       ],
       { 241: { body: 'Fixes #238', merged: false } },
     );
@@ -458,7 +523,7 @@ databaseTests('Deploy notices against PostgreSQL', () => {
       commits: [{ sha: 'c1', subject: 'fix: thing (#240)' }],
       total: 400,
     });
-    github.getPullRequest.mockResolvedValue(null);
+    github.mergedPullNumbersForCommit.mockResolvedValue([]);
 
     await deployAs('sha-2');
 
@@ -480,7 +545,7 @@ databaseTests('Deploy notices against PostgreSQL', () => {
       expect.stringMatching(/sha-1.*sha-2/),
     );
 
-    ship([{ sha: 'c1', subject: 'fix: saves (#240)' }], {
+    ship([{ sha: 'c1', subject: 'fix: saves (#240)', prs: [240] }], {
       240: { body: 'Fixes #237' },
     });
     await expect(deployAs('sha-3')).resolves.toMatchObject({
@@ -547,7 +612,7 @@ databaseTests('Deploy notices against PostgreSQL', () => {
     it('announces the deploy in the background', async () => {
       await report(237);
       await deployAs('sha-1');
-      ship([{ sha: 'c1', subject: 'fix: thing (#240)' }], {
+      ship([{ sha: 'c1', subject: 'fix: thing (#240)', prs: [240] }], {
         240: { body: 'Fixes #237' },
       });
       env = { ...env, RAILWAY_GIT_COMMIT_SHA: 'sha-2' };

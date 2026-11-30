@@ -6,26 +6,8 @@ import {
   STAFF_NOTE_MAX_CHARS,
   closingIssues,
   planNotices,
-  prNumbersFromSubject,
   staffNote,
 } from './deploy-notice.plan';
-
-describe('prNumbersFromSubject', () => {
-  it.each([
-    ['feat(print): Linaé logo on every bill (#245)', [245]],
-    ['fix(visits): merge a version-less save (#240)  ', [240]],
-    ['squash (#7)', [7]],
-    ['Merge branch main into feature', []],
-    ['mentions (#12) in the middle', []],
-    ['Revert "feat: thing (#12)"', []],
-    ['not a number (#abc)', []],
-    ['zero (#0)', []],
-    ['(#12) (#13)', [13]],
-    ['', []],
-  ])('reads %j as %j', (subject, expected) => {
-    expect(prNumbersFromSubject(subject)).toEqual(expected);
-  });
-});
 
 const THIS_REPO: IssueRepos = {
   issuesRepo: 'acme/clinic',

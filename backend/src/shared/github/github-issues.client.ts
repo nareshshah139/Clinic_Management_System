@@ -22,7 +22,6 @@ export interface CreatedIssue {
 
 export interface ShippedCommit {
   sha: string;
-  subject: string;
 }
 
 export interface CommitRange {
@@ -98,7 +97,6 @@ export class GithubIssuesClient {
     return {
       commits: this.field<unknown[]>(compared, 'commits').map((commit) => ({
         sha: this.field<string>(commit, 'sha'),
-        subject: this.field<string>(commit, 'commit', 'message').split('\n', 1)[0],
       })),
       total: this.field<number>(compared, 'total_commits'),
     };
