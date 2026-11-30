@@ -51,6 +51,19 @@ const messagesAfter = ({ at, id }: Cursor): Prisma.InboxMessageWhereInput => ({
   OR: [{ createdAt: { gt: at } }, { id: { gt: id } }],
 });
 
+export const LATE_COMMIT_WINDOW_MS = 5_000;
+
+const messagesJustBefore = ({
+  at,
+  id,
+}: Cursor): Prisma.InboxMessageWhereInput => ({
+  createdAt: {
+    gte: new Date(at.getTime() - LATE_COMMIT_WINDOW_MS),
+    lte: at,
+  },
+  OR: [{ createdAt: { lt: at } }, { id: { lt: id } }],
+});
+
 const messageCursor = ({ createdAt, id }: { createdAt: Date; id: string }) =>
   encodeCursor({ at: createdAt, id });
 
@@ -226,16 +239,23 @@ export class InboxService {
     limit: number = MESSAGE_PAGE.max,
   ) {
     await this.requireParticipant(threadId, actor);
-    const rows = await this.prisma.inboxMessage.findMany({
-      where: { threadId, ...messagesAfter(after) },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      take: limit + 1,
-      include: WITH_SENDER,
-    });
+    const [overlap, rows] = await Promise.all([
+      this.prisma.inboxMessage.findMany({
+        where: { threadId, ...messagesJustBefore(after) },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        include: WITH_SENDER,
+      }),
+      this.prisma.inboxMessage.findMany({
+        where: { threadId, ...messagesAfter(after) },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: limit + 1,
+        include: WITH_SENDER,
+      }),
+    ]);
     const page = rows.slice(0, limit);
     const newest = page[page.length - 1];
     return {
-      messages: page.map(toMessage),
+      messages: [...overlap, ...page].map(toMessage),
       newerCursor: newest ? messageCursor(newest) : encodeCursor(after),
       hasMore: rows.length > limit,
     };

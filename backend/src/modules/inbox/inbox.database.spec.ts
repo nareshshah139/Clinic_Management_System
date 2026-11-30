@@ -15,7 +15,7 @@ import { PermissionsGuard } from '../../shared/guards/permissions.guard';
 import { GithubIssuesClient } from '../../shared/github/github-issues.client';
 import { InboxController } from './inbox.controller';
 import { encodeCursor } from './inbox.cursor';
-import { InboxService } from './inbox.service';
+import { InboxService, LATE_COMMIT_WINDOW_MS } from './inbox.service';
 import { CLAUDE_AUTHOR } from './inbox.view';
 
 const databaseTests = process.env.INBOX_TEST_DATABASE_URL
@@ -734,7 +734,10 @@ databaseTests('Staff inbox against PostgreSQL', () => {
     });
 
     it('returns only what is newer than the cursor, in order, and says when more is waiting', async () => {
-      const thread = await start(reception, [doctor]);
+      await seedThread('quiet', at(0));
+      const thread = (
+        await http(doctor).get('/inbox/threads/quiet').expect(200)
+      ).body;
       const newer = (after: string, limit?: number) =>
         http(doctor)
           .get(`/inbox/threads/${thread.id}/messages`)
@@ -769,7 +772,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       expect(bodies(first.messages)).toEqual(['later 1', 'later 2']);
       expect(first.hasMore).toBe(true);
       const rest = (await newer(first.newerCursor, 2)).body;
-      expect(bodies(rest.messages)).toEqual(['later 3']);
+      expect(bodies(rest.messages)).toEqual(['later 1', 'later 3']);
       expect(rest.hasMore).toBe(false);
     });
 
@@ -796,7 +799,56 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         );
 
       expect(await after('tie1')).toEqual(['tie2']);
-      expect(await after('tie2')).toEqual([]);
+      expect(await after('tie2')).toEqual(['tie1']);
+    });
+
+    describe('a message that commits after a newer one was already polled', () => {
+      const stamp = new Date(Date.now() + 60_000);
+      const arrive = (threadId: string, id: string, createdAt: Date) =>
+        db.inboxMessage.create({
+          data: { id, threadId, senderId: reception.id, body: id, createdAt },
+        });
+      const newer = (threadId: string, after: string) =>
+        http(doctor)
+          .get(`/inbox/threads/${threadId}/messages`)
+          .query({ after })
+          .expect(200);
+
+      it('reaches the open conversation on its next poll, and the cursor stays on the true newest', async () => {
+        const thread = await start(reception, [doctor]);
+        await arrive(thread.id, 'second', stamp);
+        const polled = (await newer(thread.id, thread.newerCursor)).body;
+        expect(ids(polled.messages)).toEqual(['second']);
+        expect(polled.newerCursor).toBe(
+          encodeCursor({ at: stamp, id: 'second' }),
+        );
+
+        await arrive(thread.id, 'late', new Date(stamp.getTime() - 1000));
+        const next = (await newer(thread.id, polled.newerCursor)).body;
+        expect(ids(next.messages)).toEqual(['late']);
+        expect(next.newerCursor).toBe(polled.newerCursor);
+        expect(next.hasMore).toBe(false);
+      });
+
+      it('is looked for only as far back as the window', async () => {
+        const thread = await start(reception, [doctor]);
+        await arrive(thread.id, 'second', stamp);
+        await arrive(
+          thread.id,
+          'too-old',
+          new Date(stamp.getTime() - LATE_COMMIT_WINDOW_MS - 1),
+        );
+        await arrive(
+          thread.id,
+          'edge',
+          new Date(stamp.getTime() - LATE_COMMIT_WINDOW_MS),
+        );
+        const { body } = await newer(
+          thread.id,
+          encodeCursor({ at: stamp, id: 'second' }),
+        );
+        expect(ids(body.messages)).toEqual(['edge']);
+      });
     });
 
     it('previews each conversation with its true latest message, whoever wrote it', async () => {

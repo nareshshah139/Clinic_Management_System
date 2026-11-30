@@ -393,6 +393,23 @@ describe('Inbox paging', () => {
       expect(api.markInboxThreadRead).toHaveBeenCalledTimes(2);
     });
 
+    it('shows each message once when polls overlap, and places one that committed late by when it was written', async () => {
+      const fifth = message('m5', 'Fifth', 2);
+      api.getInboxMessagesAfter
+        .mockResolvedValueOnce({ messages: [fifth], newerCursor: 'n2', hasMore: false })
+        .mockResolvedValue({ messages: [message('m45', 'Late', 5), fifth], newerCursor: 'n2', hasMore: false });
+      render(<InboxPage />);
+      await screen.findByRole('list', { name: 'Messages' });
+      await poll();
+      await waitFor(() => expect(bodies()).toEqual(['Third', 'Fourth', 'Fifth']));
+      await poll();
+      await waitFor(() => expect(bodies()).toEqual(['Third', 'Fourth', 'Late', 'Fifth']));
+      await poll();
+      await waitFor(() => expect(api.getInboxMessagesAfter).toHaveBeenCalledTimes(3));
+      expect(bodies()).toEqual(['Third', 'Fourth', 'Late', 'Fifth']);
+      expect(api.getInboxMessagesAfter.mock.calls).toEqual([['t1', 'n1'], ['t1', 'n2'], ['t1', 'n2']]);
+    });
+
     it('opens a conversation that failed to load as soon as a poll can reach it', async () => {
       api.getInboxThread.mockRejectedValueOnce(new Error('offline'));
       render(<InboxPage />);
