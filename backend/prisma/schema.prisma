@@ -258,7 +258,7 @@ model InboxMessage {
   thread         InboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
   sender         User?       @relation("InboxMessageSender", fields: [senderId], references: [id], onDelete: Restrict)
 
-  @@index([threadId, createdAt])
+  @@index([threadId, createdAt, id])
   @@map("inbox_messages")
 }
 
