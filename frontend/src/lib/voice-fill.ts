@@ -121,7 +121,7 @@ export function fetchVoiceFillStatus(): Promise<boolean> {
 
 /**
  * @cc [owner:nareshshah139,label:product] voice-fill-unavailable-rechecks
- * While voice fill is unavailable, a voice surface MUST ask again when the window regains focus, the tab becomes visible, the browser comes back online, and at least once a minute, and MUST show itself without a page reload once the server reports it available.
+ * While voice fill is unavailable, a voice surface MUST ask again when the tab becomes visible, and, while the tab is visible, when the window regains focus, when the browser comes back online and at least once a minute; it MUST NOT ask from a hidden tab, and MUST show itself without a page reload once the server reports it available.
  */
 export function useVoiceFillAvailable(): boolean {
   const [available, setAvailable] = useState(false);
