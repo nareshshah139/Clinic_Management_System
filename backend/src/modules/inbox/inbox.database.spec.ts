@@ -394,6 +394,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         4102,
         'dev-login',
         'Fixed in the next release',
+        'comment:1',
       );
       expect(appended).toMatchObject({
         body: 'Fixed in the next release',
@@ -404,6 +405,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
           9999,
           'dev-login',
           'No thread for this issue',
+          'comment:2',
         ),
       ).toBeNull();
 
@@ -445,6 +447,44 @@ databaseTests('Staff inbox against PostgreSQL', () => {
           })
         ).createdAt.getTime(),
       );
+    });
+
+    it('keeps one message per GitHub event however often it is delivered', async () => {
+      const { id } = await service.createIssueThread({
+        branchId,
+        reporterId: nurse.id,
+        issueNumber: 4104,
+        subject: 'Printer jams',
+        body: 'It jams',
+      });
+      const first = await service.appendExternalMessage(
+        4104,
+        'dev-login',
+        'Looking into it',
+        'comment:77',
+      );
+      const stamp = async () =>
+        (
+          await db.inboxThread.findUniqueOrThrow({ where: { id } })
+        ).lastMessageAt.getTime();
+      const afterFirst = await stamp();
+
+      const again = await service.appendExternalMessage(
+        4104,
+        'dev-login',
+        'Looking into it',
+        'comment:77',
+      );
+      expect(again).toEqual(first);
+      expect(await stamp()).toBe(afterFirst);
+
+      const racing = await Promise.all([
+        service.appendExternalMessage(4104, 'dev-login', 'Fixed', 'comment:78'),
+        service.appendExternalMessage(4104, 'dev-login', 'Fixed', 'comment:78'),
+      ]);
+      expect(racing[0]!.id).toBe(racing[1]!.id);
+      expect(await db.inboxMessage.count({ where: { threadId: id } })).toBe(3);
+      expect(await unread(nurse)).toBe(2);
     });
 
     it('stores every message under exactly one author', async () => {

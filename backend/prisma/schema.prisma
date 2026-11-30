@@ -252,6 +252,7 @@ model InboxMessage {
   senderId       String?
   /// GitHub login of a developer writing from outside the app; exactly one of senderId and externalAuthor is set.
   externalAuthor String?
+  externalId     String?     @unique
   body           String
   createdAt      DateTime    @default(now())
   thread         InboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)

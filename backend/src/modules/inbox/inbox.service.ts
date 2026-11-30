@@ -18,6 +18,10 @@ const THREAD_LIST_LIMIT = 100;
 
 const THREAD_REF = { id: true, githubIssueNumber: true } as const;
 
+const isUniqueViolation = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError &&
+  error.code === 'P2002';
+
 const activeStaff = (branchId: string): Prisma.UserWhereInput => ({
   branchId,
   status: UserStatus.ACTIVE,
@@ -214,16 +218,11 @@ export class InboxService {
         select: THREAD_REF,
       });
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        return this.prisma.inboxThread.findUniqueOrThrow({
-          where: { githubIssueNumber: input.issueNumber },
-          select: THREAD_REF,
-        });
-      }
-      throw error;
+      if (!isUniqueViolation(error)) throw error;
+      return this.prisma.inboxThread.findUniqueOrThrow({
+        where: { githubIssueNumber: input.issueNumber },
+        select: THREAD_REF,
+      });
     }
   }
 
@@ -231,6 +230,7 @@ export class InboxService {
     githubIssueNumber: number,
     login: string,
     body: string,
+    externalId: string,
   ) {
     const thread = await this.prisma.inboxThread.findUnique({
       where: { githubIssueNumber },
@@ -238,22 +238,33 @@ export class InboxService {
     });
     if (!thread) return null;
     const now = new Date();
-    const [message] = await this.prisma.$transaction([
-      this.prisma.inboxMessage.create({
-        data: {
-          threadId: thread.id,
-          externalAuthor: login,
-          body,
-          createdAt: now,
-        },
-        include: WITH_SENDER,
-      }),
-      this.prisma.inboxThread.update({
-        where: { id: thread.id },
-        data: { lastMessageAt: now },
-      }),
-    ]);
-    return toMessage(message);
+    try {
+      const [message] = await this.prisma.$transaction([
+        this.prisma.inboxMessage.create({
+          data: {
+            threadId: thread.id,
+            externalAuthor: login,
+            externalId,
+            body,
+            createdAt: now,
+          },
+          include: WITH_SENDER,
+        }),
+        this.prisma.inboxThread.update({
+          where: { id: thread.id },
+          data: { lastMessageAt: now },
+        }),
+      ]);
+      return toMessage(message);
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      return toMessage(
+        await this.prisma.inboxMessage.findUniqueOrThrow({
+          where: { externalId },
+          include: WITH_SENDER,
+        }),
+      );
+    }
   }
 
   private async requireParticipant(threadId: string, actor: Actor) {
