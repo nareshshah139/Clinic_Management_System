@@ -9,8 +9,10 @@ import {
   Query,
   UseGuards,
   Request,
+  ParseEnumPipe,
 } from '@nestjs/common';
 import { AppointmentsService } from './appointments.service';
+import { type AppointmentCalendar, CALENDARS } from './appointment-calendar';
 import {
   CreateAppointmentDto,
   RescheduleAppointmentDto,
@@ -36,6 +38,8 @@ interface AuthenticatedRequest {
     role: string;
   };
 }
+
+const CALENDAR_NAMES = Object.fromEntries(CALENDARS.map((c) => [c, c]));
 
 @ApiTags('Appointments')
 @Controller('appointments')
@@ -100,12 +104,15 @@ export class AppointmentsController {
   getRoomSchedule(
     @Param('roomId') roomId: string,
     @Query('date') date: string,
+    @Query('calendar', new ParseEnumPipe(CALENDAR_NAMES, { optional: true }))
+    calendar: AppointmentCalendar | undefined,
     @Request() req: AuthenticatedRequest,
   ) {
     return this.appointmentsService.getRoomSchedule(
       roomId,
       date,
       req.user.branchId,
+      calendar,
     );
   }
 

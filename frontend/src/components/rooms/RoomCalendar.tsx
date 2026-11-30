@@ -101,7 +101,7 @@ export default function RoomCalendar() {
   const fetchRoomSchedules = async () => {
     const requestId = ++latestScheduleRequest.current;
     const results = await Promise.all(
-      rooms.map(async (room) => [room.id, await apiClient.getRoomSchedule(room.id, selectedDate).catch(() => null)] as const),
+      rooms.map(async (room) => [room.id, await apiClient.getRoomSchedule(room.id, selectedDate, 'CONFIRMED').catch(() => null)] as const),
     );
     if (requestId !== latestScheduleRequest.current) return;
     setRoomSchedules(Object.fromEntries(results));

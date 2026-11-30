@@ -23,7 +23,7 @@ export default function RoomsPage() {
             {
               title: "Calendar View",
               items: [
-                "See each active room's bookings for one day, hour by hour",
+                "See each active room's confirmed bookings for one day, hour by hour. Bookings still to confirm are not shown",
                 "Filter by room type or search by room name",
                 "Click a booking to see the patient, doctor and visit type, then open it in Appointments"
               ]

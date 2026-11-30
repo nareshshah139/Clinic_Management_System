@@ -15,6 +15,7 @@ export interface ApiError extends Error {
 }
 
 import type {
+  AppointmentCalendar,
   ClinicDetails,
   DrugInventoryCatalogRow,
   DrugInventoryChangeRequest,
@@ -539,8 +540,8 @@ export class ApiClient {
     return this.delete(`/appointments/rooms/${roomId}`);
   }
 
-  async getRoomSchedule(roomId: string, date: string) {
-    return this.get<import('./types').RoomSchedule>(`/appointments/room/${roomId}/schedule`, { date });
+  async getRoomSchedule(roomId: string, date: string, calendar?: AppointmentCalendar) {
+    return this.get<import('./types').RoomSchedule>(`/appointments/room/${roomId}/schedule`, { date, calendar });
   }
 
   // Visits
