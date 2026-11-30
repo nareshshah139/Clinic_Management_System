@@ -125,6 +125,34 @@ describe('Inbox page', () => {
     expect(row).toHaveTextContent(`Claude · fix deployed: ${fixed}`);
   });
 
+  describe('the conversation header', () => {
+    const header = async () => {
+      const conversation = await screen.findByRole('region', { name: 'Conversation' });
+      return { conversation, title: within(conversation).getByRole('heading', { level: 2 }) };
+    };
+
+    it('names the GitHub issue once, in the badge, and lets a long report title wrap to two lines', async () => {
+      query = 'thread=t1';
+      const subject = 'Report #93: The label printer keeps jamming after every bill';
+      api.getInboxThread.mockResolvedValue(detail({ subject, githubIssueNumber: 93, participants: [me] }));
+      render(<InboxPage />);
+      const { conversation, title } = await header();
+      expect(title).toHaveTextContent(subject);
+      expect(title).toHaveClass('line-clamp-2');
+      expect(title).not.toHaveClass('truncate');
+      expect(within(conversation).getAllByText('GitHub issue #93')).toHaveLength(1);
+    });
+
+    it('keeps the other people under the title of a conversation between colleagues', async () => {
+      query = 'thread=t1';
+      render(<InboxPage />);
+      const { conversation, title } = await header();
+      expect(title).toHaveTextContent('Clinic rota');
+      expect(within(conversation).getByText('Asha Rao', { selector: 'p' })).toBeInTheDocument();
+      expect(within(conversation).queryByText(/GitHub issue/)).toBeNull();
+    });
+  });
+
   it('sends a reply with Ctrl+Enter and keeps Enter for a new line', async () => {
     query = 'thread=t1';
     api.sendInboxMessage.mockResolvedValue({ id: 'm3', body: 'Yes\nI can', createdAt: iso(0), author: { kind: 'staff', ...me } });

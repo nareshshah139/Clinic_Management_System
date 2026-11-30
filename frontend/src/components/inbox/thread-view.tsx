@@ -127,8 +127,8 @@ export function ThreadView({ thread, meId, sending, undeliveredIds, loadingOlder
           <ArrowLeft className="h-5 w-5" />
         </Button>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-semibold text-foreground">{thread.subject || participantsLabel(thread, meId)}</h2>
-          {thread.subject && <p className="truncate text-xs text-muted-foreground">{participantsLabel(thread, meId)}</p>}
+          <h2 className="line-clamp-2 break-words text-sm font-semibold text-foreground">{thread.subject || participantsLabel(thread, meId)}</h2>
+          {thread.subject && !thread.githubIssueNumber && <p className="truncate text-xs text-muted-foreground">{participantsLabel(thread, meId)}</p>}
         </div>
         {thread.githubIssueNumber && <Badge variant="info">GitHub issue #{thread.githubIssueNumber}</Badge>}
       </div>
