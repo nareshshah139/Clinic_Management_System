@@ -24,6 +24,12 @@ describe('inbox paging merges', () => {
     expect(ids(merged)).toEqual(['m1', 'colleague', 'mine']);
   });
 
+  it('orders messages written in the same millisecond by id, as the server does, whichever arrived first', () => {
+    const at = '2026-01-01T10:00:00.000Z';
+    expect(ids(mergeMessages([message('m2', at)], [message('m1', at), message('m3', at)]))).toEqual(['m1', 'm2', 'm3']);
+    expect(ids(mergeMessages([message('m1', at), message('m3', at)], [message('m2', at)]))).toEqual(['m1', 'm2', 'm3']);
+  });
+
   it('places older messages before the ones shown', () => {
     const merged = mergeMessages([message('m3', '2026-01-01T10:03:00.000Z')], [message('m1', '2026-01-01T10:01:00.000Z'), message('m2', '2026-01-01T10:02:00.000Z')]);
     expect(ids(merged)).toEqual(['m1', 'm2', 'm3']);

@@ -98,4 +98,6 @@ export const appendThreadPage = (loaded: InboxThreadSummary[], next: InboxThread
 ];
 
 export const mergeMessages = (current: InboxMessage[], incoming: InboxMessage[]) =>
-  [...current, ...withoutIds(incoming, current)].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  [...current, ...withoutIds(incoming, current)].sort(
+    (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
