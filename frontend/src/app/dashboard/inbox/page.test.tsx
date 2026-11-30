@@ -108,6 +108,40 @@ describe('Inbox page', () => {
     expect(box).toHaveValue('');
   });
 
+  describe('a reply on a GitHub issue conversation', () => {
+    const NOT_DELIVERED = 'Saved here, but not delivered to the developer on GitHub.';
+    const issueDetail = (messages: object[] = []) =>
+      detail({
+        githubIssueNumber: 412,
+        messages: [{ id: 'm1', body: 'The printer jams', createdAt: iso(30), author: { kind: 'staff', ...me } }, ...messages],
+      });
+    const reply = { id: 'm2', body: 'Thanks', createdAt: iso(0), author: { kind: 'staff', ...me } };
+    const sendThanks = async (forwardedToGithub: boolean | undefined) => {
+      query = 'thread=t1';
+      api.getInboxThread.mockResolvedValueOnce(issueDetail()).mockResolvedValue(issueDetail([reply]));
+      api.sendInboxMessage.mockResolvedValue({ id: 'm2', ...(forwardedToGithub === undefined ? {} : { forwardedToGithub }) });
+      const user = userEvent.setup();
+      render(<InboxPage />);
+      await user.type(await screen.findByRole('textbox', { name: 'Reply' }), 'Thanks');
+      await user.click(screen.getByRole('button', { name: 'Send' }));
+      const messages = await screen.findByRole('list', { name: 'Messages' });
+      await waitFor(() => expect(within(messages).getAllByRole('listitem')).toHaveLength(2));
+      return within(messages).getAllByRole('listitem')[1];
+    };
+
+    it('warns under the reply when GitHub did not get it', async () => {
+      const sent = await sendThanks(false);
+      expect(sent).toHaveTextContent('Thanks');
+      expect(within(sent).getByRole('alert')).toHaveTextContent(NOT_DELIVERED);
+    });
+
+    it.each([[true], [undefined]])('shows no warning when forwarding reports %s', async (forwarded) => {
+      const sent = await sendThanks(forwarded);
+      expect(sent).toHaveTextContent('Thanks');
+      expect(screen.queryByText(NOT_DELIVERED)).toBeNull();
+    });
+  });
+
   it('keeps the reply and says so when sending fails', async () => {
     query = 'thread=t1';
     api.sendInboxMessage.mockRejectedValue(Object.assign(new Error('Conversation not found'), { status: 404 }));

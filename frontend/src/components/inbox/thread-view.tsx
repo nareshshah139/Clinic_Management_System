@@ -9,7 +9,7 @@ import { displayClinicDateTime } from '@/lib/date-display';
 import { INBOX_LIMITS, authorName, participantsLabel, type InboxMessage, type InboxThreadDetail } from '@/lib/inbox';
 import { cn } from '@/lib/utils';
 
-function MessageBubble({ message, meId }: { message: InboxMessage; meId: string | undefined }) {
+function MessageBubble({ message, meId, undelivered }: { message: InboxMessage; meId: string | undefined; undelivered: boolean }) {
   const own = message.author.kind === 'staff' && message.author.id === meId;
   const developer = message.author.kind === 'developer';
   return (
@@ -27,6 +27,11 @@ function MessageBubble({ message, meId }: { message: InboxMessage; meId: string 
       >
         {message.body}
       </p>
+      {undelivered && (
+        <span role="alert" className="max-w-[85%] text-xs text-warning-text">
+          Saved here, but not delivered to the developer on GitHub.
+        </span>
+      )}
     </li>
   );
 }
@@ -35,11 +40,12 @@ type ThreadViewProps = {
   thread: InboxThreadDetail;
   meId: string | undefined;
   sending: boolean;
+  undeliveredIds: ReadonlySet<string>;
   onBack: () => void;
   onSend: (body: string) => Promise<boolean>;
 };
 
-export function ThreadView({ thread, meId, sending, onBack, onSend }: ThreadViewProps) {
+export function ThreadView({ thread, meId, sending, undeliveredIds, onBack, onSend }: ThreadViewProps) {
   const [draft, setDraft] = useState('');
   const scroller = useRef<HTMLDivElement>(null);
   const lastMessageId = thread.messages[thread.messages.length - 1]?.id;
@@ -77,7 +83,7 @@ export function ThreadView({ thread, meId, sending, onBack, onSend }: ThreadView
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-4">
         <ul aria-label="Messages" className="space-y-4">
           {thread.messages.map((message) => (
-            <MessageBubble key={message.id} message={message} meId={meId} />
+            <MessageBubble key={message.id} message={message} meId={meId} undelivered={undeliveredIds.has(message.id)} />
           ))}
         </ul>
       </div>

@@ -38,6 +38,7 @@ function InboxContent() {
   const [composing, setComposing] = useState(false);
   const [recipients, setRecipients] = useState<InboxStaff[] | null>(null);
   const [sending, setSending] = useState(false);
+  const [undeliveredIds, setUndeliveredIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const markRead = useCallback(async (id: string) => {
     await apiClient.markInboxThreadRead(id);
@@ -134,7 +135,8 @@ function InboxContent() {
     if (!id) return false;
     setSending(true);
     try {
-      await apiClient.sendInboxMessage(id, body);
+      const sent = await apiClient.sendInboxMessage(id, body);
+      if (sent.forwardedToGithub === false) setUndeliveredIds((current) => new Set(current).add(sent.id));
       await refresh();
       return true;
     } catch (error) {
@@ -166,7 +168,7 @@ function InboxContent() {
   ) : !selectedId || !open ? (
     <EmptyState title="Select a conversation" description="Choose one from the list, or start a new message." className="m-auto" />
   ) : open.state === 'ready' ? (
-    <ThreadView key={open.thread.id} thread={open.thread} meId={meId} sending={sending} onBack={back} onSend={send} />
+    <ThreadView key={open.thread.id} thread={open.thread} meId={meId} sending={sending} undeliveredIds={undeliveredIds} onBack={back} onSend={send} />
   ) : open.state === 'loading' ? (
     <LoadingSkeleton label="Loading the conversation…" />
   ) : (

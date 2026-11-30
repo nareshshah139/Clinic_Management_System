@@ -7,6 +7,7 @@ export const INBOX_PATH = '/dashboard/inbox';
 export type InboxStaff = { id: string; firstName: string; lastName: string; role: string };
 export type InboxAuthor = ({ kind: 'staff' } & InboxStaff) | { kind: 'developer'; login: string };
 export type InboxMessage = { id: string; body: string; createdAt: string; author: InboxAuthor };
+export type SentInboxMessage = InboxMessage & { forwardedToGithub?: boolean };
 export type InboxThreadSummary = {
   id: string;
   subject: string | null;
