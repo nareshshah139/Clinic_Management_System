@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { cn } from '@/lib/utils';
-import { authorName, participantsLabel, relativeTime, type InboxKind, type InboxThreadSummary } from '@/lib/inbox';
+import { authorName, issueLabel, participantsLabel, relativeTime, type InboxKind, type InboxThreadSummary } from '@/lib/inbox';
 import { useWhenVisible } from './use-when-visible';
 
 const EMPTY: Record<InboxKind, { title: string; description: string }> = {
@@ -36,6 +36,9 @@ export function ThreadList({ kind, threads, selectedId, meId, onSelect, hasMore,
       {threads.map((thread) => {
         const unread = thread.unreadCount > 0;
         const last = thread.lastMessage;
+        const issue = thread.githubIssueNumber === null ? null : issueLabel(thread.githubIssueNumber);
+        const title = issue ? thread.subject || issue : participantsLabel(thread, meId);
+        const meta = issue ? (thread.subject ? issue : null) : thread.subject;
         const sender = last ? (last.author.kind === 'staff' && last.author.id === meId ? 'You' : authorName(last.author)) : '';
         return (
           <li key={thread.id}>
@@ -50,12 +53,14 @@ export function ThreadList({ kind, threads, selectedId, meId, onSelect, hasMore,
             >
               <span className="flex items-baseline justify-between gap-2">
                 <span className={cn('truncate text-sm', unread ? 'font-semibold text-foreground' : 'font-medium text-foreground')}>
-                  {participantsLabel(thread, meId)}
+                  {title}
                 </span>
                 <span className="shrink-0 text-xs text-muted-foreground">{relativeTime(thread.lastMessageAt)}</span>
               </span>
-              {thread.subject && (
-                <span className={cn('truncate text-sm text-foreground', unread && 'font-semibold')}>{thread.subject}</span>
+              {meta && (
+                <span className={cn('truncate', issue ? 'text-xs text-muted-foreground' : cn('text-sm text-foreground', unread && 'font-semibold'))}>
+                  {meta}
+                </span>
               )}
               <span className="flex items-center justify-between gap-2">
                 <span className="truncate text-xs text-muted-foreground">{last ? `${sender}: ${last.body}` : ''}</span>

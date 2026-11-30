@@ -147,7 +147,7 @@ describe('Inbox page', () => {
 
     it('names the GitHub issue once, in the badge, and lets a long report title wrap to two lines', async () => {
       query = 'thread=t1';
-      const subject = 'Report #93: The label printer keeps jamming after every bill';
+      const subject = 'The label printer keeps jamming after every bill';
       api.getInboxThread.mockResolvedValue(detail({ subject, githubIssueNumber: 93, participants: [me] }));
       render(<InboxPage />);
       const { conversation, title } = await header();
@@ -155,6 +155,7 @@ describe('Inbox page', () => {
       expect(title).toHaveClass('line-clamp-2');
       expect(title).not.toHaveClass('truncate');
       expect(within(conversation).getAllByText('GitHub issue #93')).toHaveLength(1);
+      expect(title.nextElementSibling).toHaveTextContent('GitHub issue #93');
     });
 
     it('keeps the other people under the title of a conversation between colleagues', async () => {
@@ -508,7 +509,7 @@ describe('Inbox tabs', () => {
   const chat = summary({ id: 't1', subject: 'Rota', unreadCount: 0 });
   const report = summary({
     id: 'r1',
-    subject: 'Report #93: Printer jams',
+    subject: 'Printer jams',
     githubIssueNumber: 93,
     participants: [me],
     unreadCount: 1,
@@ -603,6 +604,14 @@ describe('Inbox tabs', () => {
     expect(tab('Messages')).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('shows a report as its title, then the GitHub issue, then the latest message', async () => {
+    query = 'tab=reports';
+    render(<InboxPage />);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0]).toMatch(/^Printer jams.*GitHub issue #93.*Looking into it/);
+    expect(rows()[0].match(/GitHub issue #93/g)).toHaveLength(1);
+  });
+
   it('says what reports are when there are none yet', async () => {
     query = 'tab=reports';
     api.getInboxThreads.mockResolvedValue({ threads: [], nextCursor: null });
@@ -612,7 +621,7 @@ describe('Inbox tabs', () => {
   });
 
   it('keeps a separate list and page cursor for each tab', async () => {
-    const olderReport = summary({ id: 'r0', subject: 'Report #80: Scanner', githubIssueNumber: 80, participants: [me], unreadCount: 0 });
+    const olderReport = summary({ id: 'r0', subject: 'Scanner', githubIssueNumber: 80, participants: [me], unreadCount: 0 });
     api.getInboxThreads.mockImplementation(async ({ kind, cursor }: { kind?: string; cursor?: string } = {}) =>
       kind === 'reports'
         ? { threads: [cursor ? olderReport : report], nextCursor: cursor ? null : 'rc1' }

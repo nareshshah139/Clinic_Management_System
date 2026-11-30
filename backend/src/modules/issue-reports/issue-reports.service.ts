@@ -36,7 +36,7 @@ export class IssueReportsService {
         reporterId: reporter.id,
         issueRepo: this.github.issuesRepo,
         issueNumber: issue.number,
-        subject: `Report #${issue.number}: ${report.title}`,
+        subject: report.title,
         body: [report.description, issue.url].filter(Boolean).join('\n\n'),
       });
     } catch (error) {

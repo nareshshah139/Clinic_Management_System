@@ -56,10 +56,12 @@ export function authorName(author: InboxAuthor) {
   return author.kind === 'claude' ? CLAUDE_NOTICE_LABEL : `Developer (@${author.login})`;
 }
 
+export const issueLabel = (issueNumber: number) => `GitHub issue #${issueNumber}`;
+
 export function participantsLabel(thread: Pick<InboxThreadSummary, 'participants' | 'githubIssueNumber'>, meId: string | undefined) {
   const others = thread.participants.filter((participant) => participant.id !== meId).map(staffName);
   if (others.length) return others.join(', ');
-  return thread.githubIssueNumber ? `GitHub issue #${thread.githubIssueNumber}` : 'Only you';
+  return thread.githubIssueNumber ? issueLabel(thread.githubIssueNumber) : 'Only you';
 }
 
 export function relativeTime(iso: string, now = new Date()) {

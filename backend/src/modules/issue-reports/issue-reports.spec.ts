@@ -182,7 +182,7 @@ describe('issue reports over HTTP', () => {
         reporterId: 'u1',
         issueRepo: 'acme/clinic',
         issueNumber: 42,
-        subject: 'Report #42: Save fails',
+        subject: 'Save fails',
         body: 'Nothing happens\n\nhttps://github.com/o/r/issues/42',
       },
     ]);

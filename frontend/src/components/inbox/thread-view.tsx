@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { displayClinicDateTime } from '@/lib/date-display';
-import { INBOX_LIMITS, authorName, participantsLabel, type InboxAuthor, type InboxMessage, type InboxThreadDetail } from '@/lib/inbox';
+import { INBOX_LIMITS, authorName, issueLabel, participantsLabel, type InboxAuthor, type InboxMessage, type InboxThreadDetail } from '@/lib/inbox';
 import { cn } from '@/lib/utils';
 import { useWhenVisible } from './use-when-visible';
 
@@ -128,9 +128,14 @@ export function ThreadView({ thread, meId, sending, undeliveredIds, loadingOlder
         </Button>
         <div className="min-w-0 flex-1">
           <h2 className="line-clamp-2 break-words text-sm font-semibold text-foreground">{thread.subject || participantsLabel(thread, meId)}</h2>
-          {thread.subject && !thread.githubIssueNumber && <p className="truncate text-xs text-muted-foreground">{participantsLabel(thread, meId)}</p>}
+          {thread.githubIssueNumber ? (
+            <Badge variant="info" className="mt-1">
+              {issueLabel(thread.githubIssueNumber)}
+            </Badge>
+          ) : (
+            thread.subject && <p className="truncate text-xs text-muted-foreground">{participantsLabel(thread, meId)}</p>
+          )}
         </div>
-        {thread.githubIssueNumber && <Badge variant="info">GitHub issue #{thread.githubIssueNumber}</Badge>}
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-4">
