@@ -262,6 +262,13 @@ model InboxMessage {
   @@map("inbox_messages")
 }
 
+model DeployAnnouncement {
+  sha       String   @id
+  createdAt DateTime @default(now())
+
+  @@map("deploy_announcements")
+}
+
 model ClinicInvestigation {
   id             String   @id @default(cuid())
   branchId       String
