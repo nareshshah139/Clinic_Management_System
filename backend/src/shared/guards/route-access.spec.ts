@@ -19,6 +19,7 @@ const PUBLIC_ROUTES = [
   'POST /auth/login',
   'POST /auth/logout',
   'POST /auth/reset-password',
+  'POST /integrations/github/webhook',
 ];
 
 const srcRoot = path.resolve(__dirname, '..', '..');

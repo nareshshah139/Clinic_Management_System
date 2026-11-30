@@ -275,12 +275,23 @@ export class UsersService {
       where: { doctorId: id },
     });
 
-    if (hasAppointments > 0 || hasVisits > 0) {
-      throw new BadRequestException('Cannot delete user with existing appointments or visits');
+    const hasInboxMessages =
+      (await this.prisma.inboxMessage.count({ where: { senderId: id } })) +
+      (await this.prisma.inboxThread.count({ where: { createdById: id } }));
+
+    const blocker =
+      hasAppointments > 0 || hasVisits > 0
+        ? 'Cannot delete user with existing appointments or visits'
+        : hasInboxMessages > 0
+          ? 'Cannot delete user with inbox messages; deactivate the account instead'
+          : null;
+    if (blocker) {
+      throw new BadRequestException(blocker);
     }
 
-    await this.prisma.user.delete({
-      where: { id },
+    await this.prisma.$transaction(async tx => {
+      await tx.inboxParticipant.deleteMany({ where: { userId: id } });
+      await tx.user.delete({ where: { id } });
     });
 
     return { message: 'User deleted successfully' };

@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { ReportIssueButton } from '@/components/issue-report/ReportIssueButton';
 import { useDashboardUser } from './dashboard-user-context';
 import { GlobalSearch } from './global-search';
+import { InboxButton } from './inbox-button';
 import { NotificationsMenu } from './notifications-menu';
 import { SettingsDialog } from './settings-dialog';
 
@@ -35,6 +36,7 @@ export function Header({ leading }: { leading?: ReactNode }) {
         )}
 
         <ReportIssueButton />
+        <InboxButton />
         <NotificationsMenu />
         <SettingsDialog />
 

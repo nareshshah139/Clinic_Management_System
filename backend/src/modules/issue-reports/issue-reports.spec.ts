@@ -6,7 +6,8 @@ import request from 'supertest';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
 import { RolesGuard } from '../../shared/guards/roles.guard';
 import { diagnosticValidationPipe } from '../../shared/logging/http-observability';
-import { GithubIssuesClient } from './github-issues.client';
+import { GithubIssuesClient } from '../../shared/github/github-issues.client';
+import { InboxService } from '../inbox/inbox.service';
 import { IssueReportsController } from './issue-reports.controller';
 import { IssueReportsService } from './issue-reports.service';
 
@@ -27,6 +28,8 @@ describe('issue reports over HTTP', () => {
   let env: Record<string, string | undefined>;
   let calls: Call[];
   let replies: FakeResponse[];
+  let threads: Array<Parameters<InboxService['createIssueThread']>[0]>;
+  let threadFailure: Error | undefined;
   const realFetch = global.fetch;
 
   const respond = (status: number, body: unknown = {}): FakeResponse => ({ status, body });
@@ -44,6 +47,15 @@ describe('issue reports over HTTP', () => {
       providers: [
         IssueReportsService,
         GithubIssuesClient,
+        {
+          provide: InboxService,
+          useValue: {
+            createIssueThread: async (input: (typeof threads)[number]) => {
+              if (threadFailure) throw threadFailure;
+              threads.push(input);
+            },
+          },
+        },
         { provide: ConfigService, useValue: { get: (key: string) => env[key] } },
         { provide: APP_GUARD, useValue: auth },
         { provide: APP_GUARD, useClass: RolesGuard },
@@ -66,6 +78,8 @@ describe('issue reports over HTTP', () => {
     env = { GITHUB_ISSUES_TOKEN: 'ghp_secret_token' };
     calls = [];
     replies = [];
+    threads = [];
+    threadFailure = undefined;
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'] });
     jest.setSystemTime(new Date('2026-11-17T05:12:00Z'));
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
@@ -154,6 +168,48 @@ describe('issue reports over HTTP', () => {
       `![Screenshot 1](https://github.com/nareshshah139/clinic-issue-attachments/blob/issue-attachments/${folder}/screenshot-1.png?raw=true)`,
     );
     expect(issue.body).toContain('| Reported by | role RECEPTION · user `u1` · branch `b1` |');
+  });
+
+  it('opens an inbox thread for the reporter once the issue is filed', async () => {
+    env = { ...env, GITHUB_ISSUES_REPO: 'acme/clinic' };
+    replies = [respond(201, { number: 42, html_url: 'https://github.com/o/r/issues/42' })];
+    const res = await post().field('kind', 'bug').field('title', '  Save fails ').field('description', 'Nothing happens');
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual({ number: 42, url: 'https://github.com/o/r/issues/42' });
+    expect(threads).toEqual([
+      {
+        branchId: 'b1',
+        reporterId: 'u1',
+        issueRepo: 'acme/clinic',
+        issueNumber: 42,
+        subject: 'Save fails',
+        body: 'Nothing happens\n\nhttps://github.com/o/r/issues/42',
+      },
+    ]);
+  });
+
+  it('starts the thread with just the issue link when the report has no description', async () => {
+    replies = [respond(201, { number: 43, html_url: 'https://github.com/o/r/issues/43' })];
+    await post().field('kind', 'idea').field('title', 'Dark mode').expect(201);
+    expect(threads.map((thread) => thread.body)).toEqual(['https://github.com/o/r/issues/43']);
+  });
+
+  it('still returns the filed issue when its inbox thread cannot be opened', async () => {
+    threadFailure = new Error('database is down');
+    replies = [respond(201, { number: 44, html_url: 'https://github.com/o/r/issues/44' })];
+    const res = await post().field('kind', 'bug').field('title', 'Broken');
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual({ number: 44, url: 'https://github.com/o/r/issues/44' });
+    const logged = (Logger.prototype.error as jest.Mock).mock.calls.map((c) => String(c[0])).join('\n');
+    expect(logged).toContain('Issue #44');
+    expect(logged).toContain('database is down');
+  });
+
+  it('opens no thread when GitHub does not file the issue', async () => {
+    replies = [respond(500, { message: 'boom' })];
+    const res = await post().field('kind', 'bug').field('title', 'Broken');
+    expect(res.status).toBe(502);
+    expect(threads).toEqual([]);
   });
 
   it('sends the branch and screenshots to the attachments repo and the issue to the issues repo', async () => {

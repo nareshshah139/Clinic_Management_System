@@ -101,6 +101,9 @@ model User {
   workingHours                 DoctorWorkingHours[]
   timeOff                      DoctorTimeOff[]               @relation("DoctorTimeOffDoctor")
   createdTimeOff               DoctorTimeOff[]               @relation("DoctorTimeOffCreatedBy")
+  inboxThreadsCreated          InboxThread[]                 @relation("InboxThreadCreatedBy")
+  inboxParticipations          InboxParticipant[]
+  inboxMessagesSent            InboxMessage[]                @relation("InboxMessageSender")
 
   @@map("users")
 }
@@ -169,6 +172,7 @@ model Branch {
   doctorTimeOff            DoctorTimeOff[]
   clinicInvestigations     ClinicInvestigation[]
   clinicFees               ClinicFee[]
+  inboxThreads             InboxThread[]
 
   @@map("branches")
 }
@@ -208,6 +212,65 @@ model DoctorTimeOff {
   @@index([branchId, startsAt])
   @@index([doctorId, startsAt])
   @@map("doctor_time_off")
+}
+
+/// Staff conversation inside one branch. Read state is one timestamp per participant: a message is unread
+/// for a participant when it is newer than lastReadAt and was written by someone else. A thread with
+/// githubIssueRepo (lowercased owner/name) and githubIssueNumber together identify the GitHub issue whose
+/// conversation with its reporter the thread carries; both are set or both are null.
+model InboxThread {
+  id                String             @id @default(cuid())
+  branchId          String
+  subject           String?
+  createdById       String
+  githubIssueRepo   String?
+  githubIssueNumber Int?
+  createdAt         DateTime           @default(now())
+  lastMessageAt     DateTime           @default(now())
+  branch            Branch             @relation(fields: [branchId], references: [id])
+  createdBy         User               @relation("InboxThreadCreatedBy", fields: [createdById], references: [id])
+  participants      InboxParticipant[]
+  messages          InboxMessage[]
+
+  @@unique([githubIssueRepo, githubIssueNumber])
+  @@index([branchId, lastMessageAt])
+  @@map("inbox_threads")
+}
+
+model InboxParticipant {
+  threadId   String
+  userId     String
+  lastReadAt DateTime?
+  joinedAt   DateTime    @default(now())
+  thread     InboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  user       User        @relation(fields: [userId], references: [id])
+
+  @@id([threadId, userId])
+  @@index([userId])
+  @@map("inbox_participants")
+}
+
+model InboxMessage {
+  id             String      @id @default(cuid())
+  threadId       String
+  senderId       String?
+  /// GitHub login of a developer writing from outside the app; exactly one of senderId and externalAuthor is set.
+  externalAuthor String?
+  externalId     String?     @unique
+  body           String
+  createdAt      DateTime    @default(now())
+  thread         InboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  sender         User?       @relation("InboxMessageSender", fields: [senderId], references: [id], onDelete: Restrict)
+
+  @@index([threadId, createdAt, id])
+  @@map("inbox_messages")
+}
+
+model DeployAnnouncement {
+  sha       String   @id
+  createdAt DateTime @default(now())
+
+  @@map("deploy_announcements")
 }
 
 model ClinicInvestigation {

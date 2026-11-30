@@ -25,6 +25,10 @@ describe('the role capability table', () => {
     expect(rolesWith('dashboard')).toEqual([...ROLES]);
   });
 
+  it('gives every role an inbox', () => {
+    expect(rolesWith('inbox')).toEqual([...ROLES]);
+  });
+
   it('opens nothing to a role it does not list', () => {
     expect(['LAB_TECH', 'PATIENT', 'constructor', '__proto__', '', null, undefined].map((role) => can(role, 'dashboard'))).toEqual(Array(7).fill(false));
   });

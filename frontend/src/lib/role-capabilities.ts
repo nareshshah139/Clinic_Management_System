@@ -4,7 +4,7 @@ export type Role = (typeof ROLES)[number];
 export type Capability =
   | 'dashboard' | 'patients' | 'appointments' | 'visits' | 'procedures' | 'rooms'
   | 'pharmacy-desk' | 'pharmacy-counter' | 'pharmacy-sales' | 'pharmacy-reports' | 'inventory'
-  | 'billing' | 'reports' | 'users' | 'fees' | 'backup' | 'audit-logs';
+  | 'billing' | 'reports' | 'users' | 'fees' | 'backup' | 'audit-logs' | 'inbox';
 
 /**
  * What each role may open, read by the sidebar and the home dashboard.
@@ -13,27 +13,27 @@ export type Capability =
  */
 export const ROLE_CAPABILITIES: Readonly<Record<Role, readonly Capability[]>> = {
   OWNER: [
-    'dashboard', 'patients', 'appointments', 'visits', 'procedures', 'rooms', 'pharmacy-desk', 'pharmacy-counter',
+    'dashboard', 'inbox', 'patients', 'appointments', 'visits', 'procedures', 'rooms', 'pharmacy-desk', 'pharmacy-counter',
     'pharmacy-sales', 'inventory', 'pharmacy-reports', 'billing', 'reports', 'users', 'fees', 'backup', 'audit-logs',
   ],
   ADMIN: [
-    'dashboard', 'patients', 'appointments', 'visits', 'procedures', 'rooms', 'pharmacy-desk', 'pharmacy-counter',
+    'dashboard', 'inbox', 'patients', 'appointments', 'visits', 'procedures', 'rooms', 'pharmacy-desk', 'pharmacy-counter',
     'pharmacy-sales', 'inventory', 'pharmacy-reports', 'billing', 'reports', 'users', 'fees', 'backup', 'audit-logs',
   ],
   MANAGER: [
-    'dashboard', 'patients', 'appointments', 'visits', 'procedures', 'pharmacy-desk', 'pharmacy-counter',
+    'dashboard', 'inbox', 'patients', 'appointments', 'visits', 'procedures', 'pharmacy-desk', 'pharmacy-counter',
     'inventory', 'pharmacy-reports', 'reports', 'users',
   ],
   DOCTOR: [
-    'dashboard', 'patients', 'appointments', 'visits', 'procedures', 'rooms', 'pharmacy-desk', 'pharmacy-counter',
+    'dashboard', 'inbox', 'patients', 'appointments', 'visits', 'procedures', 'rooms', 'pharmacy-desk', 'pharmacy-counter',
     'pharmacy-sales', 'inventory', 'pharmacy-reports', 'billing', 'reports',
   ],
-  NURSE: ['dashboard', 'patients', 'appointments', 'visits', 'rooms'],
+  NURSE: ['dashboard', 'inbox', 'patients', 'appointments', 'visits', 'rooms'],
   RECEPTION: [
-    'dashboard', 'patients', 'appointments', 'rooms', 'pharmacy-desk', 'pharmacy-counter', 'inventory', 'billing',
+    'dashboard', 'inbox', 'patients', 'appointments', 'rooms', 'pharmacy-desk', 'pharmacy-counter', 'inventory', 'billing',
   ],
-  PHARMACIST: ['dashboard', 'pharmacy-desk', 'pharmacy-counter', 'pharmacy-sales', 'inventory', 'pharmacy-reports'],
-  ACCOUNTANT: ['dashboard', 'pharmacy-reports'],
+  PHARMACIST: ['dashboard', 'inbox', 'pharmacy-desk', 'pharmacy-counter', 'pharmacy-sales', 'inventory', 'pharmacy-reports'],
+  ACCOUNTANT: ['dashboard', 'inbox', 'pharmacy-reports'],
 };
 
 export const can = (role: string | null | undefined, capability: Capability): boolean =>

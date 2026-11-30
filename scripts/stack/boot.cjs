@@ -101,6 +101,10 @@ const PEOPLE = [
   { key: "reception", role: "RECEPTION", firstName: "Sunita", lastName: "Patil", email: "sunita.patil@stack.example.invalid", prefixes: ["appointments", "billing", "rooms"] },
 ];
 
+const APP_ENV_PREFIX = "STACK_APP_";
+const appEnv = () =>
+  Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith(APP_ENV_PREFIX)).map(([k, v]) => [k.slice(APP_ENV_PREFIX.length), v]));
+
 function engineEnv() {
   const dir = path.join(depsDir, "node_modules/@prisma/engines");
   const pick = (re) => fs.readdirSync(dir).find((f) => re.test(f));
@@ -281,7 +285,7 @@ async function bootStack(opts = {}) {
     const bfd = logFd("backend");
     const backend = fork(path.join(__dirname, "backend.cjs"), [], {
       cwd: temp,
-      env: { ...env, PORT: String(backendPort), STACK_PRIVATE_CLIENT: clientDir, STACK_DEPS_DIR: depsDir, NODE_PATH: path.join(depsDir, "node_modules") },
+      env: { ...env, ...appEnv(), PORT: String(backendPort), STACK_PRIVATE_CLIENT: clientDir, STACK_DEPS_DIR: depsDir, NODE_PATH: path.join(depsDir, "node_modules") },
       stdio: ["ignore", bfd, bfd, "ipc"],
     });
     fs.closeSync(bfd);
