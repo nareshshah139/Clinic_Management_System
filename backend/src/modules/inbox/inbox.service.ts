@@ -33,6 +33,8 @@ export interface Actor {
 
 const THREAD_REF = { id: true, githubIssueNumber: true } as const;
 
+const repoKey = (repo: string) => repo.trim().toLowerCase();
+
 const isUniqueViolation = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError &&
   error.code === 'P2002';
@@ -304,7 +306,7 @@ export class InboxService {
       this.prisma.inboxThread.update({
         where: { id: threadId },
         data: { lastMessageAt: now },
-        select: { githubIssueNumber: true },
+        select: { githubIssueNumber: true, githubIssueRepo: true },
       }),
       this.prisma.inboxParticipant.update({
         where: { threadId_userId: { threadId, userId: actor.id } },
@@ -314,21 +316,24 @@ export class InboxService {
     return {
       message: toMessage(message),
       githubIssueNumber: thread.githubIssueNumber,
+      githubIssueRepo: thread.githubIssueRepo,
     };
   }
 
   async reply(threadId: string, body: string, actor: Actor) {
-    const { message, githubIssueNumber } = await this.sendMessage(
-      threadId,
-      body,
-      actor,
-    );
-    if (githubIssueNumber === null || message.author.kind !== 'staff') {
+    const { message, githubIssueNumber, githubIssueRepo } =
+      await this.sendMessage(threadId, body, actor);
+    if (
+      githubIssueNumber === null ||
+      githubIssueRepo === null ||
+      message.author.kind !== 'staff'
+    ) {
       return message;
     }
     return {
       ...message,
       forwardedToGithub: await this.forwardToGithub(
+        githubIssueRepo,
         githubIssueNumber,
         message.author,
         message.body,
@@ -353,17 +358,20 @@ export class InboxService {
   async createIssueThread(input: {
     branchId: string;
     reporterId: string;
+    issueRepo: string;
     issueNumber: number;
     subject: string;
     body: string;
   }) {
     const now = new Date();
+    const githubIssueRepo = repoKey(input.issueRepo);
     try {
       return await this.prisma.inboxThread.create({
         data: {
           branchId: input.branchId,
           subject: input.subject,
           createdById: input.reporterId,
+          githubIssueRepo,
           githubIssueNumber: input.issueNumber,
           createdAt: now,
           lastMessageAt: now,
@@ -383,20 +391,31 @@ export class InboxService {
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
       return this.prisma.inboxThread.findUniqueOrThrow({
-        where: { githubIssueNumber: input.issueNumber },
+        where: {
+          githubIssueRepo_githubIssueNumber: {
+            githubIssueRepo,
+            githubIssueNumber: input.issueNumber,
+          },
+        },
         select: THREAD_REF,
       });
     }
   }
 
   async appendExternalMessage(
+    issueRepo: string,
     githubIssueNumber: number,
     login: string,
     body: string,
     externalId: string,
   ) {
     const thread = await this.prisma.inboxThread.findUnique({
-      where: { githubIssueNumber },
+      where: {
+        githubIssueRepo_githubIssueNumber: {
+          githubIssueRepo: repoKey(issueRepo),
+          githubIssueNumber,
+        },
+      },
       select: { id: true },
     });
     if (!thread) return null;
@@ -431,19 +450,21 @@ export class InboxService {
   }
 
   private async forwardToGithub(
+    issueRepo: string,
     issueNumber: number,
     author: StaffView,
     body: string,
   ) {
     try {
       await this.github.createComment(
+        issueRepo,
         issueNumber,
         inboxReplyComment(author, body),
       );
       return true;
     } catch (error) {
       this.logger.error(
-        `Could not forward an inbox reply to GitHub issue #${issueNumber}: ${(error as Error).message}`,
+        `Could not forward an inbox reply to GitHub issue ${issueRepo}#${issueNumber}: ${(error as Error).message}`,
       );
       return false;
     }

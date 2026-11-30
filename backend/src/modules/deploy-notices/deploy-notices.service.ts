@@ -61,13 +61,15 @@ export class DeployNoticesService implements OnApplicationBootstrap {
       await this.record(sha);
       return { status: 'baseline' };
     }
+    const { issuesRepo } = this.github;
     const notices = planNotices(pulls, {
-      issuesRepo: this.github.issuesRepo,
+      issuesRepo,
       codeRepo: this.github.codeRepo,
     });
     let delivered = 0;
     for (const notice of notices) {
       const message = await this.inbox.appendExternalMessage(
+        issuesRepo,
         notice.issue,
         CLAUDE_AUTHOR,
         notice.text,

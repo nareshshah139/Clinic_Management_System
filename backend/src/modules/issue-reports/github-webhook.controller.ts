@@ -73,16 +73,15 @@ export class GithubWebhookController {
       res.status(IGNORED);
       return { ok: true, result: 'ignored', reason };
     };
-    if (
-      repositoryFullName(payload)?.toLowerCase() !==
-      this.github.issuesRepo.toLowerCase()
-    ) {
+    const repository = repositoryFullName(payload);
+    if (repository?.toLowerCase() !== this.github.issuesRepo.toLowerCase()) {
       return ignored('the event is from another repository');
     }
     const outcome = mapGithubEvent(event, payload);
     if (outcome.kind === 'ignore') return ignored(outcome.reason);
 
     const message = await this.inbox.appendExternalMessage(
+      repository as string,
       outcome.issueNumber,
       outcome.login,
       outcome.body,

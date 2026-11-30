@@ -36,7 +36,12 @@ databaseTests('Staff inbox against PostgreSQL', () => {
   let inactive: User;
   let patientUser: User;
   let otherBranchDoctor: User;
-  const githubEnv: Record<string, string> = { GITHUB_ISSUES_TOKEN: 'ghp_test' };
+  const REPO_A = 'acme/clinic-issues';
+  const REPO_B = 'acme/clinic-issues-2';
+  const githubEnv: Record<string, string> = {
+    GITHUB_ISSUES_TOKEN: 'ghp_test',
+    GITHUB_ISSUES_REPO: REPO_A,
+  };
 
   const http = (user: User) => ({
     get: (url: string) =>
@@ -98,6 +103,19 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         .split(';')
         .find((statement) =>
           statement.includes('inbox_messages_author_check'),
+        )!,
+    );
+
+    await db.$executeRawUnsafe(
+      readFileSync(
+        resolve(
+          'prisma/migrations/20261130140000_inbox_issue_repo/migration.sql',
+        ),
+        'utf8',
+      )
+        .split(';')
+        .find((statement) =>
+          statement.includes('inbox_threads_github_issue_check'),
         )!,
     );
 
@@ -186,6 +204,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
   });
 
   afterEach(async () => {
+    githubEnv.GITHUB_ISSUES_REPO = REPO_A;
     await db.inboxThread.deleteMany({});
   });
 
@@ -389,6 +408,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       const input = {
         branchId,
         reporterId: nurse.id,
+        issueRepo: REPO_A,
         issueNumber: 4101,
         subject: 'Printer jams',
         body: 'The printer jams on page two',
@@ -405,11 +425,13 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       const { id } = await service.createIssueThread({
         branchId,
         reporterId: nurse.id,
+        issueRepo: REPO_A,
         issueNumber: 4102,
         subject: 'Printer jams',
         body: 'It jams',
       });
       const appended = await service.appendExternalMessage(
+        REPO_A,
         4102,
         'dev-login',
         'Fixed in the next release',
@@ -421,6 +443,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       });
       expect(
         await service.appendExternalMessage(
+          REPO_A,
           9999,
           'dev-login',
           'No thread for this issue',
@@ -476,11 +499,13 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       const { id } = await service.createIssueThread({
         branchId,
         reporterId: nurse.id,
+        issueRepo: REPO_A,
         issueNumber: 4104,
         subject: 'Printer jams',
         body: 'It jams',
       });
       const first = await service.appendExternalMessage(
+        REPO_A,
         4104,
         'dev-login',
         'Looking into it',
@@ -493,6 +518,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       const afterFirst = await stamp();
 
       const again = await service.appendExternalMessage(
+        REPO_A,
         4104,
         'dev-login',
         'Looking into it',
@@ -502,8 +528,20 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       expect(await stamp()).toBe(afterFirst);
 
       const racing = await Promise.all([
-        service.appendExternalMessage(4104, 'dev-login', 'Fixed', 'comment:78'),
-        service.appendExternalMessage(4104, 'dev-login', 'Fixed', 'comment:78'),
+        service.appendExternalMessage(
+          REPO_A,
+          4104,
+          'dev-login',
+          'Fixed',
+          'comment:78',
+        ),
+        service.appendExternalMessage(
+          REPO_A,
+          4104,
+          'dev-login',
+          'Fixed',
+          'comment:78',
+        ),
       ]);
       expect(racing[0]!.id).toBe(racing[1]!.id);
       expect(await db.inboxMessage.count({ where: { threadId: id } })).toBe(3);
@@ -538,10 +576,11 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         jest.restoreAllMocks();
       });
 
-      const issueThread = (issueNumber: number) =>
+      const issueThread = (issueNumber: number, issueRepo = REPO_A) =>
         service.createIssueThread({
           branchId,
           reporterId: nurse.id,
+          issueRepo,
           issueNumber,
           subject: 'Printer jams',
           body: 'It jams',
@@ -560,12 +599,26 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         });
         expect(githubCalls).toEqual([
           {
-            url: 'https://api.github.com/repos/nareshshah139/Clinic_Management_System/issues/4105/comments',
+            url: 'https://api.github.com/repos/acme/clinic-issues/issues/4105/comments',
             method: 'POST',
             body: {
               body: '<!-- linae-inbox -->\n**Synthetic NURSE** (NURSE) replied in the app:\n\nThanks, that fixed it',
             },
           },
+        ]);
+      });
+
+      it('goes to the repository of its own thread, not the one configured now', async () => {
+        const old = await issueThread(12);
+        githubEnv.GITHUB_ISSUES_REPO = REPO_B;
+        const current = await issueThread(12, REPO_B);
+
+        await reply(old.id, 'About the old one').expect(201);
+        await reply(current.id, 'About the new one').expect(201);
+
+        expect(githubCalls.map((call) => call.url)).toEqual([
+          'https://api.github.com/repos/acme/clinic-issues/issues/12/comments',
+          'https://api.github.com/repos/acme/clinic-issues-2/issues/12/comments',
         ]);
       });
 
@@ -592,10 +645,116 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       });
     });
 
+    describe('after the issues repository changes', () => {
+      const issueIn = (
+        issueRepo: string,
+        reporterId: string,
+        issueNumber = 12,
+      ) =>
+        service.createIssueThread({
+          branchId,
+          reporterId,
+          issueRepo,
+          issueNumber,
+          subject: 'Printer jams',
+          body: 'It jams',
+        });
+      const reportsOf = async (user: User) =>
+        (
+          await http(user)
+            .get('/inbox/threads')
+            .query({ kind: 'reports' })
+            .expect(200)
+        ).body.threads.map((thread: { id: string }) => thread.id);
+
+      it('opens a new thread for a repeated issue number, and still answers the same thread to the same issue', async () => {
+        const old = await issueIn(REPO_A, nurse.id);
+        githubEnv.GITHUB_ISSUES_REPO = REPO_B;
+        const current = await issueIn(REPO_B, doctor.id);
+
+        expect(current.id).not.toBe(old.id);
+        expect(current.githubIssueNumber).toBe(12);
+        expect(await issueIn(REPO_B, doctor.id)).toEqual(current);
+        expect(await issueIn(REPO_A, nurse.id)).toEqual(old);
+        expect(await db.inboxThread.count()).toBe(2);
+        expect(await reportsOf(nurse)).toEqual([old.id]);
+        expect(await reportsOf(doctor)).toEqual([current.id]);
+      });
+
+      it('treats the repository name as the same whatever its letter case', async () => {
+        const thread = await issueIn(REPO_A, nurse.id);
+        expect(await issueIn('Acme/Clinic-Issues', nurse.id)).toEqual(thread);
+        expect(
+          await service.appendExternalMessage(
+            'ACME/CLINIC-ISSUES',
+            12,
+            'dev-login',
+            'Looking',
+            'comment:case',
+          ),
+        ).toMatchObject({ body: 'Looking' });
+        expect(await db.inboxThread.count()).toBe(1);
+        expect(
+          await db.inboxMessage.count({ where: { threadId: thread.id } }),
+        ).toBe(2);
+      });
+
+      it('lands a developer message only in the thread of its own repository', async () => {
+        const old = await issueIn(REPO_A, nurse.id);
+        const current = await issueIn(REPO_B, doctor.id);
+        await service.appendExternalMessage(
+          REPO_B,
+          12,
+          'dev-login',
+          'Fixed',
+          'comment:b12',
+        );
+        const bodies = async (threadId: string) =>
+          (await db.inboxMessage.findMany({ where: { threadId } })).map(
+            (message) => message.body,
+          );
+        expect(await bodies(old.id)).toEqual(['It jams']);
+        expect(await bodies(current.id)).toHaveLength(2);
+        expect(
+          await service.appendExternalMessage(
+            'acme/other',
+            12,
+            'dev-login',
+            'Nowhere',
+            'comment:none',
+          ),
+        ).toBeNull();
+      });
+
+      it('refuses an issue number without a repository, and a repository without a number', async () => {
+        const insert = (
+          githubIssueRepo: string | null,
+          githubIssueNumber: number | null,
+        ) =>
+          db.inboxThread.create({
+            data: {
+              branchId,
+              createdById: nurse.id,
+              githubIssueRepo,
+              githubIssueNumber,
+            },
+          });
+        await expect(insert(null, 12)).rejects.toThrow(
+          /inbox_threads_github_issue_check/,
+        );
+        await expect(insert(REPO_A, null)).rejects.toThrow(
+          /inbox_threads_github_issue_check/,
+        );
+        await insert(REPO_A, 12);
+        await insert(null, null);
+      });
+    });
+
     it('stores every message under exactly one author', async () => {
       const { id } = await service.createIssueThread({
         branchId,
         reporterId: nurse.id,
+        issueRepo: REPO_A,
         issueNumber: 4103,
         subject: 'x',
         body: 'x',
@@ -628,6 +787,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         data: {
           id,
           branchId,
+          githubIssueRepo: githubIssueNumber ? REPO_A : undefined,
           githubIssueNumber,
           createdById: reception.id,
           createdAt,
@@ -788,17 +948,20 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         await service.createIssueThread({
           branchId,
           reporterId: doctor.id,
+          issueRepo: REPO_A,
           issueNumber: 601,
           subject: 'Printer jams',
           body: 'It jams',
         });
         await service.appendExternalMessage(
+          REPO_A,
           601,
           'dev',
           'Looking',
           'comment:601a',
         );
         await service.appendExternalMessage(
+          REPO_A,
           601,
           'dev',
           'Fixed',
@@ -1006,12 +1169,14 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         service.createIssueThread({
           branchId,
           reporterId: nurse.id,
+          issueRepo: REPO_A,
           issueNumber,
           subject: `Issue ${issueNumber}`,
           body: 'It jams',
         });
       const withDeveloper = await issue(4201);
       await service.appendExternalMessage(
+        REPO_A,
         4201,
         'dev-login',
         'Fixed in the next release',

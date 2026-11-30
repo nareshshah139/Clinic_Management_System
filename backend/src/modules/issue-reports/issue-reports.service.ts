@@ -34,6 +34,7 @@ export class IssueReportsService {
       await this.inbox.createIssueThread({
         branchId: reporter.branchId,
         reporterId: reporter.id,
+        issueRepo: this.github.issuesRepo,
         issueNumber: issue.number,
         subject: `Report #${issue.number}: ${report.title}`,
         body: [report.description, issue.url].filter(Boolean).join('\n\n'),

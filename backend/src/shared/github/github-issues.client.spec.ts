@@ -28,16 +28,16 @@ describe('GitHub client reading what shipped', () => {
     jest.restoreAllMocks();
   });
 
-  it('files issues and comments in the issues repository, and reads code and pull requests from the code repository', async () => {
+  it('files issues in the issues repository, comments in the repository it is given, and reads code and pull requests from the code repository', async () => {
     reply.body = { number: 5, html_url: 'https://github.com/acme/clinic-issues/issues/5', total_commits: 0, commits: [] };
     await client.createIssue({ title: 't', body: 'b', labels: [] });
-    await client.createComment(5, 'c');
+    await client.createComment('acme/old-issues', 5, 'c');
     await client.compareCommits('old', 'new');
     await client.mergedPullNumbersForCommit('abc');
     await client.getPullRequest(240);
     expect(urls).toEqual([
       'https://api.github.com/repos/acme/clinic-issues/issues',
-      'https://api.github.com/repos/acme/clinic-issues/issues/5/comments',
+      'https://api.github.com/repos/acme/old-issues/issues/5/comments',
       'https://api.github.com/repos/acme/clinic/compare/old...new',
       'https://api.github.com/repos/acme/clinic/commits/abc/pulls',
       'https://api.github.com/repos/acme/clinic/pulls/240',

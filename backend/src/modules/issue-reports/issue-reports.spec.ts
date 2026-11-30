@@ -171,6 +171,7 @@ describe('issue reports over HTTP', () => {
   });
 
   it('opens an inbox thread for the reporter once the issue is filed', async () => {
+    env = { ...env, GITHUB_ISSUES_REPO: 'acme/clinic' };
     replies = [respond(201, { number: 42, html_url: 'https://github.com/o/r/issues/42' })];
     const res = await post().field('kind', 'bug').field('title', '  Save fails ').field('description', 'Nothing happens');
     expect(res.status).toBe(201);
@@ -179,6 +180,7 @@ describe('issue reports over HTTP', () => {
       {
         branchId: 'b1',
         reporterId: 'u1',
+        issueRepo: 'acme/clinic',
         issueNumber: 42,
         subject: 'Report #42: Save fails',
         body: 'Nothing happens\n\nhttps://github.com/o/r/issues/42',

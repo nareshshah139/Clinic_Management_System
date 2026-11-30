@@ -54,10 +54,11 @@ databaseTests('GitHub webhook against PostgreSQL', () => {
       signature === null ? hook : hook.set('X-Hub-Signature-256', signature)
     ).send(raw);
   };
-  const conversation = async (issueNumber: number) => {
+  const conversation = async (issueNumber: number, issueRepo = REPO) => {
     const thread = await service.createIssueThread({
       branchId,
       reporterId: reporter.id,
+      issueRepo,
       issueNumber,
       subject: `Report #${issueNumber}: Printer jams`,
       body: 'It jams',
@@ -133,6 +134,19 @@ databaseTests('GitHub webhook against PostgreSQL', () => {
         .split(';')
         .find((statement) =>
           statement.includes('inbox_messages_author_check'),
+        )!,
+    );
+
+    await db.$executeRawUnsafe(
+      readFileSync(
+        resolve(
+          'prisma/migrations/20261130140000_inbox_issue_repo/migration.sql',
+        ),
+        'utf8',
+      )
+        .split(';')
+        .find((statement) =>
+          statement.includes('inbox_threads_github_issue_check'),
         )!,
     );
 
@@ -281,6 +295,24 @@ databaseTests('GitHub webhook against PostgreSQL', () => {
     env = { ...env, GITHUB_ISSUES_REPO: 'Acme/Clinic' };
     await deliver('issue_comment', comment(4206)).expect(200);
     expect(await read()).toHaveLength(2);
+  });
+
+  it('delivers a comment only to the thread of its own repository when two repositories have the same issue number', async () => {
+    const old = await conversation(12);
+    env = { ...env, GITHUB_ISSUES_REPO: 'acme/clinic-issues' };
+    const current = await conversation(12, 'acme/clinic-issues');
+
+    await deliver('issue_comment', {
+      ...comment(12),
+      repository: { full_name: 'acme/clinic-issues' },
+    }).expect(200);
+    await deliver('issues', {
+      ...issueState('closed', 12),
+      repository: { full_name: 'ACME/Clinic-Issues' },
+    }).expect(200);
+
+    expect(await current.read()).toHaveLength(3);
+    expect(await old.read()).toHaveLength(1);
   });
 
   it('trusts the issues repository and not the code repository', async () => {

@@ -86,8 +86,8 @@ export class GithubIssuesClient {
     return { number: this.field<number>(created, 'number'), url: this.field<string>(created, 'html_url') };
   }
 
-  async createComment(issueNumber: number, body: string): Promise<void> {
-    await this.expectOk('POST', `/repos/${this.issuesRepo}/issues/${issueNumber}/comments`, { body });
+  async createComment(repo: string, issueNumber: number, body: string): Promise<void> {
+    await this.expectOk('POST', `/repos/${repo}/issues/${issueNumber}/comments`, { body });
   }
 
   async compareCommits(base: string, head: string): Promise<CommitRange | null> {

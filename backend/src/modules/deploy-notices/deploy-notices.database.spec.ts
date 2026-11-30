@@ -69,10 +69,11 @@ databaseTests('Deploy notices against PostgreSQL', () => {
     branchId,
     role: reporter.role,
   });
-  const report = async (issueNumber: number) => {
+  const report = async (issueNumber: number, issueRepo = github.issuesRepo) => {
     const thread = await inbox.createIssueThread({
       branchId,
       reporterId: reporter.id,
+      issueRepo,
       issueNumber,
       subject: `Report #${issueNumber}: Printer jams`,
       body: 'It jams',
@@ -85,7 +86,12 @@ databaseTests('Deploy notices against PostgreSQL', () => {
   };
   const messagesOn = (issueNumber: number) =>
     db.inboxMessage.findMany({
-      where: { thread: { githubIssueNumber: issueNumber } },
+      where: {
+        thread: {
+          githubIssueRepo: github.issuesRepo,
+          githubIssueNumber: issueNumber,
+        },
+      },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
   const noticesOn = async (issueNumber: number) =>
@@ -132,6 +138,19 @@ databaseTests('Deploy notices against PostgreSQL', () => {
         .split(';')
         .find((statement) =>
           statement.includes('inbox_messages_author_check'),
+        )!,
+    );
+
+    await db.$executeRawUnsafe(
+      readFileSync(
+        resolve(
+          'prisma/migrations/20261130140000_inbox_issue_repo/migration.sql',
+        ),
+        'utf8',
+      )
+        .split(';')
+        .find((statement) =>
+          statement.includes('inbox_threads_github_issue_check'),
         )!,
     );
 
@@ -282,6 +301,29 @@ databaseTests('Deploy notices against PostgreSQL', () => {
     expect((await noticesOn(239)).map((m) => m.externalId)).toEqual([
       'deployed:239:240',
     ]);
+  });
+
+  it('tells only the reporter in the current issues repository when an old repository had the same issue number', async () => {
+    const old = await report(237, 'acme/clinic');
+    github.issuesRepo = 'acme/clinic-issues';
+    const current = await report(237);
+    await deployAs('sha-1');
+    ship([{ sha: 'c1', subject: 'fix(visits): keep both saves (#240)' }], {
+      240: { body: 'Fixes acme/clinic-issues#237' },
+    });
+
+    await expect(deployAs('sha-2')).resolves.toEqual({
+      status: 'announced',
+      planned: 1,
+      delivered: 1,
+    });
+
+    const notices = (threadId: string) =>
+      db.inboxMessage.count({
+        where: { threadId, externalAuthor: CLAUDE_AUTHOR },
+      });
+    expect(await notices(current)).toBe(1);
+    expect(await notices(old)).toBe(0);
   });
 
   it('posts nothing when the same deploy starts again', async () => {

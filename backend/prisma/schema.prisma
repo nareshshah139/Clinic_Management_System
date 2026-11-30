@@ -215,13 +215,15 @@ model DoctorTimeOff {
 
 /// Staff conversation inside one branch. Read state is one timestamp per participant: a message is unread
 /// for a participant when it is newer than lastReadAt and was written by someone else. A thread with
-/// githubIssueNumber carries the conversation about that GitHub issue with its reporter.
+/// githubIssueRepo (lowercased owner/name) and githubIssueNumber together identify the GitHub issue whose
+/// conversation with its reporter the thread carries; both are set or both are null.
 model InboxThread {
   id                String             @id @default(cuid())
   branchId          String
   subject           String?
   createdById       String
-  githubIssueNumber Int?               @unique
+  githubIssueRepo   String?
+  githubIssueNumber Int?
   createdAt         DateTime           @default(now())
   lastMessageAt     DateTime           @default(now())
   branch            Branch             @relation(fields: [branchId], references: [id])
@@ -229,6 +231,7 @@ model InboxThread {
   participants      InboxParticipant[]
   messages          InboxMessage[]
 
+  @@unique([githubIssueRepo, githubIssueNumber])
   @@index([branchId, lastMessageAt])
   @@map("inbox_threads")
 }
