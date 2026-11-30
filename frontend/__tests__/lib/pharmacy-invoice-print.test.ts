@@ -26,7 +26,7 @@ it('escapes every value it prints and heads the bill with the clinic identity', 
     patient: { name: '<img src=x onerror=alert(1)>', phone: '98765 43210' },
     lines: [{ name: 'Gel "A" & B', hsnCode: '<b>3004</b>', quantity: 2, unitPrice: 2277.32, discountPercent: 0, taxPercent: 12, totalAmount: 4554.64 }],
   });
-  expect(html).not.toContain('<img');
+  expect(html).not.toContain('<img src=x');
   expect(html).not.toContain('<script>');
   expect(html).not.toContain('<b>');
   expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');

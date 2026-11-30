@@ -1,7 +1,7 @@
 import { displayClinicDate, displayClinicDateTime } from '@/lib/date-display';
 import { downloadInvoicePdf } from '@/lib/download-invoice-pdf';
 import { getGlobalPrintStyleTag } from '@/lib/printStyles';
-import { escapeHtml, formatRupees, printHtml } from '@/lib/pharmacy-invoice-print';
+import { clinicHeader, escapeHtml, formatRupees, printHtml } from '@/lib/pharmacy-invoice-print';
 import { paymentModeLabel } from '@/lib/clinic-payment-modes';
 import { KIND_LABEL, STATUS_VIEW, type ClinicReceipt } from './clinic-bill-model';
 
@@ -16,7 +16,6 @@ const line = (label: string, value: string, className = '') => `<div class="${cl
  */
 export function renderClinicReceiptHtml({ bill, clinic, items, payments, notes }: ClinicReceipt): string {
   const voided = bill.status === 'CANCELLED';
-  const clinicLines = [clinic.address, clinic.phone && `Phone: ${clinic.phone}`, clinic.gstin && `GSTIN: ${clinic.gstin}`].filter(Boolean) as string[];
   const meta: [string, string][] = [
     ['Bill No', bill.billNo],
     ['Date', displayClinicDate(bill.billedAt)],
@@ -59,7 +58,7 @@ export function renderClinicReceiptHtml({ bill, clinic, items, payments, notes }
     </style>
   </head>
   <body>
-    <div class="clinic"><div class="clinic-name">${escapeHtml(clinic.name)}</div>${clinicLines.map((text) => `<div>${escapeHtml(text)}</div>`).join('')}</div>
+    ${clinicHeader(clinic)}
     <h1><span>Receipt</span><span class="status">${escapeHtml(STATUS_VIEW[bill.status].label)}</span></h1>
     <div class="meta">${meta.map(([label, value]) => `<span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong>`).join('')}</div>
     <div class="party"><span>Patient</span><strong>${escapeHtml(bill.patient.name)}</strong>${bill.patient.phone ? `<span>Mobile</span><span>${escapeHtml(bill.patient.phone)}</span>` : ''}</div>

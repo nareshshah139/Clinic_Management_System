@@ -1,7 +1,8 @@
 'use client';
 
 import { downloadInvoicePdf } from '@/lib/download-invoice-pdf';
-import { billPrintFromInvoice, renderPharmacyBillHtml } from '@/lib/pharmacy-invoice-print';
+import { billPrintFromInvoice, printBranchOf, renderPharmacyBillHtml, type PharmacyBillPrint } from '@/lib/pharmacy-invoice-print';
+import { useOptionalDashboardUser } from '@/components/layout/dashboard-user-context';
 import { isIssuedBillNumber } from '@/lib/bill-number';
 import { Spinner } from '@/components/ui/spinner';
 import { useState, useEffect, useRef, useCallback } from 'react';
@@ -318,6 +319,17 @@ export function PharmacyInvoiceBuilderFixed({
       }
     }
   }, [toast, billContext]);
+  const branchId = useOptionalDashboardUser()?.user?.branchId;
+  const [clinicBranch, setClinicBranch] = useState<PharmacyBillPrint['branch']>(null);
+  useEffect(() => {
+    if (!branchId) return;
+    let live = true;
+    apiClient
+      .getClinicDetails(branchId)
+      .then((branch) => { if (live) setClinicBranch(printBranchOf(branch)); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [branchId]);
   const [session, setSession] = useState<BillSession>(draft?.session ?? { kind: 'new' });
   const [billDiscount, setBillDiscount] = useState<BillDiscount | null>(draft?.billDiscount ?? null);
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(() =>
@@ -1660,8 +1672,10 @@ export function PharmacyInvoiceBuilderFixed({
     );
   };
 
-  const renderPrintHtml = (invoice: any, itemsData: InvoiceItem[], copyType: PharmacyInvoiceCopyType) =>
-    renderPharmacyBillHtml({ ...(Array.isArray(invoice?.lines) ? invoice : billPrintFromInvoice(invoice, itemsData)), copyType });
+  const renderPrintHtml = (invoice: any, itemsData: InvoiceItem[], copyType: PharmacyInvoiceCopyType) => {
+    const bill: PharmacyBillPrint = Array.isArray(invoice?.lines) ? invoice : billPrintFromInvoice(invoice, itemsData);
+    return renderPharmacyBillHtml({ ...bill, branch: bill.branch ?? clinicBranch, copyType });
+  };
 
   const openPrintPreview = (
     invoice: any,

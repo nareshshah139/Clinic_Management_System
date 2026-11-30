@@ -12,6 +12,7 @@ jest.mock('next/navigation', () => ({
 }));
 jest.mock('@/components/layout/dashboard-user-context', () => ({
   useDashboardUser: () => ({ user: { id: 'u1', role: mockRole }, loading: false }),
+  useOptionalDashboardUser: () => ({ user: { id: 'u1', role: mockRole }, loading: false }),
 }));
 jest.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: jest.fn() }) }));
 jest.mock('@/lib/api', () => ({ apiClient: {
