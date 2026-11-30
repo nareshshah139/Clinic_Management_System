@@ -5,7 +5,7 @@ import { enumLabel } from './labels';
 export const INBOX_PATH = '/dashboard/inbox';
 
 export type InboxStaff = { id: string; firstName: string; lastName: string; role: string };
-export type InboxAuthor = ({ kind: 'staff' } & InboxStaff) | { kind: 'developer'; login: string };
+export type InboxAuthor = ({ kind: 'staff' } & InboxStaff) | { kind: 'claude' } | { kind: 'developer'; login: string };
 export type InboxMessage = { id: string; body: string; createdAt: string; author: InboxAuthor };
 export type SentInboxMessage = InboxMessage & { forwardedToGithub?: boolean };
 export type InboxThreadSummary = {
@@ -27,7 +27,12 @@ const ROLE_ORDER: string[] = [
 
 export const staffName = (staff: Pick<InboxStaff, 'firstName' | 'lastName'>) => `${staff.firstName} ${staff.lastName}`.trim();
 
-export const authorName = (author: InboxAuthor) => (author.kind === 'staff' ? staffName(author) : `Developer (@${author.login})`);
+const CLAUDE_NOTICE_LABEL = 'Claude · fix deployed';
+
+export function authorName(author: InboxAuthor) {
+  if (author.kind === 'staff') return staffName(author);
+  return author.kind === 'claude' ? CLAUDE_NOTICE_LABEL : `Developer (@${author.login})`;
+}
 
 export function participantsLabel(thread: Pick<InboxThreadSummary, 'participants' | 'githubIssueNumber'>, meId: string | undefined) {
   const others = thread.participants.filter((participant) => participant.id !== meId).map(staffName);

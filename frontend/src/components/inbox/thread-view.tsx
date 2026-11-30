@@ -6,12 +6,17 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { displayClinicDateTime } from '@/lib/date-display';
-import { INBOX_LIMITS, authorName, participantsLabel, type InboxMessage, type InboxThreadDetail } from '@/lib/inbox';
+import { INBOX_LIMITS, authorName, participantsLabel, type InboxAuthor, type InboxMessage, type InboxThreadDetail } from '@/lib/inbox';
 import { cn } from '@/lib/utils';
+
+const OTHERS_BUBBLE: Record<InboxAuthor['kind'], string> = {
+  staff: 'bg-muted text-foreground',
+  developer: 'border border-info-border bg-info-soft text-info-text',
+  claude: 'border border-success-border bg-success-soft text-success-text',
+};
 
 function MessageBubble({ message, meId, undelivered }: { message: InboxMessage; meId: string | undefined; undelivered: boolean }) {
   const own = message.author.kind === 'staff' && message.author.id === meId;
-  const developer = message.author.kind === 'developer';
   return (
     <li className={cn('flex min-w-0 flex-col gap-1', own ? 'items-end' : 'items-start')}>
       <span className="max-w-full truncate text-xs text-muted-foreground">
@@ -20,9 +25,7 @@ function MessageBubble({ message, meId, undelivered }: { message: InboxMessage; 
       <p
         className={cn(
           'max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm',
-          own && 'bg-primary text-primary-foreground',
-          developer && 'border border-info-border bg-info-soft text-info-text',
-          !own && !developer && 'bg-muted text-foreground',
+          own ? 'bg-primary text-primary-foreground' : OTHERS_BUBBLE[message.author.kind],
         )}
       >
         {message.body}

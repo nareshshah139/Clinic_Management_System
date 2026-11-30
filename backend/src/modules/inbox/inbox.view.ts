@@ -12,6 +12,7 @@ export const WITH_SENDER = {
 } satisfies Prisma.InboxMessageInclude;
 
 export const PREVIEW_LENGTH = 160;
+export const CLAUDE_AUTHOR = 'Claude (deploy notice)';
 
 export type StaffView = Prisma.UserGetPayload<{ select: typeof STAFF_SELECT }>;
 export type MessageRow = Prisma.InboxMessageGetPayload<{
@@ -19,14 +20,15 @@ export type MessageRow = Prisma.InboxMessageGetPayload<{
 }>;
 export type InboxAuthor =
   | ({ kind: 'staff' } & StaffView)
+  | { kind: 'claude' }
   | { kind: 'developer'; login: string };
 
 export function toAuthor(
   message: Pick<MessageRow, 'sender' | 'externalAuthor'>,
 ): InboxAuthor {
-  return message.sender
-    ? { kind: 'staff', ...message.sender }
-    : { kind: 'developer', login: message.externalAuthor as string };
+  if (message.sender) return { kind: 'staff', ...message.sender };
+  if (message.externalAuthor === CLAUDE_AUTHOR) return { kind: 'claude' };
+  return { kind: 'developer', login: message.externalAuthor as string };
 }
 
 export function toMessage(message: MessageRow) {

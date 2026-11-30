@@ -1,7 +1,12 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CreateThreadDto, MAX_BODY_LENGTH } from './dto/inbox.dto';
-import { PREVIEW_LENGTH, toAuthor, toPreview } from './inbox.view';
+import {
+  CLAUDE_AUTHOR,
+  PREVIEW_LENGTH,
+  toAuthor,
+  toPreview,
+} from './inbox.view';
 
 const staff = {
   id: 'u1',
@@ -34,6 +39,19 @@ describe('inbox message author', () => {
       kind: 'developer',
       login: 'octocat',
     });
+  });
+
+  it('names a deploy notice as Claude, without exposing the stored author', () => {
+    expect(
+      toAuthor(
+        row({ senderId: null, sender: null, externalAuthor: CLAUDE_AUTHOR }),
+      ),
+    ).toEqual({ kind: 'claude' });
+  });
+
+  it('cannot be mistaken for a developer, because no GitHub login looks like it', () => {
+    const githubLogin = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i;
+    expect(CLAUDE_AUTHOR).not.toMatch(githubLogin);
   });
 
   it('cuts a long preview and leaves a short one whole', () => {

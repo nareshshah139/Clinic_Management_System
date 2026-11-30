@@ -93,6 +93,30 @@ describe('Inbox page', () => {
     await waitFor(() => expect(within(screen.getByRole('list', { name: 'Conversations' })).queryAllByLabelText(/unread/)).toHaveLength(0));
   });
 
+  it('shows a deploy notice as Claude rather than a developer, in the conversation and in the list', async () => {
+    query = 'thread=t1';
+    const fixed = 'The fix for your report is now live. Reload the app to get it.';
+    api.getInboxThreads.mockResolvedValue([
+      summary({ githubIssueNumber: 412, lastMessage: { body: fixed, createdAt: iso(1), author: { kind: 'claude' } } }),
+    ]);
+    api.getInboxThread.mockResolvedValue(detail({
+      githubIssueNumber: 412,
+      messages: [
+        { id: 'm1', body: 'The printer jams', createdAt: iso(30), author: { kind: 'staff', ...me } },
+        { id: 'm2', body: fixed, createdAt: iso(1), author: { kind: 'claude' } },
+      ],
+    }));
+    render(<InboxPage />);
+    const messages = await screen.findByRole('list', { name: 'Messages' });
+    const notice = within(messages).getAllByRole('listitem')[1];
+    expect(notice).toHaveClass('items-start');
+    expect(notice).toHaveTextContent('Claude · fix deployed');
+    expect(notice).toHaveTextContent(fixed);
+    expect(notice).not.toHaveTextContent('Developer');
+    const [row] = within(screen.getByRole('list', { name: 'Conversations' })).getAllByRole('button');
+    expect(row).toHaveTextContent(`Claude · fix deployed: ${fixed}`);
+  });
+
   it('sends a reply with Ctrl+Enter and keeps Enter for a new line', async () => {
     query = 'thread=t1';
     api.sendInboxMessage.mockResolvedValue({ id: 'm3' });
