@@ -1,12 +1,8 @@
+import type { PullRequestRecord } from '../../shared/github/github-issues.client';
+
 export const DEFAULT_STAFF_NOTE =
   'The fix for your report is now live. Reload the app to get it.';
 export const STAFF_NOTE_MAX_CHARS = 1000;
-
-export interface ShippedPull {
-  number: number;
-  body: string | null;
-  merged: boolean;
-}
 
 export interface Notice {
   issue: number;
@@ -50,7 +46,7 @@ export function staffNote(body: string | null): string {
   );
 }
 
-export function planNotices(pulls: readonly ShippedPull[]): Notice[] {
+export function planNotices(pulls: readonly PullRequestRecord[]): Notice[] {
   const byNumber = new Map(pulls.map((pull) => [pull.number, pull]));
   return [...byNumber.values()]
     .filter((pull) => pull.merged)

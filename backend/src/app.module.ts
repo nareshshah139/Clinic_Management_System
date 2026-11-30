@@ -1,5 +1,6 @@
 import { VoiceFillModule } from './modules/voice-fill/voice-fill.module';
 import { IssueReportsModule } from './modules/issue-reports/issue-reports.module';
+import { DeployNoticesModule } from './modules/deploy-notices/deploy-notices.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
@@ -78,6 +79,7 @@ const fullFeatureModules = [
   GoogleCalendarModule,
   VoiceFillModule,
   IssueReportsModule,
+  DeployNoticesModule,
 ];
 
 const minimalModules = [AuthModule];
