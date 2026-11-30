@@ -14,7 +14,15 @@ import { PageHeader } from '@/components/ui/page-header';
 import { LoadingSkeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
 import { apiClient } from '@/lib/api';
-import { INBOX_PATH, type InboxStaff, type InboxThreadDetail, type InboxThreadSummary } from '@/lib/inbox';
+import {
+  INBOX_PATH,
+  appendThreadPage,
+  mergeFirstThreadPage,
+  mergeMessages,
+  type InboxStaff,
+  type InboxThreadDetail,
+  type InboxThreadPage,
+} from '@/lib/inbox';
 import { getErrorMessage } from '@/lib/utils';
 
 const REFRESH_MS = 15_000;
@@ -32,9 +40,14 @@ function InboxContent() {
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
 
-  const [threads, setThreads] = useState<InboxThreadSummary[]>([]);
+  const [list, setList] = useState<InboxThreadPage>({ threads: [], nextCursor: null });
   const [listState, setListState] = useState<Load>('loading');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadingMoreRef = useRef(false);
   const [open, setOpen] = useState<OpenThread | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [composing, setComposing] = useState(false);
   const [recipients, setRecipients] = useState<InboxStaff[] | null>(null);
   const [sending, setSending] = useState(false);
@@ -42,33 +55,112 @@ function InboxContent() {
 
   const markRead = useCallback(async (id: string) => {
     await apiClient.markInboxThreadRead(id);
-    setThreads((current) => current.map((thread) => (thread.id === id ? { ...thread, unreadCount: 0 } : thread)));
+    setList((current) => ({
+      ...current,
+      threads: current.threads.map((thread) => (thread.id === id ? { ...thread, unreadCount: 0 } : thread)),
+    }));
     announceInboxChanged();
   }, []);
 
   const loadThreads = useCallback(async () => {
     try {
-      const list = await apiClient.getInboxThreads();
-      setThreads(list);
+      const page = await apiClient.getInboxThreads();
+      setList((current) =>
+        current.threads.length === 0
+          ? page
+          : { threads: mergeFirstThreadPage(current.threads, page.threads), nextCursor: current.nextCursor },
+      );
       setListState('ready');
-      return list;
+      return page.threads;
     } catch {
       setListState((current) => (current === 'ready' ? 'ready' : 'failed'));
       return null;
     }
   }, []);
 
+  const appendToOpen = useCallback((id: string, messages: InboxThreadDetail['messages'], newerCursor?: string) => {
+    setOpen((current) =>
+      current?.state === 'ready' && current.thread.id === id
+        ? {
+            state: 'ready',
+            thread: {
+              ...current.thread,
+              messages: mergeMessages(current.thread.messages, messages),
+              newerCursor: newerCursor ?? current.thread.newerCursor,
+            },
+          }
+        : current,
+    );
+  }, []);
+
+  const syncOpen = useCallback(
+    async (id: string) => {
+      const current = openRef.current;
+      if (current?.state === 'failed') {
+        const thread = await apiClient.getInboxThread(id);
+        if (selectedRef.current === id) setOpen({ state: 'ready', thread });
+        return;
+      }
+      let cursor = current?.state === 'ready' && current.thread.id === id ? current.thread.newerCursor : null;
+      while (cursor) {
+        const page = await apiClient.getInboxMessagesAfter(id, cursor);
+        if (selectedRef.current !== id) return;
+        appendToOpen(id, page.messages, page.newerCursor);
+        cursor = page.hasMore ? page.newerCursor : null;
+      }
+    },
+    [appendToOpen],
+  );
+
   const refresh = useCallback(async () => {
-    const list = await loadThreads();
+    const first = await loadThreads();
     const id = selectedRef.current;
     if (!id) return;
     try {
-      const thread = await apiClient.getInboxThread(id);
-      if (selectedRef.current !== id) return;
-      setOpen({ state: 'ready', thread });
-      if (list?.find((item) => item.id === id)?.unreadCount) await markRead(id);
+      await syncOpen(id);
+      if (first?.find((item) => item.id === id)?.unreadCount) await markRead(id);
     } catch {}
-  }, [loadThreads, markRead]);
+  }, [loadThreads, syncOpen, markRead]);
+
+  const loadMore = async () => {
+    if (!list.nextCursor || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    try {
+      const page = await apiClient.getInboxThreads({ cursor: list.nextCursor });
+      setList((current) => ({ threads: appendThreadPage(current.threads, page.threads), nextCursor: page.nextCursor }));
+    } catch (error) {
+      toast({ title: 'Could not load more conversations', description: getErrorMessage(error), variant: 'destructive' });
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  };
+
+  const loadOlder = async () => {
+    const current = openRef.current;
+    if (current?.state !== 'ready' || !current.thread.olderCursor) return false;
+    const { id, olderCursor } = current.thread;
+    setLoadingOlder(true);
+    try {
+      const page = await apiClient.getInboxMessagesBefore(id, olderCursor);
+      if (selectedRef.current !== id) return false;
+      setOpen((latest) =>
+        latest?.state === 'ready' && latest.thread.id === id
+          ? {
+              state: 'ready',
+              thread: { ...latest.thread, messages: mergeMessages(latest.thread.messages, page.messages), olderCursor: page.olderCursor },
+            }
+          : latest,
+      );
+      return true;
+    } catch (error) {
+      toast({ title: 'Could not load earlier messages', description: getErrorMessage(error), variant: 'destructive' });
+      return false;
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   useEffect(() => {
     void loadThreads();
@@ -135,9 +227,10 @@ function InboxContent() {
     if (!id) return false;
     setSending(true);
     try {
-      const sent = await apiClient.sendInboxMessage(id, body);
-      if (sent.forwardedToGithub === false) setUndeliveredIds((current) => new Set(current).add(sent.id));
-      await refresh();
+      const { forwardedToGithub, ...message } = await apiClient.sendInboxMessage(id, body);
+      if (forwardedToGithub === false) setUndeliveredIds((current) => new Set(current).add(message.id));
+      appendToOpen(id, [message]);
+      void loadThreads();
       return true;
     } catch (error) {
       toast({ title: 'Message not sent', description: getErrorMessage(error), variant: 'destructive' });
@@ -168,7 +261,17 @@ function InboxContent() {
   ) : !selectedId || !open ? (
     <EmptyState title="Select a conversation" description="Choose one from the list, or start a new message." className="m-auto" />
   ) : open.state === 'ready' ? (
-    <ThreadView key={open.thread.id} thread={open.thread} meId={meId} sending={sending} undeliveredIds={undeliveredIds} onBack={back} onSend={send} />
+    <ThreadView
+      key={open.thread.id}
+      thread={open.thread}
+      meId={meId}
+      sending={sending}
+      undeliveredIds={undeliveredIds}
+      loadingOlder={loadingOlder}
+      onBack={back}
+      onSend={send}
+      onLoadOlder={loadOlder}
+    />
   ) : open.state === 'loading' ? (
     <LoadingSkeleton label="Loading the conversation…" />
   ) : (
@@ -203,7 +306,15 @@ function InboxContent() {
               action={<Button variant="outline" onClick={() => void loadThreads()}>Try again</Button>}
             />
           ) : (
-            <ThreadList threads={threads} selectedId={selectedId} meId={meId} onSelect={select} />
+            <ThreadList
+              threads={list.threads}
+              selectedId={selectedId}
+              meId={meId}
+              onSelect={select}
+              hasMore={list.nextCursor !== null}
+              loadingMore={loadingMore}
+              onLoadMore={() => void loadMore()}
+            />
           )}
         </div>
         <div className={`min-h-0 min-w-0 flex-col md:flex ${showDetail ? 'flex' : 'hidden'}`}>{detail}</div>

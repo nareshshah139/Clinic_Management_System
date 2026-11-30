@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import InboxPage from './page';
 
@@ -18,6 +18,8 @@ jest.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
 const api = {
   getInboxThreads: jest.fn(),
   getInboxThread: jest.fn(),
+  getInboxMessagesBefore: jest.fn(),
+  getInboxMessagesAfter: jest.fn(),
   getInboxRecipients: jest.fn(),
   markInboxThreadRead: jest.fn(),
   sendInboxMessage: jest.fn(),
@@ -43,6 +45,7 @@ const detail = (overrides: object = {}) => ({
     { id: 'm1', body: 'Please share the rota', createdAt: iso(30), author: { kind: 'staff', ...me } },
     { id: 'm2', body: 'Can you cover Friday?', createdAt: iso(5), author: { kind: 'staff', ...asha } },
   ],
+  olderCursor: null, newerCursor: 'n1',
   ...overrides,
 });
 
@@ -51,7 +54,10 @@ beforeEach(() => {
   replace.mockReset();
   toast.mockReset();
   Object.values(api).forEach((mock) => mock.mockReset());
-  api.getInboxThreads.mockResolvedValue([summary(), summary({ id: 't2', subject: null, participants: [me, meera], unreadCount: 0, lastMessage: { body: 'Thanks', createdAt: iso(300), author: { kind: 'staff', ...me } }, lastMessageAt: iso(300) })]);
+  api.getInboxThreads.mockResolvedValue({
+    threads: [summary(), summary({ id: 't2', subject: null, participants: [me, meera], unreadCount: 0, lastMessage: { body: 'Thanks', createdAt: iso(300), author: { kind: 'staff', ...me } }, lastMessageAt: iso(300) })],
+    nextCursor: null,
+  });
   api.getInboxThread.mockResolvedValue(detail());
   api.getInboxRecipients.mockResolvedValue([asha, vikram, meera]);
   api.markInboxThreadRead.mockResolvedValue({ lastReadAt: iso(0) });
@@ -97,9 +103,10 @@ describe('Inbox page', () => {
   it('shows a deploy notice as Claude rather than a developer, in the conversation and in the list', async () => {
     query = 'thread=t1';
     const fixed = 'The fix for your report is now live. Reload the app to get it.';
-    api.getInboxThreads.mockResolvedValue([
-      summary({ githubIssueNumber: 412, lastMessage: { body: fixed, createdAt: iso(1), author: { kind: 'claude' } } }),
-    ]);
+    api.getInboxThreads.mockResolvedValue({
+      threads: [summary({ githubIssueNumber: 412, lastMessage: { body: fixed, createdAt: iso(1), author: { kind: 'claude' } } })],
+      nextCursor: null,
+    });
     api.getInboxThread.mockResolvedValue(detail({
       githubIssueNumber: 412,
       messages: [
@@ -120,7 +127,7 @@ describe('Inbox page', () => {
 
   it('sends a reply with Ctrl+Enter and keeps Enter for a new line', async () => {
     query = 'thread=t1';
-    api.sendInboxMessage.mockResolvedValue({ id: 'm3' });
+    api.sendInboxMessage.mockResolvedValue({ id: 'm3', body: 'Yes\nI can', createdAt: iso(0), author: { kind: 'staff', ...me } });
     const user = userEvent.setup();
     render(<InboxPage />);
     const box = await screen.findByRole('textbox', { name: 'Reply' });
@@ -143,8 +150,8 @@ describe('Inbox page', () => {
     const reply = { id: 'm2', body: 'Thanks', createdAt: iso(0), author: { kind: 'staff', ...me } };
     const sendThanks = async (forwardedToGithub: boolean | undefined) => {
       query = 'thread=t1';
-      api.getInboxThread.mockResolvedValueOnce(issueDetail()).mockResolvedValue(issueDetail([reply]));
-      api.sendInboxMessage.mockResolvedValue({ id: 'm2', ...(forwardedToGithub === undefined ? {} : { forwardedToGithub }) });
+      api.getInboxThread.mockResolvedValue(issueDetail());
+      api.sendInboxMessage.mockResolvedValue({ ...reply, ...(forwardedToGithub === undefined ? {} : { forwardedToGithub }) });
       const user = userEvent.setup();
       render(<InboxPage />);
       await user.type(await screen.findByRole('textbox', { name: 'Reply' }), 'Thanks');
@@ -157,7 +164,7 @@ describe('Inbox page', () => {
     it('says above the reply box that replies are public on GitHub, and keeps saying it after a send', async () => {
       query = 'thread=t1';
       api.getInboxThread.mockResolvedValue(issueDetail());
-      api.sendInboxMessage.mockResolvedValue({ id: 'm2', forwardedToGithub: true });
+      api.sendInboxMessage.mockResolvedValue({ ...reply, forwardedToGithub: true });
       const user = userEvent.setup();
       render(<InboxPage />);
       const box = await screen.findByRole('textbox', { name: 'Reply' });
@@ -244,5 +251,196 @@ describe('Inbox page', () => {
     expect(within(form).getByRole('button', { name: 'Send' })).toBeDisabled();
     await user.click(within(form).getByRole('checkbox', { name: /Meera Iyer/ }));
     expect(within(form).getByRole('button', { name: 'Send' })).toBeEnabled();
+  });
+});
+
+describe('Inbox paging', () => {
+  const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  const rows = () => within(screen.getByRole('list', { name: 'Conversations' })).getAllByRole('button').map((row) => row.textContent ?? '');
+  const subjects = () => rows().map((row) => row.match(/Rota|Cover|Stock|Fresh/)?.[0]);
+  const bodies = () => within(screen.getByRole('list', { name: 'Messages' })).getAllByRole('listitem').map((item) => item.querySelector('p')?.textContent);
+  const message = (id: string, body: string, minutesAgo: number, author: object = { kind: 'staff', ...asha }) => ({ id, body, createdAt: iso(minutesAgo), author });
+  const thread = (id: string, subject: string, body: string, minutesAgo: number) =>
+    summary({ id, subject, unreadCount: 0, lastMessageAt: iso(minutesAgo), lastMessage: { body, createdAt: iso(minutesAgo), author: { kind: 'staff', ...asha } } });
+
+  describe('the conversation list', () => {
+    const rota = thread('t1', 'Rota', 'Hello', 10);
+    const cover = thread('t2', 'Cover', 'Hi', 20);
+    const stock = thread('t3', 'Stock', 'Ok', 30);
+    let firstPage: object;
+
+    beforeEach(() => {
+      firstPage = { threads: [rota, cover], nextCursor: 'c1' };
+      api.getInboxThreads.mockImplementation(async (params?: { cursor?: string }) =>
+        params?.cursor === 'c1' ? { threads: [stock], nextCursor: null } : firstPage,
+      );
+    });
+
+    it('adds the next page on request and drops the button once nothing older is left', async () => {
+      const user = userEvent.setup();
+      render(<InboxPage />);
+      await user.click(await screen.findByRole('button', { name: 'Load more conversations' }));
+      await waitFor(() => expect(rows()).toHaveLength(3));
+      expect(api.getInboxThreads).toHaveBeenLastCalledWith({ cursor: 'c1' });
+      expect(subjects()).toEqual(['Rota', 'Cover', 'Stock']);
+      expect(screen.queryByRole('button', { name: 'Load more conversations' })).toBeNull();
+    });
+
+    it('loads the next page by itself when the end of the list comes into view', async () => {
+      let intersect: (() => void) | undefined;
+      class FakeObserver {
+        constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+          intersect = () => callback([{ isIntersecting: true }]);
+        }
+        observe() {}
+        disconnect() {}
+      }
+      (global as { IntersectionObserver?: unknown }).IntersectionObserver = FakeObserver;
+      try {
+        render(<InboxPage />);
+        await screen.findByRole('button', { name: 'Load more conversations' });
+        await act(async () => intersect?.());
+        await waitFor(() => expect(rows()).toHaveLength(3));
+      } finally {
+        delete (global as { IntersectionObserver?: unknown }).IntersectionObserver;
+      }
+    });
+
+    it('merges a polled first page without repeating a conversation, moving the updated one up and keeping the older pages', async () => {
+      const user = userEvent.setup();
+      render(<InboxPage />);
+      await user.click(await screen.findByRole('button', { name: 'Load more conversations' }));
+      await waitFor(() => expect(rows()).toHaveLength(3));
+
+      firstPage = { threads: [thread('t2', 'Cover', 'Brand new reply', 1), rota], nextCursor: 'c9' };
+      await poll();
+      await waitFor(() => expect(rows()[0]).toContain('Brand new reply'));
+      expect(subjects()).toEqual(['Cover', 'Rota', 'Stock']);
+      expect(screen.queryByRole('button', { name: 'Load more conversations' })).toBeNull();
+    });
+
+    it('shows a conversation that started after the list was loaded, above the rest', async () => {
+      render(<InboxPage />);
+      await screen.findByRole('list', { name: 'Conversations' });
+      firstPage = { threads: [thread('t9', 'Fresh', 'Just now', 0), rota, cover], nextCursor: 'c1' };
+      await poll();
+      await waitFor(() => expect(rows()).toHaveLength(4));
+      expect(subjects()).toEqual(['Fresh', 'Rota', 'Cover', undefined]);
+    });
+  });
+
+  describe('an open conversation', () => {
+    const newest = [message('m3', 'Third', 20), message('m4', 'Fourth', 10)];
+    const opened = (overrides: object = {}) => detail({ messages: newest, olderCursor: 'o1', newerCursor: 'n1', ...overrides });
+    const scroller = () => screen.getByRole('list', { name: 'Messages' }).parentElement as HTMLElement;
+    const geometry = (node: HTMLElement, client: number, height: number) => {
+      const state = { top: 0, height };
+      Object.defineProperty(node, 'scrollHeight', { configurable: true, get: () => state.height });
+      Object.defineProperty(node, 'clientHeight', { configurable: true, get: () => client });
+      Object.defineProperty(node, 'scrollTop', { configurable: true, get: () => state.top, set: (value: number) => { state.top = value; } });
+      return state;
+    };
+
+    beforeEach(() => {
+      query = 'thread=t1';
+      api.getInboxThread.mockResolvedValue(opened());
+    });
+
+    it('loads earlier messages above the ones on screen, in order, and then hides the button', async () => {
+      api.getInboxMessagesBefore.mockResolvedValue({ messages: [message('m1', 'First', 40), message('m2', 'Second', 30)], olderCursor: null });
+      const user = userEvent.setup();
+      render(<InboxPage />);
+      await screen.findByRole('list', { name: 'Messages' });
+      expect(bodies()).toEqual(['Third', 'Fourth']);
+      await user.click(screen.getByRole('button', { name: 'Load earlier messages' }));
+      await waitFor(() => expect(bodies()).toEqual(['First', 'Second', 'Third', 'Fourth']));
+      expect(api.getInboxMessagesBefore).toHaveBeenCalledWith('t1', 'o1');
+      expect(screen.queryByRole('button', { name: 'Load earlier messages' })).toBeNull();
+    });
+
+    it('offers no earlier messages when the conversation is already whole', async () => {
+      api.getInboxThread.mockResolvedValue(opened({ olderCursor: null }));
+      render(<InboxPage />);
+      await screen.findByRole('list', { name: 'Messages' });
+      expect(screen.queryByRole('button', { name: 'Load earlier messages' })).toBeNull();
+    });
+
+    it('keeps the reader at the same message when earlier ones are added above', async () => {
+      const user = userEvent.setup();
+      render(<InboxPage />);
+      await screen.findByRole('list', { name: 'Messages' });
+      const view = geometry(scroller(), 300, 1000);
+      fireEvent.scroll(scroller());
+      api.getInboxMessagesBefore.mockImplementation(async () => {
+        view.height = 1800;
+        return { messages: [message('m1', 'First', 40), message('m2', 'Second', 30)], olderCursor: null };
+      });
+      await user.click(screen.getByRole('button', { name: 'Load earlier messages' }));
+      await waitFor(() => expect(bodies()).toHaveLength(4));
+      expect(view.top).toBe(800);
+    });
+
+    it('asks only for what is newer than the last message it has, and adds it once', async () => {
+      api.getInboxMessagesAfter
+        .mockResolvedValueOnce({ messages: [message('m5', 'Fifth', 2)], newerCursor: 'n2', hasMore: true })
+        .mockResolvedValueOnce({ messages: [message('m5', 'Fifth', 2), message('m6', 'Sixth', 1)], newerCursor: 'n3', hasMore: false });
+      render(<InboxPage />);
+      await screen.findByRole('list', { name: 'Messages' });
+      await poll();
+      await waitFor(() => expect(bodies()).toEqual(['Third', 'Fourth', 'Fifth', 'Sixth']));
+      expect(api.getInboxMessagesAfter.mock.calls).toEqual([['t1', 'n1'], ['t1', 'n2']]);
+      expect(api.getInboxThread).toHaveBeenCalledTimes(1);
+      expect(api.markInboxThreadRead).toHaveBeenCalledTimes(2);
+    });
+
+    it('opens a conversation that failed to load as soon as a poll can reach it', async () => {
+      api.getInboxThread.mockRejectedValueOnce(new Error('offline'));
+      render(<InboxPage />);
+      expect(await screen.findByText('Could not load this conversation')).toBeInTheDocument();
+      await poll();
+      expect(await screen.findByRole('list', { name: 'Messages' })).toBeInTheDocument();
+      expect(bodies()).toEqual(['Third', 'Fourth']);
+    });
+
+    it('adds a sent reply without fetching the conversation again', async () => {
+      api.sendInboxMessage.mockResolvedValue(message('m9', 'On it', 0, { kind: 'staff', ...me }));
+      const user = userEvent.setup();
+      render(<InboxPage />);
+      await user.type(await screen.findByRole('textbox', { name: 'Reply' }), 'On it');
+      await user.click(screen.getByRole('button', { name: 'Send' }));
+      await waitFor(() => expect(bodies()).toEqual(['Third', 'Fourth', 'On it']));
+      expect(api.getInboxThread).toHaveBeenCalledTimes(1);
+      expect(api.getInboxMessagesAfter).not.toHaveBeenCalled();
+    });
+
+    it('leaves a reader who has scrolled up where they are and offers New messages to jump down', async () => {
+      api.getInboxMessagesAfter.mockResolvedValue({ messages: [message('m5', 'Fifth', 1)], newerCursor: 'n2', hasMore: false });
+      const user = userEvent.setup();
+      render(<InboxPage />);
+      await screen.findByRole('list', { name: 'Messages' });
+      const view = geometry(scroller(), 300, 1000);
+      fireEvent.scroll(scroller());
+      view.height = 1100;
+      await poll();
+      const pill = await screen.findByRole('button', { name: 'New messages' });
+      expect(view.top).toBe(0);
+      await user.click(pill);
+      expect(view.top).toBe(1100);
+      expect(screen.queryByRole('button', { name: 'New messages' })).toBeNull();
+    });
+
+    it('keeps a reader who is at the bottom pinned to it as messages arrive', async () => {
+      api.getInboxMessagesAfter.mockResolvedValue({ messages: [message('m5', 'Fifth', 1)], newerCursor: 'n2', hasMore: false });
+      render(<InboxPage />);
+      await screen.findByRole('list', { name: 'Messages' });
+      const view = geometry(scroller(), 300, 1000);
+      view.top = 650;
+      fireEvent.scroll(scroller());
+      view.height = 1100;
+      await poll();
+      await waitFor(() => expect(bodies()).toHaveLength(3));
+      expect(view.top).toBe(1100);
+      expect(screen.queryByRole('button', { name: 'New messages' })).toBeNull();
+    });
   });
 });

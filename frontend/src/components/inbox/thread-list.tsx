@@ -1,23 +1,32 @@
 'use client';
 
+import { useRef } from 'react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { cn } from '@/lib/utils';
 import { authorName, participantsLabel, relativeTime, type InboxThreadSummary } from '@/lib/inbox';
+import { useWhenVisible } from './use-when-visible';
 
 type ThreadListProps = {
   threads: InboxThreadSummary[];
   selectedId: string | null;
   meId: string | undefined;
   onSelect: (id: string) => void;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
 };
 
-export function ThreadList({ threads, selectedId, meId, onSelect }: ThreadListProps) {
+export function ThreadList({ threads, selectedId, meId, onSelect, hasMore, loadingMore, onLoadMore }: ThreadListProps) {
+  const list = useRef<HTMLUListElement>(null);
+  const more = useRef<HTMLLIElement>(null);
+  useWhenVisible(more, list, hasMore && !loadingMore, onLoadMore, threads.length);
   if (threads.length === 0) {
     return <EmptyState title="No messages yet" description="Start a conversation with a colleague using New message." />;
   }
   return (
-    <ul aria-label="Conversations" className="min-h-0 flex-1 divide-y divide-border overflow-y-auto">
+    <ul ref={list} aria-label="Conversations" className="min-h-0 flex-1 divide-y divide-border overflow-y-auto">
       {threads.map((thread) => {
         const unread = thread.unreadCount > 0;
         const last = thread.lastMessage;
@@ -54,6 +63,13 @@ export function ThreadList({ threads, selectedId, meId, onSelect }: ThreadListPr
           </li>
         );
       })}
+      {hasMore && (
+        <li ref={more} className="p-2">
+          <Button type="button" variant="ghost" size="sm" className="w-full" disabled={loadingMore} onClick={onLoadMore}>
+            Load more conversations
+          </Button>
+        </li>
+      )}
     </ul>
   );
 }

@@ -18,7 +18,14 @@ export type InboxThreadSummary = {
   lastMessage: { body: string; createdAt: string; author: InboxAuthor } | null;
   unreadCount: number;
 };
-export type InboxThreadDetail = Omit<InboxThreadSummary, 'lastMessage' | 'unreadCount'> & { messages: InboxMessage[] };
+export type InboxThreadPage = { threads: InboxThreadSummary[]; nextCursor: string | null };
+export type InboxThreadDetail = Omit<InboxThreadSummary, 'lastMessage' | 'unreadCount'> & {
+  messages: InboxMessage[];
+  olderCursor: string | null;
+  newerCursor: string | null;
+};
+export type InboxOlderMessages = { messages: InboxMessage[]; olderCursor: string | null };
+export type InboxNewerMessages = { messages: InboxMessage[]; newerCursor: string; hasMore: boolean };
 
 const ROLE_ORDER: string[] = [
   UserRole.OWNER, UserRole.ADMIN, UserRole.MANAGER, UserRole.DOCTOR, UserRole.NURSE,
@@ -59,3 +66,21 @@ export function groupByRole(recipients: InboxStaff[]): RecipientGroup[] {
 }
 
 export const INBOX_LIMITS = { body: 4000, subject: 120, recipients: 50 } as const;
+
+const withoutIds = <T extends { id: string }>(items: T[], taken: T[]) => {
+  const ids = new Set(taken.map((item) => item.id));
+  return items.filter((item) => !ids.has(item.id));
+};
+
+export const mergeFirstThreadPage = (loaded: InboxThreadSummary[], first: InboxThreadSummary[]) => [
+  ...first,
+  ...withoutIds(loaded, first),
+];
+
+export const appendThreadPage = (loaded: InboxThreadSummary[], next: InboxThreadSummary[]) => [
+  ...loaded,
+  ...withoutIds(next, loaded),
+];
+
+export const mergeMessages = (current: InboxMessage[], incoming: InboxMessage[]) =>
+  [...current, ...withoutIds(incoming, current)].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));

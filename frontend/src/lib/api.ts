@@ -25,7 +25,7 @@ import type {
   UserPermissions,
 } from './types';
 import type { InventoryItemRequest, InventoryItemRequestStatus, PendingApprovalResponse } from './inventory-item-requests';
-import type { InboxStaff, InboxThreadDetail, InboxThreadSummary, SentInboxMessage } from './inbox';
+import type { InboxNewerMessages, InboxOlderMessages, InboxStaff, InboxThreadDetail, InboxThreadPage, SentInboxMessage } from './inbox';
 
 export type DoctorLetterhead = { id: string; url: string; source: 'uploaded' | 'bundled' };
 
@@ -1324,8 +1324,8 @@ export class ApiClient {
     return this.get<InboxStaff[]>('/inbox/recipients');
   }
 
-  async getInboxThreads() {
-    return this.get<InboxThreadSummary[]>('/inbox/threads');
+  async getInboxThreads(params?: { cursor?: string; limit?: number }) {
+    return this.get<InboxThreadPage>('/inbox/threads', params);
   }
 
   async getInboxUnreadCount() {
@@ -1334,6 +1334,14 @@ export class ApiClient {
 
   async getInboxThread(id: string) {
     return this.get<InboxThreadDetail>(`/inbox/threads/${id}`);
+  }
+
+  async getInboxMessagesBefore(threadId: string, before: string) {
+    return this.get<InboxOlderMessages>(`/inbox/threads/${threadId}/messages`, { before });
+  }
+
+  async getInboxMessagesAfter(threadId: string, after: string) {
+    return this.get<InboxNewerMessages>(`/inbox/threads/${threadId}/messages`, { after });
   }
 
   async createInboxThread(data: { recipientIds: string[]; subject?: string; body: string }) {

@@ -1,13 +1,16 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { ArrowLeft, Lock, Send } from 'lucide-react';
+import { useCallback, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { ArrowDown, ArrowLeft, Lock, Send } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { displayClinicDateTime } from '@/lib/date-display';
 import { INBOX_LIMITS, authorName, participantsLabel, type InboxAuthor, type InboxMessage, type InboxThreadDetail } from '@/lib/inbox';
 import { cn } from '@/lib/utils';
+import { useWhenVisible } from './use-when-visible';
+
+const NEAR_BOTTOM_PX = 80;
 
 const OTHERS_BUBBLE: Record<InboxAuthor['kind'], string> = {
   staff: 'bg-muted text-foreground',
@@ -44,21 +47,66 @@ type ThreadViewProps = {
   meId: string | undefined;
   sending: boolean;
   undeliveredIds: ReadonlySet<string>;
+  loadingOlder: boolean;
   onBack: () => void;
   onSend: (body: string) => Promise<boolean>;
+  onLoadOlder: () => Promise<boolean>;
 };
 
-export function ThreadView({ thread, meId, sending, undeliveredIds, onBack, onSend }: ThreadViewProps) {
+export function ThreadView({ thread, meId, sending, undeliveredIds, loadingOlder, onBack, onSend, onLoadOlder }: ThreadViewProps) {
   const [draft, setDraft] = useState('');
+  const [unseen, setUnseen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const earlier = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  const anchor = useRef<{ top: number; height: number } | null>(null);
+  const seenLastId = useRef<string | undefined>(undefined);
+  const opened = useRef(false);
   const publicNoteId = useId();
-  const lastMessageId = thread.messages[thread.messages.length - 1]?.id;
+  const newest = thread.messages[thread.messages.length - 1];
+  const oldestId = thread.messages[0]?.id;
+  const newestId = newest?.id;
+  const newestIsMine = newest?.author.kind === 'staff' && newest.author.id === meId;
   const body = draft.trim();
 
-  useEffect(() => {
+  const scrollToBottom = useCallback(() => {
     const node = scroller.current;
     if (node) node.scrollTop = node.scrollHeight;
-  }, [thread.id, lastMessageId]);
+    pinned.current = true;
+    setUnseen(false);
+  }, []);
+
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    const appended = newestId !== seenLastId.current;
+    seenLastId.current = newestId;
+    if (anchor.current) {
+      if (pinned.current) node.scrollTop = node.scrollHeight;
+      else node.scrollTop = anchor.current.top + node.scrollHeight - anchor.current.height;
+      anchor.current = null;
+    } else if (!opened.current || (appended && (pinned.current || newestIsMine))) {
+      scrollToBottom();
+    } else if (appended) {
+      setUnseen(true);
+    }
+    opened.current = true;
+  }, [oldestId, newestId, newestIsMine, scrollToBottom]);
+
+  const onScroll = () => {
+    const node = scroller.current;
+    if (!node) return;
+    pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= NEAR_BOTTOM_PX;
+    if (pinned.current) setUnseen(false);
+  };
+
+  const loadEarlier = async () => {
+    const node = scroller.current;
+    if (!node || loadingOlder) return;
+    anchor.current = { top: node.scrollTop, height: node.scrollHeight };
+    if (!(await onLoadOlder())) anchor.current = null;
+  };
+  useWhenVisible(earlier, scroller, !!thread.olderCursor && !loadingOlder, () => void loadEarlier(), thread.messages.length);
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -84,12 +132,27 @@ export function ThreadView({ thread, meId, sending, undeliveredIds, onBack, onSe
         </div>
         {thread.githubIssueNumber && <Badge variant="info">GitHub issue #{thread.githubIssueNumber}</Badge>}
       </div>
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-4">
-        <ul aria-label="Messages" className="space-y-4">
-          {thread.messages.map((message) => (
-            <MessageBubble key={message.id} message={message} meId={meId} undelivered={undeliveredIds.has(message.id)} />
-          ))}
-        </ul>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-4">
+          {thread.olderCursor && (
+            <div ref={earlier} className="flex justify-center pb-4">
+              <Button type="button" variant="ghost" size="sm" disabled={loadingOlder} onClick={() => void loadEarlier()}>
+                Load earlier messages
+              </Button>
+            </div>
+          )}
+          <ul aria-label="Messages" className="space-y-4">
+            {thread.messages.map((message) => (
+              <MessageBubble key={message.id} message={message} meId={meId} undelivered={undeliveredIds.has(message.id)} />
+            ))}
+          </ul>
+        </div>
+        {unseen && (
+          <Button type="button" size="sm" className="absolute bottom-3 left-1/2 -translate-x-1/2 shadow-md" onClick={scrollToBottom}>
+            <ArrowDown />
+            New messages
+          </Button>
+        )}
       </div>
       <div className="border-t border-border">
         {thread.githubIssueNumber && (
