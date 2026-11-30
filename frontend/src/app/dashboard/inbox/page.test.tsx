@@ -45,6 +45,7 @@ const vikram = { id: 'u-vik', firstName: 'Vikram', lastName: 'Shah', role: 'DOCT
 const meera = { id: 'u-meera', firstName: 'Meera', lastName: 'Iyer', role: 'NURSE' };
 const me = { id: 'me', firstName: 'Sunita', lastName: 'Patil', role: 'RECEPTION' };
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+const CANNOT_REPLY = 'No one else in this conversation can read new messages.';
 const PUBLIC_NOTE = 'Replies here are posted on GitHub, where anyone can read them. Your role is shown, not your name. Leave out patient names and details.';
 
 const summary = (overrides: object = {}) => ({
@@ -58,7 +59,7 @@ const detail = (overrides: object = {}) => ({
     { id: 'm1', body: 'Please share the rota', createdAt: iso(30), author: { kind: 'staff', ...me } },
     { id: 'm2', body: 'Can you cover Friday?', createdAt: iso(5), author: { kind: 'staff', ...asha } },
   ],
-  olderCursor: null, newerCursor: 'n1',
+  olderCursor: null, newerCursor: 'n1', canReply: true,
   ...overrides,
 });
 
@@ -239,6 +240,34 @@ describe('Inbox page', () => {
     expect(screen.queryByText(PUBLIC_NOTE)).toBeNull();
     expect(screen.queryByText(/anyone can read them/)).toBeNull();
     expect(box).not.toHaveAttribute('aria-describedby');
+  });
+
+  describe('a conversation no one else can read', () => {
+    it('keeps the history, drops the reply box and says why', async () => {
+      query = 'thread=t1';
+      api.getInboxThread.mockResolvedValue(detail({ canReply: false }));
+      render(<InboxPage />);
+      const messages = await screen.findByRole('list', { name: 'Messages' });
+      expect(within(messages).getAllByRole('listitem')).toHaveLength(2);
+      expect(screen.getByText(CANNOT_REPLY)).toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: 'Reply' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    });
+
+    it('shows the same line instead of an error when a send is refused with 409', async () => {
+      query = 'thread=t1';
+      api.sendInboxMessage.mockRejectedValue(
+        Object.assign(new Error('No one else in this conversation can read it'), { status: 409 }),
+      );
+      const user = userEvent.setup();
+      render(<InboxPage />);
+      await user.type(await screen.findByRole('textbox', { name: 'Reply' }), 'Hello');
+      await user.click(screen.getByRole('button', { name: 'Send' }));
+      expect(await screen.findByText(CANNOT_REPLY)).toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: 'Reply' })).toBeNull();
+      expect(toast).not.toHaveBeenCalled();
+      expect(within(screen.getByRole('list', { name: 'Messages' })).getAllByRole('listitem')).toHaveLength(2);
+    });
   });
 
   it('keeps the reply and says so when sending fails', async () => {

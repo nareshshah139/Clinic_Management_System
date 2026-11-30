@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -100,6 +101,8 @@ const activeStaff = (branchId: string): Prisma.UserWhereInput => ({
   isActive: true,
   role: { notIn: [UserRole.PATIENT, UserRole.LAB_TECH] },
 });
+
+const NO_READER = 'No one else in this conversation can read it';
 
 @Injectable()
 export class InboxService {
@@ -249,6 +252,7 @@ export class InboxService {
     const newest = messages[messages.length - 1];
     return {
       ...rest,
+      canReply: await this.canReply(threadId, rest.githubIssueNumber, actor),
       participants: participants.map((participant) => participant.user),
       messages,
       olderCursor,
@@ -296,7 +300,13 @@ export class InboxService {
   }
 
   async sendMessage(threadId: string, body: string, actor: Actor) {
-    await this.requireParticipant(threadId, actor);
+    const { githubIssueNumber } = await this.requireParticipant(
+      threadId,
+      actor,
+    );
+    if (!(await this.canReply(threadId, githubIssueNumber, actor))) {
+      throw new ConflictException(NO_READER);
+    }
     const now = new Date();
     const [message, thread] = await this.prisma.$transaction([
       this.prisma.inboxMessage.create({
@@ -477,9 +487,26 @@ export class InboxService {
         userId: actor.id,
         thread: { branchId: actor.branchId },
       },
-      select: { threadId: true },
+      select: { thread: { select: { githubIssueNumber: true } } },
     });
     if (!participant) throw new NotFoundException('Conversation not found');
+    return participant.thread;
+  }
+
+  private async canReply(
+    threadId: string,
+    githubIssueNumber: number | null,
+    actor: Actor,
+  ) {
+    if (githubIssueNumber !== null) return true;
+    const readers = await this.prisma.inboxParticipant.count({
+      where: {
+        threadId,
+        userId: { not: actor.id },
+        user: activeStaff(actor.branchId),
+      },
+    });
+    return readers > 0;
   }
 
   private async messagePage(threadId: string, limit: number, before?: Cursor) {

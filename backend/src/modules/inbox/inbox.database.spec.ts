@@ -1306,6 +1306,132 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         .expect(200);
     });
   });
+  describe('replying when no one else can read it', () => {
+    const NOBODY = 'No one else in this conversation can read it';
+    const makeUser = (role: UserRole, extra: { isActive?: boolean } = {}) =>
+      db.user.create({
+        data: {
+          branchId,
+          firstName: 'Synthetic',
+          lastName: role,
+          email: `${randomUUID()}@example.invalid`,
+          password: 'NO_LOGIN',
+          role,
+          ...extra,
+        },
+      });
+    const reply = (user: User, threadId: string) =>
+      http(user)
+        .post(`/inbox/threads/${threadId}/messages`)
+        .send({ body: 'Hello?' });
+    const canReply = async (user: User, threadId: string) =>
+      (await http(user).get(`/inbox/threads/${threadId}`).expect(200)).body
+        .canReply;
+    const refused = async (user: User, threadId: string) => {
+      const res = await reply(user, threadId).expect(409);
+      expect(res.body.message).toBe(NOBODY);
+      expect(await db.inboxMessage.count({ where: { threadId } })).toBe(1);
+    };
+
+    it('refuses a reply once the only other member was deleted, and writes nothing', async () => {
+      const actor = await makeUser('ADMIN');
+      const gone = await makeUser('NURSE');
+      const thread = await start(reception, [gone]);
+      await new UsersService(db as PrismaService, {} as any).deleteUser(
+        gone.id,
+        branchId,
+        actor.id,
+      );
+
+      expect(await canReply(reception, thread.id)).toBe(false);
+      await refused(reception, thread.id);
+    });
+
+    it('refuses a reply once the only other member moved to a role the inbox does not admit', async () => {
+      const mover = await makeUser('NURSE');
+      const thread = await start(reception, [mover]);
+      expect(await canReply(reception, thread.id)).toBe(true);
+
+      await db.user.update({
+        where: { id: mover.id },
+        data: { role: 'LAB_TECH' },
+      });
+      expect(await canReply(reception, thread.id)).toBe(false);
+      await refused(reception, thread.id);
+
+      await db.user.update({
+        where: { id: mover.id },
+        data: { role: 'PATIENT' },
+      });
+      await refused(reception, thread.id);
+    });
+
+    it('refuses a reply once the only other member is inactive', async () => {
+      const sleeper = await makeUser('NURSE');
+      const thread = await start(reception, [sleeper]);
+
+      await db.user.update({
+        where: { id: sleeper.id },
+        data: { isActive: false },
+      });
+      expect(await canReply(reception, thread.id)).toBe(false);
+      await refused(reception, thread.id);
+
+      await db.user.update({
+        where: { id: sleeper.id },
+        data: { isActive: true, status: 'INACTIVE' },
+      });
+      await refused(reception, thread.id);
+    });
+
+    it('accepts a reply while at least one other member can still read it', async () => {
+      const stays = await makeUser('NURSE');
+      const leaves = await makeUser('NURSE');
+      const thread = await start(reception, [stays, leaves]);
+      await db.user.update({
+        where: { id: leaves.id },
+        data: { role: 'LAB_TECH' },
+      });
+
+      expect(await canReply(reception, thread.id)).toBe(true);
+      await reply(reception, thread.id).expect(201);
+      expect(
+        await db.inboxMessage.count({ where: { threadId: thread.id } }),
+      ).toBe(2);
+    });
+
+    it('does not count the sender as a reader', async () => {
+      const thread = await start(reception, [doctor]);
+      await db.inboxParticipant.deleteMany({
+        where: { threadId: thread.id, userId: doctor.id },
+      });
+
+      expect(await canReply(reception, thread.id)).toBe(false);
+      await refused(reception, thread.id);
+    });
+
+    it('lets a report thread take a reply with no other member, because the developer reads it on GitHub', async () => {
+      const report = await service.createIssueThread({
+        branchId,
+        reporterId: nurse.id,
+        issueRepo: REPO_A,
+        issueNumber: 4210,
+        subject: 'Printer jams',
+        body: 'It jams',
+      });
+      const realFetch = global.fetch;
+      global.fetch = jest.fn(
+        async () => new Response('{}', { status: 201 }),
+      ) as typeof fetch;
+      try {
+        expect(await canReply(nurse, report.id)).toBe(true);
+        await reply(nurse, report.id).expect(201);
+      } finally {
+        global.fetch = realFetch;
+      }
+    });
+  });
+
   describe('deleting a user with inbox rows', () => {
     const makeUser = (role: UserRole) =>
       db.user.create({

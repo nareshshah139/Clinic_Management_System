@@ -38,6 +38,7 @@ export type InboxThreadDetail = Omit<InboxThreadSummary, 'lastMessage' | 'unread
   messages: InboxMessage[];
   olderCursor: string | null;
   newerCursor: string | null;
+  canReply: boolean;
 };
 export type InboxOlderMessages = { messages: InboxMessage[]; olderCursor: string | null };
 export type InboxNewerMessages = { messages: InboxMessage[]; newerCursor: string; hasMore: boolean };

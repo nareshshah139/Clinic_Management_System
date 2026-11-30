@@ -28,7 +28,7 @@ import {
   type InboxThreadPage,
   type InboxUnread,
 } from '@/lib/inbox';
-import { getErrorMessage } from '@/lib/utils';
+import { getErrorMessage, isConflictError } from '@/lib/utils';
 
 const REFRESH_MS = 15_000;
 
@@ -288,7 +288,13 @@ function InboxContent() {
       void loadThreads(tabRef.current);
       return true;
     } catch (error) {
-      toast({ title: 'Message not sent', description: getErrorMessage(error), variant: 'destructive' });
+      if (isConflictError(error)) {
+        setOpen((current) =>
+          current?.state === 'ready' && current.thread.id === id ? { state: 'ready', thread: { ...current.thread, canReply: false } } : current,
+        );
+      } else {
+        toast({ title: 'Message not sent', description: getErrorMessage(error), variant: 'destructive' });
+      }
       return false;
     } finally {
       setSending(false);
