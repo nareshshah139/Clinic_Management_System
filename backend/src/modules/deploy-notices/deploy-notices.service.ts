@@ -53,7 +53,15 @@ export class DeployNoticesService implements OnApplicationBootstrap {
       return { status: 'baseline' };
     }
 
-    const notices = planNotices(await this.shippedPulls(previous.sha, sha));
+    const pulls = await this.shippedPulls(previous.sha, sha);
+    if (!pulls) {
+      this.logger.warn(
+        `GitHub has no commit range from ${previous.sha} to ${sha}, so ${sha} becomes the new baseline and this deploy announces nothing`,
+      );
+      await this.record(sha);
+      return { status: 'baseline' };
+    }
+    const notices = planNotices(pulls);
     let delivered = 0;
     for (const notice of notices) {
       const message = await this.inbox.appendExternalMessage(
@@ -82,7 +90,9 @@ export class DeployNoticesService implements OnApplicationBootstrap {
   }
 
   private async shippedPulls(previous: string, sha: string) {
-    const { commits, total } = await this.github.compareCommits(previous, sha);
+    const range = await this.github.compareCommits(previous, sha);
+    if (!range) return null;
+    const { commits, total } = range;
     if (total > commits.length) {
       this.logger.warn(
         `GitHub listed ${commits.length} of ${total} commits between ${previous} and ${sha}; the rest get no notice`,

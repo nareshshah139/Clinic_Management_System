@@ -399,6 +399,38 @@ databaseTests('Deploy notices against PostgreSQL', () => {
     );
   });
 
+  it('takes the new deploy as its baseline when GitHub no longer knows the previous one', async () => {
+    await report(237);
+    await deployAs('sha-1');
+    github.compareCommits.mockResolvedValue(null);
+
+    await expect(deployAs('sha-2')).resolves.toEqual({ status: 'baseline' });
+
+    expect(await announced()).toEqual(['sha-1', 'sha-2']);
+    expect(await noticesOn(237)).toHaveLength(0);
+    expect(logged.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/sha-1.*sha-2/),
+    );
+
+    ship([{ sha: 'c1', subject: 'fix: saves (#240)' }], {
+      240: { body: 'Fixes #237' },
+    });
+    await expect(deployAs('sha-3')).resolves.toMatchObject({
+      status: 'announced',
+      delivered: 1,
+    });
+    expect(github.compareCommits).toHaveBeenLastCalledWith('sha-2', 'sha-3');
+  });
+
+  it('keeps the previous deploy as its baseline and tries again when GitHub fails for any other reason', async () => {
+    await deployAs('sha-1');
+    github.compareCommits.mockRejectedValue(new Error('GitHub is down'));
+
+    await expect(deployAs('sha-2')).rejects.toThrow('GitHub is down');
+
+    expect(await announced()).toEqual(['sha-1']);
+  });
+
   it('does nothing and records nothing while GitHub is not connected or the deploy is unknown', async () => {
     github.enabled = false;
     await expect(deployAs('sha-1')).resolves.toEqual({ status: 'skipped' });

@@ -90,8 +90,11 @@ export class GithubIssuesClient {
     await this.expectOk('POST', `/repos/${this.repo}/issues/${issueNumber}/comments`, { body });
   }
 
-  async compareCommits(base: string, head: string): Promise<CommitRange> {
-    const compared = await this.expectOk('GET', `/repos/${this.repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`);
+  async compareCommits(base: string, head: string): Promise<CommitRange | null> {
+    const path = `/repos/${this.repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`;
+    const response = await this.send('GET', path);
+    if (response.status === 404) return null;
+    const compared = this.parseOk('GET', path, response);
     return {
       commits: this.field<unknown[]>(compared, 'commits').map((commit) => ({
         sha: this.field<string>(commit, 'sha'),

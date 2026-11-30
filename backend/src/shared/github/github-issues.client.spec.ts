@@ -50,9 +50,14 @@ describe('GitHub client reading what shipped', () => {
     expect(urls[0]).toBe('https://api.github.com/repos/acme/clinic/compare/a%2F..%2F..%2Fx...new%3Fper_page%3D1');
   });
 
-  it('fails when GitHub cannot compare the two deploys', async () => {
+  it('answers null when GitHub does not know one of the two deploys', async () => {
     reply = { status: 404, body: { message: 'Not Found' } };
-    await expect(client.compareCommits('gone', 'new')).rejects.toBeInstanceOf(BadGatewayException);
+    await expect(client.compareCommits('gone', 'new')).resolves.toBeNull();
+  });
+
+  it('fails when GitHub refuses the comparison for any other reason', async () => {
+    reply = { status: 500, body: { message: 'Server Error' } };
+    await expect(client.compareCommits('old', 'new')).rejects.toBeInstanceOf(BadGatewayException);
   });
 
   it('names only the merged pull requests of a commit', async () => {
