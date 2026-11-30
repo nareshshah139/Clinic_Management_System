@@ -4,6 +4,7 @@ import {
   ArrayMinSize,
   ArrayUnique,
   IsArray,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -19,6 +20,8 @@ export const MAX_SUBJECT_LENGTH = 120;
 export const MAX_BODY_LENGTH = 4000;
 export const THREAD_PAGE = { default: 30, max: 50 } as const;
 export const MESSAGE_PAGE = { default: 50, max: 200 } as const;
+export const THREAD_KINDS = ['messages', 'reports'] as const;
+export type ThreadKind = (typeof THREAD_KINDS)[number];
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -51,6 +54,10 @@ export class CreateThreadDto extends SendMessageDto {
 }
 
 export class ThreadPageQuery {
+  @IsOptional()
+  @IsIn(THREAD_KINDS)
+  kind?: ThreadKind;
+
   @IsOptional()
   @Transform(toCursor)
   cursor?: Cursor;

@@ -12,6 +12,7 @@ import {
   CreateThreadDto,
   MESSAGE_PAGE,
   THREAD_PAGE,
+  ThreadKind,
   ThreadPageQuery,
 } from './dto/inbox.dto';
 import { Cursor, encodeCursor } from './inbox.cursor';
@@ -39,6 +40,10 @@ const isUniqueViolation = (error: unknown) =>
 const threadsBefore = ({ at, id }: Cursor): Prisma.InboxThreadWhereInput => ({
   lastMessageAt: { lte: at },
   OR: [{ lastMessageAt: { lt: at } }, { id: { lt: id } }],
+});
+
+const threadsOfKind = (kind: ThreadKind): Prisma.InboxThreadWhereInput => ({
+  githubIssueNumber: kind === 'reports' ? { not: null } : null,
 });
 
 const messagesBefore = ({ at, id }: Cursor): Prisma.InboxMessageWhereInput => ({
@@ -78,6 +83,15 @@ type PreviewRow = {
   role: UserRole | null;
 };
 
+const UNREAD_OF_PARTICIPANT = Prisma.sql`
+  CROSS JOIN LATERAL (
+    SELECT COUNT(*)::int AS "unread"
+    FROM "inbox_messages" m
+    WHERE m."threadId" = p."threadId"
+      AND m."senderId" IS DISTINCT FROM p."userId"
+      AND m."createdAt" > COALESCE(p."lastReadAt", '-infinity'::timestamp)
+  ) c`;
+
 const activeStaff = (branchId: string): Prisma.UserWhereInput => ({
   branchId,
   status: UserStatus.ACTIVE,
@@ -104,12 +118,17 @@ export class InboxService {
 
   async listThreads(
     actor: Actor,
-    { cursor, limit = THREAD_PAGE.default }: ThreadPageQuery = {},
+    {
+      kind = 'messages',
+      cursor,
+      limit = THREAD_PAGE.default,
+    }: ThreadPageQuery = {},
   ) {
     const rows = await this.prisma.inboxThread.findMany({
       where: {
         branchId: actor.branchId,
         participants: { some: { userId: actor.id } },
+        ...threadsOfKind(kind),
         ...(cursor && threadsBefore(cursor)),
       },
       orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
@@ -148,8 +167,21 @@ export class InboxService {
   }
 
   async getUnreadCount(actor: Actor) {
-    const unread = await this.unreadByThread(actor.id);
-    return { unread: [...unread.values()].reduce((sum, n) => sum + n, 0) };
+    const rows = await this.prisma.$queryRaw<
+      { isReport: boolean; unread: number }[]
+    >`
+      SELECT t."githubIssueNumber" IS NOT NULL AS "isReport",
+             SUM(c."unread")::int AS "unread"
+      FROM "inbox_participants" p
+      JOIN "inbox_threads" t ON t."id" = p."threadId"
+      ${UNREAD_OF_PARTICIPANT}
+      WHERE p."userId" = ${actor.id}
+      GROUP BY 1`;
+    const unreadOf = (isReport: boolean) =>
+      rows.find((row) => row.isReport === isReport)?.unread ?? 0;
+    const messages = unreadOf(false);
+    const reports = unreadOf(true);
+    return { unread: messages + reports, messages, reports };
   }
 
   async createThread(dto: CreateThreadDto, actor: Actor) {
@@ -487,13 +519,7 @@ export class InboxService {
     >`
       SELECT p."threadId", c."unread"
       FROM "inbox_participants" p
-      CROSS JOIN LATERAL (
-        SELECT COUNT(*)::int AS "unread"
-        FROM "inbox_messages" m
-        WHERE m."threadId" = p."threadId"
-          AND m."senderId" IS DISTINCT FROM p."userId"
-          AND m."createdAt" > COALESCE(p."lastReadAt", '-infinity'::timestamp)
-      ) c
+      ${UNREAD_OF_PARTICIPANT}
       WHERE p."userId" = ${userId} ${only} AND c."unread" > 0`;
     return new Map(rows.map((row) => [row.threadId, row.unread]));
   }

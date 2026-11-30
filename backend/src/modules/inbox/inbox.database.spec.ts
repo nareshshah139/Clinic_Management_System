@@ -429,8 +429,12 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       ).toBeNull();
 
       expect(await unread(nurse)).toBe(1);
-      const listed = (await http(nurse).get('/inbox/threads').expect(200)).body
-        .threads[0];
+      const listed = (
+        await http(nurse)
+          .get('/inbox/threads')
+          .query({ kind: 'reports' })
+          .expect(200)
+      ).body.threads[0];
       expect(listed).toMatchObject({
         githubIssueNumber: 4102,
         unreadCount: 1,
@@ -615,11 +619,16 @@ databaseTests('Staff inbox against PostgreSQL', () => {
     type Shown = { id: string; body: string };
 
     const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute));
-    const seedThread = (id: string, createdAt: Date) =>
+    const seedThread = (
+      id: string,
+      createdAt: Date,
+      githubIssueNumber?: number,
+    ) =>
       db.inboxThread.create({
         data: {
           id,
           branchId,
+          githubIssueNumber,
           createdById: reception.id,
           createdAt,
           lastMessageAt: createdAt,
@@ -677,6 +686,147 @@ databaseTests('Staff inbox against PostgreSQL', () => {
 
       expect(await walkThreads(8)).toHaveLength(1);
       expect(await walkThreads(4)).toHaveLength(2);
+    });
+
+    describe('conversations and reports', () => {
+      const listKind = (user: User, kind?: string, cursor?: string) =>
+        http(user)
+          .get('/inbox/threads')
+          .query({
+            ...(kind !== undefined && { kind }),
+            ...(cursor && { cursor }),
+            limit: 2,
+          });
+      const walkKind = async (kind: string) => {
+        const pages: Listed[][] = [];
+        let cursor: string | undefined;
+        do {
+          const { body } = await listKind(doctor, kind, cursor).expect(200);
+          pages.push(body.threads);
+          cursor = body.nextCursor ?? undefined;
+        } while (cursor);
+        return pages;
+      };
+      const seedBoth = async () => {
+        await seedThread('chat-1', at(1));
+        await seedThread('report-1', at(2), 501);
+        await seedThread('chat-2', at(3));
+        await seedThread('report-2', at(4), 502);
+        await seedThread('chat-3', at(5));
+        await seedThread('report-3', at(6), 503);
+        await seedThread('chat-4', at(7));
+      };
+
+      it('lists a colleague conversation only under messages and an issue report only under reports', async () => {
+        await seedThread('chat', at(1));
+        await seedThread('report', at(2), 501);
+
+        const idsOf = async (kind?: string) =>
+          ids((await listKind(doctor, kind).expect(200)).body.threads);
+        expect(await idsOf('messages')).toEqual(['chat']);
+        expect(await idsOf('reports')).toEqual(['report']);
+        expect(await idsOf()).toEqual(['chat']);
+      });
+
+      it('refuses any other kind with 400', async () => {
+        for (const kind of ['', 'all', 'Reports', 'report']) {
+          await listKind(doctor, kind).expect(400);
+        }
+        await http(doctor)
+          .get('/inbox/threads?kind=messages&kind=reports')
+          .expect(400);
+      });
+
+      it('pages each kind completely, newest first, without the other kind in it', async () => {
+        await seedBoth();
+
+        const messages = await walkKind('messages');
+        expect(messages.map(ids)).toEqual([
+          ['chat-4', 'chat-3'],
+          ['chat-2', 'chat-1'],
+        ]);
+        const reports = await walkKind('reports');
+        expect(reports.map(ids)).toEqual([
+          ['report-3', 'report-2'],
+          ['report-1'],
+        ]);
+      });
+
+      it('lets a cursor from one kind continue the other without leaking or failing', async () => {
+        await seedBoth();
+        const { body } = await listKind(doctor, 'messages').expect(200);
+        expect(ids(body.threads)).toEqual(['chat-4', 'chat-3']);
+
+        const across = (
+          await listKind(doctor, 'reports', body.nextCursor).expect(200)
+        ).body;
+        expect(ids(across.threads)).toEqual(['report-2', 'report-1']);
+        expect(across.nextCursor).toBeNull();
+      });
+
+      it('keeps reports of other people out of the list', async () => {
+        await seedThread('report', at(2), 501);
+        const { body } = await listKind(nurse, 'reports').expect(200);
+        expect(body.threads).toEqual([]);
+      });
+
+      it('splits the unread count by kind, and the parts add up', async () => {
+        const counts = async (user: User) =>
+          (await http(user).get('/inbox/unread-count').expect(200)).body;
+        expect(await counts(doctor)).toEqual({
+          unread: 0,
+          messages: 0,
+          reports: 0,
+        });
+
+        const first = await start(reception, [doctor], 'one');
+        const second = await start(reception, [doctor], 'two');
+        await http(reception)
+          .post(`/inbox/threads/${second.id}/messages`)
+          .send({ body: 'three' })
+          .expect(201);
+        await service.createIssueThread({
+          branchId,
+          reporterId: doctor.id,
+          issueNumber: 601,
+          subject: 'Printer jams',
+          body: 'It jams',
+        });
+        await service.appendExternalMessage(
+          601,
+          'dev',
+          'Looking',
+          'comment:601a',
+        );
+        await service.appendExternalMessage(
+          601,
+          'dev',
+          'Fixed',
+          'comment:601b',
+        );
+
+        expect(await counts(doctor)).toEqual({
+          unread: 5,
+          messages: 3,
+          reports: 2,
+        });
+        expect(await unread(doctor)).toBe(5);
+
+        await http(doctor).post(`/inbox/threads/${first.id}/read`).expect(200);
+        expect(await counts(doctor)).toEqual({
+          unread: 4,
+          messages: 2,
+          reports: 2,
+        });
+        const [report] = (await listKind(doctor, 'reports').expect(200)).body
+          .threads;
+        await http(doctor).post(`/inbox/threads/${report.id}/read`).expect(200);
+        expect(await counts(doctor)).toEqual({
+          unread: 2,
+          messages: 2,
+          reports: 0,
+        });
+      });
     });
 
     it('opens on the newest 50 messages and walks back through the rest without a gap or a repeat, ties included', async () => {
@@ -886,8 +1036,13 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         },
       });
 
-      const { threads } = (await http(nurse).get('/inbox/threads').expect(200))
-        .body;
+      const listKind = async (kind: string) =>
+        (await http(nurse).get('/inbox/threads').query({ kind }).expect(200))
+          .body.threads;
+      const threads = [
+        ...(await listKind('messages')),
+        ...(await listKind('reports')),
+      ];
       const preview = (id: string) =>
         threads.find((t: Listed) => t.id === id).lastMessage;
       expect(preview(withDeveloper.id)).toMatchObject({
