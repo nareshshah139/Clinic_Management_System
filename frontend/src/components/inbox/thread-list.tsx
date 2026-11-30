@@ -5,10 +5,16 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { cn } from '@/lib/utils';
-import { authorName, participantsLabel, relativeTime, type InboxThreadSummary } from '@/lib/inbox';
+import { authorName, participantsLabel, relativeTime, type InboxKind, type InboxThreadSummary } from '@/lib/inbox';
 import { useWhenVisible } from './use-when-visible';
 
+const EMPTY: Record<InboxKind, { title: string; description: string }> = {
+  messages: { title: 'No messages yet', description: 'Start a conversation with a colleague using New message.' },
+  reports: { title: 'No reports yet', description: 'Problems you report with Report a problem appear here, with replies from the developer.' },
+};
+
 type ThreadListProps = {
+  kind: InboxKind;
   threads: InboxThreadSummary[];
   selectedId: string | null;
   meId: string | undefined;
@@ -18,12 +24,12 @@ type ThreadListProps = {
   onLoadMore: () => void;
 };
 
-export function ThreadList({ threads, selectedId, meId, onSelect, hasMore, loadingMore, onLoadMore }: ThreadListProps) {
+export function ThreadList({ kind, threads, selectedId, meId, onSelect, hasMore, loadingMore, onLoadMore }: ThreadListProps) {
   const list = useRef<HTMLUListElement>(null);
   const more = useRef<HTMLLIElement>(null);
   useWhenVisible(more, list, hasMore && !loadingMore, onLoadMore, threads.length);
   if (threads.length === 0) {
-    return <EmptyState title="No messages yet" description="Start a conversation with a colleague using New message." />;
+    return <EmptyState {...EMPTY[kind]} />;
   }
   return (
     <ul ref={list} aria-label="Conversations" className="min-h-0 flex-1 divide-y divide-border overflow-y-auto">

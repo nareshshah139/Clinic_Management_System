@@ -5,10 +5,22 @@ import InboxPage from './page';
 
 const replace = jest.fn();
 let query = '';
-jest.mock('next/navigation', () => ({
-  useRouter: () => ({ replace }),
-  useSearchParams: () => new URLSearchParams(query),
-}));
+const urlListeners = new Set<() => void>();
+const subscribeToUrl = (listener: () => void) => {
+  urlListeners.add(listener);
+  return () => urlListeners.delete(listener);
+};
+const navigate = (url: string) => {
+  query = url.split('?')[1] ?? '';
+  urlListeners.forEach((listener) => listener());
+};
+jest.mock('next/navigation', () => {
+  const { useSyncExternalStore } = jest.requireActual('react');
+  return {
+    useRouter: () => ({ replace }),
+    useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribeToUrl, () => query)),
+  };
+});
 jest.mock('@/components/layout/dashboard-user-context', () => ({
   useDashboardUser: () => ({ user: { id: 'me', role: 'RECEPTION' }, loading: false }),
 }));
@@ -17,6 +29,7 @@ jest.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
 
 const api = {
   getInboxThreads: jest.fn(),
+  getInboxUnreadCount: jest.fn(),
   getInboxThread: jest.fn(),
   getInboxMessagesBefore: jest.fn(),
   getInboxMessagesAfter: jest.fn(),
@@ -59,6 +72,7 @@ beforeEach(() => {
     nextCursor: null,
   });
   api.getInboxThread.mockResolvedValue(detail());
+  api.getInboxUnreadCount.mockResolvedValue({ unread: 2, messages: 2, reports: 0 });
   api.getInboxRecipients.mockResolvedValue([asha, vikram, meera]);
   api.markInboxThreadRead.mockResolvedValue({ lastReadAt: iso(0) });
 });
@@ -309,7 +323,7 @@ describe('Inbox paging', () => {
       render(<InboxPage />);
       await user.click(await screen.findByRole('button', { name: 'Load more conversations' }));
       await waitFor(() => expect(rows()).toHaveLength(3));
-      expect(api.getInboxThreads).toHaveBeenLastCalledWith({ cursor: 'c1' });
+      expect(api.getInboxThreads).toHaveBeenLastCalledWith({ kind: 'messages', cursor: 'c1' });
       expect(subjects()).toEqual(['Rota', 'Cover', 'Stock']);
       expect(screen.queryByRole('button', { name: 'Load more conversations' })).toBeNull();
     });
@@ -487,5 +501,159 @@ describe('Inbox paging', () => {
       expect(view.top).toBe(1100);
       expect(screen.queryByRole('button', { name: 'New messages' })).toBeNull();
     });
+  });
+});
+
+describe('Inbox tabs', () => {
+  const chat = summary({ id: 't1', subject: 'Rota', unreadCount: 0 });
+  const report = summary({
+    id: 'r1',
+    subject: 'Report #93: Printer jams',
+    githubIssueNumber: 93,
+    participants: [me],
+    unreadCount: 1,
+    lastMessage: { body: 'Looking into it', createdAt: iso(2), author: { kind: 'developer', login: 'octocat' } },
+  });
+  const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(`^${name}`) });
+  const rows = () => within(screen.getByRole('list', { name: 'Conversations' })).getAllByRole('button').map((row) => row.textContent ?? '');
+  const kindsAsked = () => api.getInboxThreads.mock.calls.map(([params]) => params?.kind);
+
+  beforeEach(() => {
+    replace.mockImplementation(navigate);
+    api.getInboxThreads.mockImplementation(async ({ kind }: { kind?: string } = {}) => ({ threads: [kind === 'reports' ? report : chat], nextCursor: null }));
+    api.getInboxUnreadCount.mockResolvedValue({ unread: 3, messages: 2, reports: 1 });
+  });
+  afterEach(() => replace.mockReset());
+
+  it('offers Messages and My reports, each with its own unread count', async () => {
+    render(<InboxPage />);
+    expect(screen.getByRole('tablist', { name: 'Inbox sections' })).toBeInTheDocument();
+    expect(tab('Messages')).toHaveAttribute('aria-selected', 'true');
+    expect(tab('My reports')).toHaveAttribute('aria-selected', 'false');
+    await waitFor(() => expect(within(tab('Messages')).getByLabelText('2 unread')).toHaveTextContent('2'));
+    expect(within(tab('My reports')).getByLabelText('1 unread')).toHaveTextContent('1');
+  });
+
+  it('shows no count on a tab with nothing unread, and 99+ for a long backlog', async () => {
+    api.getInboxUnreadCount.mockResolvedValue({ unread: 150, messages: 0, reports: 150 });
+    render(<InboxPage />);
+    await waitFor(() => expect(within(tab('My reports')).getByLabelText('150 unread')).toHaveTextContent('99+'));
+    expect(within(tab('Messages')).queryByLabelText(/unread/)).toBeNull();
+  });
+
+  it('lists only conversations on Messages and only reports on My reports, and keeps the choice in the address', async () => {
+    const user = userEvent.setup();
+    render(<InboxPage />);
+    await screen.findByRole('list', { name: 'Conversations' });
+    expect(rows()).toEqual([expect.stringContaining('Rota')]);
+
+    await user.click(tab('My reports'));
+    expect(replace).toHaveBeenLastCalledWith('/dashboard/inbox?tab=reports', { scroll: false });
+    await waitFor(() => expect(tab('My reports')).toHaveAttribute('aria-selected', 'true'));
+    await waitFor(() => expect(rows()).toEqual([expect.stringContaining('Printer jams')]));
+    expect(screen.queryByText('Rota')).toBeNull();
+
+    await user.click(tab('Messages'));
+    expect(replace).toHaveBeenLastCalledWith('/dashboard/inbox', { scroll: false });
+    await waitFor(() => expect(rows()).toEqual([expect.stringContaining('Rota')]));
+  });
+
+  it('opens on My reports when the address says tab=reports, without asking for conversations', async () => {
+    query = 'tab=reports';
+    render(<InboxPage />);
+    expect(tab('My reports')).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => expect(rows()).toEqual([expect.stringContaining('Printer jams')]));
+    expect(kindsAsked()).toEqual(['reports']);
+  });
+
+  it('falls back to Messages for a tab it does not know', async () => {
+    query = 'tab=drafts';
+    render(<InboxPage />);
+    expect(tab('Messages')).toHaveAttribute('aria-selected', 'true');
+    await screen.findByRole('list', { name: 'Conversations' });
+  });
+
+  it('offers New message on Messages only', async () => {
+    const user = userEvent.setup();
+    render(<InboxPage />);
+    expect(screen.getByRole('button', { name: 'New message' })).toBeInTheDocument();
+    await user.click(tab('My reports'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'New message' })).toBeNull());
+    await user.click(tab('Messages'));
+    expect(await screen.findByRole('button', { name: 'New message' })).toBeInTheDocument();
+  });
+
+  it('moves to the tab of a conversation opened from the address', async () => {
+    query = 'thread=r1';
+    api.getInboxThread.mockResolvedValue(detail({ id: 'r1', subject: report.subject, githubIssueNumber: 93, participants: [me] }));
+    render(<InboxPage />);
+    await screen.findByRole('list', { name: 'Messages' });
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard/inbox?tab=reports&thread=r1', { scroll: false }));
+    await waitFor(() => expect(tab('My reports')).toHaveAttribute('aria-selected', 'true'));
+    await waitFor(() => expect(rows()).toEqual([expect.stringContaining('Printer jams')]));
+    expect(screen.getByRole('list', { name: 'Messages' })).toBeInTheDocument();
+  });
+
+  it('keeps a colleague conversation opened from the address on Messages', async () => {
+    query = 'thread=t1';
+    render(<InboxPage />);
+    await screen.findByRole('list', { name: 'Messages' });
+    expect(replace).not.toHaveBeenCalled();
+    expect(tab('Messages')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('says what reports are when there are none yet', async () => {
+    query = 'tab=reports';
+    api.getInboxThreads.mockResolvedValue({ threads: [], nextCursor: null });
+    render(<InboxPage />);
+    expect(await screen.findByText('Problems you report with Report a problem appear here, with replies from the developer.')).toBeInTheDocument();
+    expect(screen.queryByText('Start a conversation with a colleague using New message.')).toBeNull();
+  });
+
+  it('keeps a separate list and page cursor for each tab', async () => {
+    const olderReport = summary({ id: 'r0', subject: 'Report #80: Scanner', githubIssueNumber: 80, participants: [me], unreadCount: 0 });
+    api.getInboxThreads.mockImplementation(async ({ kind, cursor }: { kind?: string; cursor?: string } = {}) =>
+      kind === 'reports'
+        ? { threads: [cursor ? olderReport : report], nextCursor: cursor ? null : 'rc1' }
+        : { threads: [chat], nextCursor: null },
+    );
+    const user = userEvent.setup();
+    render(<InboxPage />);
+    await screen.findByRole('list', { name: 'Conversations' });
+    await user.click(tab('My reports'));
+    await user.click(await screen.findByRole('button', { name: 'Load more conversations' }));
+    await waitFor(() => expect(rows()).toEqual([expect.stringContaining('Printer jams'), expect.stringContaining('Scanner')]));
+    expect(api.getInboxThreads).toHaveBeenLastCalledWith({ kind: 'reports', cursor: 'rc1' });
+
+    await user.click(tab('Messages'));
+    await waitFor(() => expect(rows()).toEqual([expect.stringContaining('Rota')]));
+    await user.click(tab('My reports'));
+    await waitFor(() => expect(rows()).toEqual([expect.stringContaining('Printer jams'), expect.stringContaining('Scanner')]));
+  });
+
+  it('refreshes the first page of the open tab and the counts when polling, and nothing of the other tab', async () => {
+    query = 'tab=reports';
+    render(<InboxPage />);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    api.getInboxThreads.mockClear();
+    api.getInboxUnreadCount.mockClear();
+    api.getInboxUnreadCount.mockResolvedValue({ unread: 5, messages: 4, reports: 1 });
+
+    await poll();
+    await waitFor(() => expect(within(tab('Messages')).getByLabelText('4 unread')).toBeInTheDocument());
+    expect(kindsAsked()).toEqual(['reports']);
+    expect(api.getInboxUnreadCount).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates the counts when a conversation is read', async () => {
+    query = 'thread=t1';
+    render(<InboxPage />);
+    await screen.findByRole('list', { name: 'Messages' });
+    await waitFor(() => expect(api.markInboxThreadRead).toHaveBeenCalledWith('t1'));
+    api.getInboxUnreadCount.mockResolvedValue({ unread: 1, messages: 0, reports: 1 });
+    await poll();
+    await waitFor(() => expect(within(tab('Messages')).queryByLabelText(/unread/)).toBeNull());
+    expect(within(tab('My reports')).getByLabelText('1 unread')).toBeInTheDocument();
   });
 });

@@ -2,26 +2,28 @@
 
 import { useEffect, useState } from 'react';
 import { apiClient } from '@/lib/api';
+import type { InboxUnread } from '@/lib/inbox';
 
 const REFRESH_MS = 30_000;
 const INBOX_CHANGED = 'linae:inbox-changed';
+const NONE: InboxUnread = { unread: 0, messages: 0, reports: 0 };
 
 export const announceInboxChanged = (): void => {
   window.dispatchEvent(new Event(INBOX_CHANGED));
 };
 
-export function useInboxUnread(enabled: boolean): number {
-  const [unread, setUnread] = useState(0);
+export function useInboxUnread(enabled: boolean): InboxUnread {
+  const [unread, setUnread] = useState(NONE);
   useEffect(() => {
     if (!enabled) {
-      setUnread(0);
+      setUnread(NONE);
       return;
     }
     let cancelled = false;
     const load = async () => {
       try {
         const result = await apiClient.getInboxUnreadCount();
-        if (!cancelled) setUnread(result.unread);
+        if (!cancelled) setUnread(result);
       } catch {}
     };
     void load();

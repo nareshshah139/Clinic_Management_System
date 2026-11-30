@@ -1,4 +1,4 @@
-import { appendThreadPage, mergeFirstThreadPage, mergeMessages, type InboxMessage, type InboxThreadSummary } from './inbox';
+import { appendThreadPage, inboxEntryUrl, inboxKindOf, inboxUrl, mergeFirstThreadPage, mergeMessages, type InboxMessage, type InboxThreadSummary } from './inbox';
 
 const thread = (id: string, lastMessageAt: string) => ({ id, lastMessageAt }) as InboxThreadSummary;
 const message = (id: string, createdAt: string) => ({ id, createdAt }) as InboxMessage;
@@ -27,5 +27,25 @@ describe('inbox paging merges', () => {
   it('places older messages before the ones shown', () => {
     const merged = mergeMessages([message('m3', '2026-01-01T10:03:00.000Z')], [message('m1', '2026-01-01T10:01:00.000Z'), message('m2', '2026-01-01T10:02:00.000Z')]);
     expect(ids(merged)).toEqual(['m1', 'm2', 'm3']);
+  });
+});
+
+describe('inbox tabs', () => {
+  it('puts a thread tied to a GitHub issue under reports and every other thread under messages', () => {
+    expect(inboxKindOf({ githubIssueNumber: 93 })).toBe('reports');
+    expect(inboxKindOf({ githubIssueNumber: null })).toBe('messages');
+  });
+
+  it('writes the tab and thread into the address, leaving out the default tab', () => {
+    expect(inboxUrl('messages', null)).toBe('/dashboard/inbox');
+    expect(inboxUrl('messages', 't1')).toBe('/dashboard/inbox?thread=t1');
+    expect(inboxUrl('reports', null)).toBe('/dashboard/inbox?tab=reports');
+    expect(inboxUrl('reports', 'r1')).toBe('/dashboard/inbox?tab=reports&thread=r1');
+  });
+
+  it('sends the header link to reports only when everything unread is a report', () => {
+    expect(inboxEntryUrl({ unread: 2, messages: 0, reports: 2 })).toBe('/dashboard/inbox?tab=reports');
+    expect(inboxEntryUrl({ unread: 3, messages: 1, reports: 2 })).toBe('/dashboard/inbox');
+    expect(inboxEntryUrl({ unread: 0, messages: 0, reports: 0 })).toBe('/dashboard/inbox');
   });
 });

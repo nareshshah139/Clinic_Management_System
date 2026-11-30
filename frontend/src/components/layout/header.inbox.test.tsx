@@ -34,7 +34,7 @@ const as = (role: string | null) => {
 beforeEach(() => {
   jest.useFakeTimers();
   setVisibility('visible');
-  getInboxUnreadCount.mockReset().mockResolvedValue({ unread: 3 });
+  getInboxUnreadCount.mockReset().mockResolvedValue({ unread: 3, messages: 3, reports: 0 });
   as('DOCTOR');
 });
 afterEach(() => {
@@ -51,13 +51,25 @@ describe('Header inbox button', () => {
     expect(link).toHaveTextContent('3');
   });
 
+  it.each([
+    ['only conversations are unread', { unread: 3, messages: 3, reports: 0 }, '/dashboard/inbox'],
+    ['conversations and reports are unread', { unread: 4, messages: 3, reports: 1 }, '/dashboard/inbox'],
+    ['only reports are unread', { unread: 2, messages: 0, reports: 2 }, '/dashboard/inbox?tab=reports'],
+    ['nothing is unread', { unread: 0, messages: 0, reports: 0 }, '/dashboard/inbox'],
+  ])('links to the right tab when %s', async (_case, counts, href) => {
+    getInboxUnreadCount.mockResolvedValue(counts);
+    render(<Header />);
+    await settle();
+    expect(screen.getByRole('link', { name: /^Inbox/ })).toHaveAttribute('href', href);
+  });
+
   it('shows no badge when nothing is unread, and 9+ for a long backlog', async () => {
-    getInboxUnreadCount.mockResolvedValue({ unread: 0 });
+    getInboxUnreadCount.mockResolvedValue({ unread: 0, messages: 0, reports: 0 });
     const { unmount } = render(<Header />);
     await settle();
     expect(screen.getByRole('link', { name: 'Inbox' })).toHaveTextContent('');
     unmount();
-    getInboxUnreadCount.mockResolvedValue({ unread: 14 });
+    getInboxUnreadCount.mockResolvedValue({ unread: 14, messages: 14, reports: 0 });
     render(<Header />);
     await settle();
     expect(screen.getByRole('link', { name: 'Inbox, 14 unread' })).toHaveTextContent('9+');
@@ -80,7 +92,7 @@ describe('Header inbox button', () => {
   it('refreshes at once when the inbox page reports a change', async () => {
     render(<Header />);
     await settle();
-    getInboxUnreadCount.mockResolvedValue({ unread: 0 });
+    getInboxUnreadCount.mockResolvedValue({ unread: 0, messages: 0, reports: 0 });
     await act(async () => { announceInboxChanged(); });
     expect(screen.getByRole('link', { name: 'Inbox' })).toBeInTheDocument();
     expect(getInboxUnreadCount).toHaveBeenCalledTimes(2);

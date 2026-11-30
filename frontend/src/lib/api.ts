@@ -25,7 +25,7 @@ import type {
   UserPermissions,
 } from './types';
 import type { InventoryItemRequest, InventoryItemRequestStatus, PendingApprovalResponse } from './inventory-item-requests';
-import type { InboxNewerMessages, InboxOlderMessages, InboxStaff, InboxThreadDetail, InboxThreadPage, SentInboxMessage } from './inbox';
+import type { InboxKind, InboxNewerMessages, InboxOlderMessages, InboxStaff, InboxThreadDetail, InboxThreadPage, InboxUnread, SentInboxMessage } from './inbox';
 
 export type DoctorLetterhead = { id: string; url: string; source: 'uploaded' | 'bundled' };
 
@@ -1324,12 +1324,12 @@ export class ApiClient {
     return this.get<InboxStaff[]>('/inbox/recipients');
   }
 
-  async getInboxThreads(params?: { cursor?: string; limit?: number }) {
+  async getInboxThreads(params?: { kind?: InboxKind; cursor?: string; limit?: number }) {
     return this.get<InboxThreadPage>('/inbox/threads', params);
   }
 
   async getInboxUnreadCount() {
-    return this.get<{ unread: number }>('/inbox/unread-count');
+    return this.get<InboxUnread>('/inbox/unread-count');
   }
 
   async getInboxThread(id: string) {

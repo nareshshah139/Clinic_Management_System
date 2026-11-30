@@ -4,6 +4,21 @@ import { enumLabel } from './labels';
 
 export const INBOX_PATH = '/dashboard/inbox';
 
+export type InboxKind = 'messages' | 'reports';
+export type InboxUnread = { unread: number; messages: number; reports: number };
+
+export const inboxKindOf = (thread: { githubIssueNumber: number | null }): InboxKind => (thread.githubIssueNumber === null ? 'messages' : 'reports');
+
+export function inboxUrl(tab: InboxKind, threadId: string | null) {
+  const params = new URLSearchParams();
+  if (tab === 'reports') params.set('tab', tab);
+  if (threadId) params.set('thread', threadId);
+  const query = params.toString();
+  return query ? `${INBOX_PATH}?${query}` : INBOX_PATH;
+}
+
+export const inboxEntryUrl = ({ unread, messages }: InboxUnread) => inboxUrl(unread > 0 && messages === 0 ? 'reports' : 'messages', null);
+
 export type InboxStaff = { id: string; firstName: string; lastName: string; role: string };
 export type InboxAuthor = ({ kind: 'staff' } & InboxStaff) | { kind: 'claude' } | { kind: 'developer'; login: string };
 export type InboxMessage = { id: string; body: string; createdAt: string; author: InboxAuthor };
