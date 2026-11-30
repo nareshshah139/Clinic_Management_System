@@ -2,6 +2,7 @@ import { billPrintFromInvoice, formatRupees, printHtml, renderPharmacyBillHtml, 
 
 const renderStoredBill = (invoice: any) => renderPharmacyBillHtml(billPrintFromInvoice(invoice));
 import twoSlabBill from '../fixtures/two-slab-pharmacy-bill.json';
+import { renderClinicReceiptHtml } from '@/components/billing/clinic-receipt';
 
 const TWO_SLAB_GST_TABLE =
   '<table><caption>GST summary</caption><thead><tr><th style="text-align:right">GST %</th><th style="text-align:right">Taxable</th><th style="text-align:right">CGST</th><th style="text-align:right">SGST</th><th style="text-align:right">Total tax</th></tr></thead><tbody><tr><td style="text-align:right">5%</td><td style="text-align:right">₹200.00</td><td style="text-align:right">₹5.00</td><td style="text-align:right">₹5.00</td><td style="text-align:right">₹10.00</td></tr><tr><td style="text-align:right">12%</td><td style="text-align:right">₹250.00</td><td style="text-align:right">₹15.00</td><td style="text-align:right">₹15.00</td><td style="text-align:right">₹30.00</td></tr></tbody></table>';
@@ -173,4 +174,22 @@ it('prints a discounted bill priced at MRP with its total as the price less the 
   expect(html).not.toContain('<strong>GST:</strong>');
   expect(html).toContain('<div class="grand"><strong>Grand Total:</strong> ₹1,339.32</div>');
   expect(html).toContain('<div class="words">Includes GST ₹123.74</div>');
+});
+
+it('closes the pharmacy bill and the clinic receipt with the clinic opening hours, escaped', () => {
+  const hours = 'Mon – Sat: 10:00 AM – 7:00 PM · Sunday: <Closed>';
+  const bill = twoSlabBill as PharmacyBillPrint;
+  const billHtml = renderPharmacyBillHtml({ ...bill, branch: { ...bill.branch, openingHours: hours } });
+  const receiptHtml = renderClinicReceiptHtml({
+    bill: { billNo: 'CB-1', billedAt: '2026-11-30T05:30:00.000Z', status: 'PAID', kind: 'CONSULTATION', amount: 800, paid: 800, refunded: 0, due: 0, doctor: null, patient: { name: 'Meera Shah', phone: null } },
+    clinic: { name: 'Linaé', hours },
+    items: [{ name: 'Consultation', qty: 1, unitPrice: 800, total: 800 }],
+    payments: [],
+    notes: null,
+  } as never);
+  const printed = 'Opening hours: Mon – Sat: 10:00 AM – 7:00 PM · Sunday: &lt;Closed&gt;';
+
+  expect(billHtml.indexOf(printed)).toBeGreaterThan(billHtml.indexOf('Grand Total'));
+  expect(receiptHtml.indexOf(printed)).toBeGreaterThan(receiptHtml.indexOf('Balance due'));
+  expect(renderPharmacyBillHtml(bill)).not.toContain('Opening hours');
 });

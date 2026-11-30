@@ -264,6 +264,7 @@ describe('PharmacyInvoiceService defensive stock confirmation', () => {
         email: 'main@clinic.test',
         gstNumber: '36ABCDE1234F1Z5',
         licenseNumber: 'DL-12345',
+        openingHours: 'Mon – Sat: 10:00 AM – 7:00 PM',
       },
       payments: [
         {
@@ -336,6 +337,7 @@ describe('PharmacyInvoiceService defensive stock confirmation', () => {
     );
     expect(result.branch.gstNumber).toBe('36ABCDE1234F1Z5');
     expect(result.branch.drugLicenseNumber).toBe('DL-12345');
+    expect(result.branch.openingHours).toBe('Mon – Sat: 10:00 AM – 7:00 PM');
     expect(result.doctor?.registrationNumber).toBe('TS-MC-12345');
     expect(result.gstSummary).toEqual([
       {

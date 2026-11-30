@@ -399,6 +399,7 @@ describe('sales register rows', () => {
       phone: '020 1234 5678',
       gstNumber: '27ABCDE1234F1Z5',
       licenseNumber: 'MH-PUN-20B-1234',
+      openingHours: 'Mon – Sat: 10:00 AM – 7:00 PM',
     };
     expect([
       clinicIdentity(branch),
@@ -410,6 +411,7 @@ describe('sales register rows', () => {
         phone: null,
         gstNumber: '',
         licenseNumber: null,
+        openingHours: ' ',
       }),
     ]).toEqual([
       {
@@ -418,6 +420,7 @@ describe('sales register rows', () => {
         phone: '020 1234 5678',
         gstin: '27ABCDE1234F1Z5',
         drugLicence: 'MH-PUN-20B-1234',
+        hours: 'Mon – Sat: 10:00 AM – 7:00 PM',
       },
       { name: 'Skin Care Clinic' },
     ]);
