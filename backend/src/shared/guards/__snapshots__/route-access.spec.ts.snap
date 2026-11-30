@@ -77,6 +77,10 @@ GET /google-calendar/configured | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPT
 GET /google-calendar/status | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /google-calendar/status/:doctorId | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /health | public
+GET /inbox/recipients | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT,LAB_TECH | permissions: -
+GET /inbox/threads | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT,LAB_TECH | permissions: -
+GET /inbox/threads/:id | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT,LAB_TECH | permissions: -
+GET /inbox/unread-count | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT,LAB_TECH | permissions: -
 GET /inventory/alerts/expiry | roles: ADMIN,PHARMACIST,RECEPTION | permissions: inventory:alerts:expiry
 GET /inventory/alerts/low-stock | roles: ADMIN,PHARMACIST,RECEPTION | permissions: inventory:alerts:lowStock
 GET /inventory/categories | roles: ADMIN,PHARMACIST,RECEPTION | permissions: inventory:catalog:categories
@@ -329,6 +333,9 @@ POST /drugs/inventory-change-requests/:id/approve | roles: ADMIN,DOCTOR | permis
 POST /drugs/inventory-change-requests/:id/reject | roles: ADMIN,DOCTOR | permissions: pharmacy:drug:inventory-change:approve
 POST /google-calendar/disconnect | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 POST /google-calendar/exchange | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
+POST /inbox/threads | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT,LAB_TECH | permissions: -
+POST /inbox/threads/:id/messages | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT,LAB_TECH | permissions: -
+POST /inbox/threads/:id/read | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT,LAB_TECH | permissions: -
 POST /inventory/adjustments | roles: ADMIN,PHARMACIST,RECEPTION | permissions: inventory:adjustment:create
 POST /inventory/imports/:id/retry-failed-rows | roles: ADMIN,PHARMACIST,RECEPTION | permissions: inventory:item:create
 POST /inventory/item-requests/:id/approve | roles: ADMIN,DOCTOR | permissions: inventory:item:approve

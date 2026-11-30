@@ -12,6 +12,7 @@ import { PatientsModule } from './modules/patients/patients.module';
 import { AppointmentsModule } from './modules/appointments/appointments.module';
 import { ClinicInvestigationsModule } from './modules/clinic-investigations/clinic-investigations.module';
 import { DoctorAvailabilityModule } from './modules/doctor-availability/doctor-availability.module';
+import { InboxModule } from './modules/inbox/inbox.module';
 import { VisitsModule } from './modules/visits/visits.module';
 import { PrescriptionsModule } from './modules/prescriptions/prescriptions.module';
 import { BillingModule } from './modules/billing/billing.module';
@@ -58,6 +59,7 @@ const fullFeatureModules = [
   PatientsModule,
   AppointmentsModule,
   DoctorAvailabilityModule,
+  InboxModule,
   ClinicInvestigationsModule,
   VisitsModule,
   PrescriptionsModule,
