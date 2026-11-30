@@ -44,7 +44,7 @@ export type InboxNewerMessages = { messages: InboxMessage[]; newerCursor: string
 
 const ROLE_ORDER: string[] = [
   UserRole.OWNER, UserRole.ADMIN, UserRole.MANAGER, UserRole.DOCTOR, UserRole.NURSE,
-  UserRole.RECEPTION, UserRole.PHARMACIST, UserRole.ACCOUNTANT, 'LAB_TECH',
+  UserRole.RECEPTION, UserRole.PHARMACIST, UserRole.ACCOUNTANT,
 ];
 
 export const staffName = (staff: Pick<InboxStaff, 'firstName' | 'lastName'>) => `${staff.firstName} ${staff.lastName}`.trim();

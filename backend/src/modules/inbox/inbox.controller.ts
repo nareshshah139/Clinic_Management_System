@@ -31,15 +31,14 @@ const INBOX_ROLES = [
   UserRole.RECEPTION,
   UserRole.PHARMACIST,
   UserRole.ACCOUNTANT,
-  UserRole.LAB_TECH,
 ];
 
 /**
  * @cc [owner:nareshshah139,label:security] inbox-route-access
- * Every inbox route MUST be open to staff of every role and MUST refuse PATIENT with 403. Only the
+ * Every inbox route MUST be open to clinic staff and MUST refuse PATIENT and LAB_TECH with 403. Only the
  * participants of a thread MAY read it, reply to it or mark it read; anyone else MUST get 404, never a
  * sign that the thread exists. A new thread MUST be refused with 400 unless every recipient is an
- * active, non-patient staff user of the sender's own branch.
+ * active clinic staff user (neither PATIENT nor LAB_TECH) of the sender's own branch.
  */
 @ApiTags('Inbox')
 @Controller('inbox')

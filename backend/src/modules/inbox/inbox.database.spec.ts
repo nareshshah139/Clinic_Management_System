@@ -41,6 +41,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
   let outsider: User;
   let inactive: User;
   let patientUser: User;
+  let labTech: User;
   let otherBranchDoctor: User;
   const REPO_A = 'acme/clinic-issues';
   const REPO_B = 'acme/clinic-issues-2';
@@ -161,6 +162,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
     outsider = await user('ACCOUNTANT');
     inactive = await user('NURSE', { status: 'INACTIVE', isActive: false });
     patientUser = await user('PATIENT');
+    labTech = await user('LAB_TECH');
     otherBranchDoctor = await user('DOCTOR', { branchId: otherBranchId });
 
     const module = await Test.createTestingModule({
@@ -302,7 +304,26 @@ databaseTests('Staff inbox against PostgreSQL', () => {
     ).toBe(1);
   });
 
-  it('only lets active, non-patient staff of the sender branch be recipients', async () => {
+  it('keeps a lab technician out of the inbox, the recipient list and every thread', async () => {
+    const thread = await start(reception, [doctor]);
+    await http(labTech).get('/inbox/recipients').expect(403);
+    await http(labTech).get('/inbox/threads').expect(403);
+    await http(labTech).get('/inbox/unread-count').expect(403);
+    await http(labTech).get(`/inbox/threads/${thread.id}`).expect(403);
+    await http(labTech)
+      .post('/inbox/threads')
+      .send({ recipientIds: [doctor.id], body: 'hello' })
+      .expect(403);
+    await http(labTech).post(`/inbox/threads/${thread.id}/read`).expect(403);
+    expect(
+      (await http(reception).get('/inbox/recipients').expect(200)).body.map(
+        (r: { id: string }) => r.id,
+      ),
+    ).not.toContain(labTech.id);
+    expect(await db.inboxThread.count()).toBe(1);
+  });
+
+  it('only lets active clinic staff of the sender branch be recipients', async () => {
     expect(
       (await http(reception).get('/inbox/recipients').expect(200)).body
         .map((r: { id: string }) => r.id)
@@ -321,6 +342,8 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       [otherBranchDoctor.id],
       [inactive.id],
       [patientUser.id],
+      [labTech.id],
+      [doctor.id, labTech.id],
       [doctor.id, otherBranchDoctor.id],
       ['missing'],
       [reception.id],
@@ -369,7 +392,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
     expect(blankSubject.body.subject).toBeNull();
   });
 
-  it('serves every staff role and refuses PATIENT with 403', async () => {
+  it('serves every clinic staff role and refuses PATIENT and LAB_TECH with 403', async () => {
     for (const role of Object.values(UserRole)) {
       const member = await db.user.create({
         data: {
@@ -381,7 +404,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
           role,
         },
       });
-      const status = role === 'PATIENT' ? 403 : 200;
+      const status = role === 'PATIENT' || role === 'LAB_TECH' ? 403 : 200;
       for (const path of [
         '/inbox/recipients',
         '/inbox/threads',

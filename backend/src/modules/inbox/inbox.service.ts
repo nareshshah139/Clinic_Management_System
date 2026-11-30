@@ -98,7 +98,7 @@ const activeStaff = (branchId: string): Prisma.UserWhereInput => ({
   branchId,
   status: UserStatus.ACTIVE,
   isActive: true,
-  role: { not: UserRole.PATIENT },
+  role: { notIn: [UserRole.PATIENT, UserRole.LAB_TECH] },
 });
 
 @Injectable()

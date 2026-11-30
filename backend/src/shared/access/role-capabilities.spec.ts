@@ -83,6 +83,12 @@ describe('the role capability table the sidebar and the home dashboard read', ()
     },
   );
 
+  it('keeps the inbox closed to the roles the sidebar never offers it to', async () => {
+    for (const role of ['LAB_TECH', 'PATIENT'] as Role[]) {
+      expect(await admits(FIRST_READS.inbox[0], role)).toBe(false);
+    }
+  });
+
   it('keeps the guards refusing the roles the audit found offered pages they cannot open', async () => {
     expect(await admits(read(PharmacySalesRegisterController, 'list'), 'MANAGER')).toBe(false);
     expect(await admits(read(BillingController, 'findAllInvoices'), 'ACCOUNTANT')).toBe(false);
