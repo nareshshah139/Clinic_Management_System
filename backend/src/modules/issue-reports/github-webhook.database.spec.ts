@@ -334,7 +334,7 @@ databaseTests('GitHub webhook against PostgreSQL', () => {
     [
       'the reporter’s own reply coming back from GitHub',
       {
-        body: `${INBOX_COMMENT_MARKER}\n**Synthetic NURSE** (NURSE) replied in the app:\n\nThanks`,
+        body: `${INBOX_COMMENT_MARKER}\nA **nurse** replied in the app:\n\nThanks`,
       },
     ],
   ])(

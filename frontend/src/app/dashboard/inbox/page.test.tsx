@@ -45,7 +45,7 @@ const vikram = { id: 'u-vik', firstName: 'Vikram', lastName: 'Shah', role: 'DOCT
 const meera = { id: 'u-meera', firstName: 'Meera', lastName: 'Iyer', role: 'NURSE' };
 const me = { id: 'me', firstName: 'Sunita', lastName: 'Patil', role: 'RECEPTION' };
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
-const PUBLIC_NOTE = 'Replies here are posted on GitHub, where anyone can read them. Leave out patient names and details.';
+const PUBLIC_NOTE = 'Replies here are posted on GitHub, where anyone can read them. Your role is shown, not your name. Leave out patient names and details.';
 
 const summary = (overrides: object = {}) => ({
   id: 't1', subject: 'Clinic rota', githubIssueNumber: null, createdAt: iso(60), lastMessageAt: iso(5),

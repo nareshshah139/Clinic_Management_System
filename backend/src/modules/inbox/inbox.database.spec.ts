@@ -631,7 +631,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
             url: 'https://api.github.com/repos/acme/clinic-issues/issues/4105/comments',
             method: 'POST',
             body: {
-              body: '<!-- linae-inbox -->\n**Synthetic NURSE** (NURSE) replied in the app:\n\nThanks, that fixed it',
+              body: '<!-- linae-inbox -->\nA **nurse** replied in the app:\n\nThanks, that fixed it',
             },
           },
         ]);

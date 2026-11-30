@@ -163,7 +163,7 @@ export function ThreadView({ thread, meId, sending, undeliveredIds, loadingOlder
         {thread.githubIssueNumber && (
           <p id={publicNoteId} className="flex gap-2 px-3 pt-3 text-xs text-muted-foreground">
             <Lock className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-            <span>Replies here are posted on GitHub, where anyone can read them. Leave out patient names and details.</span>
+            <span>Replies here are posted on GitHub, where anyone can read them. Your role is shown, not your name. Leave out patient names and details.</span>
           </p>
         )}
         <form onSubmit={submit} className="flex items-end gap-2 p-3">

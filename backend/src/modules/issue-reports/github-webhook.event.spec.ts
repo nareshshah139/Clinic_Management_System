@@ -66,7 +66,7 @@ describe('mapping a GitHub event to an inbox message', () => {
     [
       'a comment the app posted itself',
       {
-        body: `${INBOX_COMMENT_MARKER}\n**Asha Rao** (NURSE) replied in the app:\n\nThanks`,
+        body: `${INBOX_COMMENT_MARKER}\nA **nurse** replied in the app:\n\nThanks`,
       },
     ],
     [
