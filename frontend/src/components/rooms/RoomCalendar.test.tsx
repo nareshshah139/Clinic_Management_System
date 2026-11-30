@@ -89,9 +89,9 @@ it('fetches the picked date and ignores a slower earlier response', async () => 
   const picker = await screen.findByLabelText('Date');
 
   fireEvent.change(picker, { target: { value: '2031-03-04' } });
-  await waitFor(() => expect(apiClient.getRoomSchedule).toHaveBeenCalledWith('r0', '2031-03-04'));
+  await waitFor(() => expect(apiClient.getRoomSchedule).toHaveBeenCalledWith('r0', '2031-03-04', 'CONFIRMED'));
   fireEvent.change(picker, { target: { value: '2031-03-05' } });
-  await waitFor(() => expect(apiClient.getRoomSchedule).toHaveBeenCalledWith('r0', '2031-03-05'));
+  await waitFor(() => expect(apiClient.getRoomSchedule).toHaveBeenCalledWith('r0', '2031-03-05', 'CONFIRMED'));
   expect((await screen.findAllByText('Fresh Patient')).length).toBeGreaterThan(0);
   expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Wednesday, 5 March 2031');
 
