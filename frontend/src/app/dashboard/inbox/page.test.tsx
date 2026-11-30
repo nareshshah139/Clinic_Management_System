@@ -30,6 +30,7 @@ const vikram = { id: 'u-vik', firstName: 'Vikram', lastName: 'Shah', role: 'DOCT
 const meera = { id: 'u-meera', firstName: 'Meera', lastName: 'Iyer', role: 'NURSE' };
 const me = { id: 'me', firstName: 'Sunita', lastName: 'Patil', role: 'RECEPTION' };
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+const PUBLIC_NOTE = 'Replies here are posted on GitHub, where anyone can read them. Leave out patient names and details.';
 
 const summary = (overrides: object = {}) => ({
   id: 't1', subject: 'Clinic rota', githubIssueNumber: null, createdAt: iso(60), lastMessageAt: iso(5),
@@ -153,6 +154,21 @@ describe('Inbox page', () => {
       return within(messages).getAllByRole('listitem')[1];
     };
 
+    it('says above the reply box that replies are public on GitHub, and keeps saying it after a send', async () => {
+      query = 'thread=t1';
+      api.getInboxThread.mockResolvedValue(issueDetail());
+      api.sendInboxMessage.mockResolvedValue({ id: 'm2', forwardedToGithub: true });
+      const user = userEvent.setup();
+      render(<InboxPage />);
+      const box = await screen.findByRole('textbox', { name: 'Reply' });
+      expect(screen.getByText(PUBLIC_NOTE)).toBeInTheDocument();
+      expect(box).toHaveAccessibleDescription(PUBLIC_NOTE);
+      await user.type(box, 'Thanks');
+      await user.click(screen.getByRole('button', { name: 'Send' }));
+      await waitFor(() => expect(api.sendInboxMessage).toHaveBeenCalledWith('t1', 'Thanks'));
+      expect(screen.getByText(PUBLIC_NOTE)).toBeInTheDocument();
+    });
+
     it('warns under the reply when GitHub did not get it', async () => {
       const sent = await sendThanks(false);
       expect(sent).toHaveTextContent('Thanks');
@@ -164,6 +180,15 @@ describe('Inbox page', () => {
       expect(sent).toHaveTextContent('Thanks');
       expect(screen.queryByText(NOT_DELIVERED)).toBeNull();
     });
+  });
+
+  it('adds no public-reply note to a conversation between colleagues', async () => {
+    query = 'thread=t1';
+    render(<InboxPage />);
+    const box = await screen.findByRole('textbox', { name: 'Reply' });
+    expect(screen.queryByText(PUBLIC_NOTE)).toBeNull();
+    expect(screen.queryByText(/anyone can read them/)).toBeNull();
+    expect(box).not.toHaveAttribute('aria-describedby');
   });
 
   it('keeps the reply and says so when sending fails', async () => {

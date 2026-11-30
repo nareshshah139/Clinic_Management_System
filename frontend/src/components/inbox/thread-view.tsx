@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { ArrowLeft, Send } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { ArrowLeft, Lock, Send } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -51,6 +51,7 @@ type ThreadViewProps = {
 export function ThreadView({ thread, meId, sending, undeliveredIds, onBack, onSend }: ThreadViewProps) {
   const [draft, setDraft] = useState('');
   const scroller = useRef<HTMLDivElement>(null);
+  const publicNoteId = useId();
   const lastMessageId = thread.messages[thread.messages.length - 1]?.id;
   const body = draft.trim();
 
@@ -90,21 +91,30 @@ export function ThreadView({ thread, meId, sending, undeliveredIds, onBack, onSe
           ))}
         </ul>
       </div>
-      <form onSubmit={submit} className="flex items-end gap-2 border-t border-border p-3">
-        <Textarea
-          aria-label="Reply"
-          placeholder="Write a reply. Press Ctrl+Enter to send."
-          value={draft}
-          maxLength={INBOX_LIMITS.body}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={onKeyDown}
-          className="max-h-40 min-w-0 flex-1"
-        />
-        <Button type="submit" disabled={!body || sending}>
-          <Send />
-          Send
-        </Button>
-      </form>
+      <div className="border-t border-border">
+        {thread.githubIssueNumber && (
+          <p id={publicNoteId} className="flex gap-2 px-3 pt-3 text-xs text-muted-foreground">
+            <Lock className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+            <span>Replies here are posted on GitHub, where anyone can read them. Leave out patient names and details.</span>
+          </p>
+        )}
+        <form onSubmit={submit} className="flex items-end gap-2 p-3">
+          <Textarea
+            aria-label="Reply"
+            aria-describedby={thread.githubIssueNumber ? publicNoteId : undefined}
+            placeholder="Write a reply. Press Ctrl+Enter to send."
+            value={draft}
+            maxLength={INBOX_LIMITS.body}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={onKeyDown}
+            className="max-h-40 min-w-0 flex-1"
+          />
+          <Button type="submit" disabled={!body || sending}>
+            <Send />
+            Send
+          </Button>
+        </form>
+      </div>
     </section>
   );
 }
