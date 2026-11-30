@@ -385,6 +385,12 @@ export class UpdateBranchDto {
   @IsOptional()
   licenseNumber?: string;
 
+  @trimmed()
+  @IsString()
+  @IsOptional()
+  @MaxLength(200)
+  openingHours?: string;
+
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;

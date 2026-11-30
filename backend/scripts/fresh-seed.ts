@@ -17,6 +17,7 @@ async function main() {
         city: 'Hyderabad',
         state: 'Telangana',
         pincode: '500033',
+        openingHours: 'Mon – Sat: 10:00 AM – 7:00 PM · Sunday: Closed',
         email: 'info@dermclinic.com',
         isActive: true,
       },

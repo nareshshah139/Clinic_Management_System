@@ -192,6 +192,7 @@ export interface ClinicDetails {
   phone?: string | null;
   gstNumber?: string | null;
   licenseNumber?: string | null;
+  openingHours?: string | null;
 }
 
 /** What a user holds now, and what their role grants whatever is unticked. */

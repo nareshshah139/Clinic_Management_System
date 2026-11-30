@@ -11,13 +11,14 @@ import { Spinner } from '@/components/ui/spinner';
 import { useDashboardUser } from './dashboard-user-context';
 
 const FIELDS = [
-  { key: 'name', label: 'Clinic name', hint: 'Printed at the top of receipts, invoices and reports.' },
+  { key: 'name', label: 'Clinic name', maxLength: 100, hint: 'Printed at the top of receipts, invoices and reports.' },
   { key: 'address', label: 'Address' },
   { key: 'city', label: 'City' },
   { key: 'state', label: 'State' },
   { key: 'pincode', label: 'Pincode' },
   { key: 'phone', label: 'Phone' },
   { key: 'gstNumber', label: 'GSTIN' },
+  { key: 'openingHours', label: 'Opening hours', maxLength: 200, hint: 'Printed at the foot of receipts and invoices, e.g. Mon – Sat: 10:00 AM – 7:00 PM · Sunday: Closed' },
 ] as const;
 
 type FieldKey = (typeof FIELDS)[number]['key'];
@@ -94,7 +95,7 @@ export function ClinicDetailsForm({ onDirtyChange }: { onDirtyChange: (dirty: bo
       <p className="text-sm text-muted-foreground">These details are printed on every receipt, invoice and report your clinic produces.</p>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {FIELDS.map((field) => (
-          <div key={field.key} className={field.key === 'name' || field.key === 'address' ? 'sm:col-span-2' : undefined}>
+          <div key={field.key} className={field.key === 'name' || field.key === 'address' || field.key === 'openingHours' ? 'sm:col-span-2' : undefined}>
             <label htmlFor={`clinic-${field.key}`} className="text-sm">{field.label}</label>
             <Input
               id={`clinic-${field.key}`}
@@ -103,7 +104,7 @@ export function ClinicDetailsForm({ onDirtyChange }: { onDirtyChange: (dirty: bo
                 setError('');
                 setDraft((current) => (current ? { ...current, [field.key]: event.target.value } : current));
               }}
-              maxLength={field.key === 'name' ? 100 : undefined}
+              maxLength={'maxLength' in field ? field.maxLength : undefined}
             />
             {'hint' in field && <p className="mt-1 text-xs text-muted-foreground">{field.hint}</p>}
           </div>

@@ -1,7 +1,7 @@
 import { displayClinicDate, displayClinicDateTime } from '@/lib/date-display';
 import { downloadInvoicePdf } from '@/lib/download-invoice-pdf';
 import { getGlobalPrintStyleTag } from '@/lib/printStyles';
-import { clinicHeader, escapeHtml, formatRupees, printHtml } from '@/lib/pharmacy-invoice-print';
+import { clinicFooter, clinicHeader, escapeHtml, formatRupees, printHtml } from '@/lib/pharmacy-invoice-print';
 import { paymentModeLabel } from '@/lib/clinic-payment-modes';
 import { KIND_LABEL, STATUS_VIEW, type ClinicReceipt } from './clinic-bill-model';
 
@@ -76,6 +76,7 @@ export function renderClinicReceiptHtml({ bill, clinic, items, payments, notes }
     ${paymentRows.length ? `<table><caption>Payments</caption><thead>${row(['Date', 'Mode', 'Reference', 'Amount'], 'th')}</thead><tbody>${paymentRows.join('')}</tbody></table>` : ''}
     ${voided ? `<div class="void"><strong>This bill is void.</strong>${bill.voidReason ? ` Reason: ${escapeHtml(bill.voidReason)}` : ''}</div>` : ''}
     ${notes ? `<div class="notes"><strong>Notes:</strong> ${escapeHtml(notes)}</div>` : ''}
+    ${clinicFooter(clinic)}
   </body>
 </html>`;
 }

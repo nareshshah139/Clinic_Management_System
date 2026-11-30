@@ -29,6 +29,7 @@ const BRANCH_IDENTITY = {
     phone: true,
     gstNumber: true,
     licenseNumber: true,
+    openingHours: true,
   },
 } as const;
 

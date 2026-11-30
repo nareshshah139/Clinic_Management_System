@@ -118,6 +118,7 @@ model Branch {
   website                  String?
   gstNumber                String?
   licenseNumber            String?
+  openingHours             String?
   isActive                 Boolean                   @default(true)
   metadata                 String?
   createdAt                DateTime                  @default(now())

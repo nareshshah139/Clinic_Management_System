@@ -22,6 +22,7 @@ async function main(): Promise<void> {
           city: 'Hyderabad',
           state: 'Telangana',
           pincode: '500033',
+          openingHours: 'Mon – Sat: 10:00 AM – 7:00 PM · Sunday: Closed',
           email: 'main@clinic.test',
           isActive: true,
         },

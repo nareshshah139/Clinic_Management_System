@@ -74,6 +74,7 @@ export class PharmacySalesRegisterService {
           phone: true,
           gstNumber: true,
           licenseNumber: true,
+          openingHours: true,
         },
       }),
     ]);
