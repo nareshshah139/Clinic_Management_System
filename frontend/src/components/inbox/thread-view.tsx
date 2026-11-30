@@ -1,0 +1,101 @@
+'use client';
+
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { ArrowLeft, Send } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { displayClinicDateTime } from '@/lib/date-display';
+import { INBOX_LIMITS, authorName, participantsLabel, type InboxMessage, type InboxThreadDetail } from '@/lib/inbox';
+import { cn } from '@/lib/utils';
+
+function MessageBubble({ message, meId }: { message: InboxMessage; meId: string | undefined }) {
+  const own = message.author.kind === 'staff' && message.author.id === meId;
+  const developer = message.author.kind === 'developer';
+  return (
+    <li className={cn('flex min-w-0 flex-col gap-1', own ? 'items-end' : 'items-start')}>
+      <span className="max-w-full truncate text-xs text-muted-foreground">
+        {own ? 'You' : authorName(message.author)} · {displayClinicDateTime(message.createdAt)}
+      </span>
+      <p
+        className={cn(
+          'max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm',
+          own && 'bg-primary text-primary-foreground',
+          developer && 'border border-info-border bg-info-soft text-info-text',
+          !own && !developer && 'bg-muted text-foreground',
+        )}
+      >
+        {message.body}
+      </p>
+    </li>
+  );
+}
+
+type ThreadViewProps = {
+  thread: InboxThreadDetail;
+  meId: string | undefined;
+  sending: boolean;
+  onBack: () => void;
+  onSend: (body: string) => Promise<boolean>;
+};
+
+export function ThreadView({ thread, meId, sending, onBack, onSend }: ThreadViewProps) {
+  const [draft, setDraft] = useState('');
+  const scroller = useRef<HTMLDivElement>(null);
+  const lastMessageId = thread.messages[thread.messages.length - 1]?.id;
+  const body = draft.trim();
+
+  useEffect(() => {
+    const node = scroller.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [thread.id, lastMessageId]);
+
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!body || sending) return;
+    if (await onSend(body)) setDraft('');
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void submit();
+    }
+  };
+
+  return (
+    <section aria-label="Conversation" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2 md:px-4">
+        <Button variant="ghost" size="icon" className="md:hidden" aria-label="Back to inbox" onClick={onBack}>
+          <ArrowLeft className="h-5 w-5" />
+        </Button>
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-sm font-semibold text-foreground">{thread.subject || participantsLabel(thread, meId)}</h2>
+          {thread.subject && <p className="truncate text-xs text-muted-foreground">{participantsLabel(thread, meId)}</p>}
+        </div>
+        {thread.githubIssueNumber && <Badge variant="info">GitHub issue #{thread.githubIssueNumber}</Badge>}
+      </div>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-4">
+        <ul aria-label="Messages" className="space-y-4">
+          {thread.messages.map((message) => (
+            <MessageBubble key={message.id} message={message} meId={meId} />
+          ))}
+        </ul>
+      </div>
+      <form onSubmit={submit} className="flex items-end gap-2 border-t border-border p-3">
+        <Textarea
+          aria-label="Reply"
+          placeholder="Write a reply. Press Ctrl+Enter to send."
+          value={draft}
+          maxLength={INBOX_LIMITS.body}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={onKeyDown}
+          className="max-h-40 min-w-0 flex-1"
+        />
+        <Button type="submit" disabled={!body || sending}>
+          <Send />
+          Send
+        </Button>
+      </form>
+    </section>
+  );
+}

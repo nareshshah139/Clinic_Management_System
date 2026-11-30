@@ -25,6 +25,7 @@ import type {
   UserPermissions,
 } from './types';
 import type { InventoryItemRequest, InventoryItemRequestStatus, PendingApprovalResponse } from './inventory-item-requests';
+import type { InboxMessage, InboxStaff, InboxThreadDetail, InboxThreadSummary } from './inbox';
 
 export type DoctorLetterhead = { id: string; url: string; source: 'uploaded' | 'bundled' };
 
@@ -1316,6 +1317,35 @@ export class ApiClient {
 
   async disconnectGoogleCalendar() {
     return this.post('/google-calendar/disconnect', {});
+  }
+
+  // Staff inbox
+  async getInboxRecipients() {
+    return this.get<InboxStaff[]>('/inbox/recipients');
+  }
+
+  async getInboxThreads() {
+    return this.get<InboxThreadSummary[]>('/inbox/threads');
+  }
+
+  async getInboxUnreadCount() {
+    return this.get<{ unread: number }>('/inbox/unread-count');
+  }
+
+  async getInboxThread(id: string) {
+    return this.get<InboxThreadDetail>(`/inbox/threads/${id}`);
+  }
+
+  async createInboxThread(data: { recipientIds: string[]; subject?: string; body: string }) {
+    return this.post<InboxThreadDetail>('/inbox/threads', data);
+  }
+
+  async sendInboxMessage(threadId: string, body: string) {
+    return this.post<InboxMessage>(`/inbox/threads/${threadId}/messages`, { body });
+  }
+
+  async markInboxThreadRead(threadId: string) {
+    return this.post<{ lastReadAt: string }>(`/inbox/threads/${threadId}/read`, {});
   }
 }
 

@@ -1,0 +1,165 @@
+import React from 'react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import InboxPage from './page';
+
+const replace = jest.fn();
+let query = '';
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace }),
+  useSearchParams: () => new URLSearchParams(query),
+}));
+jest.mock('@/components/layout/dashboard-user-context', () => ({
+  useDashboardUser: () => ({ user: { id: 'me', role: 'RECEPTION' }, loading: false }),
+}));
+const toast = jest.fn();
+jest.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
+
+const api = {
+  getInboxThreads: jest.fn(),
+  getInboxThread: jest.fn(),
+  getInboxRecipients: jest.fn(),
+  markInboxThreadRead: jest.fn(),
+  sendInboxMessage: jest.fn(),
+  createInboxThread: jest.fn(),
+};
+jest.mock('@/lib/api', () => ({ apiClient: new Proxy({}, { get: (_target, name: string) => (...args: unknown[]) => api[name as keyof typeof api](...args) }) }));
+
+const asha = { id: 'u-asha', firstName: 'Asha', lastName: 'Rao', role: 'DOCTOR' };
+const vikram = { id: 'u-vik', firstName: 'Vikram', lastName: 'Shah', role: 'DOCTOR' };
+const meera = { id: 'u-meera', firstName: 'Meera', lastName: 'Iyer', role: 'NURSE' };
+const me = { id: 'me', firstName: 'Sunita', lastName: 'Patil', role: 'RECEPTION' };
+const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+
+const summary = (overrides: object = {}) => ({
+  id: 't1', subject: 'Clinic rota', githubIssueNumber: null, createdAt: iso(60), lastMessageAt: iso(5),
+  participants: [me, asha], lastMessage: { body: 'Can you cover Friday?', createdAt: iso(5), author: { kind: 'staff', ...asha } }, unreadCount: 2,
+  ...overrides,
+});
+const detail = (overrides: object = {}) => ({
+  id: 't1', subject: 'Clinic rota', githubIssueNumber: null, createdAt: iso(60), lastMessageAt: iso(5), participants: [me, asha],
+  messages: [
+    { id: 'm1', body: 'Please share the rota', createdAt: iso(30), author: { kind: 'staff', ...me } },
+    { id: 'm2', body: 'Can you cover Friday?', createdAt: iso(5), author: { kind: 'staff', ...asha } },
+  ],
+  ...overrides,
+});
+
+beforeEach(() => {
+  query = '';
+  replace.mockReset();
+  toast.mockReset();
+  Object.values(api).forEach((mock) => mock.mockReset());
+  api.getInboxThreads.mockResolvedValue([summary(), summary({ id: 't2', subject: null, participants: [me, meera], unreadCount: 0, lastMessage: { body: 'Thanks', createdAt: iso(300), author: { kind: 'staff', ...me } }, lastMessageAt: iso(300) })]);
+  api.getInboxThread.mockResolvedValue(detail());
+  api.getInboxRecipients.mockResolvedValue([asha, vikram, meera]);
+  api.markInboxThreadRead.mockResolvedValue({ lastReadAt: iso(0) });
+});
+
+describe('Inbox page', () => {
+  it('lists conversations with the other people, subject, preview and an unread count', async () => {
+    render(<InboxPage />);
+    const list = await screen.findByRole('list', { name: 'Conversations' });
+    const [unread, read] = within(list).getAllByRole('button');
+    expect(unread).toHaveTextContent('Asha Rao');
+    expect(unread).toHaveTextContent('Clinic rota');
+    expect(unread).toHaveTextContent('Asha Rao: Can you cover Friday?');
+    expect(within(unread).getByLabelText('2 unread')).toBeInTheDocument();
+    expect(read).toHaveTextContent('Meera Iyer');
+    expect(read).toHaveTextContent('You: Thanks');
+    expect(within(read).queryByLabelText(/unread/)).toBeNull();
+    expect(within(unread).getByText('Asha Rao', { selector: 'span.font-semibold' })).toBeInTheDocument();
+  });
+
+  it('opens a conversation from the address, marks it read, and aligns each message by who wrote it', async () => {
+    query = 'thread=t1';
+    api.getInboxThread.mockResolvedValue(detail({
+      messages: [
+        { id: 'm1', body: 'Please share the rota', createdAt: iso(30), author: { kind: 'staff', ...me } },
+        { id: 'm2', body: 'Can you cover Friday?', createdAt: iso(5), author: { kind: 'staff', ...asha } },
+        { id: 'm3', body: 'Fixed in the next release', createdAt: iso(1), author: { kind: 'developer', login: 'octocat' } },
+      ],
+    }));
+    render(<InboxPage />);
+    const messages = await screen.findByRole('list', { name: 'Messages' });
+    expect(api.getInboxThread).toHaveBeenCalledWith('t1');
+    expect(api.markInboxThreadRead).toHaveBeenCalledWith('t1');
+    const [own, other, developer] = within(messages).getAllByRole('listitem');
+    expect(own).toHaveClass('items-end');
+    expect(own).toHaveTextContent('You');
+    expect(other).toHaveClass('items-start');
+    expect(other).toHaveTextContent('Asha Rao');
+    expect(developer).toHaveTextContent('Developer (@octocat)');
+    await waitFor(() => expect(within(screen.getByRole('list', { name: 'Conversations' })).queryAllByLabelText(/unread/)).toHaveLength(0));
+  });
+
+  it('sends a reply with Ctrl+Enter and keeps Enter for a new line', async () => {
+    query = 'thread=t1';
+    api.sendInboxMessage.mockResolvedValue({ id: 'm3' });
+    const user = userEvent.setup();
+    render(<InboxPage />);
+    const box = await screen.findByRole('textbox', { name: 'Reply' });
+    await user.type(box, 'Yes{Enter}I can');
+    expect(api.sendInboxMessage).not.toHaveBeenCalled();
+    expect(box).toHaveValue('Yes\nI can');
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(api.sendInboxMessage).toHaveBeenCalledWith('t1', 'Yes\nI can');
+    await act(async () => {});
+    expect(box).toHaveValue('');
+  });
+
+  it('keeps the reply and says so when sending fails', async () => {
+    query = 'thread=t1';
+    api.sendInboxMessage.mockRejectedValue(Object.assign(new Error('Conversation not found'), { status: 404 }));
+    const user = userEvent.setup();
+    render(<InboxPage />);
+    const box = await screen.findByRole('textbox', { name: 'Reply' });
+    await user.type(box, 'Hello');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Message not sent', variant: 'destructive' }));
+    expect(box).toHaveValue('Hello');
+  });
+
+  it('tells someone outside a conversation it is not available instead of showing it', async () => {
+    query = 'thread=nope';
+    api.getInboxThread.mockRejectedValue(Object.assign(new Error('Not found'), { status: 404 }));
+    render(<InboxPage />);
+    expect(await screen.findByText('This conversation is not available')).toBeInTheDocument();
+    expect(api.markInboxThreadRead).not.toHaveBeenCalled();
+  });
+
+  it('writes to a whole role at once from the compose form and opens the new conversation', async () => {
+    api.createInboxThread.mockResolvedValue(detail({ id: 'new1' }));
+    const user = userEvent.setup();
+    render(<InboxPage />);
+    await user.click(await screen.findByRole('button', { name: 'New message' }));
+    const form = await screen.findByRole('form', { name: 'New message' });
+    const doctors = await within(form).findByRole('button', { name: 'Select all doctors (2)' });
+    await user.click(doctors);
+    expect(doctors).toHaveAttribute('aria-pressed', 'true');
+    expect(within(form).getByRole('checkbox', { name: /Asha Rao/ })).toBeChecked();
+    expect(within(form).getByRole('checkbox', { name: /Vikram Shah/ })).toBeChecked();
+    expect(within(form).getByRole('checkbox', { name: /Meera Iyer/ })).not.toBeChecked();
+    await user.click(within(form).getByRole('checkbox', { name: /Meera Iyer/ }));
+    await user.type(within(form).getByLabelText('Subject (optional)'), ' Holiday cover ');
+    await user.type(within(form).getByLabelText('Message'), 'Who is free on Friday?');
+    await user.click(within(form).getByRole('button', { name: 'Send' }));
+    expect(api.createInboxThread).toHaveBeenCalledWith({
+      recipientIds: ['u-asha', 'u-vik', 'u-meera'], subject: 'Holiday cover', body: 'Who is free on Friday?',
+    });
+    expect(replace).toHaveBeenLastCalledWith('/dashboard/inbox?thread=new1', { scroll: false });
+  });
+
+  it('narrows the staff list by search and will not send without a recipient', async () => {
+    const user = userEvent.setup();
+    render(<InboxPage />);
+    await user.click(await screen.findByRole('button', { name: 'New message' }));
+    const form = await screen.findByRole('form', { name: 'New message' });
+    await user.type(await within(form).findByRole('textbox', { name: 'Search staff' }), 'nurse');
+    expect(within(form).getAllByRole('checkbox')).toHaveLength(1);
+    await user.type(within(form).getByLabelText('Message'), 'Hello');
+    expect(within(form).getByRole('button', { name: 'Send' })).toBeDisabled();
+    await user.click(within(form).getByRole('checkbox', { name: /Meera Iyer/ }));
+    expect(within(form).getByRole('button', { name: 'Send' })).toBeEnabled();
+  });
+});
