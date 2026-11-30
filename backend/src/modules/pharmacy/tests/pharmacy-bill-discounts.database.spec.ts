@@ -108,7 +108,7 @@ databaseTests('Pharmacy bill numbers and discounts on PostgreSQL', () => {
     db = new PrismaClient({ datasourceUrl: url.toString() });
 
     await db.branch.create({
-      data: { id: 'branch', name: 'Skin Care Clinic', address: 'Synthetic' },
+      data: { id: 'branch', name: 'Skin Care Clinic', address: 'Synthetic', openingHours: 'Mon – Sat: 10:00 AM – 7:00 PM' },
     });
     for (const [id, role] of [
       ['asha', 'PHARMACIST'],
@@ -548,6 +548,7 @@ databaseTests('Pharmacy bill numbers and discounts on PostgreSQL', () => {
       'asha',
     );
     const print = await invoices.getPrintData(sold.id, 'branch');
+    expect(print.branch.openingHours).toBe('Mon – Sat: 10:00 AM – 7:00 PM');
     expect([
       print.invoice.taxableAmount,
       print.invoice.lineDiscountAmount,
