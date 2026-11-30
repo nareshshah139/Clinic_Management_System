@@ -32,7 +32,8 @@ databaseTests('Deploy notices against PostgreSQL', () => {
 
   const github = {
     enabled: true,
-    repo: 'acme/clinic',
+    issuesRepo: 'acme/clinic',
+    codeRepo: 'acme/clinic',
     createComment: jest.fn(),
     compareCommits: jest.fn(),
     mergedPullNumbersForCommit: jest.fn(),
@@ -176,6 +177,7 @@ databaseTests('Deploy notices against PostgreSQL', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     github.enabled = true;
+    github.issuesRepo = 'acme/clinic';
     env = { RAILWAY_GIT_COMMIT_SHA: 'sha-1' };
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     logged = {
@@ -256,6 +258,30 @@ databaseTests('Deploy notices against PostgreSQL', () => {
     expect(everything).not.toContain('VisitsService');
     expect(everything).not.toContain('Ran it.');
     expect(everything).not.toContain('logo on every bill');
+  });
+
+  it('tells the reporter only of issues named in the issues repository once it is not the code repository', async () => {
+    github.issuesRepo = 'acme/clinic-issues';
+    await report(237);
+    await report(238);
+    await report(239);
+    await deployAs('sha-1');
+    ship([{ sha: 'c1', subject: 'fix(visits): keep both saves (#240)' }], {
+      240: {
+        body: 'Fixes acme/clinic-issues#237\nFixes #238\nFixes https://github.com/acme/clinic-issues/issues/239\nFixes acme/clinic#300',
+      },
+    });
+
+    const result = await deployAs('sha-2');
+
+    expect(result).toEqual({ status: 'announced', planned: 2, delivered: 2 });
+    expect((await noticesOn(237)).map((m) => m.externalId)).toEqual([
+      'deployed:237:240',
+    ]);
+    expect(await noticesOn(238)).toHaveLength(0);
+    expect((await noticesOn(239)).map((m) => m.externalId)).toEqual([
+      'deployed:239:240',
+    ]);
   });
 
   it('posts nothing when the same deploy starts again', async () => {

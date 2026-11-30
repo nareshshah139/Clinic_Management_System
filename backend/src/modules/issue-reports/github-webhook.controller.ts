@@ -75,7 +75,7 @@ export class GithubWebhookController {
     };
     if (
       repositoryFullName(payload)?.toLowerCase() !==
-      this.github.repo.toLowerCase()
+      this.github.issuesRepo.toLowerCase()
     ) {
       return ignored('the event is from another repository');
     }

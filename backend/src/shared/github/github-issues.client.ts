@@ -82,16 +82,16 @@ export class GithubIssuesClient {
   }
 
   async createIssue(issue: { title: string; body: string; labels: string[] }): Promise<CreatedIssue> {
-    const created = await this.expectOk('POST', `/repos/${this.repo}/issues`, issue);
+    const created = await this.expectOk('POST', `/repos/${this.issuesRepo}/issues`, issue);
     return { number: this.field<number>(created, 'number'), url: this.field<string>(created, 'html_url') };
   }
 
   async createComment(issueNumber: number, body: string): Promise<void> {
-    await this.expectOk('POST', `/repos/${this.repo}/issues/${issueNumber}/comments`, { body });
+    await this.expectOk('POST', `/repos/${this.issuesRepo}/issues/${issueNumber}/comments`, { body });
   }
 
   async compareCommits(base: string, head: string): Promise<CommitRange | null> {
-    const path = `/repos/${this.repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`;
+    const path = `/repos/${this.codeRepo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`;
     const response = await this.send('GET', path);
     if (response.status === 404) return null;
     const compared = this.parseOk('GET', path, response);
@@ -105,12 +105,12 @@ export class GithubIssuesClient {
   }
 
   async mergedPullNumbersForCommit(sha: string): Promise<number[]> {
-    const pulls = await this.expectOk('GET', `/repos/${this.repo}/commits/${encodeURIComponent(sha)}/pulls`);
+    const pulls = await this.expectOk('GET', `/repos/${this.codeRepo}/commits/${encodeURIComponent(sha)}/pulls`);
     return (Array.isArray(pulls) ? (pulls as RawPull[]) : []).filter((pull) => !!pull.merged_at).map((pull) => pull.number);
   }
 
   async getPullRequest(number: number): Promise<PullRequestRecord | null> {
-    const path = `/repos/${this.repo}/pulls/${number}`;
+    const path = `/repos/${this.codeRepo}/pulls/${number}`;
     const response = await this.send('GET', path);
     if (response.status === 404) return null;
     const pull = this.parseOk('GET', path, response) as RawPull;
@@ -121,8 +121,12 @@ export class GithubIssuesClient {
     return this.config.get<string>('GITHUB_ISSUES_TOKEN')?.trim() || undefined;
   }
 
-  get repo(): string {
+  get issuesRepo(): string {
     return this.config.get<string>('GITHUB_ISSUES_REPO')?.trim() || DEFAULT_REPO;
+  }
+
+  get codeRepo(): string {
+    return this.config.get<string>('GITHUB_CODE_REPO')?.trim() || DEFAULT_REPO;
   }
 
   private get attachmentsRepo(): string {

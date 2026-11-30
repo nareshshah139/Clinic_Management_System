@@ -6,7 +6,10 @@ describe('GitHub client reading what shipped', () => {
   const realFetch = global.fetch;
   let urls: string[];
   let reply: { status: number; body: unknown };
+  let env: Record<string, string>;
   let client: GithubIssuesClient;
+  const clientFor = (settings: Record<string, string>) =>
+    new GithubIssuesClient({ get: (key: string) => settings[key] } as ConfigService);
 
   beforeEach(() => {
     urls = [];
@@ -15,14 +18,37 @@ describe('GitHub client reading what shipped', () => {
       urls.push(String(url));
       return new Response(JSON.stringify(reply.body), { status: reply.status });
     }) as typeof fetch;
-    const env: Record<string, string> = { GITHUB_ISSUES_TOKEN: 'ghp_test', GITHUB_ISSUES_REPO: 'acme/clinic' };
-    client = new GithubIssuesClient({ get: (key: string) => env[key] } as ConfigService);
+    env = { GITHUB_ISSUES_TOKEN: 'ghp_test', GITHUB_ISSUES_REPO: 'acme/clinic-issues', GITHUB_CODE_REPO: 'acme/clinic' };
+    client = clientFor(env);
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     global.fetch = realFetch;
     jest.restoreAllMocks();
+  });
+
+  it('files issues and comments in the issues repository, and reads code and pull requests from the code repository', async () => {
+    reply.body = { number: 5, html_url: 'https://github.com/acme/clinic-issues/issues/5', total_commits: 0, commits: [] };
+    await client.createIssue({ title: 't', body: 'b', labels: [] });
+    await client.createComment(5, 'c');
+    await client.compareCommits('old', 'new');
+    await client.mergedPullNumbersForCommit('abc');
+    await client.getPullRequest(240);
+    expect(urls).toEqual([
+      'https://api.github.com/repos/acme/clinic-issues/issues',
+      'https://api.github.com/repos/acme/clinic-issues/issues/5/comments',
+      'https://api.github.com/repos/acme/clinic/compare/old...new',
+      'https://api.github.com/repos/acme/clinic/commits/abc/pulls',
+      'https://api.github.com/repos/acme/clinic/pulls/240',
+    ]);
+  });
+
+  it('uses the same default repository for both when neither is set, and ignores blanks', () => {
+    const unset = clientFor({});
+    expect([unset.issuesRepo, unset.codeRepo]).toEqual(['nareshshah139/Clinic_Management_System', 'nareshshah139/Clinic_Management_System']);
+    const blank = clientFor({ GITHUB_ISSUES_REPO: '  ', GITHUB_CODE_REPO: ' ' });
+    expect([blank.issuesRepo, blank.codeRepo]).toEqual([unset.issuesRepo, unset.codeRepo]);
   });
 
   it('lists the commits between two deploys by their first line, with the full count', async () => {

@@ -4,6 +4,11 @@ export const DEFAULT_STAFF_NOTE =
   'The fix for your report is now live. Reload the app to get it.';
 export const STAFF_NOTE_MAX_CHARS = 1000;
 
+export interface IssueRepos {
+  issuesRepo: string;
+  codeRepo: string;
+}
+
 export interface Notice {
   issue: number;
   pr: number;
@@ -12,8 +17,11 @@ export interface Notice {
 
 const HTML_COMMENT = /<!--[\s\S]*?-->/g;
 const TRAILING_PR = /\(#([1-9]\d{0,8})\)\s*$/;
-const CLOSING_REF =
-  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+#([1-9]\d{0,8})\b/gi;
+const REPO_PATH = '[\\w.-]+/[\\w.-]+';
+const CLOSING_REF = new RegExp(
+  `\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \\t]+(?:(?<named>${REPO_PATH})#|https://github\\.com/(?<linked>${REPO_PATH})/issues/|#)(?<number>[1-9]\\d{0,8})\\b`,
+  'gi',
+);
 const STAFF_HEADING = /^##[ \t]+for staff[ \t]*$/i;
 const ANY_SECTION_HEADING = /^##[ \t]/;
 
@@ -25,10 +33,20 @@ export function prNumbersFromSubject(subject: string): number[] {
   return match ? [Number(match[1])] : [];
 }
 
-export function closingIssues(body: string | null): number[] {
+const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+export function closingIssues(
+  body: string | null,
+  { issuesRepo, codeRepo }: IssueRepos,
+): number[] {
+  const bareIsIssue = sameRepo(issuesRepo, codeRepo);
   const issues = new Set<number>();
   for (const match of visibleLines(body).join('\n').matchAll(CLOSING_REF)) {
-    issues.add(Number(match[1]));
+    const { named, linked, number } = match.groups ?? {};
+    const repo = named ?? linked;
+    if (repo ? sameRepo(repo, issuesRepo) : bareIsIssue) {
+      issues.add(Number(number));
+    }
   }
   return [...issues];
 }
@@ -46,13 +64,16 @@ export function staffNote(body: string | null): string {
   );
 }
 
-export function planNotices(pulls: readonly PullRequestRecord[]): Notice[] {
+export function planNotices(
+  pulls: readonly PullRequestRecord[],
+  repos: IssueRepos,
+): Notice[] {
   const byNumber = new Map(pulls.map((pull) => [pull.number, pull]));
   return [...byNumber.values()]
     .filter((pull) => pull.merged)
     .flatMap((pull) => {
       const text = staffNote(pull.body);
-      return closingIssues(pull.body).map((issue) => ({
+      return closingIssues(pull.body, repos).map((issue) => ({
         issue,
         pr: pull.number,
         text,

@@ -1,6 +1,6 @@
 ## Why
 
-<!-- A line "Fixes #<issue>" here tells whoever reported that issue, in their inbox, when this deploys. -->
+<!-- To tell the reporter in their inbox when this deploys, write "Fixes nareshshah139/clinic-management-issues#<n>" once issues live there; bare "Fixes #<n>" works while they live in this repo. -->
 
 ## What changed
 

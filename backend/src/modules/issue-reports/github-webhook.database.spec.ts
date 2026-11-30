@@ -283,6 +283,18 @@ databaseTests('GitHub webhook against PostgreSQL', () => {
     expect(await read()).toHaveLength(2);
   });
 
+  it('trusts the issues repository and not the code repository', async () => {
+    const { read } = await conversation(4209);
+    env = { ...env, GITHUB_CODE_REPO: 'acme/clinic-code' };
+    await deliver('issue_comment', {
+      ...comment(4209),
+      repository: { full_name: 'acme/clinic-code' },
+    }).expect(202);
+    expect(await read()).toHaveLength(1);
+    await deliver('issue_comment', comment(4209)).expect(200);
+    expect(await read()).toHaveLength(2);
+  });
+
   it.each([
     ['a stranger on a public repository', { author_association: 'NONE' }],
     ['a past contributor', { author_association: 'CONTRIBUTOR' }],
