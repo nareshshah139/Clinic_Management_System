@@ -40,7 +40,9 @@ export function toMessage(message: MessageRow) {
   };
 }
 
-export function toPreview(message: MessageRow) {
+export function toPreview(
+  message: Pick<MessageRow, 'body' | 'createdAt' | 'sender' | 'externalAuthor'>,
+) {
   return {
     body:
       message.body.length > PREVIEW_LENGTH

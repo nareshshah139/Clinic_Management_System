@@ -92,7 +92,7 @@ databaseTests('Deploy notices against PostgreSQL', () => {
       (message) => message.externalAuthor === CLAUDE_AUTHOR,
     );
   const unreadOn = async (issueNumber: number) =>
-    (await inbox.listThreads(actor())).find(
+    (await inbox.listThreads(actor())).threads.find(
       (thread) => thread.githubIssueNumber === issueNumber,
     )?.unreadCount;
   const announced = async () =>

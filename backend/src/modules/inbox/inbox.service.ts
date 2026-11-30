@@ -8,8 +8,15 @@ import { Prisma, UserRole, UserStatus } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { GithubIssuesClient } from '../../shared/github/github-issues.client';
 import { inboxReplyComment } from '../../shared/github/inbox-comment';
-import { CreateThreadDto } from './dto/inbox.dto';
 import {
+  CreateThreadDto,
+  MESSAGE_PAGE,
+  THREAD_PAGE,
+  ThreadPageQuery,
+} from './dto/inbox.dto';
+import { Cursor, encodeCursor } from './inbox.cursor';
+import {
+  PREVIEW_LENGTH,
   STAFF_SELECT,
   StaffView,
   WITH_SENDER,
@@ -23,13 +30,40 @@ export interface Actor {
   role: string;
 }
 
-const THREAD_LIST_LIMIT = 100;
-
 const THREAD_REF = { id: true, githubIssueNumber: true } as const;
 
 const isUniqueViolation = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError &&
   error.code === 'P2002';
+
+const threadsBefore = ({ at, id }: Cursor): Prisma.InboxThreadWhereInput => ({
+  lastMessageAt: { lte: at },
+  OR: [{ lastMessageAt: { lt: at } }, { id: { lt: id } }],
+});
+
+const messagesBefore = ({ at, id }: Cursor): Prisma.InboxMessageWhereInput => ({
+  createdAt: { lte: at },
+  OR: [{ createdAt: { lt: at } }, { id: { lt: id } }],
+});
+
+const messagesAfter = ({ at, id }: Cursor): Prisma.InboxMessageWhereInput => ({
+  createdAt: { gte: at },
+  OR: [{ createdAt: { gt: at } }, { id: { gt: id } }],
+});
+
+const messageCursor = ({ createdAt, id }: { createdAt: Date; id: string }) =>
+  encodeCursor({ at: createdAt, id });
+
+type PreviewRow = {
+  threadId: string;
+  body: string;
+  createdAt: Date;
+  externalAuthor: string | null;
+  senderId: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  role: UserRole | null;
+};
 
 const activeStaff = (branchId: string): Prisma.UserWhereInput => ({
   branchId,
@@ -55,40 +89,49 @@ export class InboxService {
     });
   }
 
-  async listThreads(actor: Actor) {
-    const [threads, unread] = await Promise.all([
-      this.prisma.inboxThread.findMany({
-        where: {
-          branchId: actor.branchId,
-          participants: { some: { userId: actor.id } },
+  async listThreads(
+    actor: Actor,
+    { cursor, limit = THREAD_PAGE.default }: ThreadPageQuery = {},
+  ) {
+    const rows = await this.prisma.inboxThread.findMany({
+      where: {
+        branchId: actor.branchId,
+        participants: { some: { userId: actor.id } },
+        ...(cursor && threadsBefore(cursor)),
+      },
+      orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      select: {
+        id: true,
+        subject: true,
+        githubIssueNumber: true,
+        createdAt: true,
+        lastMessageAt: true,
+        participants: {
+          select: { user: { select: STAFF_SELECT } },
+          orderBy: { user: { firstName: 'asc' } },
         },
-        orderBy: { lastMessageAt: 'desc' },
-        take: THREAD_LIST_LIMIT,
-        select: {
-          id: true,
-          subject: true,
-          githubIssueNumber: true,
-          createdAt: true,
-          lastMessageAt: true,
-          participants: {
-            select: { user: { select: STAFF_SELECT } },
-            orderBy: { user: { firstName: 'asc' } },
-          },
-          messages: {
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-            take: 1,
-            include: WITH_SENDER,
-          },
-        },
-      }),
-      this.unreadByThread(actor.id),
+      },
+    });
+    const page = rows.slice(0, limit);
+    const ids = page.map((thread) => thread.id);
+    const [previews, unread] = await Promise.all([
+      this.latestMessages(ids),
+      this.unreadByThread(actor.id, ids),
     ]);
-    return threads.map(({ participants, messages, ...thread }) => ({
-      ...thread,
-      participants: participants.map((participant) => participant.user),
-      lastMessage: messages[0] ? toPreview(messages[0]) : null,
-      unreadCount: unread.get(thread.id) ?? 0,
-    }));
+    const last = page[page.length - 1];
+    return {
+      threads: page.map(({ participants, ...thread }) => ({
+        ...thread,
+        participants: participants.map((participant) => participant.user),
+        lastMessage: previews.get(thread.id) ?? null,
+        unreadCount: unread.get(thread.id) ?? 0,
+      })),
+      nextCursor:
+        rows.length > limit
+          ? encodeCursor({ at: last.lastMessageAt, id: last.id })
+          : null,
+    };
   }
 
   async getUnreadCount(actor: Actor) {
@@ -148,18 +191,53 @@ export class InboxService {
           select: { user: { select: STAFF_SELECT } },
           orderBy: { user: { firstName: 'asc' } },
         },
-        messages: {
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-          include: WITH_SENDER,
-        },
       },
     });
     if (!thread) throw new NotFoundException('Conversation not found');
-    const { participants, messages, ...rest } = thread;
+    const { participants, ...rest } = thread;
+    const { messages, olderCursor } = await this.messagePage(
+      threadId,
+      MESSAGE_PAGE.default,
+    );
+    const newest = messages[messages.length - 1];
     return {
       ...rest,
       participants: participants.map((participant) => participant.user),
-      messages: messages.map(toMessage),
+      messages,
+      olderCursor,
+      newerCursor: newest ? messageCursor(newest) : null,
+    };
+  }
+
+  async olderMessages(
+    threadId: string,
+    before: Cursor,
+    actor: Actor,
+    limit: number = MESSAGE_PAGE.default,
+  ) {
+    await this.requireParticipant(threadId, actor);
+    return this.messagePage(threadId, limit, before);
+  }
+
+  async newerMessages(
+    threadId: string,
+    after: Cursor,
+    actor: Actor,
+    limit: number = MESSAGE_PAGE.max,
+  ) {
+    await this.requireParticipant(threadId, actor);
+    const rows = await this.prisma.inboxMessage.findMany({
+      where: { threadId, ...messagesAfter(after) },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: limit + 1,
+      include: WITH_SENDER,
+    });
+    const page = rows.slice(0, limit);
+    const newest = page[page.length - 1];
+    return {
+      messages: page.map(toMessage),
+      newerCursor: newest ? messageCursor(newest) : encodeCursor(after),
+      hasMore: rows.length > limit,
     };
   }
 
@@ -331,18 +409,72 @@ export class InboxService {
     if (!participant) throw new NotFoundException('Conversation not found');
   }
 
-  private async unreadByThread(userId: string) {
+  private async messagePage(threadId: string, limit: number, before?: Cursor) {
+    const rows = await this.prisma.inboxMessage.findMany({
+      where: { threadId, ...(before && messagesBefore(before)) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      include: WITH_SENDER,
+    });
+    const page = rows.slice(0, limit);
+    const oldest = page[page.length - 1];
+    return {
+      messages: page.reverse().map(toMessage),
+      olderCursor: rows.length > limit ? messageCursor(oldest) : null,
+    };
+  }
+
+  private async latestMessages(threadIds: string[]) {
+    const rows = await this.prisma.$queryRaw<PreviewRow[]>`
+      SELECT t."id" AS "threadId", m."body", m."createdAt", m."externalAuthor",
+             u."id" AS "senderId", u."firstName", u."lastName", u."role"
+      FROM unnest(${threadIds}::text[]) AS t("id")
+      JOIN LATERAL (
+        SELECT "senderId", "externalAuthor", "createdAt",
+               left("body", ${PREVIEW_LENGTH + 1}::int) AS "body"
+        FROM "inbox_messages"
+        WHERE "threadId" = t."id"
+        ORDER BY "createdAt" DESC, "id" DESC
+        LIMIT 1
+      ) m ON TRUE
+      LEFT JOIN "users" u ON u."id" = m."senderId"`;
+    return new Map(
+      rows.map((row) => [
+        row.threadId,
+        toPreview({
+          body: row.body,
+          createdAt: row.createdAt,
+          externalAuthor: row.externalAuthor,
+          sender: row.senderId
+            ? {
+                id: row.senderId,
+                firstName: row.firstName as string,
+                lastName: row.lastName as string,
+                role: row.role as UserRole,
+              }
+            : null,
+        }),
+      ]),
+    );
+  }
+
+  private async unreadByThread(userId: string, threadIds?: string[]) {
+    const only = threadIds
+      ? Prisma.sql`AND p."threadId" = ANY(${threadIds}::text[])`
+      : Prisma.empty;
     const rows = await this.prisma.$queryRaw<
       { threadId: string; unread: number }[]
     >`
-      SELECT p."threadId", COUNT(m."id")::int AS unread
+      SELECT p."threadId", c."unread"
       FROM "inbox_participants" p
-      JOIN "inbox_messages" m
-        ON m."threadId" = p."threadId"
-       AND m."senderId" IS DISTINCT FROM p."userId"
-       AND (p."lastReadAt" IS NULL OR m."createdAt" > p."lastReadAt")
-      WHERE p."userId" = ${userId}
-      GROUP BY p."threadId"`;
+      CROSS JOIN LATERAL (
+        SELECT COUNT(*)::int AS "unread"
+        FROM "inbox_messages" m
+        WHERE m."threadId" = p."threadId"
+          AND m."senderId" IS DISTINCT FROM p."userId"
+          AND m."createdAt" > COALESCE(p."lastReadAt", '-infinity'::timestamp)
+      ) c
+      WHERE p."userId" = ${userId} ${only} AND c."unread" > 0`;
     return new Map(rows.map((row) => [row.threadId, row.unread]));
   }
 }

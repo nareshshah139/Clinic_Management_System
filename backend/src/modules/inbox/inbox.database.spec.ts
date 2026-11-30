@@ -14,7 +14,9 @@ import { RolesGuard } from '../../shared/guards/roles.guard';
 import { PermissionsGuard } from '../../shared/guards/permissions.guard';
 import { GithubIssuesClient } from '../../shared/github/github-issues.client';
 import { InboxController } from './inbox.controller';
+import { encodeCursor } from './inbox.cursor';
 import { InboxService } from './inbox.service';
+import { CLAUDE_AUTHOR } from './inbox.view';
 
 const databaseTests = process.env.INBOX_TEST_DATABASE_URL
   ? describe
@@ -45,7 +47,8 @@ databaseTests('Staff inbox against PostgreSQL', () => {
   const unread = async (user: User) =>
     (await http(user).get('/inbox/unread-count').expect(200)).body.unread;
   const threadUnread = async (user: User, threadId: string) => {
-    const threads = (await http(user).get('/inbox/threads').expect(200)).body;
+    const { threads } = (await http(user).get('/inbox/threads').expect(200))
+      .body;
     return threads.find((t: { id: string }) => t.id === threadId)?.unreadCount;
   };
   const start = async (
@@ -200,8 +203,8 @@ databaseTests('Staff inbox against PostgreSQL', () => {
     expect(await unread(reception)).toBe(0);
     expect(await unread(outsider)).toBe(0);
 
-    const listed = (await http(doctor).get('/inbox/threads').expect(200))
-      .body[0];
+    const listed = (await http(doctor).get('/inbox/threads').expect(200)).body
+      .threads[0];
     expect(listed).toMatchObject({
       subject: 'Schedule',
       lastMessage: {
@@ -235,8 +238,9 @@ databaseTests('Staff inbox against PostgreSQL', () => {
 
     const second = await start(nurse, [reception]);
     expect(await unread(reception)).toBe(2);
-    const threads = (await http(reception).get('/inbox/threads').expect(200))
-      .body;
+    const { threads } = (
+      await http(reception).get('/inbox/threads').expect(200)
+    ).body;
     expect(threads.map((t: { id: string }) => t.id)).toEqual([
       second.id,
       first.id,
@@ -267,7 +271,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
     await http(outsider).get('/inbox/threads/does-not-exist').expect(404);
     expect(
       (await http(outsider).get('/inbox/threads').expect(200)).body,
-    ).toEqual([]);
+    ).toEqual({ threads: [], nextCursor: null });
     expect(
       await db.inboxMessage.count({ where: { threadId: thread.id } }),
     ).toBe(1);
@@ -364,6 +368,10 @@ databaseTests('Staff inbox against PostgreSQL', () => {
     const thread = await start(reception, [doctor]);
     await http(patientUser).get(`/inbox/threads/${thread.id}`).expect(403);
     await http(patientUser)
+      .get(`/inbox/threads/${thread.id}/messages`)
+      .query({ after: thread.newerCursor })
+      .expect(403);
+    await http(patientUser)
       .post('/inbox/threads')
       .send({ recipientIds: [doctor.id], body: 'hi' })
       .expect(403);
@@ -421,8 +429,8 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       ).toBeNull();
 
       expect(await unread(nurse)).toBe(1);
-      const listed = (await http(nurse).get('/inbox/threads').expect(200))
-        .body[0];
+      const listed = (await http(nurse).get('/inbox/threads').expect(200)).body
+        .threads[0];
       expect(listed).toMatchObject({
         githubIssueNumber: 4102,
         unreadCount: 1,
@@ -599,6 +607,302 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         /inbox_messages_author_check/,
       );
       await insert(null, 'dev-login');
+    });
+  });
+
+  describe('paging', () => {
+    type Listed = { id: string; unreadCount: number; lastMessage: any };
+    type Shown = { id: string; body: string };
+
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute));
+    const seedThread = (id: string, createdAt: Date) =>
+      db.inboxThread.create({
+        data: {
+          id,
+          branchId,
+          createdById: reception.id,
+          createdAt,
+          lastMessageAt: createdAt,
+          participants: {
+            create: [
+              { userId: reception.id, lastReadAt: createdAt },
+              { userId: doctor.id },
+            ],
+          },
+          messages: {
+            create: {
+              senderId: reception.id,
+              body: `hello ${id}`,
+              createdAt,
+            },
+          },
+        },
+      });
+    const walkThreads = async (limit: number) => {
+      const pages: Listed[][] = [];
+      let cursor: string | null = null;
+      do {
+        const { body } = await http(doctor)
+          .get('/inbox/threads')
+          .query({ limit, ...(cursor && { cursor }) })
+          .expect(200);
+        pages.push(body.threads);
+        cursor = body.nextCursor;
+      } while (cursor);
+      return pages;
+    };
+    const ids = (messages: Shown[]) => messages.map((m) => m.id);
+    const bodies = (messages: Shown[]) => messages.map((m) => m.body);
+
+    it('lists every conversation exactly once, newest first, across pages that split a tie on lastMessageAt', async () => {
+      for (const [i, minute] of [5, 4, 4, 4, 4, 3, 3, 1].entries()) {
+        await seedThread(`th${i}`, at(minute));
+      }
+      const expected = (
+        await db.inboxThread.findMany({
+          orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
+          select: { id: true },
+        })
+      ).map((t) => t.id);
+
+      const pages = await walkThreads(3);
+      expect(pages.map((page) => page.length)).toEqual([3, 3, 2]);
+      expect(pages.flat().map((t) => t.id)).toEqual(expected);
+      for (const thread of pages.flat()) {
+        expect(thread).toMatchObject({
+          unreadCount: 1,
+          lastMessage: { body: `hello ${thread.id}` },
+        });
+      }
+
+      expect(await walkThreads(8)).toHaveLength(1);
+      expect(await walkThreads(4)).toHaveLength(2);
+    });
+
+    it('opens on the newest 50 messages and walks back through the rest without a gap or a repeat, ties included', async () => {
+      const t0 = Date.UTC(2026, 0, 1);
+      await seedThread('big', new Date(t0));
+      await db.inboxMessage.createMany({
+        data: Array.from({ length: 119 }, (_, i) => ({
+          id: `msg${String(i).padStart(3, '0')}`,
+          threadId: 'big',
+          senderId: i % 2 ? doctor.id : reception.id,
+          body: `m${i}`,
+          createdAt: new Date(t0 + 1000 + Math.floor(i / 3) * 1000),
+        })),
+      });
+      const expected = ids(
+        await db.inboxMessage.findMany({
+          where: { threadId: 'big' },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        }),
+      );
+      expect(expected).toHaveLength(120);
+      const older = (before: string, limit?: number) =>
+        http(doctor)
+          .get('/inbox/threads/big/messages')
+          .query({ before, ...(limit && { limit }) })
+          .expect(200);
+
+      const opened = (await http(doctor).get('/inbox/threads/big').expect(200))
+        .body;
+      expect(ids(opened.messages)).toEqual(expected.slice(-50));
+      expect(opened.olderCursor).toEqual(expect.any(String));
+
+      const second = (await older(opened.olderCursor)).body;
+      expect(ids(second.messages)).toEqual(expected.slice(-100, -50));
+      const third = (await older(second.olderCursor)).body;
+      expect(ids(third.messages)).toEqual(expected.slice(0, 20));
+      expect(third.olderCursor).toBeNull();
+
+      const walked: string[] = [];
+      let cursor: string | null = opened.olderCursor;
+      while (cursor) {
+        const { body } = await older(cursor, 4);
+        expect(body.messages.length).toBeLessThanOrEqual(4);
+        walked.unshift(...ids(body.messages));
+        cursor = body.olderCursor;
+      }
+      expect(walked).toEqual(expected.slice(0, 70));
+    });
+
+    it('opens a short conversation whole, with nothing older to load', async () => {
+      const thread = await start(reception, [doctor]);
+      expect(thread.messages).toHaveLength(1);
+      expect(thread.olderCursor).toBeNull();
+      expect(thread.newerCursor).toEqual(expect.any(String));
+    });
+
+    it('returns only what is newer than the cursor, in order, and says when more is waiting', async () => {
+      const thread = await start(reception, [doctor]);
+      const newer = (after: string, limit?: number) =>
+        http(doctor)
+          .get(`/inbox/threads/${thread.id}/messages`)
+          .query({ after, ...(limit && { limit }) })
+          .expect(200);
+
+      expect((await newer(thread.newerCursor)).body).toEqual({
+        messages: [],
+        newerCursor: thread.newerCursor,
+        hasMore: false,
+      });
+
+      await http(doctor)
+        .post(`/inbox/threads/${thread.id}/messages`)
+        .send({ body: 'On it' })
+        .expect(201);
+      const one = (await newer(thread.newerCursor)).body;
+      expect(bodies(one.messages)).toEqual(['On it']);
+      expect(one.newerCursor).not.toBe(thread.newerCursor);
+      expect((await newer(one.newerCursor)).body.messages).toEqual([]);
+
+      const base = Date.now() + 60_000;
+      await db.inboxMessage.createMany({
+        data: [1, 2, 3].map((n) => ({
+          threadId: thread.id,
+          senderId: reception.id,
+          body: `later ${n}`,
+          createdAt: new Date(base + n * 1000),
+        })),
+      });
+      const first = (await newer(one.newerCursor, 2)).body;
+      expect(bodies(first.messages)).toEqual(['later 1', 'later 2']);
+      expect(first.hasMore).toBe(true);
+      const rest = (await newer(first.newerCursor, 2)).body;
+      expect(bodies(rest.messages)).toEqual(['later 3']);
+      expect(rest.hasMore).toBe(false);
+    });
+
+    it('orders messages that share a timestamp by id when polling after one of them', async () => {
+      const thread = await start(reception, [doctor]);
+      const stamp = new Date(Date.now() + 60_000);
+      await db.inboxMessage.createMany({
+        data: ['tie1', 'tie2'].map((id) => ({
+          id,
+          threadId: thread.id,
+          senderId: reception.id,
+          body: id,
+          createdAt: stamp,
+        })),
+      });
+      const after = async (id: string) =>
+        ids(
+          (
+            await http(doctor)
+              .get(`/inbox/threads/${thread.id}/messages`)
+              .query({ after: encodeCursor({ at: stamp, id }) })
+              .expect(200)
+          ).body.messages,
+        );
+
+      expect(await after('tie1')).toEqual(['tie2']);
+      expect(await after('tie2')).toEqual([]);
+    });
+
+    it('previews each conversation with its true latest message, whoever wrote it', async () => {
+      const issue = (issueNumber: number) =>
+        service.createIssueThread({
+          branchId,
+          reporterId: nurse.id,
+          issueNumber,
+          subject: `Issue ${issueNumber}`,
+          body: 'It jams',
+        });
+      const withDeveloper = await issue(4201);
+      await service.appendExternalMessage(
+        4201,
+        'dev-login',
+        'Fixed in the next release',
+        'comment:4201',
+      );
+      const withClaude = await issue(4202);
+      await db.inboxMessage.create({
+        data: {
+          threadId: withClaude.id,
+          externalAuthor: CLAUDE_AUTHOR,
+          body: 'The fix is live',
+          createdAt: new Date(Date.now() + 1000),
+        },
+      });
+      const colleagues = await start(reception, [nurse], 'x'.repeat(4000));
+      await db.inboxMessage.create({
+        data: {
+          threadId: colleagues.id,
+          senderId: reception.id,
+          body: 'older than the first message',
+          createdAt: new Date(Date.now() - 3_600_000),
+        },
+      });
+
+      const { threads } = (await http(nurse).get('/inbox/threads').expect(200))
+        .body;
+      const preview = (id: string) =>
+        threads.find((t: Listed) => t.id === id).lastMessage;
+      expect(preview(withDeveloper.id)).toMatchObject({
+        body: 'Fixed in the next release',
+        author: { kind: 'developer', login: 'dev-login' },
+      });
+      expect(preview(withClaude.id)).toMatchObject({
+        body: 'The fix is live',
+        author: { kind: 'claude' },
+      });
+      expect(preview(colleagues.id)).toMatchObject({
+        body: `${'x'.repeat(160)}…`,
+        author: { kind: 'staff', id: reception.id },
+      });
+    });
+
+    it('answers 404 to anyone outside a conversation on its message pages', async () => {
+      const thread = await start(reception, [doctor]);
+      for (const user of [outsider, otherBranchDoctor]) {
+        for (const key of ['before', 'after']) {
+          await http(user)
+            .get(`/inbox/threads/${thread.id}/messages`)
+            .query({ [key]: thread.newerCursor })
+            .expect(404);
+        }
+      }
+      await http(doctor)
+        .get('/inbox/threads/does-not-exist/messages')
+        .query({ after: thread.newerCursor })
+        .expect(404);
+    });
+
+    it('refuses a malformed cursor, a missing or doubled direction and an out-of-range limit with 400', async () => {
+      const thread = await start(reception, [doctor]);
+      const encode = (text: string) => Buffer.from(text).toString('base64url');
+      const malformed = [
+        'garbage',
+        encode('no separator'),
+        encode('not-a-date|id'),
+        encode('2026-01-01|id'),
+        encode('2026-01-01T00:00:00.000Z|'),
+        thread.newerCursor.slice(0, 20),
+      ];
+      const messages = `/inbox/threads/${thread.id}/messages`;
+      for (const cursor of malformed) {
+        await http(doctor).get('/inbox/threads').query({ cursor }).expect(400);
+        await http(doctor).get(messages).query({ before: cursor }).expect(400);
+        await http(doctor).get(messages).query({ after: cursor }).expect(400);
+      }
+      await http(doctor).get(messages).expect(400);
+      await http(doctor)
+        .get(messages)
+        .query({ before: thread.newerCursor, after: thread.newerCursor })
+        .expect(400);
+      for (const limit of ['0', '51', 'many']) {
+        await http(doctor).get('/inbox/threads').query({ limit }).expect(400);
+      }
+      for (const limit of ['0', '201']) {
+        await http(doctor)
+          .get(messages)
+          .query({ after: thread.newerCursor, limit })
+          .expect(400);
+      }
+      await http(doctor)
+        .get(messages)
+        .query({ after: thread.newerCursor, limit: 200 })
+        .expect(200);
     });
   });
 });

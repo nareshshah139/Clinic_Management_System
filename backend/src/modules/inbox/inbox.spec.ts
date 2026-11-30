@@ -1,6 +1,7 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CreateThreadDto, MAX_BODY_LENGTH } from './dto/inbox.dto';
+import { decodeCursor, encodeCursor } from './inbox.cursor';
 import {
   CLAUDE_AUTHOR,
   PREVIEW_LENGTH,
@@ -98,5 +99,28 @@ describe('new inbox thread input', () => {
     ],
   ])('rejects %s', async (_name, input) => {
     expect((await check(input)).errors).not.toEqual([]);
+  });
+});
+
+describe('inbox cursor', () => {
+  const encode = (text: string) => Buffer.from(text).toString('base64url');
+
+  it('decodes to the timestamp and id it was made from', () => {
+    const cursor = { at: new Date('2026-11-30T10:00:00.123Z'), id: 'c1-x' };
+    const raw = encodeCursor(cursor);
+    expect(raw).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(decodeCursor(raw)).toEqual(cursor);
+  });
+
+  it.each([
+    ['text that is not a cursor', 'garbage'],
+    ['an empty string', ''],
+    ['no separator', encode('2026-11-30T10:00:00.000Z')],
+    ['no id', encode('2026-11-30T10:00:00.000Z|')],
+    ['an unreadable timestamp', encode('yesterday|c1')],
+    ['a timestamp written another way', encode('2026-11-30|c1')],
+    ['a value that is not text', ['a', 'b']],
+  ])('rejects %s', (_name, raw) => {
+    expect(() => decodeCursor(raw)).toThrow('Invalid cursor');
   });
 });

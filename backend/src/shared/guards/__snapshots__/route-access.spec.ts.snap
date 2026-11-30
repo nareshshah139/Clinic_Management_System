@@ -80,6 +80,7 @@ GET /health | public
 GET /inbox/recipients | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT,LAB_TECH | permissions: -
 GET /inbox/threads | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT,LAB_TECH | permissions: -
 GET /inbox/threads/:id | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT,LAB_TECH | permissions: -
+GET /inbox/threads/:id/messages | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT,LAB_TECH | permissions: -
 GET /inbox/unread-count | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT,LAB_TECH | permissions: -
 GET /inventory/alerts/expiry | roles: ADMIN,PHARMACIST,RECEPTION | permissions: inventory:alerts:expiry
 GET /inventory/alerts/low-stock | roles: ADMIN,PHARMACIST,RECEPTION | permissions: inventory:alerts:lowStock

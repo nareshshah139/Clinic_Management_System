@@ -1,10 +1,12 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
   HttpCode,
   Param,
   Post,
+  Query,
   Request,
   UseGuards,
 } from '@nestjs/common';
@@ -12,7 +14,12 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
 import { Roles } from '../../shared/decorators/roles.decorator';
-import { CreateThreadDto, SendMessageDto } from './dto/inbox.dto';
+import {
+  CreateThreadDto,
+  MessagePageQuery,
+  SendMessageDto,
+  ThreadPageQuery,
+} from './dto/inbox.dto';
 import { Actor, InboxService } from './inbox.service';
 
 const INBOX_ROLES = [
@@ -48,8 +55,8 @@ export class InboxController {
   }
 
   @Get('threads')
-  threads(@Request() req: { user: Actor }) {
-    return this.service.listThreads(req.user);
+  threads(@Query() query: ThreadPageQuery, @Request() req: { user: Actor }) {
+    return this.service.listThreads(req.user, query);
   }
 
   @Get('unread-count')
@@ -65,6 +72,21 @@ export class InboxController {
   @Get('threads/:id')
   thread(@Param('id') id: string, @Request() req: { user: Actor }) {
     return this.service.getThread(id, req.user);
+  }
+
+  @Get('threads/:id/messages')
+  messages(
+    @Param('id') id: string,
+    @Query() { before, after, limit }: MessagePageQuery,
+    @Request() req: { user: Actor },
+  ) {
+    if (before && !after) {
+      return this.service.olderMessages(id, before, req.user, limit);
+    }
+    if (after && !before) {
+      return this.service.newerMessages(id, after, req.user, limit);
+    }
+    throw new BadRequestException('Pass exactly one of before or after');
   }
 
   @Post('threads/:id/messages')
