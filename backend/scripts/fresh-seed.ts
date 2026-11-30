@@ -12,12 +12,11 @@ async function main() {
     branch = await prisma.branch.create({
       data: {
         id: 'branch-seed-1',
-        name: 'Linaé Skin, Hair and Aesthetic Clinic',
-        address: 'Hyderabad, Telangana',
+        name: 'Linaé – Skin, Hair and Aesthetic Clinic',
+        address: '1st & 2nd Floor, A-50, Journalist Colony, Road No. 70, Jubilee Hills',
         city: 'Hyderabad',
         state: 'Telangana',
-        pincode: '500001',
-        phone: '9000000000',
+        pincode: '500033',
         email: 'info@dermclinic.com',
         isActive: true,
       },
