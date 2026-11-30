@@ -3,6 +3,7 @@ import { displayCalendarDate, displayClinicDate, displayUtcDate } from '@/lib/da
 import { getGlobalPrintStyleTag } from '@/lib/printStyles';
 import { billNumberLabel } from '@/lib/bill-number';
 import { billTaxOnTop } from '@/lib/bill-pricing';
+import type { ClinicDetails } from '@/lib/types';
 
 export type ClinicIdentity = {
   name: string;
@@ -10,6 +11,7 @@ export type ClinicIdentity = {
   phone?: string;
   gstin?: string;
   drugLicence?: string;
+  hours?: string;
 };
 
 type Column = { label: string; align?: 'center' | 'right'; width?: string };
@@ -47,14 +49,20 @@ export function formatRupees(value: unknown): string {
 
 const percent = (value: unknown) => `${Number(value) || 0}%`;
 
-function clinicHeader(clinic?: ClinicIdentity | null) {
-  if (!clinic?.name) return '';
+export function clinicHeader(clinic?: ClinicIdentity | null) {
+  const logo = '<img class="clinic-logo" src="/linae-name.png" alt="Linaé" style="display:block;height:40px;width:auto;margin:0 auto 6px" />';
+  if (!clinic?.name) return `<div class="clinic">${logo}</div>`;
   const lines = [
     clinic.address,
     clinic.phone && `Phone: ${clinic.phone}`,
     [clinic.gstin && `GSTIN: ${clinic.gstin}`, clinic.drugLicence && `Drug licence: ${clinic.drugLicence}`].filter(Boolean).join(' · '),
   ].filter(Boolean);
-  return `<div class="clinic"><div class="clinic-name">${escapeHtml(clinic.name)}</div>${lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}</div>`;
+  return `<div class="clinic">${logo}<div class="clinic-name">${escapeHtml(clinic.name)}</div>${lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}</div>`;
+}
+
+export function clinicFooter(clinic?: ClinicIdentity | null) {
+  if (!clinic?.hours) return '';
+  return `<div class="clinic-hours" style="margin-top:24px;padding-top:8px;border-top:1px solid var(--print-rule);text-align:center;font-size:13px;color:var(--print-muted)">Opening hours: ${escapeHtml(clinic.hours)}</div>`;
 }
 
 function renderTable({ columns, rows, caption }: Table) {
@@ -110,6 +118,7 @@ function renderPrintDocument(doc: PrintDocument): string {
     </div>
     ${doc.taxTable ? renderTable(doc.taxTable) : ''}
     ${doc.notes ? `<div class="notes"><strong>Notes:</strong><br/>${escapeHtml(doc.notes)}</div>` : ''}
+    ${clinicFooter(doc.clinic)}
   </body>
 </html>`;
 }
@@ -146,7 +155,7 @@ export type PharmacyBillPrint = {
     amountInWords?: string | null;
     notes?: string | null;
   };
-  branch?: { name?: string | null; address?: string | null; phone?: string | null; gstNumber?: string | null; drugLicenseNumber?: string | null } | null;
+  branch?: { name?: string | null; address?: string | null; phone?: string | null; gstNumber?: string | null; drugLicenseNumber?: string | null; openingHours?: string | null } | null;
   patient?: { name?: string | null; phone?: string | null; address?: string | null } | null;
   lines: PrintLine[];
   gstSummary?: GstSlab[];
@@ -160,6 +169,18 @@ function clinicOf(branch: PharmacyBillPrint['branch']): ClinicIdentity | null {
     phone: branch.phone ?? undefined,
     gstin: branch.gstNumber ?? undefined,
     drugLicence: branch.drugLicenseNumber ?? undefined,
+    hours: branch.openingHours ?? undefined,
+  };
+}
+
+export function printBranchOf(branch: Omit<ClinicDetails, 'id'>): NonNullable<PharmacyBillPrint['branch']> {
+  return {
+    name: branch.name,
+    address: [branch.address, branch.city, branch.state, branch.pincode].map((part) => (part ?? '').trim()).filter(Boolean).join(', ') || null,
+    phone: branch.phone,
+    gstNumber: branch.gstNumber,
+    drugLicenseNumber: branch.licenseNumber,
+    openingHours: branch.openingHours,
   };
 }
 

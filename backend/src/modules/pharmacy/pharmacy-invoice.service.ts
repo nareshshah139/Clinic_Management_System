@@ -889,6 +889,7 @@ export class PharmacyInvoiceService {
               email: true,
               gstNumber: true,
               licenseNumber: true,
+              openingHours: true,
             },
           },
         },
@@ -977,6 +978,7 @@ export class PharmacyInvoiceService {
           email: invoice.branch.email,
           gstNumber: invoice.branch.gstNumber,
           drugLicenseNumber: invoice.branch.licenseNumber,
+          openingHours: invoice.branch.openingHours,
         },
         patient: {
           id: invoice.patient.id,
