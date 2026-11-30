@@ -6,7 +6,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useVoiceFill, type VoiceFillPhase } from '@/hooks/useVoiceFill';
 import { cn } from '@/lib/utils';
-import { fetchVoiceFillStatus, type VoiceFillApply, type VoiceFillFormId } from '@/lib/voice-fill';
+import { useVoiceFillAvailable, type VoiceFillApply, type VoiceFillFormId } from '@/lib/voice-fill';
 
 interface VoiceFillButtonProps {
   form: VoiceFillFormId;
@@ -113,7 +113,7 @@ export function useCancelOnEscape(listening: boolean, cancel: () => void) {
 }
 
 export function VoiceFillButton({ form, apply, hint, disabled, onBusyChange, className }: VoiceFillButtonProps) {
-  const [available, setAvailable] = useState(false);
+  const available = useVoiceFillAvailable();
   const { phase, toggle, cancel, undo, dismiss } = useVoiceFill({ form, apply });
   const pillRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -148,16 +148,6 @@ export function VoiceFillButton({ form, apply, hint, disabled, onBusyChange, cla
       setUndoFocused(false);
     };
   }, [filled, dismiss]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void fetchVoiceFillStatus().then((ok) => {
-      if (!cancelled) setAvailable(ok);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useCancelOnEscape(phase.kind === 'listening', cancel);
 

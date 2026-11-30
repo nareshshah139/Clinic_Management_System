@@ -123,6 +123,36 @@ async function typeAndSend(text: string) {
 }
 
 describe('VoiceBar', () => {
+  it('appears without a reload once a failed status check succeeds on the next focus', async () => {
+    api.get.mockRejectedValueOnce(new Error('backend restarting'));
+    render(<Shell />);
+    await act(async () => {});
+    expect(screen.queryByRole('textbox', { name: 'Say or type a request' })).not.toBeInTheDocument();
+
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+
+    expect(await textBox()).toBeInTheDocument();
+    expect(api.get.mock.calls.filter(([url]) => url === '/voice-fill/status')).toHaveLength(2);
+  });
+
+  it('asks again once a minute while voice fill is unavailable, and stops once it is available', async () => {
+    jest.useFakeTimers();
+    try {
+      api.get.mockResolvedValueOnce({ available: false });
+      render(<Shell />);
+      await act(async () => {});
+      expect(screen.queryByRole('textbox', { name: 'Say or type a request' })).not.toBeInTheDocument();
+
+      await act(async () => { jest.advanceTimersByTime(60_000); });
+      expect(screen.getByRole('textbox', { name: 'Say or type a request' })).toBeInTheDocument();
+
+      await act(async () => { jest.advanceTimersByTime(180_000); });
+      expect(api.get.mock.calls.filter(([url]) => url === '/voice-fill/status')).toHaveLength(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('shows what it heard and every line, then adds only the kept lines and offers Undo', async () => {
     const undo = jest.fn();
     const apply = jest.fn<VoiceBarApplyResult, [VoiceFillFields]>(() => ({ filled: [{ label: 'Diagnosis' }, { label: 'Follow-up' }], undo }));
