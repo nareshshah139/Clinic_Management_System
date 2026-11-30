@@ -1319,7 +1319,6 @@ export class ApiClient {
     return this.post('/google-calendar/disconnect', {});
   }
 
-  // Staff inbox
   async getInboxRecipients() {
     return this.get<InboxStaff[]>('/inbox/recipients');
   }

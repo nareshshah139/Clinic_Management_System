@@ -1,4 +1,3 @@
--- A GitHub issue is identified by its repository and its number: numbers restart in a new repository.
 -- DropIndex
 DROP INDEX "inbox_threads_githubIssueNumber_key";
 

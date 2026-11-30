@@ -1,5 +1,3 @@
--- Staff inbox: conversations between staff of one branch. A message is written by exactly one of a
--- staff user (senderId) or a developer replying from GitHub (externalAuthor).
 -- CreateTable
 CREATE TABLE "inbox_threads" (
     "id" TEXT NOT NULL,
