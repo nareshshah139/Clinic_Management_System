@@ -101,6 +101,9 @@ describe('/users access control', () => {
     auditLog: { create: jest.fn(async ({ data }) => data) },
     appointment: { count: jest.fn(async () => 0) },
     visit: { count: jest.fn(async () => 0) },
+    inboxMessage: { count: jest.fn(async () => 0) },
+    inboxThread: { count: jest.fn(async () => 0) },
+    inboxParticipant: { deleteMany: jest.fn(async () => ({ count: 0 })) },
   };
   db.$transaction = jest.fn(async (work: (tx: any) => unknown) => work(db));
   const writes = () => ['user', 'role', 'branch', 'permission', 'clinicAsset']

@@ -74,6 +74,16 @@ describe('UsersController (Integration)', () => {
       visit: {
         count: jest.fn(),
       },
+      inboxMessage: {
+        count: jest.fn().mockResolvedValue(0),
+      },
+      inboxThread: {
+        count: jest.fn().mockResolvedValue(0),
+      },
+      inboxParticipant: {
+        deleteMany: jest.fn(),
+      },
+      $transaction: jest.fn(async (work: (tx: unknown) => unknown) => work(mockPrisma)),
       passwordResetToken: {
         create: jest.fn(),
         findFirst: jest.fn(),

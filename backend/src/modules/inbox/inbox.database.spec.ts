@@ -1,5 +1,10 @@
 import { PrismaClient, User, UserRole } from '@prisma/client';
-import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
+import {
+  BadRequestException,
+  INestApplication,
+  Logger,
+  ValidationPipe,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { Reflector } from '@nestjs/core';
@@ -13,6 +18,7 @@ import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
 import { RolesGuard } from '../../shared/guards/roles.guard';
 import { PermissionsGuard } from '../../shared/guards/permissions.guard';
 import { GithubIssuesClient } from '../../shared/github/github-issues.client';
+import { UsersService } from '../users/users.service';
 import { InboxController } from './inbox.controller';
 import { encodeCursor } from './inbox.cursor';
 import { InboxService, LATE_COMMIT_WINDOW_MS } from './inbox.service';
@@ -1275,6 +1281,90 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         .get(messages)
         .query({ after: thread.newerCursor, limit: 200 })
         .expect(200);
+    });
+  });
+  describe('deleting a user with inbox rows', () => {
+    const makeUser = (role: UserRole) =>
+      db.user.create({
+        data: {
+          branchId,
+          firstName: 'Synthetic',
+          lastName: role,
+          email: `${randomUUID()}@example.invalid`,
+          password: 'NO_LOGIN',
+          role,
+        },
+      });
+    const users = () => new UsersService(db as PrismaService, {} as any);
+
+    it('deletes a recipient who never wrote, dropping only their participation', async () => {
+      const actor = await makeUser('ADMIN');
+      const recipient = await makeUser('NURSE');
+      const thread = await start(reception, [doctor, recipient]);
+
+      await expect(
+        users().deleteUser(recipient.id, branchId, actor.id),
+      ).resolves.toEqual({ message: 'User deleted successfully' });
+
+      expect(
+        await db.user.findUnique({ where: { id: recipient.id } }),
+      ).toBeNull();
+      const detail = (
+        await http(reception).get(`/inbox/threads/${thread.id}`).expect(200)
+      ).body;
+      expect(
+        detail.participants.map((p: { id: string }) => p.id).sort(),
+      ).toEqual([reception.id, doctor.id].sort());
+      expect(detail.messages).toHaveLength(1);
+      expect(
+        await db.inboxParticipant.count({ where: { userId: recipient.id } }),
+      ).toBe(0);
+    });
+
+    it('refuses a user who wrote a message and changes nothing', async () => {
+      const actor = await makeUser('ADMIN');
+      const sender = await makeUser('NURSE');
+      const thread = await start(reception, [sender]);
+      await http(sender)
+        .post(`/inbox/threads/${thread.id}/messages`)
+        .send({ body: 'On it' })
+        .expect(201);
+
+      await expect(
+        users().deleteUser(sender.id, branchId, actor.id),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'Cannot delete user with inbox messages; deactivate the account instead',
+        ),
+      );
+
+      expect(
+        await db.user.findUnique({ where: { id: sender.id } }),
+      ).not.toBeNull();
+      expect(
+        await db.inboxParticipant.count({ where: { threadId: thread.id } }),
+      ).toBe(2);
+      expect(
+        await db.inboxMessage.count({ where: { threadId: thread.id } }),
+      ).toBe(2);
+    });
+
+    it('refuses a user who created a thread', async () => {
+      const actor = await makeUser('ADMIN');
+      const creator = await makeUser('NURSE');
+      const thread = await start(creator, [doctor]);
+      await db.inboxMessage.deleteMany({ where: { threadId: thread.id } });
+
+      await expect(
+        users().deleteUser(creator.id, branchId, actor.id),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(
+        await db.user.findUnique({ where: { id: creator.id } }),
+      ).not.toBeNull();
+      expect(
+        await db.inboxParticipant.count({ where: { threadId: thread.id } }),
+      ).toBe(2);
     });
   });
 });
