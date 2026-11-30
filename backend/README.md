@@ -72,6 +72,11 @@ In the issues repo, open Settings, Webhooks, Add webhook:
 - Secret: the value of `GITHUB_WEBHOOK_SECRET`
 - Events: Issues and Issue comments
 
+### Deploy notices in the inbox
+
+When the server boots on a deploy it has not announced, it posts a message from Claude into the inbox thread of every issue closed by a pull request merged since the last announced deploy. It reads `Fixes #<issue>` and the `## For staff` section from the pull request body, falling back to a standard line.
+The deploy is `DEPLOY_COMMIT_SHA`, else the `RAILWAY_GIT_COMMIT_SHA` that Railway sets. With neither, or without `GITHUB_ISSUES_TOKEN`, nothing is announced, and the first deploy it sees only sets a baseline.
+
 ### Transcription models
 
 - Default is **gpt-4o-transcribe** for higher accuracy, robust multilingual and noisy audio handling.

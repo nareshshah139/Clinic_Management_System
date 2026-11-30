@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import {
   DEFAULT_STAFF_NOTE,
   STAFF_NOTE_MAX_CHARS,
@@ -203,5 +205,27 @@ describe('planNotices', () => {
         (notice) => notice.pr,
       ),
     ).toEqual([30, 20]);
+  });
+});
+
+describe('the pull request template', () => {
+  const template = readFileSync(
+    resolve('..', '.github', 'pull_request_template.md'),
+    'utf8',
+  );
+
+  it('notifies nobody and carries no staff text until someone fills it in', () => {
+    expect(closingIssues(template)).toEqual([]);
+    expect(staffNote(template)).toBe(DEFAULT_STAFF_NOTE);
+  });
+
+  it('is read as intended once the issue and the staff note are filled in', () => {
+    const filled = template
+      .replace('## Why\n', '## Why\n\nFixes #237\n')
+      .replace('## For staff\n', '## For staff\nSaving a visit works again.\n');
+
+    expect(planNotices([{ number: 7, body: filled, merged: true }])).toEqual([
+      { issue: 237, pr: 7, text: 'Saving a visit works again.' },
+    ]);
   });
 });
