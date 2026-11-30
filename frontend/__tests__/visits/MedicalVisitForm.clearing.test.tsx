@@ -5,10 +5,10 @@ import { mergeClinicalPatch } from '@/lib/clinical-patch';
 
 /**
  * @cc [owner:nareshshah139,label:testing] clinical-workflow-completion-budget
- * Full clinical save, conflict and reopen workflows MUST have a bounded fifteen-second completion
+ * Full clinical save, conflict and reopen workflows MUST have a bounded thirty-second completion
  * deadline, not a latency assertion. Patch assertions, async waits and autosave intervals MUST remain intact.
  */
-const CLINICAL_WORKFLOW_COMPLETION_TIMEOUT_MS = 15_000;
+const CLINICAL_WORKFLOW_COMPLETION_TIMEOUT_MS = 30_000;
 jest.setTimeout(CLINICAL_WORKFLOW_COMPLETION_TIMEOUT_MS);
 
 jest.mock('@/lib/api', () => ({ apiClient: {

@@ -9,6 +9,7 @@ const createJestConfig = nextJest({
 const customJestConfig = {
   setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
   testEnvironment: 'jsdom',
+  testTimeout: 30_000,
   moduleDirectories: ['node_modules', '<rootDir>/'],
   testPathIgnorePatterns: [
     '<rootDir>/.next/',

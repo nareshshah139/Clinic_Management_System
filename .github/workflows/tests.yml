@@ -5,13 +5,17 @@ on:
     branches: [ main ]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
   contracts:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -31,9 +35,9 @@ jobs:
       - name: Check that selects use NativeSelect and are named
         run: npm run design:check-selects
 
-  test:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     services:
       postgres:
         image: postgres:14
@@ -48,25 +52,16 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    strategy:
-      matrix:
-        node-version: [20.x]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Use Node.js ${{ matrix.node-version }}
+      - name: Use Node.js 20.x
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 20.x
           cache: 'npm'
-
-      - name: Install PDF regression dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends poppler-utils
-          pdftotext -v
 
       - name: Install root deps
         run: npm ci
@@ -85,9 +80,91 @@ jobs:
           psql -h 127.0.0.1 -U recovery_test -d clinic_recovery -c 'CREATE DATABASE boot_check'
           sh scripts/boot-check.sh
 
-      - name: Run frontend tests
+      - name: Prove the RBAC scripts are safe to rerun
+        working-directory: backend
+        env:
+          RERUN_PROOF_DATABASE_URL: postgresql://recovery_test:recovery_test@127.0.0.1:5432/clinic_recovery
+        run: ../node_modules/.bin/ts-node --transpile-only scripts/verify_rerun_safety.ts
+
+      - name: Verify inventory state presentations and recovery proofs
+        run: |
+          python3 -m venv /tmp/inventory-proof
+          /tmp/inventory-proof/bin/pip install z3-solver==5.3.1.0
+          node verification/inventory-state-clarity-fix-2026-10-25/check_presentations.cjs
+          /tmp/inventory-proof/bin/python verification/inventory-state-clarity-fix-2026-10-25/check_knowledge.py
+          /tmp/inventory-proof/bin/python verification/inventory-state-clarity-fix-2026-10-25/check_model.py
+          /tmp/inventory-proof/bin/python verification/queue-selling-unit-coverage-2026-11-06/check_coverage.py
+          /tmp/inventory-proof/bin/python verification/cr33-pharmacy-report/check_money.py
+
+  frontend-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Use Node.js 20.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+          cache: 'npm'
+
+      - name: Install root deps
+        run: npm ci
+
+      - name: Run frontend tests (shard ${{ matrix.shard }} of 3)
         working-directory: frontend
-        run: npm test -- --ci --runInBand
+        run: npm test -- --ci --shard=${{ matrix.shard }}/3
+
+  backend-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:14
+        env:
+          POSTGRES_USER: recovery_test
+          POSTGRES_PASSWORD: recovery_test
+          POSTGRES_DB: clinic_recovery
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U recovery_test -d clinic_recovery"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Use Node.js 20.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+          cache: 'npm'
+
+      - name: Install PDF regression dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          pdftotext -v
+
+      - name: Install root deps
+        run: npm ci
+
+      - name: Generate the backend client
+        working-directory: backend
+        run: npx prisma generate
+
+      - name: Create pg_trgm once so parallel test files do not race to create it
+        env:
+          PGPASSWORD: recovery_test
+        run: psql -h 127.0.0.1 -U recovery_test -d clinic_recovery -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public'
 
       - name: Run all backend tests with recovery database coverage
         working-directory: backend
@@ -120,20 +197,4 @@ jobs:
           RECONCILIATION_TEST_DATABASE_URL: postgresql://recovery_test:recovery_test@127.0.0.1:5432/clinic_recovery
           PHARMACY_REPORTS_TEST_DATABASE_URL: postgresql://recovery_test:recovery_test@127.0.0.1:5432/clinic_recovery
           FORMAL_REPLAY_TEST_DATABASE_URL: postgresql://recovery_test:recovery_test@127.0.0.1:5432/clinic_recovery
-        run: npm test -- --ci --runInBand
-
-      - name: Prove the RBAC scripts are safe to rerun
-        working-directory: backend
-        env:
-          RERUN_PROOF_DATABASE_URL: postgresql://recovery_test:recovery_test@127.0.0.1:5432/clinic_recovery
-        run: ../node_modules/.bin/ts-node --transpile-only scripts/verify_rerun_safety.ts
-
-      - name: Verify inventory state presentations and recovery proofs
-        run: |
-          python3 -m venv /tmp/inventory-proof
-          /tmp/inventory-proof/bin/pip install z3-solver==5.3.1.0
-          node verification/inventory-state-clarity-fix-2026-10-25/check_presentations.cjs
-          /tmp/inventory-proof/bin/python verification/inventory-state-clarity-fix-2026-10-25/check_knowledge.py
-          /tmp/inventory-proof/bin/python verification/inventory-state-clarity-fix-2026-10-25/check_model.py
-          /tmp/inventory-proof/bin/python verification/queue-selling-unit-coverage-2026-11-06/check_coverage.py
-          /tmp/inventory-proof/bin/python verification/cr33-pharmacy-report/check_money.py
+        run: npm test -- --ci
