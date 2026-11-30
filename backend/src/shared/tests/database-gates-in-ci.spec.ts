@@ -1,9 +1,6 @@
 import { readdirSync, readFileSync } from 'fs';
 import { join, relative, resolve } from 'path';
 
-// A database suite runs only when its gate variable is set, so a gate the CI
-// workflow never sets is a suite that silently skips forever. This spec makes
-// that a failure that names the variable.
 const backendSrc = resolve(__dirname, '../..');
 const workflowPath = resolve(backendSrc, '../../.github/workflows/tests.yml');
 const backendStep = 'Run all backend tests with recovery database coverage';
