@@ -5,6 +5,7 @@ import {
   Param,
   Patch,
   Post,
+  Req,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -58,6 +59,11 @@ class SaveController {
   @Patch('users/:id/profile')
   profile(@Param('id') id: string, @Body() body: Record<string, unknown>) {
     return saveDocument(id, body);
+  }
+
+  @Post('signed')
+  signed(@Req() req: { rawBody?: Buffer }) {
+    return { rawBody: req.rawBody?.toString('utf8') ?? null };
   }
 
   @Get('saved/:id')
@@ -206,6 +212,15 @@ describe('Configured save request bodies', () => {
       expect(lines.join('')).not.toContain('synthetic-id');
     },
   );
+
+  it('keeps the exact JSON bytes received for signature checks', async () => {
+    const sent = '{ "action" : "created",\n  "n": 1.0 }';
+    const response = await request(app.getHttpServer())
+      .post('/signed')
+      .set('Content-Type', 'application/json')
+      .send(sent);
+    expect(response.body).toEqual({ rawBody: sent });
+  });
 
   it('registers a patient with details above the former 100 KiB ceiling', async () => {
     const body = { medicalHistory: 'SYNTHETIC_CLINICAL_CONTENT'.repeat(6000) };

@@ -165,9 +165,7 @@ databaseTests('GitHub webhook against PostgreSQL', () => {
       ],
     }).compile();
     service = module.get(InboxService);
-    app = module.createNestApplication<NestExpressApplication>({
-      rawBody: true,
-    });
+    app = module.createNestApplication<NestExpressApplication>();
     configureRequestBody(app as NestExpressApplication);
     const reflector = new Reflector();
     app.useGlobalGuards(new JwtAuthGuard(reflector), new RolesGuard(reflector));
