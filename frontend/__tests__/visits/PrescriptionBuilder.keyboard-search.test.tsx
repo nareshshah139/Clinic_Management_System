@@ -142,3 +142,24 @@ describe('medicine search list placement', () => {
     expect(list.style).toMatchObject({ left: '8px', width: '359px', top: '', bottom: '71px', maxHeight: '256px' });
   });
 });
+
+describe('removing a medicine row while its search is open', () => {
+  it('closes the search so its matches cannot fill the row that takes its place', async () => {
+    localStorage.setItem('rxDraft:keyboard-test:standalone', JSON.stringify({ items: [
+      { drugName: '', dosage: '', frequency: 'ONCE_DAILY', duration: 7, durationUnit: 'DAYS' },
+      { drugName: 'Cetirizine', dosage: '', frequency: 'ONCE_DAILY', duration: 5, durationUnit: 'DAYS' },
+    ] }));
+    render(<PrescriptionBuilder patientId="keyboard-test" visitId={null} doctorId="doctor" />);
+    await tick(1000);
+    fireEvent.focus(medicineInputs()[0]);
+    fireEvent.change(medicineInputs()[0], { target: { value: 'amo' } });
+    await tick();
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^Remove / })[0]);
+    await tick();
+
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(medicineInputs().map((el) => el.value)).toEqual(['Cetirizine']);
+  });
+});

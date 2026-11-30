@@ -32,7 +32,11 @@ describe('dose-pattern-presets-infer-daily-count', () => {
   it('counts non-zero slots, not dose size', () => {
     expect(inferFrequencyFromDosePattern('2-0-2')).toBe('TWICE_DAILY');
     expect(inferFrequencyFromDosePattern('1-1-1-1')).toBe('FOUR_TIMES_DAILY');
-    expect(inferFrequencyFromDosePattern('1-1-1-1-1')).toBe('FOUR_TIMES_DAILY');
+  });
+
+  it('gives no frequency for more than four doses a day', () => {
+    expect(inferFrequencyFromDosePattern('1-1-1-1-1')).toBeNull();
+    expect(inferFrequencyFromDosePattern('1-1-1-1-1-1')).toBeNull();
   });
 });
 

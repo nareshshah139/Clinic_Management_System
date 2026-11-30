@@ -25,6 +25,16 @@ describe('prescriptions count as one learned regimen only when every line is the
     ['dose pattern', { dosePattern: '1-0-1' }],
     ['dose pattern saved as dose_pattern', { dose_pattern: '1-0-1' }],
     ['timing', { timing: 'After Dinner' }],
+    ['taper schedule', { taperSchedule: '40 mg for 5 days, then 20 mg' }],
+    ['note', { notes: 'Stop if rash' }],
+    ['application site', { applicationSite: 'Face' }],
+    ['application amount', { applicationAmount: 'Pea size' }],
+    ['day part', { dayPart: 'Night' }],
+    ['leave-on choice', { leaveOn: false }],
+    ['wash-off time', { washOffAfterMinutes: 30 }],
+    ['mg/kg/day', { weightMgPerKgPerDay: 1 }],
+    ['food instruction', { foodInstructions: 'With milk' }],
+    ['pulse regimen', { pulseRegimen: 'One week a month' }],
   ])('does not count a different %s as support for the same regimen', (_label, change) => {
     const plan = learn([rx('a', {}), rx('b', change)]);
     expect(plan?.evidenceCount).toBe(1);

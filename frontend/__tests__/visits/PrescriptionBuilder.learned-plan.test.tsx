@@ -31,6 +31,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   mockDeferredDiagnosis = undefined;
+  jest.mocked(apiClient.getAllPatientVisitHistory).mockResolvedValue([]);
   jest.useRealTimers();
 });
 
@@ -137,6 +138,36 @@ describe('learned plan after the attending doctor changes', () => {
     expect(screen.queryByRole('button', { name: 'Reapply learned plan' })).not.toBeInTheDocument();
 
     await act(async () => { loadSecondDoctor([prescription('doctor-two', 'Second')]); });
+    expect(await screen.findByDisplayValue('Second')).toBeInTheDocument();
+  });
+});
+
+describe('learned plan after the patient changes', () => {
+  const visit = (drugName: string) => ({
+    id: `visit-${drugName}`,
+    createdAt: '2026-01-01T00:00:00Z',
+    diagnosis: 'Acne vulgaris',
+    prescriptionItems: [{ drugName, duration: 7, durationUnit: 'DAYS' }],
+  });
+
+  it('never offers the previous patient’s treatment while the next patient’s history is loading', async () => {
+    let loadSecondPatient!: (rows: unknown[]) => void;
+    (apiClient.get as jest.Mock).mockResolvedValue([]);
+    jest.mocked(apiClient.getAllPatientVisitHistory).mockImplementation(async (patientId: string) => {
+      if (patientId === 'patient-one') return [visit('First')];
+      return new Promise((resolve) => { loadSecondPatient = resolve; });
+    });
+    const { rerender } = render(<PrescriptionBuilder patientId="patient-one" visitId={null} doctorId="doctor" standalone />);
+    await act(async () => { jest.advanceTimersByTime(1000); });
+    rerender(<PrescriptionBuilder patientId="patient-two" visitId={null} doctorId="doctor" standalone />);
+    await act(async () => { jest.advanceTimersByTime(1000); });
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Diagnosis' }), { target: { value: 'Acne vulgaris' } });
+    await act(async () => { jest.advanceTimersByTime(1000); });
+    expect(screen.queryByDisplayValue('First')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reapply learned plan' })).not.toBeInTheDocument();
+
+    await act(async () => { loadSecondPatient([visit('Second')]); });
     expect(await screen.findByDisplayValue('Second')).toBeInTheDocument();
   });
 });

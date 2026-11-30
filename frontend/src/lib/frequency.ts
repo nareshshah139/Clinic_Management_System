@@ -196,8 +196,10 @@ const SLOT_PATTERN = /^\d+(?:\s*-\s*\d+)+$/;
  * @cc [owner:nareshshah139,label:safety] unknown-dose-text-never-becomes-a-frequency
  * Known codes (od, qd, hs, bd, bid, tid, qid, qNh, prn and the spelled-out forms) MUST map to their
  * exact frequency regardless of case and outer spacing, and blank or all-zero input MUST return null.
- * Text that is neither a known code nor an N-N-N slot pattern (tds, sos, q3h, every 5 hours, 1.5-0-1)
- * MUST return null so the doctor picks the frequency. Prescription screens MUST read a dose pattern
+ * A slot pattern is two or more hyphen-separated whole numbers (1-0, 1-0-1, 1-1-1-1); its non-zero
+ * slots are the doses a day, and more than four MUST return null because no frequency fits. Text that
+ * is neither a known code nor a slot pattern (tds, sos, q3h, every 5 hours, 1.5-0-1) MUST return
+ * null so the doctor picks the frequency. Prescription screens MUST read a dose pattern
  * through this function and not through their own parser.
  */
 export function inferFrequencyFromDosePattern(pattern: string): FrequencyOption | null {
@@ -234,7 +236,8 @@ export function inferFrequencyFromDosePattern(pattern: string): FrequencyOption 
   if (doses === 1) return 'ONCE_DAILY';
   if (doses === 2) return 'TWICE_DAILY';
   if (doses === 3) return 'THREE_TIMES_DAILY';
-  return 'FOUR_TIMES_DAILY';
+  if (doses === 4) return 'FOUR_TIMES_DAILY';
+  return null;
 }
 
 /**

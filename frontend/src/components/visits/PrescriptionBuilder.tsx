@@ -367,6 +367,17 @@ function printablePagesHtml(container: Element) {
  * dose pattern the shared parser reads. A line whose dose pattern cannot be read MUST get no
  * frequency; only a line with neither a frequency nor a dose pattern keeps the legacy once daily.
  */
+/**
+ * @cc [owner:nareshshah139,label:safety] learned-plan-forgets-the-previous-patient-and-doctor
+ * When the patient or doctor changes, the editor MUST drop the previous patient's history and the
+ * previous doctor's prescriptions before loading the new ones, so no learned plan is offered or
+ * applied from them while the new sources load.
+ */
+/**
+ * @cc [owner:nareshshah139,label:safety] removed-row-closes-its-medicine-search
+ * Removing a medicine row MUST close any open medicine search, so matches typed for the removed row
+ * can never be picked into the row that moves into its place.
+ */
 function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, visitId, doctorId, doctorName, userRole = 'DOCTOR', onCreated, onClinicalDataChange, getClinicalSavePatch, onVisitSaved, onClinicalConflict, shouldPersistDraft, initialVisitSnapshot, onBeforeExport, holdVisitSave, readOnly = false, syncPrescriptionRef, pendingCarryRef, onPreview, reviewDate, printBgUrl, printTopMarginPx, printLeftMarginPx, printRightMarginPx, printBottomMarginPx, contentOffsetXPx, contentOffsetYPx, onChangeReviewDate, refreshKey, standalone = false, standaloneReason, includeSections: includeSectionsProp, onChangeIncludeSections, ensureVisitId, onChangeChiefComplaints, onChangeContentOffset, designAids, paperPreset, grayscale, bleedSafe, frames, onChangeFrames, patient, onSummaryChange, vitalsExtra, investigationResults, toolbarTarget, applyExtraVitals }: Props) {
   const visitVersionRef = useRef<number | undefined>(undefined);
   const initialVisitSnapshotRef = useRef(initialVisitSnapshot);
@@ -2113,6 +2124,8 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
       setLearningSourcesError('');
       setLastPrescription(null);
       setLastVisit(null);
+      setPatientHistoryForLearning([]);
+      setDoctorPrescriptionsForLearning([]);
 
       const [patientResult, doctorResult] = await Promise.allSettled([
         patientId ? Promise.resolve(patientId).then(loadPatientHistory).then(visitEntries) : Promise.resolve([]),
@@ -2605,6 +2618,9 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
   const removeItem = (index: number) => {
     recordHistory();
     setItems(prev => prev.filter((_, i) => i !== index));
+    setRowDrugQueries({});
+    setRowDrugResults({});
+    setActiveSearchRow(null);
   };
 
   const addCustomSection = () => {

@@ -429,25 +429,36 @@ function extractComboDrugNames(items: Array<Record<string, unknown>>): string[] 
   return uniqCaseInsensitive(items.map((entry) => extractDrugName(entry)).filter(Boolean));
 }
 
+const REGIMEN_FIELDS: ReadonlyArray<readonly string[]> = [
+  ['dosage'],
+  ['dosageUnit'],
+  ['frequency'],
+  ['dosePattern', 'dose_pattern'],
+  ['timing'],
+  ['duration'],
+  ['durationUnit'],
+  ['instructions'],
+  ['route'],
+  ['notes'],
+  ['applicationSite'],
+  ['applicationAmount'],
+  ['dayPart'],
+  ['leaveOn'],
+  ['washOffAfterMinutes'],
+  ['taperSchedule'],
+  ['weightMgPerKgPerDay'],
+  ['foodInstructions'],
+  ['pulseRegimen'],
+];
+
+function regimenValue(item: Record<string, unknown>, names: readonly string[]): string {
+  const value = names.map((name) => item[name]).find((entry) => entry !== undefined && entry !== null && entry !== '');
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return normalizeWhitespace(value).toLowerCase();
+}
+
 function buildMedicationSignature(item: Record<string, unknown>, productKey: ProductKey): string {
-  const durationRaw = item.duration;
-  const duration =
-    typeof durationRaw === 'number'
-      ? String(durationRaw)
-      : normalizeWhitespace(durationRaw);
-  const field = (value: unknown) => normalizeWhitespace(value).toLowerCase();
-  return JSON.stringify([
-    productKey(item),
-    normalizeWhitespace(item.dosage),
-    field(item.dosageUnit),
-    field(item.frequency),
-    field(item.dosePattern || item.dose_pattern),
-    field(item.timing),
-    duration,
-    field(item.durationUnit),
-    field(item.instructions),
-    field(item.route),
-  ]);
+  return JSON.stringify([productKey(item), ...REGIMEN_FIELDS.map((names) => regimenValue(item, names))]);
 }
 
 function mostCommonString(values: string[]): string {
@@ -834,8 +845,10 @@ function rankMedicationCandidate(candidate: FlatMedicationRecord): number {
 /**
  * @cc [owner:nareshshah139,label:safety] learned-regimens-group-only-identical-lines
  * Prescriptions MUST count toward one learned plan, and share its signature, only when their lines
- * agree line for line, repeats included, in medicine (any batch of it), dose, frequency, dose
- * pattern (dosePattern or dose_pattern), timing, duration, duration unit, instructions and route,
+ * agree line for line, repeats included, in medicine (any batch of it) and every regimen field a
+ * line saves: dose, dose unit, frequency, dose pattern (dosePattern or dose_pattern), timing,
+ * duration, duration unit, instructions, route, notes, application site and amount, day part,
+ * leave-on, wash-off minutes, taper schedule, mg/kg/day, food instructions and pulse regimen,
  * ignoring only case and spacing. A prescription that differs in any of them, even by a fraction
  * sign such as ½, MUST NOT raise another's evidenceCount.
  */
