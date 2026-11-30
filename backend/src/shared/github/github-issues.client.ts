@@ -20,6 +20,28 @@ export interface CreatedIssue {
   url: string;
 }
 
+export interface ShippedCommit {
+  sha: string;
+  subject: string;
+}
+
+export interface CommitRange {
+  commits: ShippedCommit[];
+  total: number;
+}
+
+export interface PullRequestRecord {
+  number: number;
+  body: string | null;
+  merged: boolean;
+}
+
+interface RawPull {
+  number: number;
+  body?: string | null;
+  merged_at?: string | null;
+}
+
 @Injectable()
 export class GithubIssuesClient {
   private readonly logger = new Logger(GithubIssuesClient.name);
@@ -68,6 +90,30 @@ export class GithubIssuesClient {
     await this.expectOk('POST', `/repos/${this.repo}/issues/${issueNumber}/comments`, { body });
   }
 
+  async compareCommits(base: string, head: string): Promise<CommitRange> {
+    const compared = await this.expectOk('GET', `/repos/${this.repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`);
+    return {
+      commits: this.field<unknown[]>(compared, 'commits').map((commit) => ({
+        sha: this.field<string>(commit, 'sha'),
+        subject: this.field<string>(commit, 'commit', 'message').split('\n', 1)[0],
+      })),
+      total: this.field<number>(compared, 'total_commits'),
+    };
+  }
+
+  async mergedPullNumbersForCommit(sha: string): Promise<number[]> {
+    const pulls = await this.expectOk('GET', `/repos/${this.repo}/commits/${encodeURIComponent(sha)}/pulls`);
+    return (Array.isArray(pulls) ? (pulls as RawPull[]) : []).filter((pull) => !!pull.merged_at).map((pull) => pull.number);
+  }
+
+  async getPullRequest(number: number): Promise<PullRequestRecord | null> {
+    const path = `/repos/${this.repo}/pulls/${number}`;
+    const response = await this.send('GET', path);
+    if (response.status === 404) return null;
+    const pull = this.parseOk('GET', path, response) as RawPull;
+    return { number: this.field<number>(pull, 'number'), body: pull.body ?? null, merged: !!pull.merged_at };
+  }
+
   private get token(): string | undefined {
     return this.config.get<string>('GITHUB_ISSUES_TOKEN')?.trim() || undefined;
   }
@@ -105,7 +151,10 @@ export class GithubIssuesClient {
   }
 
   private async expectOk(method: string, path: string, payload?: unknown): Promise<unknown> {
-    const response = await this.send(method, path, payload);
+    return this.parseOk(method, path, await this.send(method, path, payload));
+  }
+
+  private parseOk(method: string, path: string, response: GithubResponse): unknown {
     if (response.status < 200 || response.status >= 300) throw this.reject(method, path, response);
     try {
       return JSON.parse(response.body);
