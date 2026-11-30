@@ -55,9 +55,22 @@ GITHUB_ISSUES_TOKEN="fine-grained-token-with-issues-and-contents-write"
 GITHUB_ISSUES_REPO="nareshshah139/Clinic_Management_System"
 GITHUB_ISSUES_ATTACHMENTS_REPO="nareshshah139/clinic-issue-attachments" # keep private (screenshots may show patient data); this is the default
 GITHUB_ISSUES_ATTACHMENTS_BRANCH="issue-attachments"
+# Optional – lets the developer's GitHub comments and closes reach the reporter's inbox (see below)
+GITHUB_WEBHOOK_SECRET="long-random-string"
 ```
 
 The application performs a startup validation and will refuse to boot if `DATABASE_URL` or `JWT_SECRET` are missing. Missing optional values log helpful warnings.
+
+### Issue replies in the inbox
+
+Each reported issue opens an inbox thread for the reporter. A staff reply in that thread is posted to the issue as a comment, and the developer's comments and closes on GitHub arrive in the thread. Only comments from the repository's owner, members and collaborators are delivered. Without `GITHUB_WEBHOOK_SECRET` the webhook answers `503` and nothing arrives.
+
+In the issues repo, open Settings, Webhooks, Add webhook:
+
+- Payload URL: `<backend-base>/integrations/github/webhook`
+- Content type: `application/json`
+- Secret: the value of `GITHUB_WEBHOOK_SECRET`
+- Events: Issues and Issue comments
 
 ### Transcription models
 

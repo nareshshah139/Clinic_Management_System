@@ -72,7 +72,7 @@ export class GithubIssuesClient {
     return this.config.get<string>('GITHUB_ISSUES_TOKEN')?.trim() || undefined;
   }
 
-  private get repo(): string {
+  get repo(): string {
     return this.config.get<string>('GITHUB_ISSUES_REPO')?.trim() || DEFAULT_REPO;
   }
 
