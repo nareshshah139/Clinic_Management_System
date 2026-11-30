@@ -368,6 +368,12 @@ function printablePagesHtml(container: Element) {
  * frequency; only a line with neither a frequency nor a dose pattern keeps the legacy once daily.
  */
 /**
+ * @cc [owner:nareshshah139,label:safety] picked-dose-pattern-never-keeps-a-default-frequency
+ * Picking a dose pattern in a medicine row or a new-template row MUST set the frequency the shared
+ * parser reads from it, else the pattern text itself, never a frequency left from before or a once
+ * daily default, so a saved template prescribes what the clinician picked.
+ */
+/**
  * @cc [owner:nareshshah139,label:safety] learned-plan-forgets-the-previous-patient-and-doctor
  * When the patient or doctor changes, the editor MUST drop the previous patient's history and the
  * previous doctor's prescriptions before loading the new ones, so no learned plan is offered or
@@ -7036,8 +7042,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
                                 if (v === '__CUSTOM__') { openCustomDialog('dosePattern', idx, true); return; }
                                 const inferred = inferFrequencyFromDosePattern(v);
                                 const inferredTiming = inferTimingFromDosePattern(v);
-                                const patch: any = { dosePattern: v };
-                                if (inferred) patch.frequency = inferred;
+                                const patch: any = { dosePattern: v, frequency: inferred || v };
                                 const effectiveFreq = inferred || it.frequency;
                                 const allowedTimings = getTimingOptionsForFrequency(effectiveFreq);
                                 if (!it.timing && inferredTiming && allowedTimings.includes(inferredTiming)) {

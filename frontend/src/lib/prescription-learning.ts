@@ -447,6 +447,9 @@ const REGIMEN_FIELDS: ReadonlyArray<readonly string[]> = [
   ['washOffAfterMinutes'],
   ['taperSchedule'],
   ['weightMgPerKgPerDay'],
+  ['calculatedDailyDoseMg'],
+  ['pregnancyWarning'],
+  ['photosensitivityWarning'],
   ['foodInstructions'],
   ['pulseRegimen'],
 ];
@@ -848,7 +851,8 @@ function rankMedicationCandidate(candidate: FlatMedicationRecord): number {
  * agree line for line, repeats included, in medicine (any batch of it) and every regimen field a
  * line saves: dose, dose unit, frequency, dose pattern (dosePattern or dose_pattern), timing,
  * duration, duration unit, instructions, route, notes, application site and amount, day part,
- * leave-on, wash-off minutes, taper schedule, mg/kg/day, food instructions and pulse regimen,
+ * leave-on, wash-off minutes, taper schedule, mg/kg/day, calculated daily dose, pregnancy and
+ * photosensitivity warnings, food instructions and pulse regimen,
  * ignoring only case and spacing. A prescription that differs in any of them, even by a fraction
  * sign such as ½, MUST NOT raise another's evidenceCount.
  */

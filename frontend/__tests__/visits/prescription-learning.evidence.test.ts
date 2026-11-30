@@ -33,6 +33,9 @@ describe('prescriptions count as one learned regimen only when every line is the
     ['leave-on choice', { leaveOn: false }],
     ['wash-off time', { washOffAfterMinutes: 30 }],
     ['mg/kg/day', { weightMgPerKgPerDay: 1 }],
+    ['calculated daily dose', { calculatedDailyDoseMg: 40 }],
+    ['pregnancy warning', { pregnancyWarning: true }],
+    ['photosensitivity warning', { photosensitivityWarning: true }],
     ['food instruction', { foodInstructions: 'With milk' }],
     ['pulse regimen', { pulseRegimen: 'One week a month' }],
   ])('does not count a different %s as support for the same regimen', (_label, change) => {
