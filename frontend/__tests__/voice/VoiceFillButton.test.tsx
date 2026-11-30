@@ -9,7 +9,7 @@ const toggle = jest.fn();
 const cancel = jest.fn();
 
 jest.mock('@/lib/api', () => ({ apiClient: {} }));
-jest.mock('@/lib/voice-fill', () => ({ fetchVoiceFillStatus: () => Promise.resolve(status) }));
+jest.mock('@/lib/voice-fill', () => ({ useVoiceFillAvailable: () => status }));
 jest.mock('@/hooks/useVoiceFill', () => ({ useVoiceFill: () => ({ phase, toggle, cancel }) }));
 
 const props = { form: 'patient-intake' as const, apply: jest.fn(), hint: 'Say name, age…' };

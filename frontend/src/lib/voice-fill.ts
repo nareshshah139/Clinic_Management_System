@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { apiClient } from '@/lib/api';
 import { handleUnauthorizedRedirect } from '@/lib/authRedirect';
 import { postAudio } from '@/lib/speech-to-text';
@@ -96,14 +97,57 @@ export function stateRegistry<T extends object>(
 // transcription, then up to 120 s of Codex), so its 503 message reaches the user instead of a client abort.
 const FILL_TIMEOUT_MS = 240_000;
 
+const STATUS_RECHECK_MS = 60_000;
+
 let statusPromise: Promise<boolean> | null = null;
 
+/**
+ * @cc [owner:nareshshah139,label:product] voice-fill-status-keeps-only-yes
+ * The voice fill status check MUST keep only an available answer for the rest of the page's life; an unavailable answer, a failed request or a rejected session MUST be forgotten, so the next check asks the server again.
+ */
 export function fetchVoiceFillStatus(): Promise<boolean> {
-  statusPromise ??= Promise.resolve()
-    .then(() => apiClient.get<{ available?: boolean }>('/voice-fill/status'))
-    .then((res) => res?.available === true)
-    .catch(() => false);
+  if (!statusPromise) {
+    const pending = Promise.resolve()
+      .then(() => apiClient.get<{ available?: boolean }>('/voice-fill/status'))
+      .then((res) => res?.available === true)
+      .catch(() => false);
+    statusPromise = pending;
+    void pending.then((ok) => {
+      if (!ok && statusPromise === pending) statusPromise = null;
+    });
+  }
   return statusPromise;
+}
+
+/**
+ * @cc [owner:nareshshah139,label:product] voice-fill-unavailable-rechecks
+ * While voice fill is unavailable, a voice surface MUST ask again when the window regains focus, the tab becomes visible, the browser comes back online, and at least once a minute, and MUST show itself without a page reload once the server reports it available.
+ */
+export function useVoiceFillAvailable(): boolean {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    if (available) return;
+    let cancelled = false;
+    const check = () => {
+      if (document.visibilityState === 'hidden') return;
+      void fetchVoiceFillStatus().then((ok) => {
+        if (ok && !cancelled) setAvailable(true);
+      });
+    };
+    check();
+    const timer = setInterval(check, STATUS_RECHECK_MS);
+    window.addEventListener('focus', check);
+    window.addEventListener('online', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      window.removeEventListener('focus', check);
+      window.removeEventListener('online', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [available]);
+  return available;
 }
 
 export function resetVoiceFillStatusForTests() {
