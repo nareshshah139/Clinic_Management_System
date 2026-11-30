@@ -68,13 +68,12 @@ export class InboxController {
   }
 
   @Post('threads/:id/messages')
-  async send(
+  send(
     @Param('id') id: string,
     @Body() dto: SendMessageDto,
     @Request() req: { user: Actor },
   ) {
-    const { message } = await this.service.sendMessage(id, dto.body, req.user);
-    return message;
+    return this.service.reply(id, dto.body, req.user);
   }
 
   @Post('threads/:id/read')

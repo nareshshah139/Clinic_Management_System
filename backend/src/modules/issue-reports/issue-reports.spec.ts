@@ -6,7 +6,7 @@ import request from 'supertest';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
 import { RolesGuard } from '../../shared/guards/roles.guard';
 import { diagnosticValidationPipe } from '../../shared/logging/http-observability';
-import { GithubIssuesClient } from './github-issues.client';
+import { GithubIssuesClient } from '../../shared/github/github-issues.client';
 import { IssueReportsController } from './issue-reports.controller';
 import { IssueReportsService } from './issue-reports.service';
 

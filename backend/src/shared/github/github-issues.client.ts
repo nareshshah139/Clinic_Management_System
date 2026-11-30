@@ -64,6 +64,10 @@ export class GithubIssuesClient {
     return { number: this.field<number>(created, 'number'), url: this.field<string>(created, 'html_url') };
   }
 
+  async createComment(issueNumber: number, body: string): Promise<void> {
+    await this.expectOk('POST', `/repos/${this.repo}/issues/${issueNumber}/comments`, { body });
+  }
+
   private get token(): string | undefined {
     return this.config.get<string>('GITHUB_ISSUES_TOKEN')?.trim() || undefined;
   }

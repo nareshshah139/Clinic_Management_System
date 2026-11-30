@@ -1,12 +1,21 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, UserRole, UserStatus } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
+import { GithubIssuesClient } from '../../shared/github/github-issues.client';
+import { inboxReplyComment } from '../../shared/github/inbox-comment';
 import { CreateThreadDto } from './dto/inbox.dto';
-import { STAFF_SELECT, WITH_SENDER, toMessage, toPreview } from './inbox.view';
+import {
+  STAFF_SELECT,
+  StaffView,
+  WITH_SENDER,
+  toMessage,
+  toPreview,
+} from './inbox.view';
 
 export interface Actor {
   id: string;
@@ -31,7 +40,12 @@ const activeStaff = (branchId: string): Prisma.UserWhereInput => ({
 
 @Injectable()
 export class InboxService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(InboxService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly github: GithubIssuesClient,
+  ) {}
 
   listRecipients(actor: Actor) {
     return this.prisma.user.findMany({
@@ -173,6 +187,25 @@ export class InboxService {
     };
   }
 
+  async reply(threadId: string, body: string, actor: Actor) {
+    const { message, githubIssueNumber } = await this.sendMessage(
+      threadId,
+      body,
+      actor,
+    );
+    if (githubIssueNumber === null || message.author.kind !== 'staff') {
+      return message;
+    }
+    return {
+      ...message,
+      forwardedToGithub: await this.forwardToGithub(
+        githubIssueNumber,
+        message.author,
+        message.body,
+      ),
+    };
+  }
+
   async markRead(threadId: string, actor: Actor) {
     const lastReadAt = new Date();
     const { count } = await this.prisma.inboxParticipant.updateMany({
@@ -264,6 +297,25 @@ export class InboxService {
           include: WITH_SENDER,
         }),
       );
+    }
+  }
+
+  private async forwardToGithub(
+    issueNumber: number,
+    author: StaffView,
+    body: string,
+  ) {
+    try {
+      await this.github.createComment(
+        issueNumber,
+        inboxReplyComment(author, body),
+      );
+      return true;
+    } catch (error) {
+      this.logger.error(
+        `Could not forward an inbox reply to GitHub issue #${issueNumber}: ${(error as Error).message}`,
+      );
+      return false;
     }
   }
 

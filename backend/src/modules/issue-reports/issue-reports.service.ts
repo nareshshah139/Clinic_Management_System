@@ -1,6 +1,6 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { GithubIssuesClient, type CreatedIssue } from './github-issues.client';
+import { GithubIssuesClient, type CreatedIssue } from '../../shared/github/github-issues.client';
 import { buildIssue } from './issue-report.body';
 import type { IssueReport, Reporter } from './issue-report';
 

@@ -1,5 +1,6 @@
 import { PrismaClient, User, UserRole } from '@prisma/client';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { Reflector } from '@nestjs/core';
 import requestHttp from 'supertest';
@@ -11,6 +12,7 @@ import { PrismaService } from '../../shared/database/prisma.service';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
 import { RolesGuard } from '../../shared/guards/roles.guard';
 import { PermissionsGuard } from '../../shared/guards/permissions.guard';
+import { GithubIssuesClient } from '../../shared/github/github-issues.client';
 import { InboxController } from './inbox.controller';
 import { InboxService } from './inbox.service';
 
@@ -32,6 +34,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
   let inactive: User;
   let patientUser: User;
   let otherBranchDoctor: User;
+  const githubEnv: Record<string, string> = { GITHUB_ISSUES_TOKEN: 'ghp_test' };
 
   const http = (user: User) => ({
     get: (url: string) =>
@@ -135,7 +138,15 @@ databaseTests('Staff inbox against PostgreSQL', () => {
 
     const module = await Test.createTestingModule({
       controllers: [InboxController],
-      providers: [InboxService, { provide: PrismaService, useValue: db }],
+      providers: [
+        InboxService,
+        GithubIssuesClient,
+        { provide: PrismaService, useValue: db },
+        {
+          provide: ConfigService,
+          useValue: { get: (key: string) => githubEnv[key] },
+        },
+      ],
     })
       .overrideGuard(JwtAuthGuard)
       .useValue({ canActivate: () => true })
@@ -485,6 +496,88 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       expect(racing[0]!.id).toBe(racing[1]!.id);
       expect(await db.inboxMessage.count({ where: { threadId: id } })).toBe(3);
       expect(await unread(nurse)).toBe(2);
+    });
+
+    describe('a reply from the reporter', () => {
+      const realFetch = global.fetch;
+      let githubCalls: { url: string; method?: string; body: unknown }[];
+      let githubStatus: number;
+
+      beforeEach(() => {
+        githubCalls = [];
+        githubStatus = 201;
+        jest
+          .spyOn(Logger.prototype, 'error')
+          .mockImplementation(() => undefined);
+        global.fetch = jest.fn(
+          async (url: string | URL | Request, init?: RequestInit) => {
+            githubCalls.push({
+              url: String(url),
+              method: init?.method,
+              body: JSON.parse(String(init?.body)),
+            });
+            return new Response('{}', { status: githubStatus });
+          },
+        ) as typeof fetch;
+      });
+
+      afterEach(() => {
+        global.fetch = realFetch;
+        jest.restoreAllMocks();
+      });
+
+      const issueThread = (issueNumber: number) =>
+        service.createIssueThread({
+          branchId,
+          reporterId: nurse.id,
+          issueNumber,
+          subject: 'Printer jams',
+          body: 'It jams',
+        });
+      const reply = (threadId: string, body: string) =>
+        http(nurse).post(`/inbox/threads/${threadId}/messages`).send({ body });
+
+      it('is posted to the GitHub issue as a comment the webhook can recognise', async () => {
+        const { id } = await issueThread(4105);
+        const res = await reply(id, 'Thanks, that fixed it').expect(201);
+
+        expect(res.body).toMatchObject({
+          body: 'Thanks, that fixed it',
+          author: { kind: 'staff', id: nurse.id },
+          forwardedToGithub: true,
+        });
+        expect(githubCalls).toEqual([
+          {
+            url: 'https://api.github.com/repos/nareshshah139/Clinic_Management_System/issues/4105/comments',
+            method: 'POST',
+            body: {
+              body: '<!-- linae-inbox -->\n**Synthetic NURSE** (NURSE) replied in the app:\n\nThanks, that fixed it',
+            },
+          },
+        ]);
+      });
+
+      it('stays saved and says it was not delivered when GitHub refuses it', async () => {
+        const { id } = await issueThread(4106);
+        githubStatus = 500;
+        const res = await reply(id, 'Thanks').expect(201);
+
+        expect(res.body).toMatchObject({
+          body: 'Thanks',
+          forwardedToGithub: false,
+        });
+        expect(await db.inboxMessage.count({ where: { threadId: id } })).toBe(
+          2,
+        );
+      });
+
+      it('is not sent anywhere when the conversation is not tied to an issue', async () => {
+        const thread = await start(nurse, [doctor]);
+        const res = await reply(thread.id, 'Hello').expect(201);
+
+        expect(res.body).not.toHaveProperty('forwardedToGithub');
+        expect(githubCalls).toEqual([]);
+      });
     });
 
     it('stores every message under exactly one author', async () => {

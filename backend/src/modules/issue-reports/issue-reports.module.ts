@@ -1,12 +1,11 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
-import { GithubIssuesClient } from './github-issues.client';
+import { GithubModule } from '../../shared/github/github.module';
 import { IssueReportsController } from './issue-reports.controller';
 import { IssueReportsService } from './issue-reports.service';
 
 @Module({
-  imports: [ConfigModule],
+  imports: [GithubModule],
   controllers: [IssueReportsController],
-  providers: [IssueReportsService, GithubIssuesClient],
+  providers: [IssueReportsService],
 })
 export class IssueReportsModule {}
