@@ -705,12 +705,20 @@ export class UsersService {
       throw new NotFoundException('Permission not found');
     }
 
-    const permission = await this.prisma.permission.update({
-      where: { id },
-      data: updatePermissionDto,
-    });
-
-    return permission;
+    try {
+      return await this.prisma.permission.update({
+        where: { id },
+        data: updatePermissionDto,
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const target = error.meta?.target;
+        if (Array.isArray(target) && target.includes('name')) {
+          throw new ConflictException('Permission with this name already exists');
+        }
+      }
+      throw error;
+    }
   }
 
   async deletePermission(id: string) {

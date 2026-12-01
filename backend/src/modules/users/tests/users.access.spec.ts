@@ -1,6 +1,7 @@
 import { Test } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { Prisma } from '@prisma/client';
 import request from 'supertest';
 import sharp from 'sharp';
 import { UsersController } from '../users.controller';
@@ -164,6 +165,16 @@ describe('/users access control', () => {
       expect(writes().length).toBeGreaterThan(0);
       expect(JSON.stringify(res.body)).not.toContain('synthetic-hash');
     });
+  });
+
+  it('returns a conflict when a permission is renamed to an existing name', async () => {
+    db.permission.update.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError(
+      'Unique constraint failed on the fields: (`name`)',
+      { code: 'P2002', clientVersion: Prisma.prismaVersion.client, meta: { target: ['name'] } },
+    ));
+
+    const res = await send('patch', '/users/permissions/perm', 'admin', { name: 'users:read' }).expect(409);
+    expect(res.body.message).toBe('Permission with this name already exists');
   });
 
   describe.each(NON_MANAGERS)('%s', (staff) => {
