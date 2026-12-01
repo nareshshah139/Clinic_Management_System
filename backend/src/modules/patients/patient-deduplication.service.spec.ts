@@ -221,4 +221,29 @@ describe('PatientDeduplicationService', () => {
       }),
     );
   });
+
+  describe('which patients count as the same person', () => {
+    const groupsFound = async (people: Array<{ name: string; phone: string }>) => {
+      const tx = createTxMock();
+      tx.patient.findMany.mockResolvedValue([]);
+      const prisma = {
+        $queryRaw: jest.fn().mockResolvedValueOnce([{ locked: true }]),
+        $transaction: jest.fn(async (fn: any) => fn({ ...tx, $queryRaw: prisma.$queryRaw })),
+        patient: {
+          findMany: jest.fn().mockResolvedValue(
+            people.map((person, i) => ({ id: `p${i}`, branchId: 'branch-1', createdAt: new Date(2026, 0, 1 + i), ...person })),
+          ),
+        },
+      } as any;
+      return (await new PatientDeduplicationService(prisma).runDuplicatePatientMergeJob()).duplicateGroupsFound;
+    };
+
+    it('keeps two people who share a phone and write their names in another script', async () => {
+      expect(await groupsFound([{ name: 'सीता', phone: '9154590788' }, { name: 'सुता', phone: '9154590788' }])).toBe(0);
+    });
+
+    it('treats a trailing full stop in a name as the same name', async () => {
+      expect(await groupsFound([{ name: 'Usha P.', phone: '9154590788' }, { name: 'Usha P', phone: '9154590788' }])).toBe(1);
+    });
+  });
 });

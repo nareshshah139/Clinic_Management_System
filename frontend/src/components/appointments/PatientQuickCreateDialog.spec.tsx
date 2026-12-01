@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import PatientQuickCreateDialog from './PatientQuickCreateDialog';
 
@@ -38,5 +38,25 @@ describe('PatientQuickCreateDialog', () => {
 
     expect(await screen.findByText('Gender is required')).toBeInTheDocument();
     expect(createPatient).not.toHaveBeenCalled();
+  });
+
+  it('selects the patient who is already registered instead of reporting a failure', async () => {
+    Element.prototype.scrollIntoView = jest.fn();
+    const existing = { id: 'p1', name: 'Usha P', gender: 'FEMALE', phone: '9154590788' };
+    createPatient.mockRejectedValueOnce(Object.assign(new Error('Usha P (9154590788) is already registered.'), {
+      status: 409,
+      body: { message: 'Usha P (9154590788) is already registered.', existingPatient: existing },
+    }));
+    const onPatientCreated = jest.fn();
+    const onOpenChange = jest.fn();
+    render(<PatientQuickCreateDialog open onOpenChange={onOpenChange} initialName="Usha P — 9154590788" onPatientCreated={onPatientCreated} />);
+
+    fireEvent.click(screen.getByRole('combobox', { name: /Gender/ }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Female' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Create Patient' }));
+
+    await waitFor(() => expect(onPatientCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1', phone: '9154590788' })));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(stableToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
   });
 });
