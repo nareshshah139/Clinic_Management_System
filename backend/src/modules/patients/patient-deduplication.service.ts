@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Patient, Prisma } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
+import { patientIdentity } from './patient-identity';
 
 type DuplicatePatientCandidate = {
   id: string;
@@ -308,23 +309,8 @@ export class PatientDeduplicationService {
   }
 
   private buildDuplicateKey(candidate: DuplicatePatientCandidate): string | null {
-    const normalizedPhone = this.normalizePhone(candidate.phone);
-    const normalizedName = this.normalizeName(candidate.name);
-    if (!normalizedPhone || !normalizedName) return null;
-    if (normalizedPhone.length < 7) return null;
-    return `${candidate.branchId}:${normalizedPhone}:${normalizedName}`;
-  }
-
-  private normalizePhone(phone: string | null | undefined): string {
-    return String(phone || '').replace(/\D/g, '');
-  }
-
-  private normalizeName(name: string | null | undefined): string {
-    return String(name || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .replace(/\s+/g, ' ');
+    const identity = patientIdentity(candidate.name, candidate.phone);
+    return identity && `${candidate.branchId}:${identity.phone}:${identity.name}`;
   }
 
   private buildCanonicalPatch(canonical: Patient, duplicate: Patient): Prisma.PatientUpdateInput {

@@ -16,7 +16,10 @@ const renderDialog = (initialName?: string) =>
   render(<PatientQuickCreateDialog open onOpenChange={jest.fn()} initialName={initialName} onPatientCreated={jest.fn()} />);
 
 describe('PatientQuickCreateDialog', () => {
-  beforeEach(() => createPatient.mockReset());
+  beforeEach(() => {
+    createPatient.mockReset();
+    stableToast.mockReset();
+  });
 
   it('puts a searched phone number in Phone and leaves First Name empty', () => {
     renderDialog('9876543210');

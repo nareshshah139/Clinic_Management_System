@@ -11,6 +11,7 @@ import { Prisma } from '@prisma/client';
 import { generatePatientCode } from '../../shared/ids/patient-code.util';
 import { readUpcomingAppointments } from '../appointments/upcoming-appointments';
 import type { PatientSortField, PatientSortOrder } from './dto/list-patients-sort.dto';
+import { patientIdentity } from './patient-identity';
 
 const PATIENT_LIST_SELECT = {
   id: true,
@@ -144,16 +145,34 @@ export class PatientsService {
       dob = this.ageToApproximateDob(resolvedAge);
     }
 
-    return this.prisma.$transaction((tx) =>
-      this.createPatientWithCode(tx, {
+    return this.prisma.$transaction(async (tx) => {
+      await this.assertNotRegistered(tx, branchId, rest.name, normalizedPhone);
+      return this.createPatientWithCode(tx, {
         ...rest,
         phone: normalizedPhone,
         branchId,
         dob,
         age: resolvedAge,
         primaryDoctorId,
-      }),
-    );
+      });
+    });
+  }
+
+  private async assertNotRegistered(tx: Prisma.TransactionClient, branchId: string, name: string, phone: string) {
+    const identity = patientIdentity(name, phone);
+    if (!identity) return;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`patient-identity:${branchId}:${identity.phone}`}))`;
+    const sharingPhone = await tx.patient.findMany({
+      where: { branchId, isArchived: false, phone: identity.phone },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    const existing = sharingPhone.find((patient) => patientIdentity(patient.name, patient.phone)?.name === identity.name);
+    if (existing) {
+      throw new ConflictException({
+        message: `${existing.name} (${existing.phone}) is already registered in this branch.`,
+        existingPatient: existing,
+      });
+    }
   }
 
   private async resolvePrimaryDoctor(doctorId: string | null | undefined, branchId: string): Promise<string | null> {

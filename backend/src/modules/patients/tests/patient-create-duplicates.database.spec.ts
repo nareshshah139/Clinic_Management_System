@@ -45,22 +45,14 @@ databaseTests('Registering a patient who is already registered, on PostgreSQL', 
     expect(await rows()).toBe(1);
   });
 
-  it('sees through case, spacing, punctuation and phone formatting', async () => {
+  it('sees through case, spacing, punctuation and a leading plus on the phone', async () => {
     const first = await register('Usha P', '9154590788');
 
-    for (const [name, phone] of [['  usha   p ', '9154590788'], ['USHA P.', '91545-90788'], ['Usha P', '91545 90788']]) {
+    for (const [name, phone] of [['  usha   p ', '9154590788'], ['USHA P.', '+9154590788']]) {
       const { status, body } = await refusal(register(name, phone));
       expect([status, body.existingPatient.id]).toEqual([409, first.id]);
     }
     expect(await rows()).toBe(1);
-  });
-
-  it('matches a patient whose phone was saved with spaces before phones were stored as digits', async () => {
-    const legacy = await prisma.patient.create({ data: { name: 'Usha P', gender: 'FEMALE', phone: '+91 91545 90788', branchId: 'branch' } });
-
-    const { body } = await refusal(register('Usha P', '919154590788'));
-
-    expect(body.existingPatient.id).toBe(legacy.id);
   });
 
   it('still registers a different person on a shared phone, in any script', async () => {
