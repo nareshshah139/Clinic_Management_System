@@ -95,7 +95,7 @@ export class InventoryWorkflowScheduler {
           const result = await execute();
           const partialFailure = Array.isArray(result?.outcomes) && result.outcomes.some((item: any) => item?.status === 'FAILED');
           failed ||= partialFailure;
-          outcomes.push({ name, status: 'SUCCEEDED', documentId: result?.id, results: result?.outcomes || result?.created?.map((d: any) => ({ documentId: d.id, status: 'CREATED' })) || [], at: new Date().toISOString() });
+          outcomes.push({ name, status: partialFailure ? 'FAILED' : 'SUCCEEDED', documentId: result?.id, results: result?.outcomes || result?.created?.map((d: any) => ({ documentId: d.id, status: 'CREATED' })) || [], at: new Date().toISOString() });
           logInventoryAutomation({ runId, scheduled, operation: step, outcome: partialFailure ? 'failed' : 'succeeded', reason: partialFailure ? 'partial_failure' : undefined, durationMs: Date.now() - stepStarted });
         } catch (error) {
           failed = true;
