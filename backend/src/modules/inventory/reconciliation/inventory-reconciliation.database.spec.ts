@@ -305,6 +305,43 @@ databaseTests('Stock reconciliation on PostgreSQL', () => {
       expect((await onDemand(meera, ['item-e'])).status).toBe('DRAFT');
     });
 
+    it('refuses a cycle count of a batch already on an open count, and ensureToday does not duplicate a cycle count', async () => {
+      at('2026-11-02T05:00:00Z');
+      const created = await workflow.transaction((tx) =>
+        workflow.createCycleCount(tx, anil, {
+          requestKey: 'cycle:2026-11-01:2026-11-02:manual',
+          reference: 'Stock count 02/11/2026 · Anil Deshmukh',
+          cycleStart: '2026-11-01',
+          day: '2026-11-02',
+          inventoryIds: ['item-b'],
+          plannedBy: 'scheduler',
+        }),
+      );
+      expect(created?.status).toBe('DRAFT');
+
+      await reconciliation.ensureToday(branchId, 'scheduler');
+      const openForB = (await db.inventoryWorkflowDocument.findMany({ where: { branchId, kind: 'COUNT', status: { in: ['DRAFT', 'AWAITING_APPROVAL'] } } }))
+        .filter((doc) => batchesOf(doc).includes('item-b'));
+      expect(openForB).toHaveLength(1);
+
+      await expect(
+        workflow.transaction((tx) =>
+          workflow.createCycleCount(tx, meera, {
+            requestKey: 'cycle:2026-11-01:2026-11-02:duplicate',
+            reference: 'Stock count 02/11/2026 · Meera Kulkarni',
+            cycleStart: '2026-11-01',
+            day: '2026-11-02',
+            inventoryIds: ['item-b'],
+            plannedBy: 'scheduler',
+          }),
+        ),
+      ).rejects.toMatchObject({ status: 409, response: { code: 'COUNT_BATCH_OPEN' } });
+
+      const afterRefusal = (await db.inventoryWorkflowDocument.findMany({ where: { branchId, kind: 'COUNT', status: { in: ['DRAFT', 'AWAITING_APPROVAL'] } } }))
+        .filter((doc) => batchesOf(doc).includes('item-b'));
+      expect(afterRefusal).toHaveLength(1);
+    });
+
     it('refuses to recount a signed count that is still waiting for approval', async () => {
       at('2026-11-02T05:00:00Z');
       await reconciliation.ensureToday(branchId, 'scheduler');

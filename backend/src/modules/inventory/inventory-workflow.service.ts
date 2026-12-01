@@ -1752,6 +1752,7 @@ export class InventoryWorkflowService {
       date: input.day,
       lines: input.inventoryIds.map((inventoryId) => ({ inventoryId, quantity: 0 })),
     });
+    await this.refuseOpenCounts(tx, assignee, payload.lines, await this.openCountHolders(tx, assignee.branchId));
     const created = await tx.inventoryWorkflowDocument.create({
       data: {
         branchId: assignee.branchId,
