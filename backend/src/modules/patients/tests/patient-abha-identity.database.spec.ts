@@ -201,20 +201,46 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
       });
     });
 
-    it('treats a usable number on file as the patient whatever the name and phone say', async () => {
-      const [holder] = await seed(['S'], 'XX-XXXX-XXXX-XXXX', { name: 'Meera Nair', phone: '9123456789' });
+    const refusal = async () => {
+      const error = await register(DIGITS.S).then(() => null, (e: unknown) => e);
+      expect(error).toBeInstanceOf(HttpException);
+      return { status: (error as HttpException).getStatus(), body: (error as HttpException).getResponse() as any };
+    };
+    const ANOTHER_PATIENT = 'This ABHA number is already registered to another patient. Check the number, or find the patient by search.';
 
-      expect(await attempt(DIGITS.S)).toEqual({ status: 409, id: holder.id });
-    });
+    describe('a number held by one active patient', () => {
+      it.each([
+        ['the name', { name: NAME, phone: '9123456789' }],
+        ['the phone', { name: 'Meera Nair', phone: PHONE }],
+        ['both', { name: NAME, phone: PHONE }],
+        ['the name in another case and spacing', { name: ' usha   p', phone: '9123456789' }],
+      ])('offers the holder when it matches on %s', async (_what, holder) => {
+        const [held] = await seed(['S'], 'XX-XXXX-XXXX-XXXX', holder);
 
-    it('prefers the holder of the number over an older same-name, same-phone record without one', async () => {
-      const [keyless] = await seed(['none'], 'plain');
-      const holder = await prisma.patient.create({
-        data: { name: 'Meera Nair', gender: 'FEMALE', phone: '9123456789', branchId: 'branch', abhaId: GROUPINGS['XXXX-XXXX-XXXX-XX'](DIGITS.S) },
+        expect(await attempt(DIGITS.S)).toEqual({ status: 409, id: held.id });
       });
 
-      expect(await attempt(DIGITS.S)).toEqual({ status: 409, id: holder.id });
-      expect(keyless.id).not.toBe(holder.id);
+      it('offers nobody when the holder matches neither the name nor the phone', async () => {
+        await seed(['S'], 'XX-XXXX-XXXX-XXXX', { name: 'Meera Nair', phone: '9123456789' });
+
+        const { status, body } = await refusal();
+
+        expect(status).toBe(409);
+        expect(body).not.toHaveProperty('existingPatient');
+        expect(body.message).toBe(ANOTHER_PATIENT);
+        expect(await prisma.patient.count()).toBe(1);
+      });
+
+      it('offers nobody for such a holder even when an older record matches the name and phone', async () => {
+        await seed(['none'], 'plain');
+        await prisma.patient.create({
+          data: { name: 'Meera Nair', gender: 'FEMALE', phone: '9123456789', branchId: 'branch', abhaId: GROUPINGS['XXXX-XXXX-XXXX-XX'](DIGITS.S) },
+        });
+
+        const { status, body } = await refusal();
+
+        expect([status, body.existingPatient, body.message]).toEqual([409, undefined, ANOTHER_PATIENT]);
+      });
     });
 
     describe('a number held by several active patients, written two ways', () => {
@@ -229,18 +255,11 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
             }),
           ),
         );
-      const refusal = async () => {
-        const error = await register(DIGITS.S).then(() => null, (e: unknown) => e);
-        expect(error).toBeInstanceOf(HttpException);
-        return { status: (error as HttpException).getStatus(), body: (error as HttpException).getResponse() as any };
-      };
-
       it.each([
         ['the newer one matches the name and phone', [meera, usha], 1],
         ['the older one matches the name and phone', [usha, meera], 0],
         ['one of three matches the name and phone', [meera, usha, asha], 1],
         ['both match, which makes them the same person twice', [usha, usha], 0],
-        ['none match but they are the same person twice', [meera, meera], 0],
       ] as Array<[string, Array<{ name: string; phone: string }>, number]>)('chooses the oldest of those that settle it when %s', async (_why, people, expected) => {
         const held = await hold(people);
 
@@ -248,10 +267,9 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
       });
 
       it.each([
-        ['neither matches and they are different people', [meera, asha]],
         ['one has the name and the other the phone', [{ name: NAME, phone: '9123456789' }, { name: 'Meera Nair', phone: PHONE }]],
-        ['none match and they are three different people', [meera, asha, { name: 'Kavya Rao', phone: '9000000002' }]],
-      ] as Array<[string, Array<{ name: string; phone: string }>]>)('offers nobody when %s', async (_why, people) => {
+        ['two have the name and none both', [{ name: NAME, phone: '9123456789' }, { name: NAME, phone: '9000000001' }]],
+      ] as Array<[string, Array<{ name: string; phone: string }>]>)('offers nobody and asks to pick when %s', async (_why, people) => {
         await hold(people);
 
         const { status, body } = await refusal();
@@ -260,6 +278,18 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
         expect(body).not.toHaveProperty('existingPatient');
         expect(body.message).toContain('pick');
         expect(await prisma.patient.count()).toBe(people.length);
+      });
+
+      it.each([
+        ['neither matches and they are different people', [meera, asha]],
+        ['none match and they are three different people', [meera, asha, { name: 'Kavya Rao', phone: '9000000002' }]],
+        ['none match and they are the same person twice', [meera, meera]],
+      ] as Array<[string, Array<{ name: string; phone: string }>]>)('offers nobody and names another patient when %s', async (_why, people) => {
+        await hold(people);
+
+        const { status, body } = await refusal();
+
+        expect([status, body.existingPatient, body.message]).toEqual([409, undefined, ANOTHER_PATIENT]);
       });
     });
 

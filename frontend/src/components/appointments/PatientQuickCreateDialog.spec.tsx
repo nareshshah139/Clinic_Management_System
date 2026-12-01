@@ -63,9 +63,11 @@ describe('PatientQuickCreateDialog', () => {
     expect(stableToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
   });
 
-  it('selects nobody and tells staff to pick the patient when the 409 names no patient', async () => {
+  it.each([
+    'More than one patient matches these details. Search for the patient by name or phone and pick them from the list.',
+    'This ABHA number is already registered to another patient. Check the number, or find the patient by search.',
+  ])('selects nobody and shows the message when the 409 names no patient: %s', async (message) => {
     Element.prototype.scrollIntoView = jest.fn();
-    const message = 'More than one patient matches these details. Search for the patient and pick them from the list.';
     createPatient.mockRejectedValueOnce(Object.assign(new Error(message), { status: 409, body: { message } }));
     const onPatientCreated = jest.fn();
     const onOpenChange = jest.fn();
