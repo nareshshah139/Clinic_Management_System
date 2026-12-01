@@ -1,4 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import { BadRequestException } from '@nestjs/common';
+import { PharmacyPaymentStatus, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
@@ -773,5 +774,64 @@ databaseTests('Pharmacy bill numbers and discounts on PostgreSQL', () => {
     );
     // Revised to 20%: total 160, of which taxable 142.86 and GST 17.14; profit is the taxable value less cost, 62.86.
     expect(await margin()).toEqual([['Synthetic Serum', 2, 160, 89.6, 7.54, 62.86, 44]]);
+  }, 60000);
+
+  it('rejects non-positive and non-finite refunds without changing the cash ledger or balance', async () => {
+    const cash = cream();
+    const sold = await invoices.checkout(
+      {
+        ...cash,
+        items: [{ ...cash.items[0], unitPrice: 770 }],
+        requestKey: 'invalid-refund-checkout',
+      },
+      'branch',
+      'asha',
+    );
+    expect(sold.paidAmount).toBe(770);
+    const revised = await invoices.reviseDiscount(
+      sold.id,
+      {
+        expectedVersion: sold.mutationVersion,
+        billDiscount: { kind: 'PERCENT', value: 10 },
+        lines: [],
+        reason: 'Agreed discount',
+      },
+      'branch',
+      'asha',
+    );
+    expect(revised).toMatchObject({ paidAmount: 770, balanceAmount: -77 });
+
+    for (const amount of [-1, 0, NaN, Infinity, -Infinity]) {
+      const attempt = await invoices
+        .recordRefund(
+          sold.id,
+          { requestKey: `invalid-refund-${amount}`, amount, method: 'CASH' },
+          'branch',
+        )
+        .catch((error: unknown) => error);
+      expect({
+        rejected: attempt instanceof BadRequestException,
+        invoice: await db.pharmacyInvoice.findUniqueOrThrow({
+          where: { id: sold.id },
+          select: {
+            paidAmount: true,
+            balanceAmount: true,
+            mutationVersion: true,
+          },
+        }),
+        ledger: await db.pharmacyPayment.findMany({
+          where: { invoiceId: sold.id },
+          select: { amount: true, status: true },
+        }),
+      }).toEqual({
+        rejected: true,
+        invoice: {
+          paidAmount: 770,
+          balanceAmount: -77,
+          mutationVersion: revised.mutationVersion,
+        },
+        ledger: [{ amount: 770, status: PharmacyPaymentStatus.COMPLETED }],
+      });
+    }
   }, 60000);
 });

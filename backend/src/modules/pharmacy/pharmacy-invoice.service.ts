@@ -2557,6 +2557,8 @@ export class PharmacyInvoiceService {
     branchId: string,
   ) {
     this.assertRequestKey(dto.requestKey);
+    if (!Number.isFinite(dto.amount) || dto.amount <= 0)
+      throw new BadRequestException('Refund amount must be a positive number');
     const { requestKey: clientKey, ...payload } = dto;
     const requestKey = `refund:${clientKey}`;
     const payloadHash = this.payloadHash(payload);

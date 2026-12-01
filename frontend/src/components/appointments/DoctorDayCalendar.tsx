@@ -10,6 +10,7 @@ import { apiClient } from '@/lib/api';
 import { useRouter } from 'next/navigation';
 import { X, FileText, AlertTriangle, UserCheck, UserX } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { isAppointmentDate } from '@/lib/appointments-link';
 import {
   generateTimeSlots,
   getErrorMessage,
@@ -98,6 +99,8 @@ function DoctorDayCalendarForDoctor(props: DoctorDayCalendarProps) {
   const [move, setMove] = useState<Move | null>(null);
   const [opened, setOpened] = useState<readonly AppointmentCalendar[]>([]);
   const [phoneView, setPhoneView] = useState<AppointmentCalendar | null>(null);
+  if (!isAppointmentDate(props.date)) return null;
+
   return <DoctorDayCalendarForSelection key={props.date} {...props} move={move} setMove={setMove} opened={opened} setOpened={setOpened} phoneView={phoneView} setPhoneView={setPhoneView} />;
 }
 
@@ -162,7 +165,7 @@ function DoctorDayCalendarForSelection({
   const { toast } = useToast();
   const { sendWithOverbookConfirm, overbookDialog } = useOverbookConfirm();
   const [schedule, setSchedule] = useState<AppointmentInSlot[]>([]);
-  const [loading, setLoading] = useState<boolean>(Boolean(doctorId && date));
+  const [loading, setLoading] = useState<boolean>(Boolean(doctorId));
   const [error, setError] = useState<string | null>(null);
   const scheduleRequest = useRef(0);
   const [selectedAppointment, setSelectedAppointment] = useState<AppointmentInSlot | null>(null);
@@ -248,7 +251,7 @@ function DoctorDayCalendarForSelection({
 
   const fetchSchedule = useCallback(async () => {
     const request = ++scheduleRequest.current;
-    if (!doctorId || !date) {
+    if (!doctorId) {
       setLoading(false);
       return;
     }

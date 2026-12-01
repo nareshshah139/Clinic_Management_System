@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { BillingService } from '../billing.service';
 import { paise } from '../clinic-bill-register';
+import { InvoiceStatus } from '../dto/invoice.dto';
 
 type Invoice = {
   id: string;
@@ -10,6 +11,7 @@ type Invoice = {
   total: number;
   received: number;
   balance: number;
+  status?: InvoiceStatus;
 };
 type Payment = {
   id: string;
@@ -17,6 +19,9 @@ type Payment = {
   amount: number;
   mode: string;
   reconStatus: string;
+};
+type InvoiceListQuery = {
+  where: { branchId: string; status?: InvoiceStatus };
 };
 
 function setup(
@@ -30,6 +35,12 @@ function setup(
   const payments = [...(seed.payments ?? [])];
   const patients = seed.patients ?? [{ id: 'pat-1', branchId: 'branch-a' }];
   const created: any[] = [];
+  const listedInvoices = ({ where }: InvoiceListQuery) =>
+    invoices.filter(
+      (invoice) =>
+        invoice.branchId === where.branchId &&
+        (where.status === undefined || invoice.status === where.status),
+    );
   const prisma: any = {
     patient: {
       findFirst: jest.fn(
@@ -42,6 +53,12 @@ function setup(
     visit: { findFirst: jest.fn(async () => null) },
     service: { create: jest.fn(async () => ({ id: 'svc' })) },
     newInvoice: {
+      findMany: jest.fn((query: InvoiceListQuery) =>
+        Promise.resolve(listedInvoices(query)),
+      ),
+      count: jest.fn((query: InvoiceListQuery) =>
+        Promise.resolve(listedInvoices(query).length),
+      ),
       create: jest.fn(async ({ data }) => {
         created.push(data);
         return { id: 'inv-new', ...data };
@@ -133,6 +150,37 @@ const invoiceOf = (over: Partial<Invoice> = {}): Invoice => ({
   received: 0,
   balance: 1180,
   ...over,
+});
+
+describe('billing invoice listing', () => {
+  it.each([
+    { status: InvoiceStatus.CANCELLED, expectedIds: ['cancelled'] },
+    { status: InvoiceStatus.REFUNDED, expectedIds: [] },
+    { status: undefined, expectedIds: ['pending', 'cancelled'] },
+  ])(
+    'returns and counts only matching invoices for status $status',
+    async ({ status, expectedIds }) => {
+      const { service } = setup({
+        invoices: [
+          invoiceOf({ id: 'pending', status: InvoiceStatus.PENDING }),
+          invoiceOf({ id: 'cancelled', status: InvoiceStatus.CANCELLED }),
+          invoiceOf({
+            id: 'other-branch',
+            branchId: 'branch-b',
+            status: InvoiceStatus.CANCELLED,
+          }),
+        ],
+      });
+
+      const result = await service.findAllInvoices(
+        status ? { status } : {},
+        'branch-a',
+      );
+
+      expect(result.invoices.map(({ id }) => id)).toEqual(expectedIds);
+      expect(result.pagination.total).toBe(expectedIds.length);
+    },
+  );
 });
 
 describe('billing invoice totals', () => {
