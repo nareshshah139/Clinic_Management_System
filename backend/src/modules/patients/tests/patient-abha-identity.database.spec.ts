@@ -12,6 +12,9 @@ const GROUPINGS: Record<string, (digits: string) => string> = {
   'XX-XXXX-XXXX-XXXX': (d) => `${d.slice(0, 2)}-${d.slice(2, 6)}-${d.slice(6, 10)}-${d.slice(10)}`,
   'XXXX-XXXX-XXXX-XX': (d) => `${d.slice(0, 4)}-${d.slice(4, 8)}-${d.slice(8, 12)}-${d.slice(12)}`,
   'XXXX XXXX XXXX XX': (d) => `${d.slice(0, 4)} ${d.slice(4, 8)} ${d.slice(8, 12)} ${d.slice(12)}`,
+  'a leading non-breaking space': (d) => `\u00a0${d}`,
+  'a trailing non-breaking space': (d) => `${d}\u00a0`,
+  'a non-breaking space inside': (d) => `${d.slice(0, 7)}\u00a0${d.slice(7)}`,
 };
 const GROUPING_NAMES = Object.keys(GROUPINGS);
 const KEYLESS_SUBMISSIONS: Record<string, string | undefined> = {
@@ -316,6 +319,17 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
       expect(await prisma.patient.count()).toBe(1);
     });
 
+    it.each([
+      ['a leading non-breaking space', '\u00a023456789012345'],
+      ['a trailing non-breaking space', '23456789012345\u00a0'],
+      ['an ideographic space inside', '2345678\u30009012345'],
+    ])('finds the holder of a number saved with %s', async (_what, stored) => {
+      await seed(['none'], 'plain', { name: 'Meera Nair', phone: '9123456789', abhaId: stored });
+
+      expect(await attempt('23456789012345')).toEqual({ status: 409, id: undefined });
+      expect(await prisma.patient.count()).toBe(1);
+    });
+
     describe('the reported cases', () => {
       it('keeps a complete number written 4-4-4-2 as a different person from another complete number', async () => {
         const [existing] = await seed(['S'], 'plain');
@@ -399,6 +413,20 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
 
         expect(summary).toMatchObject({ duplicateGroupsMerged: 0 });
         expect((await prisma.patient.findMany({ where: { id: { in: [first.id, second.id] } } })).map((p) => p.isArchived)).toEqual([false, false]);
+      });
+
+      it('keeps two people apart when one number was saved with a leading non-breaking space', async () => {
+        const [first, second] = await Promise.all([
+          prisma.patient.create({ data: { name: NAME, gender: 'FEMALE', phone: PHONE, branchId: 'branch', abhaId: '\u00a023456789012345', createdAt: new Date(Date.UTC(2026, 0, 1)) } }),
+          prisma.patient.create({ data: { name: NAME, gender: 'FEMALE', phone: PHONE, branchId: 'branch', abhaId: '34567890123456', createdAt: new Date(Date.UTC(2026, 0, 2)) } }),
+        ]);
+        for (const person of [first, second]) await prisma.visit.create({ data: { patientId: person.id, doctorId, complaints: '[]' } });
+
+        const summary = await mergeJob().runDuplicatePatientMergeJob();
+
+        expect(summary).toMatchObject({ duplicateGroupsFound: 1, duplicateGroupsMerged: 0 });
+        expect((await prisma.patient.findMany({ where: { id: { in: [first.id, second.id] } } })).map((p) => p.isArchived)).toEqual([false, false]);
+        expect(await Promise.all([first, second].map((p) => prisma.visit.count({ where: { patientId: p.id } })))).toEqual([1, 1]);
       });
 
       it('moves a complete number to the kept record exactly as stored, even when another duplicate holds it trimmed', async () => {
