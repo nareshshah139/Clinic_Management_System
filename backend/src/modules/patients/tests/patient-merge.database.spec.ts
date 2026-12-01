@@ -513,4 +513,15 @@ databaseTests('Patient merge with PostgreSQL', () => {
     }
     expect(merged.sort()).toEqual([false, true]);
   });
+
+  it('still merges a pair when one record carries a partial ABHA ID', async () => {
+    const kept = await createPatient({ abhaId: '12345678901234', createdAt: new Date('2026-01-01T00:00:00Z') });
+    const duplicate = await createPatient({ abhaId: '1234567890123', createdAt: new Date('2026-02-01T00:00:00Z') });
+
+    const summary = await new PatientDeduplicationService(prisma as any).runDuplicatePatientMergeJob();
+
+    expect(summary).toMatchObject({ duplicateGroupsMerged: 1, patientsArchived: 1 });
+    expect(await prisma.patient.findUniqueOrThrow({ where: { id: kept.id } })).toMatchObject({ isArchived: false, abhaId: '12345678901234' });
+    expect((await prisma.patient.findUniqueOrThrow({ where: { id: duplicate.id } })).isArchived).toBe(true);
+  });
 });
