@@ -507,5 +507,26 @@ databaseTests('Clinic bill register on PostgreSQL', () => {
       received: 0,
       balance: 700,
     });
+
+    const setTotal = (unitPrice: number) =>
+      billing.updateInvoice(
+        invoice.id,
+        { items: [{ name: 'Consultation', quantity: 1, unitPrice }] },
+        'branch',
+      );
+    await setTotal(0);
+    expect((await register.receipt(invoice.id, 'branch')).bill.status).toBe(
+      InvoiceStatus.PAID,
+    );
+    expect(await row()).toMatchObject({
+      status: InvoiceStatus.PAID,
+      balance: 0,
+    });
+
+    await setTotal(700);
+    expect(await row()).toMatchObject({
+      status: InvoiceStatus.REFUNDED,
+      balance: 700,
+    });
   });
 });

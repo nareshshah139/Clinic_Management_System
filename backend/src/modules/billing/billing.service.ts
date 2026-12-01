@@ -1,7 +1,7 @@
 import { Injectable, BadRequestException, NotFoundException, ConflictException } from '@nestjs/common';
 import { PaymentMode, Prisma } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
-import { addDays, clinicDay, clinicInstants } from '../pharmacy/register-utils';
+import { addDays, clinicDay, clinicInstants, money } from '../pharmacy/register-utils';
 import { InvoiceNumbersService } from '../../shared/numbering/invoice-numbers.service';
 import { 
   CreateInvoiceDto, 
@@ -19,7 +19,16 @@ import {
   RevenueReportDto,
   OutstandingInvoicesDto,
 } from './dto/query-billing.dto';
-import { VOID, heldPaise, leftToRefund, metadataOf, paise, refundedByPayment, rupees } from './clinic-bill-register';
+import {
+  VOID,
+  billStatus,
+  heldPaise,
+  leftToRefund,
+  metadataOf,
+  paise,
+  refundedByPayment,
+  rupees,
+} from './clinic-bill-register';
 import { receivedAtFor } from './received-on';
 
 const RUPEES = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 });
@@ -342,14 +351,26 @@ export class BillingService {
           `Bill ${invoice.invoiceNo} has already received ${RUPEES.format(updated.received)}, so its total cannot go below that. Refund the difference first, then change the bill.`,
         );
       }
+      let status = updated.status;
+      if (balance === 0 || received > 0 || status === InvoiceStatus.PAID) {
+        const refunded = money(
+          -updated.payments.reduce(
+            (sum, payment) =>
+              sum +
+              (payment.reconStatus === 'COMPLETED'
+                ? Math.min(0, payment.amount)
+                : 0),
+            0,
+          ),
+        );
+        status = billStatus(
+          { status, received: rupees(received), balance: rupees(balance) },
+          refunded,
+        );
+      }
       return tx.newInvoice.update({
         where: { id },
-        data: {
-          balance: rupees(balance),
-          ...(received > 0 && updated.status !== VOID
-            ? { status: receivedStatus(balance) }
-            : {}),
-        },
+        data: { balance: rupees(balance), status },
         include,
       });
     });
