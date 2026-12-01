@@ -338,7 +338,7 @@ export class PatientDeduplicationService {
     const patch: Prisma.PatientUpdateInput = {};
 
     this.assignIfMissing(patch, 'patientCode', canonical.patientCode, duplicate.patientCode);
-    this.assignIfMissing(patch, 'abhaId', canonical.abhaId, duplicate.abhaId, (value) => abhaKey(value) !== '');
+    if (!abhaKey(canonical.abhaId) && abhaKey(duplicate.abhaId)) patch.abhaId = duplicate.abhaId;
     this.assignIfMissing(patch, 'email', canonical.email, duplicate.email);
     this.assignIfMissing(patch, 'address', canonical.address, duplicate.address);
     this.assignIfMissing(patch, 'city', canonical.city, duplicate.city);
@@ -371,9 +371,8 @@ export class PatientDeduplicationService {
     key: keyof Prisma.PatientUpdateInput,
     currentValue: string | null | undefined,
     incomingValue: string | null | undefined,
-    isUsable: (value: string | null | undefined) => boolean = (value) => this.hasText(value),
   ) {
-    if (isUsable(currentValue) || !isUsable(incomingValue)) return;
+    if (this.hasText(currentValue) || !this.hasText(incomingValue)) return;
     patch[key] = incomingValue?.trim();
   }
 
