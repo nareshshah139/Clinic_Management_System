@@ -207,10 +207,10 @@ export class PatientsService {
   }
 
   private async findAbhaHolders(tx: Prisma.TransactionClient, branchId: string, key: string) {
-    const holders = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM patients
-      WHERE "branchId" = ${branchId} AND "isArchived" = false AND "abhaId" ~ '^[0-9 -]+$'
-        AND regexp_replace("abhaId", '[^0-9]', '', 'g') = ${key}`;
+    const sameDigits = await tx.$queryRaw<{ id: string; abhaId: string }[]>`
+      SELECT id, "abhaId" FROM patients
+      WHERE "branchId" = ${branchId} AND "isArchived" = false AND regexp_replace("abhaId", '[^0-9]', '', 'g') = ${key}`;
+    const holders = sameDigits.filter((row) => abhaKey(row.abhaId) === key);
     return tx.patient.findMany({ where: { id: { in: holders.map((row) => row.id) } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
   }
 
