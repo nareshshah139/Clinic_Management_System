@@ -1,4 +1,15 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
+
+export const INBOX_ROLES = [
+  UserRole.OWNER,
+  UserRole.ADMIN,
+  UserRole.MANAGER,
+  UserRole.DOCTOR,
+  UserRole.NURSE,
+  UserRole.RECEPTION,
+  UserRole.PHARMACIST,
+  UserRole.ACCOUNTANT,
+];
 
 export const STAFF_SELECT = {
   id: true,
