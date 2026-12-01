@@ -217,6 +217,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
         ['the phone', { name: 'Meera Nair', phone: PHONE }],
         ['both', { name: NAME, phone: PHONE }],
         ['the name in another case and spacing', { name: ' usha   p', phone: '9123456789' }],
+        ['the name apart from a full stop at its end', { name: 'Usha P.', phone: '9123456789' }],
       ])('offers the holder when it matches on %s', async (_what, holder) => {
         const [held] = await seed(['S'], 'XX-XXXX-XXXX-XXXX', holder);
 
@@ -250,6 +251,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
       const usha = { name: NAME, phone: PHONE };
       const meera = { name: 'Meera Nair', phone: '9123456789' };
       const asha = { name: 'Asha Rao', phone: '9000000001' };
+      const meeraAtPhone = () => ({ name: 'Meera Nair', phone: PHONE });
       const hold = (people: Array<{ name: string; phone: string }>) =>
         Promise.all(
           people.map((person, age) =>
@@ -258,6 +260,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
             }),
           ),
         );
+
       it.each([
         ['the newer one matches the name and phone', [meera, usha], 1],
         ['the older one matches the name and phone', [usha, meera], 0],
@@ -272,18 +275,8 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
       it.each([
         ['one has the name and the other the phone', [{ name: NAME, phone: '9123456789' }, { name: 'Meera Nair', phone: PHONE }]],
         ['two have the name and none both', [{ name: NAME, phone: '9123456789' }, { name: NAME, phone: '9000000001' }]],
-      ] as Array<[string, Array<{ name: string; phone: string }>]>)('offers nobody and asks to pick when %s', async (_why, people) => {
-        await hold(people);
-
-        const { status, body } = await refusal();
-
-        expect(status).toBe(409);
-        expect(body).not.toHaveProperty('existingPatient');
-        expect(body.message).toContain('pick');
-        expect(await prisma.patient.count()).toBe(people.length);
-      });
-
-      it.each([
+        ['only one has the phone', [meeraAtPhone(), asha]],
+        ['only one has the name', [{ name: NAME, phone: '9123456789' }, asha]],
         ['neither matches and they are different people', [meera, asha]],
         ['none match and they are three different people', [meera, asha, { name: 'Kavya Rao', phone: '9000000002' }]],
         ['none match and they are the same person twice', [meera, meera]],
@@ -293,7 +286,17 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
         const { status, body } = await refusal();
 
         expect([status, body.existingPatient, body.message]).toEqual([409, undefined, ANOTHER_PATIENT]);
+        expect(await prisma.patient.count()).toBe(people.length);
       });
+    });
+
+    it('asks staff to pick when records with the same name and phone carry different numbers and none was typed', async () => {
+      await seed(['S', 'O'], 'plain');
+
+      const error = await register(undefined).then(() => null, (e: unknown) => e);
+
+      expect((error as HttpException).getStatus()).toBe(409);
+      expect((error as HttpException).getResponse()).toEqual({ message: expect.stringContaining('pick') });
     });
 
     it('does not take a stored ABHA address with the same 14 digits for a holder of the number', async () => {
