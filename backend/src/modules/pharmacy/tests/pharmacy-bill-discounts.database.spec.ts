@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import { PharmacyPaymentStatus, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
@@ -810,7 +810,7 @@ databaseTests('Pharmacy bill numbers and discounts on PostgreSQL', () => {
         )
         .catch((error: unknown) => error);
       expect({
-        attempt,
+        rejected: attempt instanceof BadRequestException,
         invoice: await db.pharmacyInvoice.findUniqueOrThrow({
           where: { id: sold.id },
           select: {
@@ -824,13 +824,13 @@ databaseTests('Pharmacy bill numbers and discounts on PostgreSQL', () => {
           select: { amount: true, status: true },
         }),
       }).toEqual({
-        attempt: expect.any(BadRequestException),
+        rejected: true,
         invoice: {
           paidAmount: 770,
           balanceAmount: -77,
           mutationVersion: revised.mutationVersion,
         },
-        ledger: [{ amount: 770, status: 'COMPLETED' }],
+        ledger: [{ amount: 770, status: PharmacyPaymentStatus.COMPLETED }],
       });
     }
   }, 60000);
