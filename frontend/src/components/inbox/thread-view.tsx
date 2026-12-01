@@ -12,6 +12,7 @@ import { useWhenVisible } from './use-when-visible';
 
 const NEAR_BOTTOM_PX = 80;
 const NO_READER_NOTE = 'No one else in this conversation can read new messages.';
+const ANNOUNCEMENT_NOTE = 'Announcement from Claude. Replies are off for announcements.';
 
 const OTHERS_BUBBLE: Record<InboxAuthor['kind'], string> = {
   staff: 'bg-muted text-foreground',
@@ -161,7 +162,7 @@ export function ThreadView({ thread, meId, sending, undeliveredIds, loadingOlder
         )}
       </div>
       {!thread.canReply ? (
-        <p className="border-t border-border p-3 text-sm text-muted-foreground">{NO_READER_NOTE}</p>
+        <p className="border-t border-border p-3 text-sm text-muted-foreground">{thread.announcement ? ANNOUNCEMENT_NOTE : NO_READER_NOTE}</p>
       ) : (
         <div className="border-t border-border">
           {thread.githubIssueNumber && (
