@@ -21,8 +21,7 @@ export const inboxEntryUrl = ({ unread, messages }: InboxUnread) => inboxUrl(unr
 
 export type InboxStaff = { id: string; firstName: string; lastName: string; role: string };
 export type InboxAuthor = ({ kind: 'staff' } & InboxStaff) | { kind: 'claude' } | { kind: 'developer'; login: string };
-export type InboxMessage = { id: string; body: string; createdAt: string; author: InboxAuthor };
-export type SentInboxMessage = InboxMessage & { forwardedToGithub?: boolean };
+export type InboxMessage = { id: string; body: string; createdAt: string; author: InboxAuthor; forwardedToGithub?: boolean };
 export type InboxThreadSummary = {
   id: string;
   subject: string | null;
@@ -100,7 +99,14 @@ export const appendThreadPage = (loaded: InboxThreadSummary[], next: InboxThread
   ...withoutIds(next, loaded),
 ];
 
-export const mergeMessages = (current: InboxMessage[], incoming: InboxMessage[]) =>
-  [...current, ...withoutIds(incoming, current)].sort(
+export function mergeMessages(current: InboxMessage[], incoming: InboxMessage[]) {
+  const byId = new Map(current.map((message) => [message.id, message]));
+  for (const message of incoming) {
+    if (!byId.has(message.id) || message.forwardedToGithub === true) {
+      byId.set(message.id, message);
+    }
+  }
+  return [...byId.values()].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
+}
