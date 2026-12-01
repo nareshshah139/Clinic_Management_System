@@ -177,6 +177,14 @@ describe('outstanding invoice overdue status', () => {
     expect(result.invoices.map((invoice) => invoice.isOverdue)).toEqual(flags);
     expect(result.overdueCount).toBe(overdueCount);
   });
+
+  it('rejects a cutoff that cannot be parsed as a date', async () => {
+    const { service } = setup();
+
+    await expect(
+      service.getOutstandingInvoices({ overdueAfter: '2026-W49' }, 'branch-a'),
+    ).rejects.toThrow(BadRequestException);
+  });
 });
 
 describe('billing invoice totals', () => {

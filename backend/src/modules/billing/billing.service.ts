@@ -743,6 +743,11 @@ export class BillingService {
 
   async getOutstandingInvoices(query: OutstandingInvoicesDto, branchId: string) {
     const { patientId, overdueAfter, limit = 50 } = query;
+    const overdueDate = clinicInstants(overdueAfter).gte ?? new Date();
+    if (Number.isNaN(overdueDate.getTime())) {
+      throw new BadRequestException('overdueAfter must be a valid date');
+    }
+    const cutoff = clinicDayStart(clinicDay(overdueDate));
 
     const where: any = {
       branchId,
@@ -761,9 +766,6 @@ export class BillingService {
       take: limit,
     });
 
-    const cutoff = clinicDayStart(
-      clinicDay(clinicInstants(overdueAfter).gte ?? new Date()),
-    );
     const result = invoices.map(inv => ({
       ...inv,
       paidAmount: inv.received ?? 0,
