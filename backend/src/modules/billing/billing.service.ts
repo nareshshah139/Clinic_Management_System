@@ -761,8 +761,9 @@ export class BillingService {
       take: limit,
     });
 
-    const cutoff =
-      clinicInstants(overdueAfter).gte ?? clinicDayStart(clinicDay(new Date()));
+    const cutoff = clinicDayStart(
+      clinicDay(clinicInstants(overdueAfter).gte ?? new Date()),
+    );
     const result = invoices.map(inv => ({
       ...inv,
       paidAmount: inv.received ?? 0,

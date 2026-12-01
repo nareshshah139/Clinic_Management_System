@@ -155,6 +155,12 @@ describe('outstanding invoice overdue status', () => {
       [true, false, false, false, false],
       1,
     ],
+    [
+      'the clinic day of the requested timestamp',
+      { overdueAfter: '2026-11-10T23:00:00-06:00' },
+      [true, false, false, false, false],
+      1,
+    ],
   ])('marks invoices due before %s', async (_, query, flags, overdueCount) => {
     const { service } = setup({
       invoices: [
