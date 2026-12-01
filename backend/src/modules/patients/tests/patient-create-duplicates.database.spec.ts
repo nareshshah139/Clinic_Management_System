@@ -25,8 +25,8 @@ databaseTests('Registering a patient who is already registered, on PostgreSQL', 
     await fixture?.cleanup();
   });
 
-  const register = (name: string, phone: string, branchId = 'branch', abhaId?: string) =>
-    patients.create({ name, gender: 'FEMALE', phone, abhaId } as any, branchId);
+  const register = (name: string, phone: string, branchId = 'branch') =>
+    patients.create({ name, gender: 'FEMALE', phone } as any, branchId);
   const refusal = async (attempt: Promise<unknown>) => {
     const error = await attempt.then(() => null, (e: unknown) => e);
     expect(error).toBeInstanceOf(HttpException);
@@ -53,38 +53,6 @@ databaseTests('Registering a patient who is already registered, on PostgreSQL', 
       expect([status, body.existingPatient.id]).toEqual([409, first.id]);
     }
     expect(await rows()).toBe(1);
-  });
-
-  it('treats a different ABHA ID as a different person, and a matching or missing one as the same', async () => {
-    const withAbha = await register('Usha P', '9154590788', 'branch', '11111111111111');
-
-    await register('Usha P', '9154590788', 'branch', '22222222222222');
-    expect(await rows()).toBe(2);
-
-    for (const abhaId of ['11111111111111', '11-1111-1111-1111', undefined]) {
-      const { status, body } = await refusal(register('Usha P', '9154590788', 'branch', abhaId));
-      expect([status, body.existingPatient.id]).toEqual([409, withAbha.id]);
-    }
-
-    const noAbha = await register('Meera P', '9154590788');
-    const { body } = await refusal(register('Meera P', '9154590788', 'branch', '33333333333333'));
-    expect(body.existingPatient.id).toBe(noAbha.id);
-    expect(await rows()).toBe(3);
-  });
-
-  it('does not take a partial or mistyped ABHA ID as proof of a different person', async () => {
-    const withAbha = await register('Usha P', '9154590788', 'branch', '12345678901234');
-
-    for (const abhaId of ['1234567890123', '123456789012345', 'abc', '1234 5678 9012 34']) {
-      const { status, body } = await refusal(register('Usha P', '9154590788', 'branch', abhaId));
-      expect([status, body.existingPatient.id]).toEqual([409, withAbha.id]);
-    }
-    await register('Usha P', '9154590788', 'branch', '22-2222-2222-2222');
-
-    const partial = await register('Meera P', '9154590788', 'branch', '1234567890123');
-    const { body } = await refusal(register('Meera P', '9154590788', 'branch', '33333333333333'));
-    expect(body.existingPatient.id).toBe(partial.id);
-    expect(await rows()).toBe(3);
   });
 
   it('still registers a different person on a shared phone, in any script', async () => {

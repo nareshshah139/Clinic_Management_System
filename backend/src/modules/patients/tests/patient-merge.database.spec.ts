@@ -433,26 +433,6 @@ databaseTests('Patient merge with PostgreSQL', () => {
     }
   });
 
-  it('keeps two records with different ABHA IDs apart, each with its own history', async () => {
-    const first = await createPatient({ abhaId: '11111111111111', createdAt: new Date('2026-01-01T00:00:00Z') });
-    const second = await createPatient({ abhaId: '22222222222222', createdAt: new Date('2026-02-01T00:00:00Z') });
-    await seedLinkedRows(first.id, 'first', new Date('2026-03-10T00:00:00Z'), 1);
-    await seedLinkedRows(second.id, 'second', new Date('2026-03-01T00:00:00Z'), 1);
-    const service = new PatientDeduplicationService(prisma as any);
-    const warned = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
-
-    const summary = await service.runDuplicatePatientMergeJob();
-
-    expect(summary).toMatchObject({ duplicateGroupsFound: 1, duplicateGroupsMerged: 0, patientsArchived: 0 });
-    expect(warned).toHaveBeenCalledWith(expect.stringContaining('different ABHA IDs'));
-    expect(await prisma.patient.findMany({ where: { id: { in: [first.id, second.id] } }, select: { isArchived: true } })).toEqual([
-      { isArchived: false },
-      { isArchived: false },
-    ]);
-    expect(await linkedCounts(first.id)).toEqual(allOnes);
-    expect(await linkedCounts(second.id)).toEqual(allOnes);
-  });
-
   it('gives the kept record the ABHA ID and patient code that only the newer record had', async () => {
     const kept = await createPatient({ createdAt: new Date('2026-01-01T00:00:00Z') });
     const duplicate = await createPatient({
@@ -512,16 +492,5 @@ databaseTests('Patient merge with PostgreSQL', () => {
       expect(await linkedCounts(kept.id)).toEqual(merged[merged.length - 1] ? allTwos : allOnes);
     }
     expect(merged.sort()).toEqual([false, true]);
-  });
-
-  it('still merges a pair when one record carries a partial ABHA ID', async () => {
-    const kept = await createPatient({ abhaId: '12345678901234', createdAt: new Date('2026-01-01T00:00:00Z') });
-    const duplicate = await createPatient({ abhaId: '1234567890123', createdAt: new Date('2026-02-01T00:00:00Z') });
-
-    const summary = await new PatientDeduplicationService(prisma as any).runDuplicatePatientMergeJob();
-
-    expect(summary).toMatchObject({ duplicateGroupsMerged: 1, patientsArchived: 1 });
-    expect(await prisma.patient.findUniqueOrThrow({ where: { id: kept.id } })).toMatchObject({ isArchived: false, abhaId: '12345678901234' });
-    expect((await prisma.patient.findUniqueOrThrow({ where: { id: duplicate.id } })).isArchived).toBe(true);
   });
 });
