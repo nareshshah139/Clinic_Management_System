@@ -20,9 +20,11 @@ const KEYLESS_SUBMISSIONS: Record<string, string | undefined> = {
   'a 13-digit partial': DIGITS.P,
   'a 15-digit number': '234567890123456',
   'an ABHA address': 'usha@abdm',
+  'an ABHA address with 14 digits': `${DIGITS.O}@abdm`,
 };
 
-type Token = 'none' | 'partial' | 'partial2' | 'junk' | 'S' | 'S2' | 'O' | 'O2';
+type Expected = number | 'new' | 'nobody';
+type Token = 'none' | 'partial' | 'partial2' | 'junk' | 'address' | 'S' | 'S2' | 'O' | 'O2';
 
 databaseTests('One rule for what an ABHA ID says about who a patient is, on PostgreSQL', () => {
   let fixture: Awaited<ReturnType<typeof localDatabase>>;
@@ -60,6 +62,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
       case 'partial': return DIGITS.P;
       case 'partial2': return DIGITS.P2;
       case 'junk': return 'usha@abdm';
+      case 'address': return `${DIGITS.O}@abdm`;
       case 'S': return GROUPINGS[grouping](DIGITS.S);
       case 'S2': return GROUPINGS[GROUPING_NAMES[(GROUPING_NAMES.indexOf(grouping) + 1) % GROUPING_NAMES.length]](DIGITS.S);
       case 'O': return GROUPINGS[grouping](DIGITS.O);
@@ -91,7 +94,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
   };
 
   describe('registering', () => {
-    const withUsableKey: Array<[Token[], number | 'new']> = [
+    const withUsableKey: Array<[Token[], Expected]> = [
       [[], 'new'],
       [['none'], 0],
       [['partial'], 0],
@@ -113,25 +116,37 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
       [['none', 'partial'], 0],
       [['O', 'partial', 'S'], 2],
       [['S', 'O', 'none'], 0],
+      [['address'], 0],
+      [['address', 'S'], 1],
+      [['S', 'address'], 0],
+      [['S', 'S2'], 0],
+      [['O', 'S', 'S2'], 1],
     ];
-    const withoutUsableKey: Array<[Token[], number | 'new']> = [
+    const withoutUsableKey: Array<[Token[], Expected]> = [
       [[], 'new'],
       [['none'], 0],
       [['partial'], 0],
+      [['address'], 0],
       [['S'], 0],
       [['O'], 0],
-      [['S', 'O'], 0],
-      [['S', 'none'], 1],
+      [['S', 'S2'], 0],
+      [['S', 'none'], 0],
       [['none', 'S'], 0],
       [['partial', 'S'], 0],
-      [['S', 'partial'], 1],
-      [['O', 'S', 'none'], 2],
+      [['S', 'partial'], 0],
+      [['S', 'address'], 0],
+      [['S', 'O'], 'nobody'],
+      [['O', 'S'], 'nobody'],
+      [['O', 'S', 'none'], 'nobody'],
+      [['none', 'O', 'S'], 'nobody'],
+      [['S', 'S2', 'O'], 'nobody'],
     ];
     const label = (tokens: Token[]) => `[${tokens.join(', ') || 'nobody'}]`;
-    const check = async (tokens: Token[], grouping: string, submitted: string | undefined, expected: number | 'new') => {
+    const check = async (tokens: Token[], grouping: string, submitted: string | undefined, expected: Expected) => {
       const existing = await seed(tokens, grouping);
       const result = await attempt(submitted);
       if (expected === 'new') expect({ status: result.status, isExisting: existing.some((p) => p.id === result.id) }).toEqual({ status: 201, isExisting: false });
+      else if (expected === 'nobody') expect(result).toEqual({ status: 409, id: undefined });
       else expect(result).toEqual({ status: 409, id: existing[expected].id });
       expect(await prisma.patient.count()).toBe(existing.length + (expected === 'new' ? 1 : 0));
     };
@@ -202,6 +217,58 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
       expect(keyless.id).not.toBe(holder.id);
     });
 
+    describe('a number held by several active patients, written two ways', () => {
+      const usha = { name: NAME, phone: PHONE };
+      const meera = { name: 'Meera Nair', phone: '9123456789' };
+      const asha = { name: 'Asha Rao', phone: '9000000001' };
+      const hold = (people: Array<{ name: string; phone: string }>) =>
+        Promise.all(
+          people.map((person, age) =>
+            prisma.patient.create({
+              data: { ...person, gender: 'FEMALE', branchId: 'branch', abhaId: GROUPINGS[GROUPING_NAMES[age % GROUPING_NAMES.length]](DIGITS.S), createdAt: new Date(Date.UTC(2026, 0, 1 + age)) },
+            }),
+          ),
+        );
+      const refusal = async () => {
+        const error = await register(DIGITS.S).then(() => null, (e: unknown) => e);
+        expect(error).toBeInstanceOf(HttpException);
+        return { status: (error as HttpException).getStatus(), body: (error as HttpException).getResponse() as any };
+      };
+
+      it.each([
+        ['the newer one matches the name and phone', [meera, usha], 1],
+        ['the older one matches the name and phone', [usha, meera], 0],
+        ['one of three matches the name and phone', [meera, usha, asha], 1],
+        ['both match, which makes them the same person twice', [usha, usha], 0],
+        ['none match but they are the same person twice', [meera, meera], 0],
+      ] as Array<[string, Array<{ name: string; phone: string }>, number]>)('chooses the oldest of those that settle it when %s', async (_why, people, expected) => {
+        const held = await hold(people);
+
+        expect(await attempt(DIGITS.S)).toEqual({ status: 409, id: held[expected].id });
+      });
+
+      it.each([
+        ['neither matches and they are different people', [meera, asha]],
+        ['one has the name and the other the phone', [{ name: NAME, phone: '9123456789' }, { name: 'Meera Nair', phone: PHONE }]],
+        ['none match and they are three different people', [meera, asha, { name: 'Kavya Rao', phone: '9000000002' }]],
+      ] as Array<[string, Array<{ name: string; phone: string }>]>)('offers nobody when %s', async (_why, people) => {
+        await hold(people);
+
+        const { status, body } = await refusal();
+
+        expect(status).toBe(409);
+        expect(body).not.toHaveProperty('existingPatient');
+        expect(body.message).toContain('pick');
+        expect(await prisma.patient.count()).toBe(people.length);
+      });
+    });
+
+    it('does not take a stored ABHA address with the same 14 digits for a holder of the number', async () => {
+      await seed(['address'], 'plain', { name: 'Meera Nair', phone: '9123456789' });
+
+      expect((await attempt(DIGITS.O)).status).toBe(201);
+    });
+
     it('ignores an archived holder and a holder in another branch', async () => {
       await seed(['S'], 'XX-XXXX-XXXX-XXXX', { name: 'Meera Nair', phone: '9123456789', isArchived: true });
       await seed(['S'], 'XXXX-XXXX-XXXX-XX', { name: 'Asha Rao', phone: '9000000001', branchId: 'other-branch' });
@@ -256,6 +323,11 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
       { records: ['O', 'S'], keeps: 'skipped' },
       { records: ['S', 'none', 'O'], keeps: 'skipped' },
       { records: ['partial', 'S', 'O'], keeps: 'skipped' },
+      { records: ['S', 'address'], keeps: 'S' },
+      { records: ['address', 'S'], keeps: 'S', releasedOn: 1 },
+      { records: ['address', 'none'], keeps: 'address' },
+      { records: ['none', 'address'], keeps: 'none' },
+      { records: ['O', 'address'], keeps: 'O' },
     ];
 
     describe.each(GROUPING_NAMES)('with the number written %s', (grouping) => {
@@ -297,6 +369,20 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
 
         expect(summary).toMatchObject({ duplicateGroupsMerged: 0 });
         expect((await prisma.patient.findMany({ where: { id: { in: [first.id, second.id] } } })).map((p) => p.isArchived)).toEqual([false, false]);
+      });
+
+      it('moves a complete number to the kept record exactly as stored, even when another duplicate holds it trimmed', async () => {
+        const stored = ['2345678901234', '23456789012345 ', '23456789012345'];
+        const people = await Promise.all(
+          stored.map((abhaId, age) => prisma.patient.create({ data: { name: NAME, gender: 'FEMALE', phone: PHONE, branchId: 'branch', abhaId, createdAt: new Date(Date.UTC(2026, 0, 1 + age)) } })),
+        );
+        for (const person of people) await prisma.visit.create({ data: { patientId: person.id, doctorId, complaints: '[]' } });
+
+        const summary = await mergeJob().runDuplicatePatientMergeJob();
+
+        expect(summary).toMatchObject({ duplicateGroupsMerged: 1, patientsArchived: 2 });
+        expect((await prisma.patient.findUniqueOrThrow({ where: { id: people[0].id } })).abhaId).toBe('23456789012345 ');
+        expect(await Promise.all(people.map((p) => prisma.visit.count({ where: { patientId: p.id } })))).toEqual([3, 0, 0]);
       });
 
       it('leaves the complete number on the kept record when the older record had a partial one', async () => {

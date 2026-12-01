@@ -62,4 +62,22 @@ describe('PatientQuickCreateDialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(stableToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
   });
+
+  it('selects nobody and tells staff to pick the patient when the 409 names no patient', async () => {
+    Element.prototype.scrollIntoView = jest.fn();
+    const message = 'More than one patient matches these details. Search for the patient and pick them from the list.';
+    createPatient.mockRejectedValueOnce(Object.assign(new Error(message), { status: 409, body: { message } }));
+    const onPatientCreated = jest.fn();
+    const onOpenChange = jest.fn();
+    render(<PatientQuickCreateDialog open onOpenChange={onOpenChange} initialName="Usha P — 9154590788" onPatientCreated={onPatientCreated} />);
+
+    fireEvent.click(screen.getByRole('combobox', { name: /Gender/ }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Female' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Create Patient' }));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(onPatientCreated).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(stableToast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', description: message }));
+  });
 });
