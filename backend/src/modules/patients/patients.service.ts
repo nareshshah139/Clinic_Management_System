@@ -11,7 +11,7 @@ import { Prisma } from '@prisma/client';
 import { generatePatientCode } from '../../shared/ids/patient-code.util';
 import { readUpcomingAppointments } from '../appointments/upcoming-appointments';
 import type { PatientSortField, PatientSortOrder } from './dto/list-patients-sort.dto';
-import { patientIdentity } from './patient-identity';
+import { abhaKey, patientIdentity } from './patient-identity';
 
 const PATIENT_LIST_SELECT = {
   id: true,
@@ -146,7 +146,7 @@ export class PatientsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      await this.assertNotRegistered(tx, branchId, rest.name, normalizedPhone);
+      await this.assertNotRegistered(tx, branchId, rest.name, normalizedPhone, rest.abhaId);
       return this.createPatientWithCode(tx, {
         ...rest,
         phone: normalizedPhone,
@@ -158,7 +158,7 @@ export class PatientsService {
     });
   }
 
-  private async assertNotRegistered(tx: Prisma.TransactionClient, branchId: string, name: string, phone: string) {
+  private async assertNotRegistered(tx: Prisma.TransactionClient, branchId: string, name: string, phone: string, abhaId?: string) {
     const identity = patientIdentity(name, phone);
     if (!identity) return;
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`patient-identity:${branchId}:${identity.phone}`}))`;
@@ -166,7 +166,12 @@ export class PatientsService {
       where: { branchId, isArchived: false, phone: identity.phone },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
-    const existing = sharingPhone.find((patient) => patientIdentity(patient.name, patient.phone)?.name === identity.name);
+    const submittedAbha = abhaKey(abhaId);
+    const existing = sharingPhone.find(
+      (patient) =>
+        patientIdentity(patient.name, patient.phone)?.name === identity.name &&
+        (!submittedAbha || !abhaKey(patient.abhaId) || abhaKey(patient.abhaId) === submittedAbha),
+    );
     if (existing) {
       throw new ConflictException({
         message: `${existing.name} (${existing.phone}) is already registered in this branch.`,
