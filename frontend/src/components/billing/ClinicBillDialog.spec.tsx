@@ -68,6 +68,24 @@ describe('ClinicBillDialog Received on across midnight', () => {
     expect(api.collectClinicPayment.mock.calls[0][0]).toEqual({ invoiceId: 'inv1', amount: 200, method: 'CASH', receivedOn: '2026-11-26' });
   });
 
+  it('does not submit a day that fell outside the 30-day window while the dialog stayed open', async () => {
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change the day the money was received' }));
+    const field = within(dialog).getByLabelText('Received on');
+    fireEvent.change(field, { target: { value: '2026-10-27' } });
+    const submit = within(dialog).getByRole('button', { name: 'Record ₹200 payment' });
+    expect(submit).toBeEnabled();
+
+    jest.setSystemTime(PAST_MIDNIGHT);
+    fireEvent.click(submit);
+
+    expect(api.collectClinicPayment).not.toHaveBeenCalled();
+    expect(field).toHaveValue('2026-10-27');
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(within(dialog).getByText(/Choose a day from/)).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+  });
+
   it('blocks a cleared date until staff choose a day or use today, and Use today sends no date', async () => {
     const dialog = await openDialog();
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Change the day the money was received' }));
