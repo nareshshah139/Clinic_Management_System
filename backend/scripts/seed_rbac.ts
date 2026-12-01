@@ -3,37 +3,26 @@ import { ROLE_PERMISSIONS } from '../src/shared/access/role-permissions';
 
 const prisma = new PrismaClient();
 
-async function upsertPermission(name: string) {
+function permissionData(name: string) {
   const [resource, action = 'read'] = name.split(':');
-  
-  // Check if permission already exists
-  const existing = await prisma.permission.findFirst({
-    where: { name, resource, action }
-  });
-  
-  if (existing) {
-    return existing;
-  }
-  
-  return prisma.permission.create({
-    data: {
-      name,
-      description: `${resource} ${action}`,
-      resource,
-      action,
-      isActive: true,
-    },
-  });
+  return {
+    name,
+    description: `${resource} ${action}`,
+    resource,
+    action,
+    isActive: true,
+  };
 }
 
 async function main() {
   // Create Permission records (flat list)
   const allPerms = new Set<string>();
   Object.values(ROLE_PERMISSIONS).forEach((perms) => perms.forEach((p) => allPerms.add(p)));
-  for (const perm of allPerms) {
-    if (perm === '*') continue;
-    await upsertPermission(perm);
-  }
+  allPerms.delete('*');
+  await prisma.permission.createMany({
+    data: Array.from(allPerms, permissionData),
+    skipDuplicates: true,
+  });
 
   // Create Role records mapping to permissions
   for (const [roleName, permissions] of Object.entries(ROLE_PERMISSIONS)) {

@@ -92,6 +92,22 @@ databaseTests('Pharmacy agent formal model replays (verification/state-machines/
     return service;
   }
 
+  it('bootstraps agent permissions by name when an existing row has another ID', async () => {
+    const name = 'pharmacy:agent:use';
+    const existing = await prisma.permission.create({
+      data: { name, resource: 'legacy', action: 'use', isActive: false },
+    });
+
+    await agent(prisma).onModuleInit();
+
+    expect(await prisma.permission.findMany({ where: { name } })).toMatchObject([
+      { id: existing.id, resource: 'pharmacy_agent', isActive: true },
+    ]);
+    expect(await prisma.permission.count({ where: {
+      name: { in: ['pharmacy:agent:proposal:apply', 'pharmacy:drug:create'] },
+    } })).toBe(2);
+  });
+
   async function pharmacy() {
     const branch = await prisma.branch.create({ data: { name: `Agent ${randomUUID()}`, address: 'Synthetic' } });
     const row = await prisma.user.create({

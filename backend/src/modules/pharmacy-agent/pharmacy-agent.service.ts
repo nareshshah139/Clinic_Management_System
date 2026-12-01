@@ -1861,24 +1861,20 @@ export class PharmacyAgentService implements OnModuleInit {
   }
 
   private async ensureAgentPermissions() {
-    const prisma = this.prisma as any;
     const permissions = [
       {
-        id: 'perm_pharmacy_agent_use',
         name: 'pharmacy:agent:use',
         description: 'Use the pharmacy AI assistant',
         resource: 'pharmacy_agent',
         action: 'use',
       },
       {
-        id: 'perm_pharmacy_agent_proposal_apply',
         name: 'pharmacy:agent:proposal:apply',
         description: 'Apply reviewed suggestions to pharmacy records',
         resource: 'pharmacy_agent',
         action: 'proposal:apply',
       },
       {
-        id: 'perm_pharmacy_drug_create',
         name: 'pharmacy:drug:create',
         description: 'Create pharmacy drug master records',
         resource: 'pharmacy_drug',
@@ -1888,17 +1884,11 @@ export class PharmacyAgentService implements OnModuleInit {
 
     try {
       await Promise.all(
-        permissions.map((permission) =>
-          prisma.permission.upsert({
-            where: { id: permission.id },
-            create: { ...permission, isActive: true },
-            update: {
-              name: permission.name,
-              description: permission.description,
-              resource: permission.resource,
-              action: permission.action,
-              isActive: true,
-            },
+        permissions.map(({ name, ...metadata }) =>
+          this.prisma.permission.upsert({
+            where: { name },
+            create: { name, ...metadata, isActive: true },
+            update: { ...metadata, isActive: true },
           }),
         ),
       );
