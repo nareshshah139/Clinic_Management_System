@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import AppointmentsPage from './page';
 import { DashboardUserProvider } from '@/components/layout/dashboard-user-context';
 import type { User } from '@/lib/types';
+import { getISTDateString } from '@/lib/utils';
 import { UserRole } from '@cms/shared-types';
 
 jest.mock('@/lib/api', () => ({
@@ -63,11 +64,11 @@ describe('Appointments page default doctor', () => {
     expect(screen.getByText('Day 2026-11-21')).toBeInTheDocument();
   });
 
-  it('ignores a malformed date in the link', async () => {
-    mockQuery = 'date=21/11/2026';
+  it.each(['21/11/2026', '2027-02-29', '0000-01-01'])('opens today when a link contains invalid date %s', async (date) => {
+    mockQuery = `date=${date}&doctorId=d-shravya`;
     renderAs({ id: 'r-1', role: UserRole.RECEPTION });
-    expect(await screen.findByText('Calendar for d-praneeta')).toBeInTheDocument();
-    expect(screen.queryByText('Day 21/11/2026')).toBeNull();
+    expect(await screen.findByText('Calendar for d-shravya')).toBeInTheDocument();
+    expect(screen.getByText(`Day ${getISTDateString()}`)).toBeInTheDocument();
   });
 });
 
