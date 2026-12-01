@@ -12,6 +12,6 @@ export function patientIdentity(name: string | null | undefined, phone: string |
 }
 
 export function abhaKey(abhaId: string | null | undefined): string {
-  const value = String(abhaId || '').trim();
-  return /^(\d{14}|\d{2}-\d{4}-\d{4}-\d{4})$/.test(value) ? value.replace(/-/g, '') : '';
+  const digits = String(abhaId || '').replace(/\D/g, '');
+  return digits.length === 14 ? digits : '';
 }

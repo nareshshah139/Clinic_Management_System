@@ -31,6 +31,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
   let doctorId: string;
 
   const NAME = 'Usha P';
+  const mergeJob = () => Object.assign(new PatientDeduplicationService(prisma as any), { advisoryLockKey: 8042603 });
   const PHONE = '9154590788';
 
   beforeAll(async () => {
@@ -261,7 +262,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
       it.each(rows)('the records $records give $keeps', async ({ records, keeps, releasedOn }) => {
         const people = await seed(records, grouping);
         for (const person of people) await prisma.visit.create({ data: { patientId: person.id, doctorId, complaints: '[]' } });
-        const service = new PatientDeduplicationService(prisma as any);
+        const service = mergeJob();
         const warned = logWarnings(service);
 
         const summary = await service.runDuplicatePatientMergeJob();
@@ -292,7 +293,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
           prisma.patient.create({ data: { name: NAME, gender: 'FEMALE', phone: PHONE, branchId: 'branch', abhaId: '1234-5678-9012-34', createdAt: new Date(Date.UTC(2026, 0, 2)) } }),
         ]);
 
-        const summary = await new PatientDeduplicationService(prisma as any).runDuplicatePatientMergeJob();
+        const summary = await mergeJob().runDuplicatePatientMergeJob();
 
         expect(summary).toMatchObject({ duplicateGroupsMerged: 0 });
         expect((await prisma.patient.findMany({ where: { id: { in: [first.id, second.id] } } })).map((p) => p.isArchived)).toEqual([false, false]);
@@ -304,7 +305,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
           prisma.patient.create({ data: { name: NAME, gender: 'FEMALE', phone: PHONE, branchId: 'branch', abhaId: '12345678901234', createdAt: new Date(Date.UTC(2026, 1, 1)) } }),
         ]);
 
-        await new PatientDeduplicationService(prisma as any).runDuplicatePatientMergeJob();
+        await mergeJob().runDuplicatePatientMergeJob();
 
         expect((await prisma.patient.findUniqueOrThrow({ where: { id: older.id } })).abhaId).toBe('12345678901234');
         expect((await prisma.patient.findUniqueOrThrow({ where: { id: newer.id } })).abhaId).toBeNull();

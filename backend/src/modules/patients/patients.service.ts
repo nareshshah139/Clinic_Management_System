@@ -160,24 +160,47 @@ export class PatientsService {
 
   private async assertNotRegistered(tx: Prisma.TransactionClient, branchId: string, name: string, phone: string, abhaId?: string) {
     const identity = patientIdentity(name, phone);
-    if (!identity) return;
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`patient-identity:${branchId}:${identity.phone}`}))`;
-    const sharingPhone = await tx.patient.findMany({
-      where: { branchId, isArchived: false, phone: identity.phone },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    });
     const submittedAbha = abhaKey(abhaId);
-    const existing = sharingPhone.find(
-      (patient) =>
-        patientIdentity(patient.name, patient.phone)?.name === identity.name &&
-        (!submittedAbha || !abhaKey(patient.abhaId) || abhaKey(patient.abhaId) === submittedAbha),
-    );
+    if (identity) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`patient-identity:${branchId}:${identity.phone}`}))`;
+    if (submittedAbha) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`patient-abha:${branchId}:${submittedAbha}`}))`;
+    const existing =
+      (submittedAbha && (await this.findByAbha(tx, branchId, submittedAbha))) ||
+      (identity && (await this.findSamePerson(tx, branchId, identity, submittedAbha)));
     if (existing) {
       throw new ConflictException({
         message: `${existing.name} (${existing.phone}) is already registered in this branch.`,
         existingPatient: existing,
       });
     }
+  }
+
+  private async findByAbha(tx: Prisma.TransactionClient, branchId: string, key: string) {
+    const [holder] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM patients
+      WHERE "branchId" = ${branchId} AND "isArchived" = false AND regexp_replace("abhaId", '[^0-9]', '', 'g') = ${key}
+      ORDER BY "createdAt", id LIMIT 1`;
+    return holder ? tx.patient.findUniqueOrThrow({ where: { id: holder.id } }) : null;
+  }
+
+  private async findSamePerson(tx: Prisma.TransactionClient, branchId: string, identity: { phone: string; name: string }, submittedAbha: string) {
+    const sharingPhone = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM patients
+      WHERE "branchId" = ${branchId} AND "isArchived" = false AND regexp_replace(phone, '[^0-9]', '', 'g') = ${identity.phone}`;
+    const candidates = await tx.patient.findMany({
+      where: { id: { in: sharingPhone.map((row) => row.id) } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    const rank = (patient: { abhaId: string | null }) => {
+      const key = abhaKey(patient.abhaId);
+      if (submittedAbha && key === submittedAbha) return 0;
+      if (!key) return 1;
+      return submittedAbha ? 3 : 2;
+    };
+    return (
+      candidates
+        .filter((patient) => patientIdentity(patient.name, patient.phone)?.name === identity.name && rank(patient) < 3)
+        .sort((a, b) => rank(a) - rank(b))[0] ?? null
+    );
   }
 
   private async resolvePrimaryDoctor(doctorId: string | null | undefined, branchId: string): Promise<string | null> {
