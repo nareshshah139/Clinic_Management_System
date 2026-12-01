@@ -164,9 +164,13 @@ export class PatientsService {
     if (identity) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`patient-identity:${branchId}:${identity.phone}`}))`;
     if (submittedAbha) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`patient-abha:${branchId}:${submittedAbha}`}))`;
     const holders = submittedAbha ? await this.findAbhaHolders(tx, branchId, submittedAbha) : [];
-    const sameNameAndPhone = identity ? holders.filter((holder) => this.hasNameAndPhone(holder, identity)) : [];
+    if (holders.length > 0 && !this.closestHolders(holders, identity).length) {
+      throw new ConflictException({
+        message: 'This ABHA number is already registered to another patient. Check the number, or find the patient by search.',
+      });
+    }
     const candidates = holders.length
-      ? sameNameAndPhone.length ? sameNameAndPhone : holders
+      ? this.closestHolders(holders, identity)
       : identity ? await this.findSamePerson(tx, branchId, identity, submittedAbha) : [];
     if (candidates.length === 0) return;
     if (candidates.some((one) => candidates.some((other) => this.distinguishable(one, other)))) {
@@ -183,6 +187,17 @@ export class PatientsService {
   private hasNameAndPhone(patient: { name: string; phone: string }, identity: { phone: string; name: string }) {
     const held = patientIdentity(patient.name, patient.phone);
     return held?.name === identity.name && held?.phone === identity.phone;
+  }
+
+  private closestHolders<T extends { name: string; phone: string }>(holders: T[], identity: { phone: string; name: string } | null): T[] {
+    if (!identity) return [];
+    const both = holders.filter((holder) => this.hasNameAndPhone(holder, identity));
+    return both.length
+      ? both
+      : holders.filter((holder) => {
+          const held = patientIdentity(holder.name, holder.phone);
+          return held?.name === identity.name || held?.phone === identity.phone;
+        });
   }
 
   private distinguishable(one: { name: string; phone: string; abhaId: string | null }, other: { name: string; phone: string; abhaId: string | null }) {
