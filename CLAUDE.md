@@ -21,4 +21,11 @@ Along with the question, offer a short draft of the message. Write it for clinic
 
 Send nothing until the owner chooses who gets it. If they say no, drop it and don't ask about that merge again.
 
-Note: as of 2026-11-30 the app has no in-app inbox. `backend/src/modules/notifications` only sends email and WhatsApp. Until an inbox exists, still ask, and if the owner wants an update sent, say it can't be delivered in the app yet and ask how they want it sent instead.
+### Sending it
+
+Send through `POST /integrations/claude/announcements` on the production backend. The request and response are described under "Announcements from Claude" in `backend/README.md`. Each person gets their own conversation, from "Claude · announcement", with replies turned off.
+
+1. Use the key `pr-<number>`, so a repeat send delivers nothing twice.
+2. Map the owner's choice to `audience`: all users is `{}`, and particular users is `roles`, `branchIds` or `userIds`.
+3. Send with `"dryRun": true` first and show the owner who will get it. Send for real only after they confirm.
+4. The token is `CLAUDE_INBOX_TOKEN`. In a cloud session, ask for it with `request_credential` for the backend host, never in chat. If the endpoint answers 503, the token is not set on the server yet. Tell the owner.
