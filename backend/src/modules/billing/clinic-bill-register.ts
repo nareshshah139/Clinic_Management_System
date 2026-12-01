@@ -9,8 +9,8 @@ import type { ClinicBillActions } from './billing-access';
 
 /**
  * The states a clinic bill can be in, named after the InvoiceStatus values they correspond to.
- * Only CANCELLED is stored; the rest follow from the bill's money. DRAFT is absent because a
- * saved clinic bill is issued at once (the column default is never a real state).
+ * The register still derives payment status from the bill's money, including for older bills.
+ * DRAFT is absent because a saved clinic bill is issued at once.
  */
 export const CLINIC_BILL_STATUSES = [
   'PENDING',

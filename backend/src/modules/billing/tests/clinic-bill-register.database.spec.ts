@@ -4,6 +4,7 @@ import { execFileSync } from 'child_process';
 import { resolve } from 'path';
 import { BillingService } from '../billing.service';
 import { ClinicBillRegisterService } from '../clinic-bill-register.service';
+import { InvoiceStatus } from '../dto/invoice.dto';
 import { InvoiceNumbersService } from '../../../shared/numbering/invoice-numbers.service';
 import { clinicDay } from '../../pharmacy/register-utils';
 
@@ -441,6 +442,70 @@ databaseTests('Clinic bill register on PostgreSQL', () => {
     ]);
     await expect(register.receipt(peel.id, 'other')).rejects.toMatchObject({
       status: 404,
+    });
+  });
+
+  it('persists partial and full invoice status only when payments complete', async () => {
+    const invoice = await bill('meera', 117.99);
+    const row = () =>
+      db.newInvoice.findUniqueOrThrow({ where: { id: invoice.id } });
+    const paidCount = () =>
+      db.newInvoice.count({
+        where: { id: invoice.id, status: InvoiceStatus.PAID },
+      });
+
+    expect((await row()).status).toBe(InvoiceStatus.DRAFT);
+    await pay(invoice.id, 100.5);
+    expect(await row()).toMatchObject({
+      status: InvoiceStatus.PARTIALLY_PAID,
+      received: 100.5,
+      balance: 17.49,
+    });
+
+    const pending = await billing.processPayment(
+      { invoiceId: invoice.id, amount: 17.49, method: 'CARD', gateway: 'test' },
+      'branch',
+    );
+    expect((await row()).status).toBe(InvoiceStatus.PARTIALLY_PAID);
+    expect(await paidCount()).toBe(0);
+
+    await billing.confirmPayment(pending.id, 'branch');
+    await billing.confirmPayment(pending.id, 'branch');
+    expect(await row()).toMatchObject({
+      status: InvoiceStatus.PAID,
+      received: 117.99,
+      balance: 0,
+    });
+    expect(await paidCount()).toBe(1);
+  });
+
+  it('keeps stored payment status in sync when a paid bill is edited or refunded', async () => {
+    const invoice = await bill('meera', 600);
+    const row = () =>
+      db.newInvoice.findUniqueOrThrow({ where: { id: invoice.id } });
+    const payment = await pay(invoice.id, 600);
+    expect((await row()).status).toBe(InvoiceStatus.PAID);
+
+    await billing.updateInvoice(
+      invoice.id,
+      {
+        items: [{ name: 'Consultation', quantity: 1, unitPrice: 700 }],
+      },
+      'branch',
+    );
+    expect(await row()).toMatchObject({
+      status: InvoiceStatus.PARTIALLY_PAID,
+      balance: 100,
+    });
+
+    await billing.processRefund(
+      { paymentId: payment.id, amount: 600 },
+      'branch',
+    );
+    expect(await row()).toMatchObject({
+      status: InvoiceStatus.REFUNDED,
+      received: 0,
+      balance: 700,
     });
   });
 });
