@@ -651,7 +651,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         ]);
       });
 
-      it('stays saved and says it was not delivered when GitHub refuses it', async () => {
+      it('still reports unconfirmed delivery when a reply is reopened after GitHub refuses it', async () => {
         const { id } = await issueThread(4106);
         githubStatus = 500;
         const res = await reply(id, 'Thanks').expect(201);
@@ -663,6 +663,8 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         expect(await db.inboxMessage.count({ where: { threadId: id } })).toBe(
           2,
         );
+        const reopened = await http(nurse).get(`/inbox/threads/${id}`).expect(200);
+        expect(reopened.body.messages).toContainEqual(res.body);
       });
 
       it('is not sent anywhere when the conversation is not tied to an issue', async () => {

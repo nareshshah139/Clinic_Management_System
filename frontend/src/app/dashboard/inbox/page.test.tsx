@@ -226,6 +226,17 @@ describe('Inbox page', () => {
       expect(within(sent).getByRole('alert')).toHaveTextContent(NOT_DELIVERED);
     });
 
+    it('shows the delivery warning from a reopened thread without sending again', async () => {
+      query = 'thread=t1';
+      api.getInboxThread.mockResolvedValue(issueDetail([{ ...reply, forwardedToGithub: false }]));
+      render(<InboxPage />);
+
+      const warning = await screen.findByRole('alert');
+      expect(warning).toHaveTextContent(NOT_DELIVERED);
+      expect(warning.closest('li')).toHaveTextContent('Thanks');
+      expect(api.sendInboxMessage).not.toHaveBeenCalled();
+    });
+
     it.each([[true], [undefined]])('shows no warning when forwarding reports %s', async (forwarded) => {
       const sent = await sendThanks(forwarded);
       expect(sent).toHaveTextContent('Thanks');
