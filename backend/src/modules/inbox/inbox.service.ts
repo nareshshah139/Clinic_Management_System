@@ -22,6 +22,7 @@ import {
   STAFF_SELECT,
   StaffView,
   WITH_SENDER,
+  isAnnouncement,
   toMessage,
   toPreview,
 } from './inbox.view';
@@ -33,6 +34,15 @@ export interface Actor {
 }
 
 const THREAD_REF = { id: true, githubIssueNumber: true } as const;
+
+const THREAD_SELECT = {
+  id: true,
+  subject: true,
+  githubIssueNumber: true,
+  createdById: true,
+  createdAt: true,
+  lastMessageAt: true,
+} satisfies Prisma.InboxThreadSelect;
 
 const repoKey = (repo: string) => repo.trim().toLowerCase();
 
@@ -139,11 +149,7 @@ export class InboxService {
       orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
       select: {
-        id: true,
-        subject: true,
-        githubIssueNumber: true,
-        createdAt: true,
-        lastMessageAt: true,
+        ...THREAD_SELECT,
         participants: {
           select: { user: { select: STAFF_SELECT } },
           orderBy: { user: { firstName: 'asc' } },
@@ -158,8 +164,9 @@ export class InboxService {
     ]);
     const last = page[page.length - 1];
     return {
-      threads: page.map(({ participants, ...thread }) => ({
+      threads: page.map(({ participants, createdById, ...thread }) => ({
         ...thread,
+        announcement: isAnnouncement({ createdById, ...thread }),
         participants: participants.map((participant) => participant.user),
         lastMessage: previews.get(thread.id) ?? null,
         unreadCount: unread.get(thread.id) ?? 0,
@@ -232,11 +239,7 @@ export class InboxService {
         participants: { some: { userId: actor.id } },
       },
       select: {
-        id: true,
-        subject: true,
-        githubIssueNumber: true,
-        createdAt: true,
-        lastMessageAt: true,
+        ...THREAD_SELECT,
         participants: {
           select: { user: { select: STAFF_SELECT } },
           orderBy: { user: { firstName: 'asc' } },
@@ -244,7 +247,7 @@ export class InboxService {
       },
     });
     if (!thread) throw new NotFoundException('Conversation not found');
-    const { participants, ...rest } = thread;
+    const { participants, createdById, ...rest } = thread;
     const { messages, olderCursor } = await this.messagePage(
       threadId,
       MESSAGE_PAGE.default,
@@ -252,6 +255,7 @@ export class InboxService {
     const newest = messages[messages.length - 1];
     return {
       ...rest,
+      announcement: isAnnouncement({ createdById, ...rest }),
       canReply: await this.canReply(threadId, rest.githubIssueNumber, actor),
       participants: participants.map((participant) => participant.user),
       messages,

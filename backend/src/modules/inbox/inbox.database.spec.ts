@@ -1245,7 +1245,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       });
       expect(preview(withClaude.id)).toMatchObject({
         body: 'The fix is live',
-        author: { kind: 'claude' },
+        author: { kind: 'claude', notice: 'fix-deployed' },
       });
       expect(preview(colleagues.id)).toMatchObject({
         body: `${'x'.repeat(160)}…`,
