@@ -10,6 +10,7 @@ type Invoice = {
   total: number;
   received: number;
   balance: number;
+  dueDate: Date | null;
 };
 type Payment = {
   id: string;
@@ -42,6 +43,7 @@ function setup(
     visit: { findFirst: jest.fn(async () => null) },
     service: { create: jest.fn(async () => ({ id: 'svc' })) },
     newInvoice: {
+      findMany: jest.fn(() => Promise.resolve(invoices)),
       create: jest.fn(async ({ data }) => {
         created.push(data);
         return { id: 'inv-new', ...data };
@@ -132,7 +134,43 @@ const invoiceOf = (over: Partial<Invoice> = {}): Invoice => ({
   total: 1180,
   received: 0,
   balance: 1180,
+  dueDate: null,
   ...over,
+});
+
+describe('outstanding invoice overdue status', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date('2026-11-11T20:00:00Z') });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it.each([
+    ['today by default', {}, [true, true, false, false, false], 2],
+    [
+      'the requested cutoff',
+      { overdueAfter: '2026-11-11' },
+      [true, false, false, false, false],
+      1,
+    ],
+  ])('marks invoices due before %s', async (_, query, flags, overdueCount) => {
+    const { service } = setup({
+      invoices: [
+        invoiceOf({ dueDate: new Date('2026-11-10') }),
+        invoiceOf({ dueDate: new Date('2026-11-11') }),
+        invoiceOf({ dueDate: new Date('2026-11-12') }),
+        invoiceOf({ dueDate: new Date('2026-11-13') }),
+        invoiceOf(),
+      ],
+    });
+
+    const result = await service.getOutstandingInvoices(query, 'branch-a');
+
+    expect(result.invoices.map((invoice) => invoice.isOverdue)).toEqual(flags);
+    expect(result.overdueCount).toBe(overdueCount);
+  });
 });
 
 describe('billing invoice totals', () => {
