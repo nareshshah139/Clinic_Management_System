@@ -11,6 +11,7 @@ type Invoice = {
   total: number;
   received: number;
   balance: number;
+  dueDate: Date | null;
   status?: InvoiceStatus;
 };
 type Payment = {
@@ -21,7 +22,7 @@ type Payment = {
   reconStatus: string;
 };
 type InvoiceListQuery = {
-  where: { branchId: string; status?: InvoiceStatus };
+  where: { branchId: string; status?: InvoiceStatus | { not: InvoiceStatus } };
 };
 
 function setup(
@@ -35,11 +36,13 @@ function setup(
   const payments = [...(seed.payments ?? [])];
   const patients = seed.patients ?? [{ id: 'pat-1', branchId: 'branch-a' }];
   const created: any[] = [];
-  const listedInvoices = ({ where }: InvoiceListQuery) =>
+  const listedInvoices = ({ where: { branchId, status } }: InvoiceListQuery) =>
     invoices.filter(
       (invoice) =>
-        invoice.branchId === where.branchId &&
-        (where.status === undefined || invoice.status === where.status),
+        invoice.branchId === branchId &&
+        (typeof status === 'object'
+          ? invoice.status !== status.not
+          : status === undefined || invoice.status === status),
     );
   const prisma: any = {
     patient: {
@@ -149,7 +152,57 @@ const invoiceOf = (over: Partial<Invoice> = {}): Invoice => ({
   total: 1180,
   received: 0,
   balance: 1180,
+  dueDate: null,
   ...over,
+});
+
+describe('outstanding invoice overdue status', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date('2026-11-11T20:00:00Z') });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it.each([
+    ['today by default', {}, [true, true, false, false, false], 2],
+    [
+      'the requested cutoff',
+      { overdueAfter: '2026-11-11' },
+      [true, false, false, false, false],
+      1,
+    ],
+    [
+      'the clinic day of the requested timestamp',
+      { overdueAfter: '2026-11-10T23:00:00-06:00' },
+      [true, false, false, false, false],
+      1,
+    ],
+  ])('marks invoices due before %s', async (_, query, flags, overdueCount) => {
+    const { service } = setup({
+      invoices: [
+        invoiceOf({ dueDate: new Date('2026-11-10') }),
+        invoiceOf({ dueDate: new Date('2026-11-11') }),
+        invoiceOf({ dueDate: new Date('2026-11-12') }),
+        invoiceOf({ dueDate: new Date('2026-11-13') }),
+        invoiceOf(),
+      ],
+    });
+
+    const result = await service.getOutstandingInvoices(query, 'branch-a');
+
+    expect(result.invoices.map((invoice) => invoice.isOverdue)).toEqual(flags);
+    expect(result.overdueCount).toBe(overdueCount);
+  });
+
+  it('rejects a cutoff that cannot be parsed as a date', async () => {
+    const { service } = setup();
+
+    await expect(
+      service.getOutstandingInvoices({ overdueAfter: '2026-W49' }, 'branch-a'),
+    ).rejects.toThrow(BadRequestException);
+  });
 });
 
 describe('billing invoice listing', () => {
