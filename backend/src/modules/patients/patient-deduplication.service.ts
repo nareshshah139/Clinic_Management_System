@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Patient, Prisma } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
+import { abhaKey, patientIdentity } from './patient-identity';
 
 type DuplicatePatientCandidate = {
   id: string;
@@ -107,14 +108,21 @@ export class PatientDeduplicationService {
       let patientsArchived = 0;
       let visitsRenumbered = 0;
 
+      let firstFailure: unknown;
       for (const groupIds of duplicateGroups) {
-        const result = await this.mergeDuplicateGroup(groupIds);
-        if (result.archivedPatients > 0) {
-          duplicateGroupsMerged += 1;
-          patientsArchived += result.archivedPatients;
-          visitsRenumbered += result.visitsRenumbered;
+        try {
+          const result = await this.mergeDuplicateGroup(groupIds);
+          if (result.archivedPatients > 0) {
+            duplicateGroupsMerged += 1;
+            patientsArchived += result.archivedPatients;
+            visitsRenumbered += result.visitsRenumbered;
+          }
+        } catch (error) {
+          this.logger.error(`Merging duplicate patients ${groupIds.join(', ')} failed; going on with the next group.`, error instanceof Error ? error.stack : undefined);
+          if (firstFailure === undefined) firstFailure = error;
         }
       }
+      if (firstFailure !== undefined) throw firstFailure;
 
       this.logger.log(
         `Duplicate patient merge job completed. Groups found=${duplicateGroups.length}, merged=${duplicateGroupsMerged}, archived=${patientsArchived}, visitsRenumbered=${visitsRenumbered}`,
@@ -149,6 +157,13 @@ export class PatientDeduplicationService {
       });
 
       if (patients.length < 2) {
+        return { archivedPatients: 0, visitsRenumbered: 0 };
+      }
+
+      if (new Set(patients.map((patient) => abhaKey(patient.abhaId)).filter(Boolean)).size > 1) {
+        this.logger.warn(
+          `Skipping duplicate patients ${patients.map((patient) => patient.id).join(', ')}: they carry different ABHA IDs, so they may be different people.`,
+        );
         return { archivedPatients: 0, visitsRenumbered: 0 };
       }
 
@@ -200,6 +215,13 @@ export class PatientDeduplicationService {
 
     if (movePortalUserId) {
       canonicalPatch.portalUser = { connect: { id: movePortalUserId } };
+    }
+
+    const releasedIdentifiers: Prisma.PatientUpdateInput = {};
+    if (canonicalPatch.abhaId) releasedIdentifiers.abhaId = null;
+    if (canonicalPatch.patientCode) releasedIdentifiers.patientCode = null;
+    if (Object.keys(releasedIdentifiers).length > 0) {
+      await tx.patient.update({ where: { id: duplicate.id }, data: releasedIdentifiers });
     }
 
     if (Object.keys(canonicalPatch).length > 0) {
@@ -308,30 +330,15 @@ export class PatientDeduplicationService {
   }
 
   private buildDuplicateKey(candidate: DuplicatePatientCandidate): string | null {
-    const normalizedPhone = this.normalizePhone(candidate.phone);
-    const normalizedName = this.normalizeName(candidate.name);
-    if (!normalizedPhone || !normalizedName) return null;
-    if (normalizedPhone.length < 7) return null;
-    return `${candidate.branchId}:${normalizedPhone}:${normalizedName}`;
-  }
-
-  private normalizePhone(phone: string | null | undefined): string {
-    return String(phone || '').replace(/\D/g, '');
-  }
-
-  private normalizeName(name: string | null | undefined): string {
-    return String(name || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .replace(/\s+/g, ' ');
+    const identity = patientIdentity(candidate.name, candidate.phone);
+    return identity && `${candidate.branchId}:${identity.phone}:${identity.name}`;
   }
 
   private buildCanonicalPatch(canonical: Patient, duplicate: Patient): Prisma.PatientUpdateInput {
     const patch: Prisma.PatientUpdateInput = {};
 
     this.assignIfMissing(patch, 'patientCode', canonical.patientCode, duplicate.patientCode);
-    this.assignIfMissing(patch, 'abhaId', canonical.abhaId, duplicate.abhaId);
+    if (!abhaKey(canonical.abhaId) && abhaKey(duplicate.abhaId)) patch.abhaId = duplicate.abhaId;
     this.assignIfMissing(patch, 'email', canonical.email, duplicate.email);
     this.assignIfMissing(patch, 'address', canonical.address, duplicate.address);
     this.assignIfMissing(patch, 'city', canonical.city, duplicate.city);

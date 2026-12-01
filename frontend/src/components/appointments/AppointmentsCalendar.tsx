@@ -594,7 +594,7 @@ export default function AppointmentsCalendar({
                       setQuickCreateOpen(false);
                     }}
                   >
-                    {p.firstName} {p.lastName} — {p.phone}
+                    {p.firstName} {p.lastName} — {p.phone}{p.patientCode ? ` · ${p.patientCode}` : ''}
                   </button>
                 </li>
               ))}
