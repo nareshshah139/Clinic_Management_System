@@ -173,6 +173,7 @@ export class BillingService {
     const {
       patientId,
       visitId,
+      status,
       search,
       page = 1,
       limit = 20,
@@ -182,13 +183,14 @@ export class BillingService {
 
     const skip = (page - 1) * limit;
 
-    const where: any = {
+    const where: Prisma.NewInvoiceWhereInput = {
       branchId,
       ...(patientId && { patientId }),
     };
 
     // Apply filters (only fields that exist in schema)
     if (visitId) where.visitId = visitId;
+    if (status) where.status = status;
 
     // Search filter (only in existing fields)
     if (search) {
