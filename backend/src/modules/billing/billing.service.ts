@@ -1,7 +1,12 @@
 import { Injectable, BadRequestException, NotFoundException, ConflictException } from '@nestjs/common';
 import { PaymentMode, Prisma } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
-import { addDays, clinicDay, clinicInstants } from '../pharmacy/register-utils';
+import {
+  addDays,
+  clinicDay,
+  clinicDayStart,
+  clinicInstants,
+} from '../pharmacy/register-utils';
 import { InvoiceNumbersService } from '../../shared/numbering/invoice-numbers.service';
 import { 
   CreateInvoiceDto, 
@@ -737,7 +742,7 @@ export class BillingService {
   }
 
   async getOutstandingInvoices(query: OutstandingInvoicesDto, branchId: string) {
-    const { patientId, limit = 50 } = query;
+    const { patientId, overdueAfter, limit = 50 } = query;
 
     const where: any = {
       branchId,
@@ -756,17 +761,19 @@ export class BillingService {
       take: limit,
     });
 
+    const cutoff =
+      clinicInstants(overdueAfter).gte ?? clinicDayStart(clinicDay(new Date()));
     const result = invoices.map(inv => ({
       ...inv,
       paidAmount: inv.received ?? 0,
       outstandingAmount: Math.max((inv.total ?? 0) - (inv.received ?? 0), 0),
-      isOverdue: false,
+      isOverdue: inv.dueDate !== null && inv.dueDate < cutoff,
     }));
 
     return {
       invoices: result,
       totalOutstanding: result.reduce((sum, i) => sum + i.outstandingAmount, 0),
-      overdueCount: 0,
+      overdueCount: result.filter((i) => i.isOverdue).length,
     };
   }
 
