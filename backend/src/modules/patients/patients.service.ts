@@ -191,13 +191,11 @@ export class PatientsService {
 
   private closestHolders<T extends { name: string; phone: string }>(holders: T[], identity: { phone: string; name: string } | null): T[] {
     if (!identity) return [];
-    const both = holders.filter((holder) => this.hasNameAndPhone(holder, identity));
-    return both.length
-      ? both
-      : holders.filter((holder) => {
-          const held = patientIdentity(holder.name, holder.phone);
-          return held?.name === identity.name || held?.phone === identity.phone;
-        });
+    const sameName = (holder: T) => patientIdentity(holder.name, holder.phone)?.name.trim() === identity.name.trim();
+    const samePhone = (holder: T) => patientIdentity(holder.name, holder.phone)?.phone === identity.phone;
+    const both = holders.filter((holder) => sameName(holder) && samePhone(holder));
+    if (both.length) return both;
+    return holders.length === 1 && (sameName(holders[0]) || samePhone(holders[0])) ? holders : [];
   }
 
   private distinguishable(one: { name: string; phone: string; abhaId: string | null }, other: { name: string; phone: string; abhaId: string | null }) {
