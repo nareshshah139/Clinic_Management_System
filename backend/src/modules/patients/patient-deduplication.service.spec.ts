@@ -242,8 +242,8 @@ describe('PatientDeduplicationService', () => {
       expect(await groupsFound([{ name: 'सीता', phone: '9154590788' }, { name: 'सुता', phone: '9154590788' }])).toBe(0);
     });
 
-    it('treats a trailing full stop in a name as the same name', async () => {
-      expect(await groupsFound([{ name: 'Usha P.', phone: '9154590788' }, { name: 'Usha P', phone: '9154590788' }])).toBe(1);
+    it('does not fold a trailing full stop into the name, so a merge never reaches further than it did', async () => {
+      expect(await groupsFound([{ name: 'Usha P.', phone: '9154590788' }, { name: 'Usha P', phone: '9154590788' }])).toBe(0);
     });
   });
 });
