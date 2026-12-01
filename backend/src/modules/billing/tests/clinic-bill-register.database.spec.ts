@@ -5,6 +5,7 @@ import { resolve } from 'path';
 import { BillingService } from '../billing.service';
 import { ClinicBillRegisterService } from '../clinic-bill-register.service';
 import { InvoiceNumbersService } from '../../../shared/numbering/invoice-numbers.service';
+import { gate } from '../../../shared/testing/interleave';
 import { clinicDay } from '../../pharmacy/register-utils';
 
 const databaseTests = process.env.BILLING_TEST_DATABASE_URL
@@ -442,5 +443,49 @@ databaseTests('Clinic bill register on PostgreSQL', () => {
     await expect(register.receipt(peel.id, 'other')).rejects.toMatchObject({
       status: 404,
     });
+  });
+
+  it('reads rows, counts and totals from one snapshot when an invoice commits mid-read', async () => {
+    const before = await list();
+    const afterRows = gate(db, 'newInvoice.findMany', { when: 'after' });
+    const beforeTotals = gate(afterRows.client, 'newInvoice.aggregate', {
+      when: 'before',
+    });
+    const gatedRegister = new ClinicBillRegisterService(
+      beforeTotals.client as any,
+    );
+
+    const pending = gatedRegister.list(
+      {
+        from: today,
+        to: today,
+        sortBy: 'billedAt',
+        sortDir: 'asc',
+        page: 1,
+        limit: 50,
+      },
+      owner,
+      'branch',
+    );
+
+    let concurrent!: { id: string; invoiceNo: string };
+    try {
+      await afterRows.arrived;
+      afterRows.release();
+      await beforeTotals.arrived;
+      concurrent = await bill('ravi', 900);
+    } finally {
+      afterRows.release();
+      beforeTotals.release();
+    }
+
+    const page = await pending;
+    expect(page.rows.map((r) => r.billNo)).not.toContain(concurrent.invoiceNo);
+    expect(page.total).toBe(page.rows.length);
+    expect(page.totals).toEqual(before.totals);
+
+    const after = await list();
+    expect(after.rows.map((r) => r.billNo)).toContain(concurrent.invoiceNo);
+    expect(after.totals.billed).toBe(before.totals.billed + 900);
   });
 });
