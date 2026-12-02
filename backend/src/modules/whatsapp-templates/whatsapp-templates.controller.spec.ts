@@ -3,8 +3,10 @@ import { Test } from '@nestjs/testing';
 import { UserRole } from '@prisma/client';
 import { Server } from 'node:http';
 import request from 'supertest';
+import { PrismaService } from '../../shared/database/prisma.service';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
 import { diagnosticValidationPipe } from '../../shared/logging/http-observability';
+import { NotificationsService } from '../notifications/notifications.service';
 import { WhatsAppTemplatesController } from './whatsapp-templates.controller';
 import { WhatsAppTemplatesService } from './whatsapp-templates.service';
 
@@ -76,4 +78,56 @@ describe('WhatsApp template test-send', () => {
       variables,
     });
   });
+});
+
+describe('Branch WhatsApp template mutations', () => {
+  let app: INestApplication<Server>;
+  const doctor = {
+    id: 'doctor-1',
+    branchId: 'branch-1',
+    role: UserRole.DOCTOR,
+  };
+
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      controllers: [WhatsAppTemplatesController],
+      providers: [
+        WhatsAppTemplatesService,
+        {
+          provide: PrismaService,
+          useValue: {
+            whatsAppTemplate: {
+              findFirst: jest.fn().mockResolvedValue({ ownerId: null }),
+            },
+          },
+        },
+        { provide: NotificationsService, useValue: {} },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({
+        canActivate: (context: ExecutionContext) => {
+          context.switchToHttp().getRequest<{ user: typeof doctor }>().user =
+            doctor;
+          return true;
+        },
+      })
+      .compile();
+    app = module.createNestApplication<INestApplication<Server>>();
+    app.useGlobalPipes(diagnosticValidationPipe());
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it.each(['patch', 'delete'] as const)(
+    'forbids a doctor from changing a branch template with %s',
+    async (method) => {
+      await request(app.getHttpServer())
+        [method]('/whatsapp/templates/template-1')
+        .expect(403);
+    },
+  );
 });
