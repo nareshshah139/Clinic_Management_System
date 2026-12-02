@@ -247,6 +247,52 @@ databaseTests('Pharmacy agent formal model replays (verification/state-machines/
 
   const anHourAgo = () => new Date(Date.now() - 60 * 60_000);
 
+    it.each([
+      ['throws', 'Final proposal write failed'],
+      [
+        'matches no rows',
+        'Someone else applied or rejected this proposal first',
+      ],
+    ])(
+      'ProposalAndActionsAgree: a final write that %s does not lose completed work',
+      async (failure, message) => {
+        const { user, proposalId, thread, reply } = await answerPosted();
+        thread.release();
+        await reply;
+        const failing = prisma.$extends({
+          query: {
+            pharmacyAgentProposal: {
+              async updateMany({ args, query }) {
+                if (args.data.status !== 'APPLIED') return query(args);
+                if (failure === 'throws') throw new Error(message);
+                return { count: 0 };
+              },
+            },
+          },
+        });
+
+        const apply = agent(failing).applyProposal(proposalId, user);
+        await expect(apply).rejects.toThrow(message);
+        expect(await itemRequests(user.branchId)).toBe(2);
+        await agent(prisma).sweepAbandonedWork();
+        expect(await statuses(proposalId)).toEqual({
+          proposal: 'PENDING_REVIEW',
+          actions: ['APPLIED', 'APPLIED'],
+        });
+
+        await prisma.pharmacyAgentProposal.update({
+          where: { id: proposalId },
+          data: { appliedAt: anHourAgo() },
+        });
+        await agent(prisma).sweepAbandonedWork();
+        expect(await statuses(proposalId)).toEqual({
+          proposal: 'APPLIED',
+          actions: ['APPLIED', 'APPLIED'],
+        });
+        expect(await itemRequests(user.branchId)).toBe(2);
+      },
+    );
+
   async function restartDuringCodex() {
     const { user, sessionId } = await pharmacy();
     let codexStarted!: () => void;
