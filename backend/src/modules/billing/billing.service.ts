@@ -185,8 +185,13 @@ export class BillingService {
     const {
       patientId,
       visitId,
+      appointmentId,
       status,
+      startDate,
+      endDate,
+      dueDate,
       search,
+      category,
       page = 1,
       limit = 20,
       sortBy = 'createdAt',
@@ -200,9 +205,12 @@ export class BillingService {
       ...(patientId && { patientId }),
     };
 
-    // Apply filters (only fields that exist in schema)
     if (visitId) where.visitId = visitId;
+    if (appointmentId) where.appointmentId = appointmentId;
     if (status) where.status = status;
+    if (startDate || endDate) where.createdAt = clinicInstants(startDate, endDate);
+    if (dueDate) where.dueDate = clinicInstants(dueDate, dueDate);
+    if (category) where.items = { some: { service: { type: { equals: category, mode: 'insensitive' } } } };
 
     // Search filter (only in existing fields)
     if (search) {
