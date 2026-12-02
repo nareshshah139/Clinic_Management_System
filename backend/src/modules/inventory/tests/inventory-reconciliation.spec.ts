@@ -214,13 +214,13 @@ describe('Opening import reconciliation', () => {
 
 describe('Reviewed purchase recovery', () => {
   it('rejects an invalid receipt before locking the invoice for review', async () => {
-    const invoice = { id: 'bill', branchId: 'branch', status: 'DRAFT', workflowReceiptId: 'missing', goodsReceivedDate: new Date(), items: [], unresolvedOcrFlags: 0, reconciliationIssues: [] };
+    const invoice = { id: 'bill', branchId: 'branch', status: 'DRAFT', updatedAt: new Date('2026-10-24'), workflowReceiptId: 'missing', goodsReceivedDate: new Date(), items: [], unresolvedOcrFlags: 0, reconciliationIssues: [] };
     const update = jest.fn();
     const db: any = { pharmacyPurchaseInvoice: { findFirst: async () => invoice, update }, inventoryWorkflowDocument: { findFirst: async () => null } };
     db.$transaction = (run: any) => run(db);
     const service: any = new PharmacyPurchaseInvoiceService(db);
     jest.spyOn(service, 'formatPurchaseInvoice').mockImplementation((value: any) => value);
-    await expect(service.markReviewed('bill', {}, 'branch', 'operator')).rejects.toThrow('posted inward challan');
+    await expect(service.markReviewed('bill', { expectedUpdatedAt: invoice.updatedAt.toISOString() }, 'branch', 'operator')).rejects.toThrow('posted inward challan');
     expect(update).not.toHaveBeenCalled();
   });
 
