@@ -67,7 +67,7 @@ export class WhatsAppTemplatesService {
     // Enforce ownership unless admin
     const existing = await this.prisma.whatsAppTemplate.findFirst({ where: { id, branchId } });
     if (!existing) throw new NotFoundException('Template not found');
-    if (!isAdminOrOwner && existing.ownerId && existing.ownerId !== requesterId) {
+    if (!isAdminOrOwner && existing.ownerId !== requesterId) {
       throw new ForbiddenException('Not allowed to edit this template');
     }
 
@@ -95,7 +95,7 @@ export class WhatsAppTemplatesService {
   async remove(branchId: string, id: string, requesterId: string, isAdminOrOwner: boolean) {
     const existing = await this.prisma.whatsAppTemplate.findFirst({ where: { id, branchId } });
     if (!existing) throw new NotFoundException('Template not found');
-    if (!isAdminOrOwner && existing.ownerId && existing.ownerId !== requesterId) {
+    if (!isAdminOrOwner && existing.ownerId !== requesterId) {
       throw new ForbiddenException('Not allowed to delete this template');
     }
     await this.prisma.whatsAppTemplate.delete({ where: { id } });
