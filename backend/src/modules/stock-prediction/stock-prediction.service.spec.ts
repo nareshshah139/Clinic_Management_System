@@ -1,3 +1,4 @@
+import type { PrismaService } from '../../shared/database/prisma.service';
 import { StockPredictionController } from './stock-prediction.controller';
 import { StockPredictionService } from './stock-prediction.service';
 
@@ -68,13 +69,22 @@ describe('StockPredictionController.getPredictions out-of-stock handling', () =>
 describe('StockPredictionController.getCriticalItems', () => {
   const req = { user: { branchId: BRANCH } };
 
+  function buildController(prisma: ReturnType<typeof buildPrisma>) {
+    return new StockPredictionController(
+      new StockPredictionService(prisma as unknown as PrismaService),
+    );
+  }
+
   it('includes drugs that are already out of stock or will stock out in fewer than seven days', async () => {
     const prisma = buildPrisma({ TenDays: 10, ThreeDays: 3, OutOfStock: 0 });
-    const controller = new StockPredictionController(new StockPredictionService(prisma as any));
+    const controller = buildController(prisma);
 
     const result = await controller.getCriticalItems(req);
 
-    expect(result.items.map((item) => item.drugName)).toEqual(['OutOfStock', 'ThreeDays']);
+    expect(result.items.map((item) => item.drugName)).toEqual([
+      'OutOfStock',
+      'ThreeDays',
+    ]);
     expect(result.totalCriticalItems).toBe(2);
   });
 
@@ -84,7 +94,7 @@ describe('StockPredictionController.getCriticalItems', () => {
       { drugId: 'd-ten', quantity: 30, invoice: { invoiceDate: new Date() } },
       { drugId: 'd-three', quantity: 30, invoice: { invoiceDate: new Date() } },
     ]);
-    const controller = new StockPredictionController(new StockPredictionService(prisma as any));
+    const controller = buildController(prisma);
 
     const result = await controller.getCriticalItems(req);
 
@@ -96,7 +106,7 @@ describe('StockPredictionController.getCriticalItems', () => {
     const prisma = buildPrisma({});
     const error = new Error('Could not load drug usage');
     prisma.$queryRaw.mockRejectedValueOnce(error);
-    const controller = new StockPredictionController(new StockPredictionService(prisma as any));
+    const controller = buildController(prisma);
 
     await expect(controller.getCriticalItems(req)).rejects.toBe(error);
   });
