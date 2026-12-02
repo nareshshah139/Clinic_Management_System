@@ -54,5 +54,49 @@ describe('NotificationsService (WhatsApp)', () => {
     expect(body.template.name).toBe('appt_template');
     expect(body.template.components?.[0]?.parameters?.[0]?.text).toBe('Alice');
   });
-});
 
+  it.each([
+    ['missing', {}],
+    ['empty', { id: '' }],
+  ])(
+    'does not post a document when the upload response has a %s media id',
+    async (_description, uploadData) => {
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve(uploadData),
+      });
+
+      await expect(
+        new NotificationsService().sendWhatsAppDocument({
+          toPhoneE164: '+18005551234',
+          pdfBuffer: Buffer.from('%PDF-'),
+          fileName: 'prescription.pdf',
+        }),
+      ).rejects.toThrow();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toContain('/phone-123/media');
+    },
+  );
+
+  it('posts a document referencing the uploaded media id', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ id: 'media-123' }),
+    });
+
+    await new NotificationsService().sendWhatsAppDocument({
+      toPhoneE164: '+18005551234',
+      pdfBuffer: Buffer.from('%PDF-'),
+      fileName: 'prescription.pdf',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [url, options] = fetchMock.mock.calls[1];
+    expect(url).toContain('/phone-123/messages');
+    expect(JSON.parse(options.body)).toMatchObject({
+      type: 'document',
+      document: { id: 'media-123', filename: 'prescription.pdf' },
+    });
+  });
+});
