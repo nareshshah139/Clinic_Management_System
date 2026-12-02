@@ -1887,7 +1887,7 @@ function PurchaseInvoiceEditor({
     candidate?: MasterCandidate,
     catalog?: PurchaseProductCatalog,
     acknowledgement?: PurchaseAttempt,
-  ): Promise<string | undefined> => {
+  ): Promise<string | null | undefined> => {
     if (!access.create || (acknowledgement && !attemptCurrent(acknowledgement))) return;
     const attempt = acknowledgement || captureAttempt();
     const request = ++matchRequest.current;
@@ -1924,7 +1924,7 @@ function PurchaseInvoiceEditor({
         return;
 
       }
-      if (!attemptCurrent(attempt) || request !== matchRequest.current) return;
+      if (!attemptCurrent(attempt) || request !== matchRequest.current) return null;
       setPendingMismatch(null);
       applyLinePatch(match.lineIndex, response.linePatch);
       setMasterStatuses((current) => ({
@@ -1940,11 +1940,12 @@ function PurchaseInvoiceEditor({
           `${masterActionLabel(response.action)} ${response.drug.name} in the drug master.`,
       );
     } catch (err) {
+      if (!attemptCurrent(attempt) || request !== matchRequest.current) return null;
       const message = getErrorMessage(err);
       captureRecovery(err, attempt);
       return message;
     } finally {
-      setMasterConfirming(null);
+      if (attemptCurrent(attempt)) setMasterConfirming(null);
     }
   };
 
@@ -2183,7 +2184,7 @@ function PurchaseInvoiceEditor({
     if (unknownStockInvoiceId && importAttemptId !== id) {
       setError('Recover the current unknown purchase before opening a different import attempt.'); return;
     }
-    const attempt = captureAttempt();
+    let attempt = captureAttempt();
     const reference = { ...delegatedRecovery, attemptId: id, reason,
       originalActorId: delegatedRecovery.originalActorId.trim(),
       invoiceId: delegatedRecovery.invoiceId.trim(),
@@ -2196,6 +2197,8 @@ function PurchaseInvoiceEditor({
       const stored = JSON.parse(sessionStorage.getItem(recoveryKey) || '{}');
       sessionStorage.setItem(recoveryKey, JSON.stringify({ ...stored, version: 1, header, lines,
         unknownStockInvoiceId: unknownInvoice, importAttemptId: id, delegatedRecovery: reference }));
+      invalidatePending();
+      attempt = captureAttempt();
       setDelegatedRecovery(reference);
       setRejectedRecoveryReference(null);
       setImportAttemptId(id);
