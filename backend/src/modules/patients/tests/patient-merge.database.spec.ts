@@ -370,6 +370,70 @@ databaseTests('Patient merge with PostgreSQL', () => {
     expect(await linkedCounts(kept.id)).toEqual(allOnes);
   });
 
+  it('stops the merge when PostgreSQL drops the advisory lock connection', async () => {
+    const { kept, duplicate } = await seedDuplicatePair();
+    const other = new PrismaClient({
+      datasourceUrl: process.env.PATIENT_MERGE_TEST_DATABASE_URL,
+    });
+    let pauseArchive!: () => void;
+    let resumeArchive!: () => void;
+    const atArchive = new Promise<void>((resolve) => { pauseArchive = resolve; });
+    const resume = new Promise<void>((resolve) => { resumeArchive = resolve; });
+    let lockPid: number | undefined;
+    const transaction = prisma.$transaction.bind(prisma);
+    jest.spyOn(prisma, '$transaction').mockImplementation(((fn, options) =>
+      transaction(async (tx) => {
+        if (lockPid === undefined) {
+          const [connection] = await tx.$queryRaw<{ pid: number }[]>`
+            SELECT pg_backend_pid() AS pid
+          `;
+          lockPid = connection.pid;
+        }
+        return fn(new Proxy(tx, {
+          get(target, prop) {
+            if (prop !== 'patient') return Reflect.get(target, prop);
+            return new Proxy(target.patient, {
+              get(patient, operation) {
+                if (operation !== 'update') return Reflect.get(patient, operation);
+                return async (args: Parameters<typeof patient.update>[0]) => {
+                  if (args.data.isArchived === true) {
+                    pauseArchive();
+                    await resume;
+                  }
+                  return patient.update(args);
+                };
+              },
+            });
+          },
+        }));
+      }, options)) as typeof prisma.$transaction);
+
+    const run = new PatientDeduplicationService(prisma as any).runDuplicatePatientMergeJob();
+    try {
+      await Promise.race([atArchive, run]);
+      const [{ locked }] = await other.$queryRaw<{ locked: boolean }[]>`
+        SELECT pg_try_advisory_xact_lock(8042601) AS locked
+      `;
+      expect(locked).toBe(false);
+
+      const [{ terminated }] = await other.$queryRaw<{ terminated: boolean }[]>`
+        SELECT pg_terminate_backend(${lockPid}::int, 5000) AS terminated
+      `;
+      expect(terminated).toBe(true);
+
+      resumeArchive();
+      await expect(run).rejects.toThrow();
+      expect(await prisma.patient.findUniqueOrThrow({ where: { id: duplicate.id } }))
+        .toMatchObject({ isArchived: false });
+      expect(await linkedCounts(duplicate.id)).toEqual(allOnes);
+      expect(await linkedCounts(kept.id)).toEqual(allOnes);
+    } finally {
+      resumeArchive();
+      await run.catch(() => undefined);
+      await other.$disconnect();
+    }
+  });
+
   // merge-repoints-unlinked-patient-ids: dispense tasks have no Patient relation to follow.
   it('moves pharmacy dispense tasks of the duplicate to the kept patient', async () => {
     const { kept, duplicate } = await seedDuplicatePair();
