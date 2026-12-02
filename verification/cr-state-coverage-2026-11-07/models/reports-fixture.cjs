@@ -137,8 +137,9 @@ async function seed({ apiUrl, shared }) {
     const half = (k) => Math.round(bill.items.reduce((s, l) => s + (l.taxableAmount * l[k]) / 100, 0) * 100) / 100;
     const body = { ...bill, grossAmount: taxableAmount, taxableAmount, totalCgst: half("cgstPercent"), totalSgst: half("sgstPercent"), totalIgst: half("igstPercent"), totalGst, netPayable: Math.round((taxableAmount + totalGst) * 100) / 100, doctorNameOrRegNo: "Dr Praneeta" };
     const draft = await api("POST", "/pharmacy/purchase-invoices/drafts", body);
-    const id = draft.id ?? draft.invoice?.id;
-    await api("PATCH", `/pharmacy/purchase-invoices/${id}/review`, { goodsReceivedDate: bill.invoiceDate });
+    const invoice = draft.invoice ?? draft;
+    const id = invoice.id;
+    await api("PATCH", `/pharmacy/purchase-invoices/${id}/review`, { expectedUpdatedAt: invoice.updatedAt, goodsReceivedDate: bill.invoiceDate });
     const done = await api("POST", `/pharmacy/purchase-invoices/${id}/commit-stock`);
     shared.purchases.push({ id, number: bill.invoiceNumber, status: done.status ?? done.invoice?.status });
   }

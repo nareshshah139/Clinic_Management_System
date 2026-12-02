@@ -40,6 +40,7 @@ import {
   QueryPharmacyPurchaseAnalyticsDto,
   QueryPharmacyPurchaseInvoiceDto,
   ReviewPharmacyPurchaseInvoiceDto,
+  UpdatePharmacyPurchaseInvoiceDraftDto,
   ReopenPharmacyPurchaseInvoiceDto,
   SavePharmacyPurchaseSupplierDto,
   CorrectPharmacyPurchaseSupplierGstinDto,
@@ -152,7 +153,7 @@ export class PharmacyPurchaseInvoiceController {
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
   @Permissions(['pharmacy:purchase-invoice:create', 'inventory:po:create'])
   @ApiOperation({ summary: 'Correct an unreviewed purchase invoice draft' })
-  async updateDraft(@Param('id') id: string, @Body() dto: CreatePharmacyPurchaseInvoiceDto, @Request() req: any) {
+  async updateDraft(@Param('id') id: string, @Body() dto: UpdatePharmacyPurchaseInvoiceDraftDto, @Request() req: any) {
     return this.purchaseInvoiceService.updateDraft(id, dto, req.user.branchId, req.user.id, (await this.purchaseInvoiceService.capabilities(req.user)).read);
   }
 

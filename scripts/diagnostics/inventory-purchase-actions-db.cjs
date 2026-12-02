@@ -38,7 +38,7 @@ async function main() {
     assert.equal((await db.inventoryItem.findUniqueOrThrow({ where: { id: inventory.id } })).currentStock, 12);
     bill = await purchases.createDraft(dto(`SB-26-43742-${token}`, { workflowReceiptId: receipt.id }), branch.id, user.id);
     assert.equal(bill.reconciliationIssues.length, 0);
-    bill = await purchases.markReviewed(bill.id, {}, branch.id, user.id);
+    bill = await purchases.markReviewed(bill.id, { expectedUpdatedAt: bill.updatedAt.toISOString() }, branch.id, user.id);
     const beforeMovements = await db.stockTransaction.count({ where: { branchId: branch.id } });
     const values = await Promise.all([purchases.commitStock(bill.id, branch.id, user.id), purchases.commitStock(bill.id, branch.id, user.id)]);
     assert(values.every(value => value.status === 'STOCK_COMMITTED'));
@@ -51,8 +51,9 @@ async function main() {
     await assert.rejects(() => purchases.createDraft(dto(`DOUBLE-${token}`, { workflowReceiptId: receipt.id }), branch.id, user.id));
   });
   await test('Posted bill cannot be re-reviewed or overwritten as a draft', async () => {
-    await assert.rejects(() => purchases.markReviewed(bill.id, {}, branch.id, user.id), /already posted/);
-    await assert.rejects(() => purchases.updateDraft(bill.id, dto(bill.invoiceNumber), branch.id, user.id), /no longer an editable draft/);
+    const expectedUpdatedAt = bill.updatedAt.toISOString();
+    await assert.rejects(() => purchases.markReviewed(bill.id, { expectedUpdatedAt }, branch.id, user.id), /already posted/);
+    await assert.rejects(() => purchases.updateDraft(bill.id, dto(bill.invoiceNumber, { expectedUpdatedAt }), branch.id, user.id), /no longer an editable draft/);
     assert.equal((await purchases.findOne(bill.id, branch.id)).status, 'STOCK_COMMITTED');
   });
   await test('Supporting originals append after posting, preserve exact bytes, deduplicate and reject cross-purchase reuse', async () => {
@@ -98,7 +99,7 @@ async function main() {
   });
   await test('Injected final audit failure rolls back invoice state, stock, line links and intermediate mapping logs', async () => {
     let draft = await purchases.createDraft(dto(`ROLLBACK-${token}`), branch.id, user.id);
-    draft = await purchases.markReviewed(draft.id, {}, branch.id, user.id);
+    draft = await purchases.markReviewed(draft.id, { expectedUpdatedAt: draft.updatedAt.toISOString() }, branch.id, user.id);
     const beforeStock = await db.inventoryItem.findUniqueOrThrow({ where: { id: inventory.id } });
     const beforeMovements = await db.stockTransaction.count({ where: { branchId: branch.id } });
     const beforeLogs = await db.auditLog.count({ where: { entityId: draft.id } });

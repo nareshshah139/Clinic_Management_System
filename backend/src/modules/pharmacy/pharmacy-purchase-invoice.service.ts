@@ -39,6 +39,7 @@ import {
   QueryPharmacyPurchaseAnalyticsDto,
   QueryPharmacyPurchaseInvoiceDto,
   ReviewPharmacyPurchaseInvoiceDto,
+  UpdatePharmacyPurchaseInvoiceDraftDto,
   ReopenPharmacyPurchaseInvoiceDto,
   SavePharmacyPurchaseSupplierDto,
   CorrectPharmacyPurchaseSupplierGstinDto,
@@ -1079,7 +1080,8 @@ export class PharmacyPurchaseInvoiceService {
    * An expectedUpdatedAt value MUST match the saved draft before replacing lines; reviewed or
    * posted purchases MUST NOT be edited here. The correction and its audit record commit together.
    */
-  async updateDraft(id: string, dto: CreatePharmacyPurchaseInvoiceDto, branchId: string, userId?: string, canReadExisting = false) {
+  async updateDraft(id: string, dto: UpdatePharmacyPurchaseInvoiceDraftDto, branchId: string, userId?: string, canReadExisting = false) {
+    const expectedUpdatedAt = this.parseDate(dto.expectedUpdatedAt ?? '', 'expectedUpdatedAt');
     const { createdBy, ...data } = this.draftData(dto, branchId);
     try {
       return await this.prisma.$transaction(async (tx: any) => {
@@ -1087,7 +1089,7 @@ export class PharmacyPurchaseInvoiceService {
         // Take a row lock before replacing lines; reviewed/committed bills are immutable here.
         const locked = await tx.pharmacyPurchaseInvoice.updateMany({
           where: { id, branchId, status: { in: ['DRAFT', 'OCR_REVIEW_REQUIRED', 'RECONCILIATION_FAILED'] },
-            ...(dto.expectedUpdatedAt ? { updatedAt: new Date(dto.expectedUpdatedAt) } : {}) },
+            updatedAt: expectedUpdatedAt },
           data: { updatedAt: new Date() },
         });
         if (locked.count !== 1) {
@@ -1301,7 +1303,7 @@ export class PharmacyPurchaseInvoiceService {
    * Review MUST reject unresolved OCR flags, unreconciled totals, missing receipt details or unresolved
    * catalogue products (missing, ambiguous or incomplete) before locking the editable draft, even
    * when invoked directly through the API; saving a draft MUST NOT count as resolving those issues.
-   * A supplied expectedUpdatedAt MUST match inside the transaction before any review effects.
+   * The required expectedUpdatedAt MUST match inside the transaction before any review effects.
    * Acceptance: INV-15. Validation and open gaps:
    * docs/qa/inventory-workflow-contract-review.md. This is a target obligation, not a pass claim.
    */
@@ -1311,6 +1313,7 @@ export class PharmacyPurchaseInvoiceService {
     branchId: string,
     userId?: string,
   ) {
+    const expectedUpdatedAt = this.parseDate(dto.expectedUpdatedAt ?? '', 'expectedUpdatedAt');
     return this.prisma.$transaction(async (prismaAny: any) => {
     const invoice = await prismaAny.pharmacyPurchaseInvoice.findFirst({
       where: { id, branchId },
@@ -1320,7 +1323,7 @@ export class PharmacyPurchaseInvoiceService {
     if (!invoice) {
       throw new NotFoundException('Purchase invoice not found');
     }
-    if (dto.expectedUpdatedAt && new Date(dto.expectedUpdatedAt).getTime() !== new Date(invoice.updatedAt).getTime()) {
+    if (expectedUpdatedAt.getTime() !== new Date(invoice.updatedAt).getTime()) {
       throw new ConflictException({ code: 'PURCHASE_STALE_REVISION', message: 'The saved invoice changed after you checked it. Compare with the saved version and check the corrections again.' });
     }
     if (invoice.status === 'STOCK_COMMITTED' || invoice.stockCommittedAt) {
@@ -1331,13 +1334,17 @@ export class PharmacyPurchaseInvoiceService {
     }
 
     const goodsReceivedDate = dto.goodsReceivedDate
-      ? new Date(dto.goodsReceivedDate)
+      ? this.parseDate(dto.goodsReceivedDate, 'goodsReceivedDate')
       : invoice.goodsReceivedDate;
     if (!goodsReceivedDate) {
       throw new BadRequestException({ code: 'PURCHASE_REVIEW_REQUIRED', message: 'Goods received date is required before a purchase invoice can be reviewed for stock intake', issues: [{ message: 'Goods received date is required', field: 'goodsReceivedDate' }] });
     }
     if (goodsReceivedDate < invoice.invoiceDate) {
       throw new BadRequestException({ code: 'PURCHASE_REVIEW_REQUIRED', message: 'Goods received date cannot be before invoice date', issues: [{ message: 'Goods received date cannot be before invoice date', field: 'goodsReceivedDate' }] });
+    }
+    if (goodsReceivedDate > this.endOfDay(new Date())) {
+      const message = 'Goods received date cannot be in the future';
+      throw new BadRequestException({ code: 'PURCHASE_REVIEW_REQUIRED', message, issues: [{ message, field: 'goodsReceivedDate' }] });
     }
     const current = this.formatPurchaseInvoice(invoice);
     if (current.unresolvedOcrFlags > 0) {

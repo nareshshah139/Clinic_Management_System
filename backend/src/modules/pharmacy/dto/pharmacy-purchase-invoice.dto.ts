@@ -272,7 +272,6 @@ export class CreatePharmacyPurchaseInvoiceItemDto {
 }
 
 export class CreatePharmacyPurchaseInvoiceDto {
-  @IsOptional() @IsDateString() expectedUpdatedAt?: string;
   @ApiPropertyOptional({ description: 'Archived original upload to link to this invoice' })
   @IsOptional()
   @IsString()
@@ -489,6 +488,12 @@ export class CreatePharmacyPurchaseInvoiceDto {
   items: CreatePharmacyPurchaseInvoiceItemDto[];
 }
 
+export class UpdatePharmacyPurchaseInvoiceDraftDto extends CreatePharmacyPurchaseInvoiceDto {
+  @ApiProperty({ description: 'The updatedAt value of the draft being edited' })
+  @IsDateString()
+  expectedUpdatedAt: string;
+}
+
 export class QueryPharmacyPurchaseInvoiceDto {
   @IsOptional() @IsString() search?: string;
   @IsOptional() @IsIn(['MANUAL','OCR','CSV','GMAIL']) source?: string;
@@ -603,9 +608,9 @@ export class ReopenPharmacyPurchaseInvoiceDto {
 }
 
 export class ReviewPharmacyPurchaseInvoiceDto {
-  @IsOptional()
+  @ApiProperty({ description: 'The updatedAt value of the invoice being reviewed' })
   @IsDateString()
-  expectedUpdatedAt?: string;
+  expectedUpdatedAt: string;
 
   @ApiPropertyOptional({ example: '2026-03-02' })
   @IsOptional()
