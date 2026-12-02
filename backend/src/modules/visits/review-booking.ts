@@ -141,6 +141,11 @@ export class ReviewBookingService {
   }
 
   private async decide(tx: Prisma.TransactionClient, visitId: string, branchId: string): Promise<Decision> {
+    await tx.$queryRaw`
+      SELECT id FROM patients
+      WHERE id = (SELECT "patientId" FROM visits WHERE id = ${visitId})
+      FOR SHARE
+    `;
     await tx.$queryRaw`SELECT id FROM visits WHERE id = ${visitId} FOR UPDATE`;
     const visit = await tx.visit.findFirstOrThrow({
       where: { id: visitId, deletedAt: null },

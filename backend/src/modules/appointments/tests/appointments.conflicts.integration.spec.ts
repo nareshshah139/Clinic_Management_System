@@ -28,6 +28,7 @@ describe('AppointmentsController - Conflicts (Integration)', () => {
     },
     onModuleInit: jest.fn(),
     $executeRaw: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'patient-1' }]),
     $transaction: jest.fn(async (cb: any) => cb(mockPrismaService)),
     $connect: jest.fn(),
     enableShutdownHooks: jest.fn(),

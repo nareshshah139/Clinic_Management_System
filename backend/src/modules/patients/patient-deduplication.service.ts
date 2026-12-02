@@ -200,6 +200,9 @@ export class PatientDeduplicationService {
     canonical: Patient,
     duplicate: Patient,
   ): Promise<Patient> {
+    await tx.$executeRaw`
+      SELECT id FROM patients WHERE id = ${duplicate.id} FOR NO KEY UPDATE
+    `;
     const canonicalPatch = this.buildCanonicalPatch(canonical, duplicate);
     const movePortalUserId = !canonical.portalUserId && duplicate.portalUserId ? duplicate.portalUserId : null;
 

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { AppointmentsService } from '../../appointments/appointments.service';
 import { localDatabase } from '../../../shared/testing/local-database';
 import { PatientDeduplicationService } from '../patient-deduplication.service';
 
@@ -433,6 +434,63 @@ databaseTests('Patient merge with PostgreSQL', () => {
       await other.$disconnect();
     }
   });
+
+  it('does not strand a booking on a duplicate while the merge is waiting to commit', async () => {
+    const { duplicate } = await seedDuplicatePair();
+    let readyToCommit!: (pid: number) => void;
+    let allowCommit!: () => void;
+    const beforeCommit = new Promise<number>((resolve) => { readyToCommit = resolve; });
+    const resume = new Promise<void>((resolve) => { allowCommit = resolve; });
+    const transaction = prisma.$transaction.bind(prisma);
+    jest.spyOn(prisma, '$transaction').mockImplementationOnce(((fn, options) =>
+      transaction(async (tx) => {
+        const result = await fn(tx);
+        const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        readyToCommit(pid);
+        await resume;
+        return result;
+      }, options)) as typeof prisma.$transaction);
+
+    const merge = new PatientDeduplicationService(prisma as any).runDuplicatePatientMergeJob();
+    try {
+      const pid = await Promise.race([beforeCommit, merge.then(() => {
+        throw new Error('Merge committed before the test could start the booking');
+      })]);
+      const date = '2099-03-09';
+      let settled = false;
+      const booking = new AppointmentsService(prisma as any).create({
+        patientId: duplicate.id,
+        doctorId,
+        date,
+        slot: '10:00-10:10',
+      }, branchId).then(
+        () => { settled = true; return { booked: true }; },
+        (error: unknown) => { settled = true; return { booked: false, error }; },
+      );
+      const deadline = Date.now() + 4000;
+      let blocked = false;
+      while (!blocked && !settled && Date.now() < deadline) {
+        const [lock] = await prisma.$queryRaw<{ blocked: boolean }[]>`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND ${pid} = ANY(pg_blocking_pids(pg_stat_activity.pid))
+          ) AS blocked
+        `;
+        blocked = lock.blocked;
+        if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      allowCommit();
+      expect((await merge).patientsArchived).toBe(1);
+      const outcome = await booking;
+      expect(await prisma.appointment.count({ where: { patientId: duplicate.id, date: new Date(date) } })).toBe(0);
+      expect(outcome).toMatchObject({ booked: false, error: { status: 404 } });
+      expect(blocked).toBe(true);
+    } finally {
+      allowCommit();
+      await merge.catch(() => undefined);
+    }
+  }, 15000);
 
   // merge-repoints-unlinked-patient-ids: dispense tasks have no Patient relation to follow.
   it('moves pharmacy dispense tasks of the duplicate to the kept patient', async () => {
