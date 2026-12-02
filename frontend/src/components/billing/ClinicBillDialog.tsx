@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useReducer, useState, type ReactNode } from 'react';
 import { Ban } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
@@ -14,6 +14,7 @@ import { displayClinicDate, displayClinicDateTime } from '@/lib/date-display';
 import { paymentModeLabel, type DeskPaymentMode } from '@/lib/clinic-payment-modes';
 import { toast } from '@/hooks/use-toast';
 import { parseRupees, rupee } from '@/components/appointments/appointment-billing-view';
+import { clinicToday } from '@/components/pharmacy/pharmacy-report-model';
 import { PaymentModePicker, ReceivedOnField, deskPayment, receivedOnInvalid } from './PaymentModePicker';
 import { ReceiptButtons } from './ReceiptButtons';
 import { KIND_LABEL, STATUS_VIEW, voidBlockedReason, type ClinicBillActions, type ClinicBillRow, type ClinicReceipt } from './clinic-bill-model';
@@ -68,6 +69,7 @@ export function ClinicBillDialog({ billId, actions, collecting = false, onClose,
   const [mode, setMode] = useState<DeskPaymentMode>('CASH');
   const [reference, setReference] = useState('');
   const [receivedOn, setReceivedOn] = useState<string | null>(null);
+  const [, refreshReceivedOnBounds] = useReducer((version: number) => version + 1, 0);
   const [key, setKey] = useState(requestKey);
   const [refund, setRefund] = useState<Refund | null>(null);
   const [voidBill, voidDialog] = useVoidBill();
@@ -119,7 +121,8 @@ export function ClinicBillDialog({ billId, actions, collecting = false, onClose,
   const voided = bill.status === 'CANCELLED';
   const payValue = parseRupees(amount);
   const payInvalid = payValue !== null && (Number.isNaN(payValue) || payValue <= 0 || payValue > bill.due);
-  const dayInvalid = receivedOnInvalid(receivedOn);
+  const today = clinicToday();
+  const dayInvalid = receivedOnInvalid(receivedOn, today);
   const canCollect = actions.collect && !voided && bill.due > 0;
   const refundValue = refund ? parseRupees(refund.amount) : null;
   const refundPayment = refund ? receipt.payments.find((p) => p.id === refund.paymentId) : undefined;
@@ -127,11 +130,16 @@ export function ClinicBillDialog({ billId, actions, collecting = false, onClose,
   const blocked = voidBlockedReason(bill);
 
   const collect = async () => {
-    if (!canCollect || payValue === null || payInvalid || dayInvalid || saving) return;
+    if (!canCollect || payValue === null || payInvalid || saving) return;
+    const submissionDay = clinicToday();
+    if (receivedOnInvalid(receivedOn, submissionDay)) {
+      refreshReceivedOnBounds();
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      await apiClient.collectClinicPayment(deskPayment(bill.id, payValue, mode, reference, receivedOn), key);
+      await apiClient.collectClinicPayment(deskPayment(bill.id, payValue, mode, reference, receivedOn, submissionDay), key);
       setKey(requestKey());
       await changed(`${rupee(payValue)} ${paymentModeLabel(mode)} recorded on ${bill.billNo}`);
     } catch (e) {
@@ -252,7 +260,7 @@ export function ClinicBillDialog({ billId, actions, collecting = false, onClose,
             </label>
             {payInvalid && <p className="text-sm text-destructive-text">Enter an amount above 0 and up to the {rupee(bill.due)} due.</p>}
             <PaymentModePicker value={mode} onChange={setMode} label="Payment mode" reference={reference} onReference={setReference} />
-            <ReceivedOnField key={key} value={receivedOn} onChange={setReceivedOn} />
+            <ReceivedOnField key={key} value={receivedOn} onChange={setReceivedOn} today={today} />
             <Button className="h-10 w-full" disabled={saving || payValue === null || payInvalid || dayInvalid} onClick={() => void collect()}>
               {saving ? 'Saving…' : payValue && !payInvalid ? `Record ${rupee(payValue)} payment` : 'Record payment'}
             </Button>
