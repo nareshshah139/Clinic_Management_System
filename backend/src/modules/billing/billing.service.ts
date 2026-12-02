@@ -1089,10 +1089,14 @@ export class BillingService {
               reconStatus: 'COMPLETED',
             },
           });
-          await this.prisma.newInvoice.update({ where: { id: invoice.id }, data: { received: invoice.total, balance: 0 } });
+          await this.prisma.newInvoice.update({
+            where: { id: invoice.id },
+            data: { received: invoice.total, balance: 0, status: InvoiceStatus.PAID },
+          });
         } else if (paymentRoll < 0.8) {
           // Partial payment 30-70%
           const part = Math.round(invoice.total * (randInt(30, 70) / 100));
+          const balance = Math.max(invoice.total - part, 0);
           const paymentDate = new Date(createdAt.getTime() + randInt(1, 10) * 24 * 60 * 60 * 1000);
           await this.prisma.newPayment.create({
             data: {
@@ -1105,7 +1109,10 @@ export class BillingService {
               reconStatus: 'COMPLETED',
             },
           });
-          await this.prisma.newInvoice.update({ where: { id: invoice.id }, data: { received: part, balance: Math.max(invoice.total - part, 0) } });
+          await this.prisma.newInvoice.update({
+            where: { id: invoice.id },
+            data: { received: part, balance, status: receivedStatus(balance) },
+          });
         }
 
         createdInvoices.push(invoice);
