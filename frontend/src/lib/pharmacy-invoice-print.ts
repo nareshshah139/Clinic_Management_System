@@ -283,7 +283,14 @@ export function billPrintFromInvoice(invoice: StoredInvoice, items: StoredLine[]
       phone: invoice.patient?.phone || invoice.billingPhone,
       address: invoice.billingAddress || invoice.patient?.address,
     },
-    lines: items.map((item) => ({ ...item, name: billLineName(item), taxPercent: item.taxPercent ?? 0 })),
+    lines: items.map((item) => ({
+      name: billLineName(item),
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      discountPercent: item.discountPercent,
+      taxPercent: item.taxPercent ?? 0,
+      totalAmount: item.totalAmount,
+    })),
   };
 }
 
