@@ -4,6 +4,8 @@ import { PrismaService } from '../../shared/database/prisma.service';
 import {
   addDays,
   clinicDay,
+  clinicDayOf,
+  clinicDayRange,
   clinicDayStart,
   clinicInstants,
   money,
@@ -200,16 +202,24 @@ export class BillingService {
 
     const skip = (page - 1) * limit;
 
+    const created = clinicInstants(startDate, endDate);
+    const dueDay = dueDate ? clinicDayOf(dueDate) : undefined;
+    if ([created.gte, created.lt].some((bound) => bound && Number.isNaN(bound.getTime())) || dueDay === null) {
+      throw new BadRequestException('Dates must be YYYY-MM-DD or an ISO timestamp');
+    }
+
     const where: Prisma.NewInvoiceWhereInput = {
       branchId,
       ...(patientId && { patientId }),
     };
 
     if (visitId) where.visitId = visitId;
-    if (appointmentId) where.appointmentId = appointmentId;
+    if (appointmentId) {
+      where.AND = { OR: [{ appointmentId }, { appointmentId: null, visit: { appointmentId, deletedAt: null } }] };
+    }
     if (status) where.status = status;
-    if (startDate || endDate) where.createdAt = clinicInstants(startDate, endDate);
-    if (dueDate) where.dueDate = clinicInstants(dueDate, dueDate);
+    if (startDate || endDate) where.createdAt = created;
+    if (dueDay) where.dueDate = clinicDayRange(dueDay, dueDay);
     if (category) where.items = { some: { service: { type: { equals: category, mode: 'insensitive' } } } };
 
     // Search filter (only in existing fields)

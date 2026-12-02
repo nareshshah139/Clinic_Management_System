@@ -34,16 +34,18 @@ databaseTests('Invoice list filters on PostgreSQL', () => {
     }
     await db.service.create({ data: { id: 'peel', name: 'Chemical Peel', type: 'Procedure', priceMrp: 2500, priceNet: 2500, branchId: 'branch' } });
     await db.service.create({ data: { id: 'consult', name: 'Consultation', type: 'Consult', priceMrp: 500, priceNet: 500, branchId: 'branch' } });
-    const invoice = (id: string, appointmentId: string, serviceId: string, createdAt: string, dueDate: string) =>
+    await db.visit.create({ data: { id: 'visit', patientId: 'patient', doctorId: 'doc', appointmentId: 'first-visit', complaints: '[]' } });
+    const invoice = (id: string, link: { appointmentId: string } | { visitId: string }, serviceId: string, createdAt: string, dueDate: string) =>
       db.newInvoice.create({
         data: {
-          id, invoiceNo: id, patientId: 'patient', branchId: 'branch', appointmentId, total: 500, balance: 500,
+          id, invoiceNo: id, patientId: 'patient', branchId: 'branch', ...link, total: 500, balance: 500,
           createdAt: new Date(createdAt), dueDate: new Date(dueDate),
           items: { create: { serviceId, name: serviceId, unitPrice: 500, total: 500 } },
         },
       });
-    await invoice('peel-bill', 'first-visit', 'peel', '2099-03-01T10:00:00+05:30', '2099-04-10T00:00:00+05:30');
-    await invoice('consult-bill', 'second-visit', 'consult', '2099-03-05T10:00:00+05:30', '2099-04-20T00:00:00+05:30');
+    await invoice('peel-bill', { appointmentId: 'first-visit' }, 'peel', '2099-03-01T10:00:00+05:30', '2099-04-10T00:00:00+05:30');
+    await invoice('consult-bill', { appointmentId: 'second-visit' }, 'consult', '2099-03-05T10:00:00+05:30', '2099-04-20T00:00:00+05:30');
+    await invoice('visit-bill', { visitId: 'visit' }, 'consult', '2099-03-10T10:00:00+05:30', '2099-05-01T00:00:00+05:30');
     billing = new BillingService(db as any, new InvoiceNumbersService(db as any));
   }, 120000);
 
@@ -59,23 +61,30 @@ databaseTests('Invoice list filters on PostgreSQL', () => {
   };
 
   it('lists every invoice without filters', async () => {
-    expect(await listed({})).toEqual({ ids: ['consult-bill', 'peel-bill'], total: 2 });
+    expect(await listed({})).toEqual({ ids: ['visit-bill', 'consult-bill', 'peel-bill'], total: 3 });
   });
 
-  it('lists only the invoices of the requested appointment', async () => {
-    expect(await listed({ appointmentId: 'first-visit' })).toEqual({ ids: ['peel-bill'], total: 1 });
+  it('lists only the invoices of the requested appointment, including those linked through its visit', async () => {
+    expect(await listed({ appointmentId: 'first-visit' })).toEqual({ ids: ['visit-bill', 'peel-bill'], total: 2 });
+    expect(await listed({ appointmentId: 'second-visit' })).toEqual({ ids: ['consult-bill'], total: 1 });
   });
 
   it('lists only invoices raised within the clinic-day date range', async () => {
     expect(await listed({ startDate: '2099-03-01', endDate: '2099-03-01' })).toEqual({ ids: ['peel-bill'], total: 1 });
-    expect(await listed({ startDate: '2099-03-02' })).toEqual({ ids: ['consult-bill'], total: 1 });
+    expect(await listed({ startDate: '2099-03-02', endDate: '2099-03-05' })).toEqual({ ids: ['consult-bill'], total: 1 });
   });
 
-  it('lists only invoices due on the requested clinic day', async () => {
+  it('lists only invoices due on the requested clinic day, also when given a timestamp', async () => {
     expect(await listed({ dueDate: '2099-04-20' })).toEqual({ ids: ['consult-bill'], total: 1 });
+    expect(await listed({ dueDate: '2099-04-20T15:00:00+05:30' })).toEqual({ ids: ['consult-bill'], total: 1 });
   });
 
   it('lists only invoices with an item of the requested service category', async () => {
     expect(await listed({ category: 'procedure' })).toEqual({ ids: ['peel-bill'], total: 1 });
+  });
+
+  it('refuses a date the clinic calendar cannot read', async () => {
+    await expect(listed({ startDate: '20990301' })).rejects.toMatchObject({ status: 400 });
+    await expect(listed({ dueDate: '20990420' })).rejects.toMatchObject({ status: 400 });
   });
 });
