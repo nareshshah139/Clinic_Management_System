@@ -188,9 +188,9 @@ export class PatientDeduplicationService {
    * repointed here or added to the reviewed exclusions in patient-merge.coverage.spec.ts.
    */
   /**
-   * @cc [owner:nareshshah139,label:integrity;target] merge-repoints-unlinked-patient-ids
+   * @cc [owner:nareshshah139,label:integrity] merge-repoints-unlinked-patient-ids
    * Rows that store a patientId without a Prisma relation (PharmacyDispenseTask) MUST also move to
-   * the kept patient. This is a target obligation, not a pass claim.
+   * the kept patient.
    */
   private async mergePatientIntoCanonical(
     tx: Prisma.TransactionClient,
@@ -243,6 +243,7 @@ export class PatientDeduplicationService {
       tx.pharmacyInvoice.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
       tx.draftAttachment.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
       tx.experimentAssignment.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
+      tx.pharmacyDispenseTask.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
     ]);
 
     await tx.patient.update({
