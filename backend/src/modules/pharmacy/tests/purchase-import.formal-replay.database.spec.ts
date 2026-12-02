@@ -96,17 +96,17 @@ databaseTests('Purchase import formal replay', () => {
     const imported = await importing;
     const attempt = await prisma.pharmacyPurchaseImportAttempt.findUniqueOrThrow({ where: { id: attemptId } });
     const bill = await prisma.pharmacyPurchaseInvoice.findUniqueOrThrow({ where: { id: savedBillId } });
-    return { recovered, imported, attempt, bill, savedBillId, otherBillId: otherBill.id };
+    return { recovered, imported, attempt, bill, savedBillId, otherBill };
   }
 
   it('SavedStaysSaved: recovering a saved import keeps its saved bill', async () => {
-    const { recovered, imported, attempt, bill, savedBillId, otherBillId } = await recoverAfterSave();
+    const { recovered, imported, attempt, bill, savedBillId, otherBill } = await recoverAfterSave();
     expect(recovered).toMatchObject({ outcome: 'DRAFT_SAVED', invoiceId: savedBillId });
     expect(attempt).toMatchObject({ status: 'INVOICE_SAVED', purchaseInvoiceId: savedBillId });
     expect(imported.automation.status).toBe('STOCK_COMMITTED');
     expect(bill.status).toBe('STOCK_COMMITTED');
-    await service.markReviewed(otherBillId, {}, branchId);
-    await service.commitStock(otherBillId, branchId, managerId);
-    expect(await prisma.pharmacyPurchaseInvoice.findUniqueOrThrow({ where: { id: otherBillId } })).toMatchObject({ status: 'STOCK_COMMITTED' });
+    await service.markReviewed(otherBill.id, { expectedUpdatedAt: otherBill.updatedAt.toISOString() }, branchId);
+    await service.commitStock(otherBill.id, branchId, managerId);
+    expect(await prisma.pharmacyPurchaseInvoice.findUniqueOrThrow({ where: { id: otherBill.id } })).toMatchObject({ status: 'STOCK_COMMITTED' });
   });
 });

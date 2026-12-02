@@ -149,7 +149,10 @@ describe('PurchaseInvoiceWorkbench', () => {
   });
 
   it.each(['new', 'saved'])('saves and adds stock from one explicit action for a %s invoice', async (kind) => {
+    const saved = { ...draftInvoice, updatedAt: '2026-11-03T00:00:00Z' };
     const committed = { ...draftInvoice, status: 'STOCK_COMMITTED', stockCommittedAt: '2026-11-03T00:00:00Z', stockCommitReference: 'ONE-ACTION-STOCK' };
+    api.createPharmacyPurchaseInvoiceDraft.mockResolvedValue(saved);
+    api.updatePharmacyPurchaseInvoiceDraft.mockResolvedValue(saved);
     api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...draftInvoice, status: 'REVIEWED' });
     api.commitPharmacyPurchaseInvoiceStock.mockResolvedValue(committed);
     api.getPharmacyPurchaseInvoiceById.mockResolvedValue(committed);
@@ -162,7 +165,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     await reviewConfirmation();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' }));
     await waitFor(() => expect(screen.getByRole('status', { name: 'Stock status' })).toHaveTextContent('ONE-ACTION-STOCK'));
-    expect(api.reviewPharmacyPurchaseInvoice).toHaveBeenCalledWith('pinv-1', expect.any(Object));
+    expect(api.reviewPharmacyPurchaseInvoice).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ expectedUpdatedAt: saved.updatedAt }));
     expect(api.commitPharmacyPurchaseInvoiceStock).toHaveBeenCalledTimes(1);
     expect(api.processPharmacyPurchaseInvoice).not.toHaveBeenCalled();
     expect(kind === 'new' ? api.createPharmacyPurchaseInvoiceDraft : api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledTimes(1);
@@ -2829,13 +2832,18 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(actions).not.toHaveTextContent('requires create and review permissions');
   });
 
-  it('keeps saved review-only guidance free of create permission blockers', async () => {
+  it('lets a review-only operator review the saved revision without editing or posting', async () => {
     mockPurchaseAccess = { read: true, create: false, review: true, commit: false, automate: false };
+    api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...draftInvoice, status: 'REVIEWED' });
     renderSavedInvoice();
-    await screen.findByRole('button', { name: 'Mark Reviewed', exact: true });
+    const review = await screen.findByRole('button', { name: 'Mark Reviewed', exact: true });
     const actions = screen.getByRole('region', { name: 'Invoice actions' });
     expect(actions).toHaveTextContent('Saves review; stock stays unchanged.');
     expect(actions).not.toHaveTextContent('requires create and review permissions');
+    fireEvent.click(review);
+    await waitFor(() => expect(api.reviewPharmacyPurchaseInvoice).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ expectedUpdatedAt: draftInvoice.updatedAt })));
+    expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+    expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
   it('never assigns a saved line-index blocker to another row after removal', async () => {

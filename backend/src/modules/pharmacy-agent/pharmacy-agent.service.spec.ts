@@ -67,6 +67,29 @@ describe('PharmacyAgentService safety helpers', () => {
     ]);
   });
 
+  it('passes the saved proposal revision to purchase invoice review', async () => {
+    const expectedVersion = new Date('2026-11-04T00:00:00.000Z');
+    const markReviewed = jest.fn().mockResolvedValue({ status: 'REVIEWED' });
+    const agent = new PharmacyAgentService(
+      {} as any, {} as any, {} as any, { markReviewed } as any,
+      {} as any, {} as any, {} as any, {} as any,
+    );
+
+    await agent['applyAction'](
+      {
+        actionType: 'review_purchase_invoice',
+        targetId: 'invoice-1',
+        expectedVersion,
+        input: { goodsReceivedDate: '2026-11-03' },
+      },
+      { id: 'user-1', branchId: 'branch-1', role: 'PHARMACIST' },
+    );
+    expect(markReviewed).toHaveBeenCalledWith('invoice-1', {
+      expectedUpdatedAt: expectedVersion.toISOString(),
+      goodsReceivedDate: '2026-11-03',
+    }, 'branch-1');
+  });
+
   it('drops unsupported data requests before the second Codex pass', () => {
     expect(
       service.normalizeDataRequests([
