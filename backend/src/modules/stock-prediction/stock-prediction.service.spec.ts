@@ -65,6 +65,43 @@ describe('StockPredictionController.getPredictions out-of-stock handling', () =>
   });
 });
 
+describe('StockPredictionController.getCriticalItems', () => {
+  const req = { user: { branchId: BRANCH } };
+
+  it('includes drugs that are already out of stock or will stock out in fewer than seven days', async () => {
+    const prisma = buildPrisma({ TenDays: 10, ThreeDays: 3, OutOfStock: 0 });
+    const controller = new StockPredictionController(new StockPredictionService(prisma as any));
+
+    const result = await controller.getCriticalItems(req);
+
+    expect(result.items.map((item) => item.drugName)).toEqual(['OutOfStock', 'ThreeDays']);
+    expect(result.totalCriticalItems).toBe(2);
+  });
+
+  it('returns no critical items for predictions at the threshold or without a stockout estimate', async () => {
+    const prisma = buildPrisma({ TenDays: 10, ThreeDays: 7, OutOfStock: 0 });
+    prisma.pharmacyInvoiceItem.findMany.mockResolvedValueOnce([
+      { drugId: 'd-ten', quantity: 30, invoice: { invoiceDate: new Date() } },
+      { drugId: 'd-three', quantity: 30, invoice: { invoiceDate: new Date() } },
+    ]);
+    const controller = new StockPredictionController(new StockPredictionService(prisma as any));
+
+    const result = await controller.getCriticalItems(req);
+
+    expect(result.items).toEqual([]);
+    expect(result.totalCriticalItems).toBe(0);
+  });
+
+  it('propagates a prediction error rather than reporting no critical items', async () => {
+    const prisma = buildPrisma({});
+    const error = new Error('Could not load drug usage');
+    prisma.$queryRaw.mockRejectedValueOnce(error);
+    const controller = new StockPredictionController(new StockPredictionService(prisma as any));
+
+    await expect(controller.getCriticalItems(req)).rejects.toBe(error);
+  });
+});
+
 describe('StockPredictionService.generateBulkOrderSuggestion out-of-stock priority', () => {
   it('marks 0 days until stockout CRITICAL and orders it before HIGH items', async () => {
     const prisma = buildPrisma({});
