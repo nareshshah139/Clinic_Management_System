@@ -75,7 +75,10 @@ describe('NotificationsService (WhatsApp)', () => {
       ).rejects.toThrow();
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(fetchMock.mock.calls[0][0]).toContain('/phone-123/media');
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/phone-123/media'),
+        expect.anything(),
+      );
     },
   );
 
@@ -92,7 +95,10 @@ describe('NotificationsService (WhatsApp)', () => {
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    const [url, options] = fetchMock.mock.calls[1];
+    const [url, options] = fetchMock.mock.calls[1] as [
+      string,
+      { body: string },
+    ];
     expect(url).toContain('/phone-123/messages');
     expect(JSON.parse(options.body)).toMatchObject({
       type: 'document',
