@@ -370,30 +370,27 @@ databaseTests('Patient merge with PostgreSQL', () => {
     expect(await linkedCounts(kept.id)).toEqual(allOnes);
   });
 
-  // Target merge-repoints-unlinked-patient-ids: dispense tasks have no Patient relation to follow.
-  it.failing(
-    'moves pharmacy dispense tasks of the duplicate to the kept patient',
-    async () => {
-      const { kept, duplicate } = await seedDuplicatePair();
-      const task = await prisma.pharmacyDispenseTask.create({
-        data: {
-          branchId,
-          patientId: duplicate.id,
-          patientName: duplicate.name,
-        },
-      });
-      await new PatientDeduplicationService(
-        prisma as any,
-      ).runDuplicatePatientMergeJob();
-      expect(
-        (
-          await prisma.pharmacyDispenseTask.findUniqueOrThrow({
-            where: { id: task.id },
-          })
-        ).patientId,
-      ).toBe(kept.id);
-    },
-  );
+  // merge-repoints-unlinked-patient-ids: dispense tasks have no Patient relation to follow.
+  it('moves pharmacy dispense tasks of the duplicate to the kept patient', async () => {
+    const { kept, duplicate } = await seedDuplicatePair();
+    const task = await prisma.pharmacyDispenseTask.create({
+      data: {
+        branchId,
+        patientId: duplicate.id,
+        patientName: duplicate.name,
+      },
+    });
+    await new PatientDeduplicationService(
+      prisma as any,
+    ).runDuplicatePatientMergeJob();
+    expect(
+      (
+        await prisma.pharmacyDispenseTask.findUniqueOrThrow({
+          where: { id: task.id },
+        })
+      ).patientId,
+    ).toBe(kept.id);
+  });
 
   it('releases the merge lock after every run, so the next run in any process merges again', async () => {
     const other = new PrismaClient({
