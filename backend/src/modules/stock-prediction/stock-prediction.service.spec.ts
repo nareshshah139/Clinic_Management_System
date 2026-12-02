@@ -5,12 +5,20 @@ const BRANCH = 'branch-1';
 
 // Three drugs, each with one month of sales at 30 units (1 unit/day), so the
 // similar-items path yields daysUntilStockout === currentStock.
-function buildPrisma(stockByName: Record<string, number | null>) {
-  const drugs = [
+function buildPrisma(
+  stockByDrugId: Record<string, number | null>,
+  drugs = [
     { id: 'd-ten', name: 'TenDays', price: 2, category: 'Oral', minStockLevel: null },
     { id: 'd-three', name: 'ThreeDays', price: 2, category: 'Oral', minStockLevel: null },
     { id: 'd-zero', name: 'OutOfStock', price: 2, category: 'Oral', minStockLevel: null },
-  ];
+  ],
+) {
+  const inventory = drugs.flatMap(({ id, name }) => {
+    const currentStock = stockByDrugId[id];
+    return currentStock == null
+      ? []
+      : [{ drugId: id, name, branchId: BRANCH, currentStock, reorderLevel: null }];
+  });
   return {
     $queryRaw: jest.fn().mockResolvedValue(
       drugs.map((d) => ({ drugId: d.id, totalQuantity: BigInt(30), lastSaleDate: new Date() })),
@@ -26,8 +34,11 @@ function buildPrisma(stockByName: Record<string, number | null>) {
     },
     inventoryItem: {
       findFirst: jest.fn(async ({ where }: any) => {
-        const stock = stockByName[where.name];
-        return stock === null ? null : { currentStock: stock, reorderLevel: null };
+        return inventory.find((item) =>
+          item.branchId === where.branchId &&
+          (where.name === undefined || item.name === where.name) &&
+          (where.drugs === undefined || item.drugId === where.drugs.some.id),
+        ) ?? null;
       }),
     },
   };
@@ -37,7 +48,7 @@ describe('StockPredictionController.getPredictions out-of-stock handling', () =>
   const req = { user: { branchId: BRANCH } };
 
   it('ranks an item with 0 days of stock first and counts it as critical', async () => {
-    const prisma = buildPrisma({ TenDays: 10, ThreeDays: 3, OutOfStock: 0 });
+    const prisma = buildPrisma({ 'd-ten': 10, 'd-three': 3, 'd-zero': 0 });
     const controller = new StockPredictionController(new StockPredictionService(prisma as any));
 
     const result = await controller.getPredictions(req);
@@ -55,13 +66,29 @@ describe('StockPredictionController.getPredictions out-of-stock handling', () =>
   });
 
   it('treats a drug with no inventory row as out of stock', async () => {
-    const prisma = buildPrisma({ TenDays: 10, ThreeDays: 3, OutOfStock: null });
+    const prisma = buildPrisma({ 'd-ten': 10, 'd-three': 3, 'd-zero': null });
     const controller = new StockPredictionController(new StockPredictionService(prisma as any));
 
     const result = await controller.getPredictions(req);
 
     expect(result.predictions[0]).toMatchObject({ drugName: 'OutOfStock', daysUntilStockout: 0 });
     expect(result.summary.criticalItems).toBe(2);
+  });
+
+  it('uses each same-named drug’s linked stock and does not borrow stock for an unlinked drug', async () => {
+    const drugs = ['d-ten', 'd-three', 'd-unlinked'].map((id) => ({
+      id, name: 'Same name', price: 2, category: 'Oral', minStockLevel: null,
+    }));
+    const prisma = buildPrisma({ 'd-ten': 10, 'd-three': 3 }, drugs);
+    const controller = new StockPredictionController(new StockPredictionService(prisma as any));
+
+    const result = await controller.getPredictions(req);
+
+    expect(result.predictions.map((p) => [p.drugId, p.currentStock, p.daysUntilStockout])).toEqual([
+      ['d-unlinked', 0, 0],
+      ['d-three', 3, 3],
+      ['d-ten', 10, 10],
+    ]);
   });
 });
 
