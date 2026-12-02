@@ -7,6 +7,7 @@ import * as path from 'path';
 import sharp from 'sharp';
 import { readFileSync } from 'fs';
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { ReviewPharmacyPurchaseInvoiceDto } from '../dto/pharmacy-purchase-invoice.dto';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
 import { PrismaService } from '../../../shared/database/prisma.service';
 
@@ -109,7 +110,7 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     await prisma.pharmacyPurchaseInvoiceDocument.update({where:{id:sourceDocument.id},data:{sourceMap:map}});
     const saved = await service.createDraft(draft, branchId, userId);
     expect(saved.items).toHaveLength(20);
-    const reversed=await service.updateDraft(saved.id,{...draft,items:[...draft.items].reverse()},branchId);
+    const reversed=await service.updateDraft(saved.id,{...draft,expectedUpdatedAt:saved.updatedAt.toISOString(),items:[...draft.items].reverse()},branchId);
     expect(reversed.items[0].ocrSourceRef).toBe(`${sourceDocument.id}:19`);
     expect(reversed.items[19].ocrSourceRef).toBe(`${sourceDocument.id}:0`);
     expect((await service.getSourceMap(sourceDocument.id,branchId)).sourceMap).toEqual(map);
@@ -127,7 +128,7 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     } });
     const reopened = await service.findOne(saved.id, branchId);
     expect(reopened).toMatchObject({ status: 'DRAFT', unresolvedOcrFlags: 0, reconciliationIssues: [] });
-    await service.markReviewed(saved.id, {}, branchId);
+    await service.markReviewed(saved.id, { expectedUpdatedAt: reopened.updatedAt.toISOString() }, branchId);
     expect(await prisma.stockTransaction.count({ where: { branchId } })).toBe(0);
     const committed = await service.commitStock(saved.id, branchId, userId);
     expect(committed.status).toBe('STOCK_COMMITTED');
@@ -145,7 +146,7 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
   it('requires the observed revision for manual review', async () => {
     const saved = await service.createDraft(draft, branchId, userId);
 
-    await expect(service.markReviewed(saved.id, {}, branchId, userId)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.markReviewed(saved.id, {} as ReviewPharmacyPurchaseInvoiceDto, branchId, userId)).rejects.toBeInstanceOf(BadRequestException);
     expect(await service.findOne(saved.id, branchId)).toMatchObject({ status: 'DRAFT', updatedAt: saved.updatedAt });
 
     await expect(service.markReviewed(saved.id, {
@@ -288,7 +289,7 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     const editable = await service.createDraft({ ...draft, invoiceNumber }, branchId, userId);
     const before = await service.findOne(editable.id, branchId);
     const auditsBefore = await prisma.auditLog.count({ where: { entityId: editable.id } });
-    await expect(service.updateDraft(editable.id, { ...draft, invoiceNumber, sourceDocumentId: original.id, handwrittenNotes: 'Rejected correction' }, branchId, userId, true)).rejects.toThrow('already attached');
+    await expect(service.updateDraft(editable.id, { ...draft, expectedUpdatedAt: editable.updatedAt.toISOString(), invoiceNumber, sourceDocumentId: original.id, handwrittenNotes: 'Rejected correction' }, branchId, userId, true)).rejects.toThrow('already attached');
     expect(await service.findOne(editable.id, branchId)).toEqual(before);
     expect(await prisma.auditLog.count({ where: { entityId: editable.id } })).toBe(auditsBefore);
     const otherBranch = await prisma.branch.create({ data: { name: 'Synthetic other branch', address: 'Synthetic' } });

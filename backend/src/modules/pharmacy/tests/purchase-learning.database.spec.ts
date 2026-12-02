@@ -41,13 +41,13 @@ databaseTests('Purchase OCR learning with real PostgreSQL', () => {
 
   const reviewAndCommit = async (invoiceId: string, product: { name: string; manufacturerName: string; packSizeLabel: string }) => {
     const saved = await service.findOne(invoiceId, branchId);
-    await service.updateDraft(invoiceId, {
+    const updated = await service.updateDraft(invoiceId, {
       ...ocrBill(saved.invoiceNumber, {}, { distributorName: saved.distributorName, distributorGstin: saved.distributorGstin }),
       goodsReceivedDate: '2026-01-02', expectedUpdatedAt: saved.updatedAt.toISOString(),
       items: saved.items.map((item: any) => ({ ...item, productName: product.name, manufacturer: product.manufacturerName,
         packSize: product.packSizeLabel, ocrFlags: [] })),
     } as any, branchId, userId);
-    await service.markReviewed(invoiceId, {}, branchId, userId);
+    await service.markReviewed(invoiceId, { expectedUpdatedAt: updated.updatedAt.toISOString() }, branchId, userId);
     return service.commitStock(invoiceId, branchId, userId);
   };
 
