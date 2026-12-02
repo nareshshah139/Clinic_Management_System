@@ -44,9 +44,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
    * answer is stored before the response leaves. A claim left by a crashed process expires.
    */
   /**
-   * @cc [owner:nareshshah139,label:security;target] idempotency-anonymous-keys-unscoped
-   * Requests without an authenticated user MUST NOT replay each other's responses. Today they all
-   * share an empty user id. This is a target obligation, not a pass claim.
+   * @cc [owner:nareshshah139,label:security] idempotency-anonymous-keys-unscoped
+   * Requests without an authenticated user MUST run the handler every time and MUST NOT use the
+   * idempotency store.
    */
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const http = context.switchToHttp();
@@ -66,10 +66,14 @@ export class IdempotencyInterceptor implements NestInterceptor {
 
     const userObj: any = (req as any).user || {};
     const userId: string | null = userObj?.userId || userObj?.id || null;
+    if (!userId) {
+      return next.handle();
+    }
+
     const segments = (req.path || '/').split('/').filter(Boolean);
     const scope: Scope = {
       key: rawKey,
-      userId: userId || '',
+      userId,
       resourceType: segments[0] || 'unknown',
       resourceId: (req.params && (req.params as any).id) || segments[1] || '-',
       method,
