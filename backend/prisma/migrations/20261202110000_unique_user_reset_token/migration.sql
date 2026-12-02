@@ -1,17 +1,17 @@
 BEGIN;
 
-LOCK TABLE "User" IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE "users" IN SHARE ROW EXCLUSIVE MODE;
 
-UPDATE "User"
+UPDATE "users"
 SET "resetToken" = NULL, "resetTokenExpiry" = NULL
 WHERE "resetToken" IN (
     SELECT "resetToken"
-    FROM "User"
+    FROM "users"
     WHERE "resetToken" IS NOT NULL
     GROUP BY "resetToken"
     HAVING COUNT(*) > 1
 );
 
-CREATE UNIQUE INDEX "User_resetToken_key" ON "User"("resetToken");
+CREATE UNIQUE INDEX "users_resetToken_key" ON "users"("resetToken");
 
 COMMIT;
