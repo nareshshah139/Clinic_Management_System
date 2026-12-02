@@ -77,6 +77,7 @@ databaseTests('Invoice list filters on PostgreSQL', () => {
   it('lists only invoices due on the requested clinic day, also when given a timestamp', async () => {
     expect(await listed({ dueDate: '2099-04-20' })).toEqual({ ids: ['consult-bill'], total: 1 });
     expect(await listed({ dueDate: '2099-04-20T15:00:00+05:30' })).toEqual({ ids: ['consult-bill'], total: 1 });
+    expect(await listed({ dueDate: '2099-04-20T15:00:00+0530' })).toEqual({ ids: ['consult-bill'], total: 1 });
   });
 
   it('lists only invoices with an item of the requested service category', async () => {
