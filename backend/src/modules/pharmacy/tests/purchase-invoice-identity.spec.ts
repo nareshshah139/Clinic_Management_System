@@ -102,6 +102,14 @@ describe('Purchase identity and access', () => {
     expect(canonicalPurchasePack('10X10')).not.toBe(canonicalPurchasePack("10'S"));
   });
 
+  it.each(['Tube of 100 g', 'tube of 100 gm Cream', '100 g tube', 'Tube 100 GMS', '100.0 g'])('reads a saved weight pack %p as the invoice pack 100 G', saved => {
+    expect(canonicalPurchasePack(saved)).toBe(canonicalPurchasePack('100 G'));
+  });
+
+  it.each(['Tube of 50 g', '100 ml', 'Bottle of 100 ml', '1 tube', '1 Tube (100 g)', '10 tablets'])('keeps %p distinct from the invoice pack 100 G', saved => {
+    expect(canonicalPurchasePack(saved)).not.toBe(canonicalPurchasePack('100 G'));
+  });
+
   it('uses role defaults and user permissions together for UI capabilities', async () => {
     const prisma = { user:{findUnique:async()=>({role:'RECEPTION',permissions:'["inventory:transaction:create"]'})}, role:{findFirst:async()=>({permissions:'["inventory:po:create","inventory:po:read","inventory:po:update"]'})} };
     const service = new PharmacyPurchaseInvoiceService(prisma as any);

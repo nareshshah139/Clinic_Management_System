@@ -694,6 +694,24 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.drug.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ branchId: 'branch-1', isActive: true, isDiscontinued: false, name: { equals: 'Azithral 500 Tablet', mode: 'insensitive' } }) }));
   });
 
+  it.each(['Tube of 100 g', 'tube of 100 gm Cream', '100 g tube'])('treats the saved pack %p as the same 100 G pack the invoice prints', async packSizeLabel => {
+    const product = completeDrug({ id: 'maxrich', name: 'MAXRICH YU CREAM', manufacturerName: 'Sidac Pharma', packSizeLabel, type: 'cosmetic', category: 'Skin care', composition1: null, dosageForm: null, strength: null });
+    prisma.drug.findMany.mockResolvedValue([product]);
+    const item = { ...validDto().items[0], productName: 'MAXRICH YU CREAM', manufacturer: '', packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 499 };
+    const result = await service.suggestMasterMatches([item], branchId);
+    expect(result.matches[0].candidates[0]).toMatchObject({ drug: expect.objectContaining({ id: 'maxrich' }), reasons: expect.arrayContaining(['pack size match']) });
+    expect(result.matches[0].catalogueResolution).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'maxrich', packSizeLabel }) });
+  });
+
+  it.each(['Tube of 50 g', '50 G', '100 ml'])('still flags a MAXRICH YU CREAM saved as %p when the invoice prints 100 G', async packSizeLabel => {
+    const product = completeDrug({ id: 'maxrich', name: 'MAXRICH YU CREAM', manufacturerName: 'Sidac Pharma', packSizeLabel, type: 'cosmetic', category: 'Skin care', composition1: null, dosageForm: null, strength: null });
+    prisma.drug.findMany.mockResolvedValue([product]);
+    const item = { ...validDto().items[0], productName: 'MAXRICH YU CREAM', manufacturer: '', packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 499 };
+    const result = await service.suggestMasterMatches([item], branchId);
+    expect(result.matches[0].catalogueResolution).toEqual({ state: 'missing' });
+    await expect((service as any).resolvePurchaseLineDrug(prisma, { ...item, lineNumber: 1 }, branchId)).rejects.toMatchObject({ response: { code: 'PURCHASE_CATALOG_REVIEW_REQUIRED', reason: 'missing' } });
+  });
+
   it('keeps duplicate exact products ambiguous independently of ranked suggestions', async () => {
     prisma.drug.findMany.mockImplementation(({ where }: any) => Promise.resolve(where.name?.equals ? [completeDrug(), completeDrug({ id: 'duplicate' })] : [completeDrug()]));
     const result = await service.suggestMasterMatches(validDto().items, branchId);
