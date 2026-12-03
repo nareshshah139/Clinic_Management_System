@@ -6,11 +6,11 @@ jest.mock('@/lib/api', () => ({ apiClient: { get: jest.fn(), getPatient: jest.fn
 jest.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: jest.fn() }) }));
 jest.mock('@/components/visits/VisitPhotos', () => function Photos() { return null; });
 jest.mock('@/components/tours/DoctorTour', () => ({ DoctorTour: () => null }));
-jest.mock('@/components/visits/PrescriptionBuilder', () => function Editor({ onClinicalDataChange }: any) {
+jest.mock('@/components/visits/PrescriptionBuilder', () => function Editor({ onClinicalDataChange, readOnly }: any) {
   const React = jest.requireActual('react');
   const [note, setNote] = React.useState(() => localStorage.getItem('editor-draft-note') ?? undefined);
   React.useEffect(() => { onClinicalDataChange({ history: { pastHistory: note } }); }, [note, onClinicalDataChange]);
-  return <input aria-label="Clinical note" value={note ?? ''} onChange={(event: any) => { localStorage.setItem('editor-draft-note', event.target.value); setNote(event.target.value); }} />;
+  return <input aria-label="Clinical note" disabled={!!readOnly} value={note ?? ''} onChange={(event: any) => { localStorage.setItem('editor-draft-note', event.target.value); setNote(event.target.value); }} />;
 });
 
 const flush = async () => { await act(async () => { jest.advanceTimersByTime(100); await Promise.resolve(); }); };
@@ -223,11 +223,110 @@ describe('reopening in the same browser after the page died mid-save', () => {
     expect(conflict()).toBeInTheDocument();
   });
 
-  it('still reports a conflict when the receipt cannot be fetched', async () => {
+  it('restores the draft as unsaved when the receipt cannot be fetched', async () => {
     await closeWithoutAnswer('Eczema as a child');
     server(4);
     (apiClient.updateVisit as jest.Mock).mockRejectedValue(Object.assign(new Error('Unable to reach the server'), {}));
     await reopen();
-    expect(conflict()).toBeInTheDocument();
+    expect(conflict()).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Clinical note')).toBeEnabled();
+    expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
+    expect(screen.getByLabelText('Clinical note')).toHaveValue('Eczema as a child');
+  });
+
+  describe('while the receipt is still being fetched', () => {
+    let answer: (value: unknown) => void;
+    const deferReceipt = () => (apiClient.updateVisit as jest.Mock).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const typedAfterClose = async () => {
+      (apiClient.updateVisit as jest.Mock).mockReturnValueOnce(new Promise(() => {}));
+      const view = render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v" userRole="ADMIN" />);
+      await flush(); await flush();
+      await type('Eczema');
+      closeTab();
+      await type('Eczema as a child');
+      view.unmount();
+      (apiClient.updateVisit as jest.Mock).mockClear();
+      server(4, { pastHistory: 'Eczema' });
+    };
+
+    it('holds editing and shows nothing as saved until the receipt answers', async () => {
+      await closeWithoutAnswer('Eczema');
+      server(4, { pastHistory: 'Eczema' });
+      deferReceipt();
+      await reopen();
+      expect(screen.getByLabelText('Clinical note')).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Save Draft' })).toBeDisabled();
+      expect(screen.getByRole('status')).toHaveTextContent('Restoring your last changes…');
+      expect(screen.getByRole('status')).not.toHaveTextContent(/Saved/);
+      await act(async () => { answer({ id: 'v', version: 4, status: 'IN_PROGRESS' }); });
+      await flush();
+      expect(screen.getByLabelText('Clinical note')).toBeEnabled();
+      expect(screen.getByRole('status')).toHaveTextContent(/^Saved/);
+      expect(conflict()).not.toBeInTheDocument();
+    });
+
+    it('sends no save until the receipt answers, then saves on the acknowledged version', async () => {
+      await typedAfterClose();
+      deferReceipt();
+      await reopen();
+      await act(async () => { fireEvent.keyDown(document, { key: 's', ctrlKey: true }); });
+      await act(async () => { jest.advanceTimersByTime(20000); });
+      expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
+      await act(async () => { answer({ id: 'v', version: 4, status: 'IN_PROGRESS' }); });
+      await flush(); await flush();
+      expect(apiClient.updateVisit).toHaveBeenCalledTimes(2);
+      expect(apiClient.updateVisit).toHaveBeenLastCalledWith('v', expect.objectContaining({ version: 4, history: { pastHistory: 'Eczema as a child' } }), expect.anything());
+      expect(conflict()).not.toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent(/^Saved/);
+    });
+
+    it('keeps the edit as unsaved and autosaves it on the acknowledged version', async () => {
+      await typedAfterClose();
+      deferReceipt();
+      await reopen();
+      expect(screen.getByRole('status')).not.toHaveTextContent(/Saved/);
+      await act(async () => { answer({ id: 'v', version: 4, status: 'IN_PROGRESS' }); });
+      await flush();
+      expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
+      await act(async () => { jest.advanceTimersByTime(8000); });
+      expect(apiClient.updateVisit).toHaveBeenLastCalledWith('v', expect.objectContaining({ version: 4, history: { pastHistory: 'Eczema as a child' } }), expect.anything());
+      expect(conflict()).not.toBeInTheDocument();
+    });
+
+    it('gives the form back as unsaved when the receipt does not answer in time, and ignores a late answer', async () => {
+      await closeWithoutAnswer('Eczema as a child');
+      server(4, { pastHistory: 'Eczema as a child' });
+      deferReceipt();
+      await reopen();
+      expect(screen.getByLabelText('Clinical note')).toBeDisabled();
+      await act(async () => { jest.advanceTimersByTime(8000); });
+      expect(screen.getByLabelText('Clinical note')).toBeEnabled();
+      expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
+      expect(conflict()).not.toBeInTheDocument();
+      await type('Eczema as a child, resolved');
+      await act(async () => { answer({ id: 'v', version: 4, status: 'IN_PROGRESS' }); });
+      await flush();
+      expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
+      expect(screen.getByLabelText('Clinical note')).toHaveValue('Eczema as a child, resolved');
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Draft' })); });
+      expect(apiClient.updateVisit).toHaveBeenLastCalledWith('v', expect.objectContaining({ history: { pastHistory: 'Eczema as a child, resolved' } }), expect.anything());
+    });
+
+    it('keeps the receipt in the draft after giving up, so a later reopen can still use it', async () => {
+      const { body, key } = await closeWithoutAnswer('Eczema as a child');
+      server(4, { pastHistory: 'Eczema as a child' });
+      (apiClient.updateVisit as jest.Mock).mockRejectedValueOnce(Object.assign(new Error('Unable to reach the server'), {}));
+      const view = render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v" userRole="ADMIN" />);
+      await flush(); await flush();
+      await type('Eczema as a child, and more');
+      view.unmount();
+      (apiClient.updateVisit as jest.Mock).mockClear();
+      (apiClient.updateVisit as jest.Mock).mockResolvedValue({ id: 'v', version: 4, status: 'IN_PROGRESS' });
+      await reopen();
+      expect(apiClient.updateVisit).toHaveBeenCalledWith('v', body, { idempotencyKey: key });
+      expect(conflict()).not.toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
+      expect(screen.getByLabelText('Clinical note')).toHaveValue('Eczema as a child, and more');
+    });
   });
 });
