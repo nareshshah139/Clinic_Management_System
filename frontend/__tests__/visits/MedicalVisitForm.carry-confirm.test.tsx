@@ -481,6 +481,16 @@ describe('reopening while the receipt for the close save is still pending', () =
     expect(within(confirm).getAllByRole('listitem').map((item) => item.textContent)).toContain('2 medicines');
     expect(apiClient.completeVisit).not.toHaveBeenCalled();
   });
+  it('still asks about the carried items when the receipt never answers and the form is given back', async () => {
+    await closeAfterCarrying();
+    reopenWithDeferredReceipt();
+    await screen.findByText('Restoring your last changes…');
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Consultation' }, { timeout: 12_000 }), { button: 0, ctrlKey: false });
+    await screen.findByRole('textbox', { name: 'Diagnosis' });
+    await waitFor(() => expect(completeButton()).toBeEnabled());
+    await pressComplete();
+    expect(within(await dialog()).getAllByRole('listitem').map((item) => item.textContent)).toContain('2 medicines');
+  });
 });
 
 describe('a learned plan never fills a completed visit', () => {

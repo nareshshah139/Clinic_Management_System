@@ -222,6 +222,16 @@ const createDraftStorageKey = (
   return parts.join(':');
 };
 
+const storedCloseSave = (key: string | null) => {
+  if (typeof window === 'undefined' || !key) return null;
+  try {
+    const record = JSON.parse(window.localStorage.getItem(key) ?? 'null');
+    return record?.version === DRAFT_STORAGE_VERSION && record.closeSave?.version === record.data?.visitVersion ? record.closeSave as CloseSave : null;
+  } catch {
+    return null;
+  }
+};
+
 const withoutSavedMedicines = (draft: MedicalVisitDraftState): MedicalVisitDraftState => {
   const { treatmentPlan, ...rest } = (draft.prescriptionClinical ?? {}) as { treatmentPlan?: { dermatology?: Record<string, unknown> } };
   const { medicationPlan: _saved, ...dermatology } = treatmentPlan?.dermatology ?? {};
@@ -311,8 +321,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
   // A completed visit opens locked. Edit visit unlocks it until Save changes, a reload or leaving.
   const [amending, setAmending] = useState(false);
   const editMode = visitStatus !== 'COMPLETED' ? 'open' : amending ? 'amending' : 'locked';
-  const [reconciling, setReconciling] = useState(false);
-  const canEdit = editMode !== 'locked' && !reconciling;
+  const canEdit = editMode !== 'locked';
   
   const [activeTab, setActiveTab] = useState(() => {
     const permissions: string[] = ROLE_PERMISSIONS[userRole as keyof typeof ROLE_PERMISSIONS] || [];
@@ -645,6 +654,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
     () => createDraftStorageKey(doctorId, patientId, visitId, appointmentId, visitDate),
     [doctorId, patientId, visitId, appointmentId, visitDate]
   );
+  const [reconciling, setReconciling] = useState(() => storedCloseSave(draftStorageKey) !== null);
 
   const hasUnsavedChangesRef = useRef(false);
   const autoSaveTimerRef = useRef<number | null>(null);
@@ -1194,6 +1204,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
       console.warn('Failed to restore visit draft', error);
     }
 
+    if (!reconciliation.current) setReconciling(false);
     lastStorageKeyRef.current = draftStorageKey;
   }, [draftStorageKey, applyDraft, editSignature]);
 
@@ -1574,7 +1585,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
    * prescription record, inside this save lock. If that save fails, the visit MUST NOT complete.
    */
   const save = async (complete = false, requireLatest = false) => {
-    if (editMode === 'locked') {
+    if (!canEdit) {
       toast({ variant: 'warning', title: 'Visit completed', description: 'Choose Edit visit to change a completed visit.' });
       return;
     }
@@ -1591,6 +1602,10 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
       return;
     }
     if (complete) {
+      if (reconciliation.current?.open) {
+        toast({ variant: 'warning', title: 'Restoring your last changes', description: 'Try again in a moment.' });
+        return;
+      }
       if (!hasPermission('all')) {
         toast({
           variant: 'warning',
@@ -1908,6 +1923,10 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
     </li>
   );
 
+  if (reconciling) {
+    return <p className="py-6 text-sm text-muted-foreground" role="status" aria-live="polite">Restoring your last changes…</p>;
+  }
+
   return (
     <div className="min-w-0 space-y-4">
       <div data-visit-bar data-tour="visit-bar" className="sticky -top-4 z-30 -mx-4 space-y-1.5 border-b bg-background px-4 py-1.5 md:-top-6 md:-mx-6 md:px-6">
@@ -1917,7 +1936,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
           </div>
           <div data-tour="visit-save" className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted-foreground" role="status" aria-live="polite">
-              {editMode === 'locked' ? 'Completed. Read only.' : reconciling ? 'Restoring your last changes…' : <>
+              {editMode === 'locked' ? 'Completed. Read only.' : <>
               {editMode === 'amending' && 'Editing a completed visit. '}
               {saveStatus === 'saving' && 'Saving…'}
               {saveStatus === 'autosaving' && 'Auto-saving…'}
@@ -1938,15 +1957,15 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
                 {visitActions}
               </DropdownMenuContent>
             </DropdownMenu>
-            {editMode !== 'locked' ? (
-              <Button variant="outline" size="sm" onClick={() => void save(false)} disabled={saving || reconciling}>
+            {canEdit ? (
+              <Button variant="outline" size="sm" onClick={() => void save(false)} disabled={saving}>
                 {saving ? 'Saving...' : 'Save Draft'}
               </Button>
             ) : (
               <Button variant="outline" size="sm" onClick={() => setAmending(true)}>Edit visit</Button>
             )}
-            {hasPermission('all') && editMode !== 'locked' && (
-              <Button size="sm" onClick={() => void save(true)} disabled={saving || reconciling || !canComplete} aria-describedby={!canComplete ? 'visit-completion-help' : undefined}>
+            {hasPermission('all') && canEdit && (
+              <Button size="sm" onClick={() => void save(true)} disabled={saving || !canComplete} aria-describedby={!canComplete ? 'visit-completion-help' : undefined}>
                 {editMode === 'amending' ? (saving ? 'Saving...' : 'Save changes') : saving ? 'Completing...' : 'Complete Visit'}
               </Button>
             )}
@@ -2210,7 +2229,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
                       teleVideoConsent={teleVideoConsent}
                       onClinicalDataChange={receiveClinicalData}
                       getClinicalSavePatch={getClinicalSavePatch}
-                      shouldPersistDraft={() => !discardDraftRef.current}
+                      shouldPersistDraft={() => !discardDraftRef.current && !reconciliation.current?.open}
                       initialVisitSnapshot={initialVisitSnapshot}
                       onClinicalConflict={blockAutomaticSave}
                       onVisitSaved={(saved) => {

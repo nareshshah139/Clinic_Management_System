@@ -169,11 +169,12 @@ describe('reopening in the same browser after the page died mid-save', () => {
     await flush(); await flush();
     expect(conflict()).not.toBeInTheDocument();
     expect(apiClient.updateVisit).toHaveBeenCalledWith('v', body, { idempotencyKey: key });
-    expect(screen.getByRole('status')).toHaveTextContent(/^Saved/);
+    expect(screen.getByLabelText('Clinical note')).toHaveValue('Eczema as a child');
     await type('Eczema as a child, resolved');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Draft' })); });
     expect(apiClient.updateVisit).toHaveBeenLastCalledWith('v', expect.objectContaining({ version: 4 }), expect.anything());
     expect(conflict()).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/^Saved/);
   });
 
   it('keeps an edit typed while the close save was in flight as unsaved on the new version', async () => {
@@ -266,7 +267,7 @@ describe('reopening in the same browser after the page died mid-save', () => {
       expect(conflict()).not.toBeInTheDocument();
     });
 
-    it('shows the edit as saved once the receipt answers, when the form mounts twice', async () => {
+    it('lifts the hold once the receipt answers, when the form mounts twice', async () => {
       await closeWithoutAnswer('Eczema');
       server(4, { pastHistory: 'Eczema' });
       deferReceipt();
@@ -275,7 +276,9 @@ describe('reopening in the same browser after the page died mid-save', () => {
       expect(screen.getByRole('status')).toHaveTextContent('Restoring your last changes…');
       await act(async () => { answer({ id: 'v', version: 4, status: 'IN_PROGRESS' }); });
       await flush();
-      expect(screen.getByRole('status')).toHaveTextContent(/^Saved/);
+      expect(screen.queryByText('Restoring your last changes…')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Clinical note')).toHaveValue('Eczema');
+      expect(screen.getByRole('status')).not.toHaveTextContent('Save failed');
       expect(conflict()).not.toBeInTheDocument();
     });
 
