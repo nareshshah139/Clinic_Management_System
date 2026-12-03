@@ -265,6 +265,19 @@ describe('reopening in the same browser after the page died mid-save', () => {
       expect(conflict()).not.toBeInTheDocument();
     });
 
+    it('shows the edit as saved once the receipt answers, when the form mounts twice', async () => {
+      await closeWithoutAnswer('Eczema');
+      server(4, { pastHistory: 'Eczema' });
+      deferReceipt();
+      render(<StrictMode><MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v" userRole="ADMIN" /></StrictMode>);
+      await flush(); await flush();
+      expect(screen.getByRole('status')).toHaveTextContent('Restoring your last changes…');
+      await act(async () => { answer({ id: 'v', version: 4, status: 'IN_PROGRESS' }); });
+      await flush();
+      expect(screen.getByRole('status')).toHaveTextContent(/^Saved/);
+      expect(conflict()).not.toBeInTheDocument();
+    });
+
     it('sends no save until the receipt answers, then saves on the acknowledged version', async () => {
       await typedAfterClose();
       deferReceipt();

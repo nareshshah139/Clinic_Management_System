@@ -1177,7 +1177,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
         if (parsed?.version === DRAFT_STORAGE_VERSION && parsed.data) {
           applyDraft(parsed.data);
           if (parsed.closeSave && parsed.closeSave.version === visitVersionRef.current) {
-            restoredCloseSave.current = parsed.closeSave;
+            restoredCloseSave.current ??= parsed.closeSave;
             beginReconciling();
           }
           if (parsed.saved) {
