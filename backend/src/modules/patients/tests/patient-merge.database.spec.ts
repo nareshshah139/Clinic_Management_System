@@ -370,30 +370,27 @@ databaseTests('Patient merge with PostgreSQL', () => {
     expect(await linkedCounts(kept.id)).toEqual(allOnes);
   });
 
-  // Target merge-repoints-unlinked-patient-ids: dispense tasks have no Patient relation to follow.
-  it.failing(
-    'moves pharmacy dispense tasks of the duplicate to the kept patient',
-    async () => {
-      const { kept, duplicate } = await seedDuplicatePair();
-      const task = await prisma.pharmacyDispenseTask.create({
-        data: {
-          branchId,
-          patientId: duplicate.id,
-          patientName: duplicate.name,
-        },
-      });
-      await new PatientDeduplicationService(
-        prisma as any,
-      ).runDuplicatePatientMergeJob();
-      expect(
-        (
-          await prisma.pharmacyDispenseTask.findUniqueOrThrow({
-            where: { id: task.id },
-          })
-        ).patientId,
-      ).toBe(kept.id);
-    },
-  );
+  // merge-repoints-unlinked-patient-ids: dispense tasks have no Patient relation to follow.
+  it('moves pharmacy dispense tasks of the duplicate to the kept patient', async () => {
+    const { kept, duplicate } = await seedDuplicatePair();
+    const task = await prisma.pharmacyDispenseTask.create({
+      data: {
+        branchId,
+        patientId: duplicate.id,
+        patientName: duplicate.name,
+      },
+    });
+    await new PatientDeduplicationService(
+      prisma as any,
+    ).runDuplicatePatientMergeJob();
+    expect(
+      (
+        await prisma.pharmacyDispenseTask.findUniqueOrThrow({
+          where: { id: task.id },
+        })
+      ).patientId,
+    ).toBe(kept.id);
+  });
 
   it('releases the merge lock after every run, so the next run in any process merges again', async () => {
     const other = new PrismaClient({
@@ -431,5 +428,66 @@ databaseTests('Patient merge with PostgreSQL', () => {
     } finally {
       await other.$disconnect();
     }
+  });
+
+  it('gives the kept record the ABHA ID and patient code that only the newer record had', async () => {
+    const kept = await createPatient({ createdAt: new Date('2026-01-01T00:00:00Z') });
+    const duplicate = await createPatient({
+      createdAt: new Date('2026-02-01T00:00:00Z'),
+      abhaId: '12345678901234',
+      patientCode: 'Q7R2Z',
+    });
+
+    const summary = await new PatientDeduplicationService(prisma as any).runDuplicatePatientMergeJob();
+
+    expect(summary).toMatchObject({ duplicateGroupsMerged: 1, patientsArchived: 1 });
+    expect(await prisma.patient.findUniqueOrThrow({ where: { id: kept.id } })).toMatchObject({
+      isArchived: false,
+      abhaId: '12345678901234',
+      patientCode: 'Q7R2Z',
+    });
+    expect(await prisma.patient.findUniqueOrThrow({ where: { id: duplicate.id } })).toMatchObject({
+      isArchived: true,
+      abhaId: null,
+      patientCode: null,
+    });
+  });
+
+  it('still merges the next group when one group fails, then reports the failure', async () => {
+    const pairs = [] as { kept: { id: string }; duplicate: { id: string } }[];
+    for (const [name, phone] of [['Asha Rao', '9876543210'], ['Meera Nair', '9123456789']]) {
+      const kept = await createPatient({ name, phone, createdAt: new Date('2026-01-01T00:00:00Z') });
+      const duplicate = await createPatient({ name, phone, createdAt: new Date('2026-02-01T00:00:00Z') });
+      await seedLinkedRows(kept.id, `${name}-kept`, new Date('2026-03-10T00:00:00Z'), 1);
+      await seedLinkedRows(duplicate.id, `${name}-dup`, new Date('2026-03-01T00:00:00Z'), 1);
+      pairs.push({ kept, duplicate });
+    }
+    const realTransaction = prisma.$transaction.bind(prisma) as any;
+    let failingPatient: string | undefined;
+    jest.spyOn(prisma, '$transaction').mockImplementation(((fn: any, options: any) =>
+      realTransaction(async (tx: any) => {
+        const failingTx = new Proxy(tx, {
+          get(target, prop) {
+            if (prop !== 'referral') return target[prop];
+            return {
+              updateMany: async (args: any) => {
+                failingPatient ??= args.where.patientId;
+                if (args.where.patientId === failingPatient) throw new Error('referral store unavailable');
+                return target.referral.updateMany(args);
+              },
+            };
+          },
+        });
+        return fn(failingTx);
+      }, options)) as any);
+
+    await expect(new PatientDeduplicationService(prisma as any).runDuplicatePatientMergeJob()).rejects.toThrow('referral store unavailable');
+
+    const merged = [];
+    for (const { kept, duplicate } of pairs) {
+      merged.push((await prisma.patient.findUniqueOrThrow({ where: { id: duplicate.id } })).isArchived);
+      expect(await linkedCounts(kept.id)).toEqual(merged[merged.length - 1] ? allTwos : allOnes);
+    }
+    expect(merged.sort()).toEqual([false, true]);
   });
 });

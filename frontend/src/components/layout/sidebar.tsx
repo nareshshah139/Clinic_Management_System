@@ -31,10 +31,12 @@ import {
   ReceiptIndianRupee,
   CreditCard,
   History,
+  Mail,
 } from "lucide-react";
 import { FEE_LIST_PATH } from "@/components/appointments/appointment-billing-view";
 import { PROCEDURES_PATH, useProcedureMenu } from "@/components/procedures/procedure-access";
 import { AUDIT_LOGS_PATH } from "@/components/audit-logs/audit-log-model";
+import { INBOX_PATH } from "@/lib/inbox";
 
 type PharmacySidebarSection = "desk" | "counter";
 
@@ -58,6 +60,12 @@ const navigation: NavigationItem[] = [
     href: "/dashboard",
     icon: Home,
     capability: "dashboard",
+  },
+  {
+    name: "Inbox", section: "Overview",
+    href: INBOX_PATH,
+    icon: Mail,
+    capability: "inbox",
   },
   {
     name: "Patients", section: "Clinical",

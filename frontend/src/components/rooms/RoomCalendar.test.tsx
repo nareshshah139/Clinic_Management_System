@@ -89,9 +89,9 @@ it('fetches the picked date and ignores a slower earlier response', async () => 
   const picker = await screen.findByLabelText('Date');
 
   fireEvent.change(picker, { target: { value: '2031-03-04' } });
-  await waitFor(() => expect(apiClient.getRoomSchedule).toHaveBeenCalledWith('r0', '2031-03-04'));
+  await waitFor(() => expect(apiClient.getRoomSchedule).toHaveBeenCalledWith('r0', '2031-03-04', 'CONFIRMED'));
   fireEvent.change(picker, { target: { value: '2031-03-05' } });
-  await waitFor(() => expect(apiClient.getRoomSchedule).toHaveBeenCalledWith('r0', '2031-03-05'));
+  await waitFor(() => expect(apiClient.getRoomSchedule).toHaveBeenCalledWith('r0', '2031-03-05', 'CONFIRMED'));
   expect((await screen.findAllByText('Fresh Patient')).length).toBeGreaterThan(0);
   expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Wednesday, 5 March 2031');
 
@@ -135,4 +135,18 @@ it('does not count a room whose schedule failed to load as free', async () => {
   expect(statValue('Occupied')).toBe('—');
   expect(statValue('Appointments')).toBe('—');
   expect(screen.getAllByText('Not loaded')).toHaveLength(1);
+});
+
+it('shows only confirmed bookings, so a booking still to confirm does not occupy a room', async () => {
+  const toConfirm = { ...booking, id: 'a2', slot: '11:00-11:30', status: 'SCHEDULED', patient: { id: 'p2', name: 'Unconfirmed Uma' } };
+  const confirmed = { ...booking, id: 'a1', patient: { id: 'p1', name: 'Confirmed Chitra' } };
+  jest.mocked(apiClient.getRoomSchedule).mockImplementation((async (roomId: string, _date: string, calendar?: string) => ({
+    appointments: roomId === 'r0' ? [confirmed, toConfirm].filter((a) => !calendar || (calendar === 'CONFIRMED') === (a.status !== 'SCHEDULED')) : [],
+  })) as never);
+  render(<RoomCalendar />);
+  expect((await screen.findAllByText('Confirmed Chitra')).length).toBeGreaterThan(0);
+  expect(screen.queryByText('Unconfirmed Uma')).toBeNull();
+  expect(statValue('Appointments')).toBe('1');
+  expect(statValue('Occupied')).toBe('1');
+  expect(statValue('Available')).toBe('2');
 });

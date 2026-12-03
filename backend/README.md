@@ -53,11 +53,37 @@ WHATSAPP_PHONE_NUMBER_ID="your-meta-whatsapp-phone-number-id"
 # Optional – enable "Report a problem" (files GitHub issues; screenshots are committed to a branch of the attachments repo)
 GITHUB_ISSUES_TOKEN="fine-grained-token-with-issues-and-contents-write"
 GITHUB_ISSUES_REPO="nareshshah139/Clinic_Management_System"
+GITHUB_CODE_REPO="nareshshah139/Clinic_Management_System" # where deploys are compared and pull requests read; same default as GITHUB_ISSUES_REPO
 GITHUB_ISSUES_ATTACHMENTS_REPO="nareshshah139/clinic-issue-attachments" # keep private (screenshots may show patient data); this is the default
 GITHUB_ISSUES_ATTACHMENTS_BRANCH="issue-attachments"
+# Optional – lets the developer's GitHub comments and closes reach the reporter's inbox (see below)
+GITHUB_WEBHOOK_SECRET="long-random-string"
 ```
 
 The application performs a startup validation and will refuse to boot if `DATABASE_URL` or `JWT_SECRET` are missing. Missing optional values log helpful warnings.
+
+### Issue replies in the inbox
+
+Each reported issue opens an inbox thread for the reporter. A staff reply in that thread is posted to the issue as a comment, and the developer's comments and closes on GitHub arrive in the thread. Only comments from the repository's owner, members and collaborators are delivered. Without `GITHUB_WEBHOOK_SECRET` the webhook answers `503` and nothing arrives.
+
+In the issues repo, open Settings, Webhooks, Add webhook:
+
+- Payload URL: `<backend-base>/integrations/github/webhook`
+- Content type: `application/json`
+- Secret: the value of `GITHUB_WEBHOOK_SECRET`
+- Events: Issues and Issue comments
+
+To move issues to a private repo such as `nareshshah139/clinic-management-issues`:
+
+1. Create the repo and give the `GITHUB_ISSUES_TOKEN` token Issues write access to it. Keep its read access to the code repo for deploy notices.
+2. Set `GITHUB_ISSUES_REPO` to the new repo and leave `GITHUB_CODE_REPO` on the code repo.
+3. Move the webhook: add it to the new repo as above, with the same secret, and delete it from the old one.
+4. Close issues from pull requests with `Fixes nareshshah139/clinic-management-issues#<n>`. A bare `Fixes #<n>` no longer notifies once the two repos differ.
+
+### Deploy notices in the inbox
+
+When the server boots on a deploy it has not announced, it posts a message from Claude into the inbox thread of every issue closed by a pull request merged since the last announced deploy. It reads `Fixes #<issue>` (or `Fixes owner/repo#<issue>`, or an issue link) and the `## For staff` section from the pull request body, falling back to a standard line. Only issues in `GITHUB_ISSUES_REPO` count, and a bare `#<issue>` only while it equals `GITHUB_CODE_REPO`; pull requests and commits are read from `GITHUB_CODE_REPO`.
+The deploy is `DEPLOY_COMMIT_SHA`, else the `RAILWAY_GIT_COMMIT_SHA` that Railway sets. With neither, or without `GITHUB_ISSUES_TOKEN`, nothing is announced, and the first deploy it sees only sets a baseline.
 
 ### Transcription models
 

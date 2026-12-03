@@ -26,6 +26,19 @@ async function upsertPermission(name: string) {
   });
 }
 
+export async function backfillUserPermissions(client: PrismaClient = prisma) {
+  // Backfill: assign default permissions for users by role only when stored permissions are still null or empty
+  for (const [roleName, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+    await client.user.updateMany({
+      where: {
+        role: roleName as UserRole,
+        OR: [{ permissions: null }, { permissions: '' }],
+      },
+      data: { permissions: JSON.stringify(permissions) },
+    });
+  }
+}
+
 async function main() {
   // Create Permission records (flat list)
   const allPerms = new Set<string>();
@@ -44,18 +57,13 @@ async function main() {
     });
   }
 
-  // Backfill: assign default permissions for users by role if they don't have explicit permissions
-  const users = await prisma.user.findMany({ select: { id: true, role: true, permissions: true } });
-  for (const u of users) {
-    if (!u.permissions) {
-      const defaults = ROLE_PERMISSIONS[u.role as UserRole] || [];
-      await prisma.user.update({ where: { id: u.id }, data: { permissions: JSON.stringify(defaults) } });
-    }
-  }
+  await backfillUserPermissions(prisma);
 
   console.log('RBAC roles/permissions seeded successfully');
 }
 
-main().finally(async () => {
-  await prisma.$disconnect();
-});
+if (require.main === module) {
+  main().finally(async () => {
+    await prisma.$disconnect();
+  });
+}

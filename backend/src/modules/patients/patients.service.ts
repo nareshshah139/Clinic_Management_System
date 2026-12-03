@@ -11,6 +11,7 @@ import { Prisma } from '@prisma/client';
 import { generatePatientCode } from '../../shared/ids/patient-code.util';
 import { readUpcomingAppointments } from '../appointments/upcoming-appointments';
 import type { PatientSortField, PatientSortOrder } from './dto/list-patients-sort.dto';
+import { abhaKey, patientIdentity } from './patient-identity';
 
 const PATIENT_LIST_SELECT = {
   id: true,
@@ -144,16 +145,83 @@ export class PatientsService {
       dob = this.ageToApproximateDob(resolvedAge);
     }
 
-    return this.prisma.$transaction((tx) =>
-      this.createPatientWithCode(tx, {
+    return this.prisma.$transaction(async (tx) => {
+      await this.assertNotRegistered(tx, branchId, rest.name, normalizedPhone, rest.abhaId);
+      return this.createPatientWithCode(tx, {
         ...rest,
         phone: normalizedPhone,
         branchId,
         dob,
         age: resolvedAge,
         primaryDoctorId,
-      }),
-    );
+      });
+    });
+  }
+
+  private async assertNotRegistered(tx: Prisma.TransactionClient, branchId: string, name: string, phone: string, abhaId?: string) {
+    const identity = patientIdentity(name, phone);
+    const submittedAbha = abhaKey(abhaId);
+    if (identity) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`patient-identity:${branchId}:${identity.phone}`}))`;
+    if (submittedAbha) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`patient-abha:${branchId}:${submittedAbha}`}))`;
+    const holders = submittedAbha ? await this.findAbhaHolders(tx, branchId, submittedAbha) : [];
+    if (holders.length > 0 && !this.closestHolders(holders, identity).length) {
+      throw new ConflictException({
+        message: 'This ABHA number is already registered to another patient. Check the number, or find the patient by search.',
+      });
+    }
+    const candidates = holders.length
+      ? this.closestHolders(holders, identity)
+      : identity ? await this.findSamePerson(tx, branchId, identity, submittedAbha) : [];
+    if (candidates.length === 0) return;
+    if (candidates.some((one) => candidates.some((other) => this.distinguishable(one, other)))) {
+      throw new ConflictException({
+        message: 'More than one patient matches these details. Search for the patient by name or phone and pick them from the list.',
+      });
+    }
+    throw new ConflictException({
+      message: `${candidates[0].name} (${candidates[0].phone}) is already registered in this branch.`,
+      existingPatient: candidates[0],
+    });
+  }
+
+  private hasNameAndPhone(patient: { name: string; phone: string }, identity: { phone: string; name: string }) {
+    const held = patientIdentity(patient.name, patient.phone);
+    return held?.name === identity.name && held?.phone === identity.phone;
+  }
+
+  private closestHolders<T extends { name: string; phone: string }>(holders: T[], identity: { phone: string; name: string } | null): T[] {
+    if (!identity) return [];
+    const sameName = (holder: T) => patientIdentity(holder.name, holder.phone)?.name.trim() === identity.name.trim();
+    const samePhone = (holder: T) => patientIdentity(holder.name, holder.phone)?.phone === identity.phone;
+    const both = holders.filter((holder) => sameName(holder) && samePhone(holder));
+    if (both.length) return both;
+    return holders.length === 1 && (sameName(holders[0]) || samePhone(holders[0])) ? holders : [];
+  }
+
+  private distinguishable(one: { name: string; phone: string; abhaId: string | null }, other: { name: string; phone: string; abhaId: string | null }) {
+    const [a, b] = [patientIdentity(one.name, one.phone), patientIdentity(other.name, other.phone)];
+    const [keyA, keyB] = [abhaKey(one.abhaId), abhaKey(other.abhaId)];
+    return a?.name !== b?.name || a?.phone !== b?.phone || (keyA !== '' && keyB !== '' && keyA !== keyB);
+  }
+
+  private async findAbhaHolders(tx: Prisma.TransactionClient, branchId: string, key: string) {
+    const sameDigits = await tx.$queryRaw<{ id: string; abhaId: string }[]>`
+      SELECT id, "abhaId" FROM patients
+      WHERE "branchId" = ${branchId} AND "isArchived" = false AND regexp_replace("abhaId", '[^0-9]', '', 'g') = ${key}`;
+    const holders = sameDigits.filter((row) => abhaKey(row.abhaId) === key);
+    return tx.patient.findMany({ where: { id: { in: holders.map((row) => row.id) } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  }
+
+  private async findSamePerson(tx: Prisma.TransactionClient, branchId: string, identity: { phone: string; name: string }, submittedAbha: string) {
+    const sharingPhone = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM patients
+      WHERE "branchId" = ${branchId} AND "isArchived" = false AND regexp_replace(phone, '[^0-9]', '', 'g') = ${identity.phone}`;
+    const sameName = (
+      await tx.patient.findMany({ where: { id: { in: sharingPhone.map((row) => row.id) } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })
+    ).filter((patient) => this.hasNameAndPhone(patient, identity));
+    if (!submittedAbha) return sameName;
+    const exact = sameName.filter((patient) => abhaKey(patient.abhaId) === submittedAbha);
+    return exact.length ? exact : sameName.filter((patient) => !abhaKey(patient.abhaId));
   }
 
   private async resolvePrimaryDoctor(doctorId: string | null | undefined, branchId: string): Promise<string | null> {

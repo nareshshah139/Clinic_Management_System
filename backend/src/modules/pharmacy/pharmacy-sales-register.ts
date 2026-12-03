@@ -112,6 +112,7 @@ export type ClinicIdentity = {
   phone?: string;
   gstin?: string;
   drugLicence?: string;
+  hours?: string;
 };
 
 export type BranchRecord = {
@@ -123,6 +124,7 @@ export type BranchRecord = {
   phone: string | null;
   gstNumber: string | null;
   licenseNumber: string | null;
+  openingHours: string | null;
 };
 
 export type PharmacyBillRecord = {
@@ -207,6 +209,7 @@ export function clinicIdentity(branch: BranchRecord): ClinicIdentity {
     ['phone', text(branch.phone)],
     ['gstin', text(branch.gstNumber)],
     ['drugLicence', text(branch.licenseNumber)],
+    ['hours', text(branch.openingHours)],
   ];
   return {
     name: branch.name,

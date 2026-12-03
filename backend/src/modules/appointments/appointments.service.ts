@@ -909,7 +909,7 @@ export class AppointmentsService {
     };
   }
 
-  async getRoomSchedule(roomId: string, date: string, branchId: string) {
+  async getRoomSchedule(roomId: string, date: string, branchId: string, calendar?: AppointmentCalendar) {
     // Validate room exists and belongs to branch
     const room = await this.prisma.room.findFirst({
       where: { id: roomId, branchId, isActive: true },
@@ -926,9 +926,9 @@ export class AppointmentsService {
           lte: new Date(`${date}T23:59:59.999Z`),
         },
         // Do not include cancelled appointments in the schedule view
-        status: {
-          not: AppointmentStatus.CANCELLED,
-        },
+        status: calendar
+          ? { in: [...CALENDAR_STATUSES[calendar]] }
+          : { not: AppointmentStatus.CANCELLED },
         branchId,
       },
       include: {

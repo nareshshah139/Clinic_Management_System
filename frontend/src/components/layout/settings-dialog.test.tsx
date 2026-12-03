@@ -321,6 +321,14 @@ describe('Clinic section', () => {
     expect(screen.getByRole('button', { name: 'Save clinic details' })).toBeDisabled();
   });
 
+  it('saves the opening hours printed at the foot of every bill', async () => {
+    const { user } = await openClinic();
+    await user.type(screen.getByLabelText('Opening hours'), 'Mon – Sat: 10:00 AM – 7:00 PM · Sunday: Closed');
+    await user.click(screen.getByRole('button', { name: 'Save clinic details' }));
+
+    await waitFor(() => expect(api.updateClinicDetails).toHaveBeenCalledWith('branch-1', { openingHours: 'Mon – Sat: 10:00 AM – 7:00 PM · Sunday: Closed' }));
+  });
+
   it('refuses a blank clinic name without calling the server', async () => {
     const { user, name } = await openClinic();
     await user.clear(name);

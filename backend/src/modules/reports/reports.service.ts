@@ -1189,10 +1189,11 @@ export class ReportsService {
    */
   async getSystemAlerts(branchId: string, viewer: { id?: string; role?: string }): Promise<any> {
     const grants = await viewerGrants(this.prisma, viewer);
+    const stockOnly = viewer.role === 'PHARMACIST';
     const sees = {
-      invoices: grants.has('billing:invoice:read'),
-      payments: grants.has('billing:payment:read'),
-      appointments: grants.has('appointments:read'),
+      invoices: !stockOnly && grants.has('billing:invoice:read'),
+      payments: !stockOnly && grants.has('billing:payment:read'),
+      appointments: !stockOnly && grants.has('appointments:read'),
       lowStock: grants.has('inventory:alerts:lowStock'),
       expiry: grants.has('inventory:alerts:expiry'),
     };

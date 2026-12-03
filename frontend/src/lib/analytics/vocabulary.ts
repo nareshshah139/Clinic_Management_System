@@ -36,6 +36,7 @@ export const PAGE_ROUTES = [
   '/dashboard/audit-logs',
   '/dashboard/billing',
   '/dashboard/fees',
+  '/dashboard/inbox',
   '/dashboard/inventory',
   '/dashboard/inventory-updates',
   '/dashboard/patients',

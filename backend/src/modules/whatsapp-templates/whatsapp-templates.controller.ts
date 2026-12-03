@@ -1,5 +1,18 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Request, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Request,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Allow } from 'class-validator';
 import { Roles } from '../../shared/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
@@ -34,7 +47,10 @@ class GenerateTemplateBody {
 }
 
 class SendTestBody {
-  to!: string; // E.164
+  @Allow()
+  to!: string;
+
+  @Allow()
   variables?: Record<string, string>;
 }
 
@@ -95,6 +111,11 @@ export class WhatsAppTemplatesController {
   @Roles(UserRole.ADMIN, UserRole.DOCTOR)
   @ApiOperation({ summary: 'Send a test WhatsApp message using this template' })
   async sendTest(@Param('id') id: string, @Body() body: SendTestBody, @Request() req: any) {
+    const to = body?.to;
+    if (typeof to !== 'string' || !/^\+[1-9]\d{1,14}$/.test(to)) {
+      throw new BadRequestException('to must be in E.164 format');
+    }
+
     const role: string = req.user?.role;
     const isAdminOrOwner = role === 'ADMIN' || role === 'OWNER';
     return this.svc.sendTest({
@@ -102,10 +123,8 @@ export class WhatsAppTemplatesController {
       branchId: req.user.branchId,
       requesterId: req.user.id,
       isAdminOrOwner,
-      toPhoneE164: body.to,
+      toPhoneE164: to,
       variables: body.variables,
     });
   }
 }
-
-

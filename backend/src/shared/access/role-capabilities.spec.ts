@@ -6,6 +6,7 @@ import { AuthController } from '../../modules/auth/auth.controller';
 import { AppointmentsController } from '../../modules/appointments/appointments.controller';
 import { BillingController } from '../../modules/billing/billing.controller';
 import { ClinicFeesController } from '../../modules/billing/clinic-fees.controller';
+import { InboxController } from '../../modules/inbox/inbox.controller';
 import { InventoryWorkflowController } from '../../modules/inventory/inventory-workflow.controller';
 import { PatientsController } from '../../modules/patients/patients.controller';
 import { PharmacyPartnerSalesController } from '../../modules/pharmacy/pharmacy-partner-sales.controller';
@@ -39,6 +40,7 @@ const FIRST_READS: Record<Exclude<Capability, 'dashboard' | 'backup'>, FirstRead
   users: [read(UsersController, 'findAllUsers')],
   fees: [read(ClinicFeesController, 'list')],
   'audit-logs': [read(AuditLogsController, 'findAll'), read(AuditLogsController, 'getStatistics'), read(UsersController, 'findAllUsers')],
+  inbox: [read(InboxController, 'threads')],
 };
 
 const reflector = new Reflector();
@@ -74,12 +76,18 @@ describe('the role capability table the sidebar and the home dashboard read', ()
     expect(rolesWith(capability).filter((role) => !admitted.includes(role))).toEqual([]);
   });
 
-  it.each(['appointments', 'rooms', 'pharmacy-desk', 'pharmacy-counter', 'pharmacy-sales', 'pharmacy-reports', 'reports'] as const)(
+  it.each(['appointments', 'rooms', 'pharmacy-desk', 'pharmacy-counter', 'pharmacy-sales', 'pharmacy-reports', 'reports', 'inbox'] as const)(
     'offers %s to every role the guards admit, so no admitted role is left without the link',
     async (capability) => {
       expect(rolesWith(capability)).toEqual(await admittedRoles(capability));
     },
   );
+
+  it('keeps the inbox closed to the roles the sidebar never offers it to', async () => {
+    for (const role of ['LAB_TECH', 'PATIENT'] as Role[]) {
+      expect(await admits(FIRST_READS.inbox[0], role)).toBe(false);
+    }
+  });
 
   it('keeps the guards refusing the roles the audit found offered pages they cannot open', async () => {
     expect(await admits(read(PharmacySalesRegisterController, 'list'), 'MANAGER')).toBe(false);

@@ -215,6 +215,7 @@ interface Props {
   readOnly?: boolean;
   syncPrescriptionRef?: React.Ref<(savedVisitId: string) => Promise<void>>;
   pendingCarryRef?: React.Ref<() => PendingCarry | null>;
+  onItemsRebased?: () => void;
   onChangeChiefComplaints?: (value: string) => void;
   onChangeContentOffset?: (x: number, y: number) => void;
   designAids?: {
@@ -384,7 +385,7 @@ function printablePagesHtml(container: Element) {
  * Removing a medicine row MUST close any open medicine search, so matches typed for the removed row
  * can never be picked into the row that moves into its place.
  */
-function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, visitId, doctorId, doctorName, userRole = 'DOCTOR', onCreated, onClinicalDataChange, getClinicalSavePatch, onVisitSaved, onClinicalConflict, shouldPersistDraft, initialVisitSnapshot, onBeforeExport, holdVisitSave, readOnly = false, syncPrescriptionRef, pendingCarryRef, onPreview, reviewDate, printBgUrl, printTopMarginPx, printLeftMarginPx, printRightMarginPx, printBottomMarginPx, contentOffsetXPx, contentOffsetYPx, onChangeReviewDate, refreshKey, standalone = false, standaloneReason, includeSections: includeSectionsProp, onChangeIncludeSections, ensureVisitId, onChangeChiefComplaints, onChangeContentOffset, designAids, paperPreset, grayscale, bleedSafe, frames, onChangeFrames, patient, onSummaryChange, vitalsExtra, investigationResults, toolbarTarget, applyExtraVitals }: Props) {
+function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, visitId, doctorId, doctorName, userRole = 'DOCTOR', onCreated, onClinicalDataChange, getClinicalSavePatch, onVisitSaved, onClinicalConflict, shouldPersistDraft, initialVisitSnapshot, onBeforeExport, holdVisitSave, readOnly = false, syncPrescriptionRef, pendingCarryRef, onItemsRebased, onPreview, reviewDate, printBgUrl, printTopMarginPx, printLeftMarginPx, printRightMarginPx, printBottomMarginPx, contentOffsetXPx, contentOffsetYPx, onChangeReviewDate, refreshKey, standalone = false, standaloneReason, includeSections: includeSectionsProp, onChangeIncludeSections, ensureVisitId, onChangeChiefComplaints, onChangeContentOffset, designAids, paperPreset, grayscale, bleedSafe, frames, onChangeFrames, patient, onSummaryChange, vitalsExtra, investigationResults, toolbarTarget, applyExtraVitals }: Props) {
   const visitVersionRef = useRef<number | undefined>(undefined);
   const initialVisitSnapshotRef = useRef(initialVisitSnapshot);
   const dirtyClinicalFields = useRef(new Set<string>());
@@ -1443,8 +1444,10 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
           if (Array.isArray(savedItems)) {
             const recordItems = savedItems.map(mapPrevRxItem).filter(Boolean) as PrescriptionItemForm[];
             recordItemsKey.current = JSON.stringify(recordItems.map(toItemPayload));
-            if (res.status === 'COMPLETED') setItems(recordItems);
-            else if (!items.some(item => item.drugName.trim())) hydrateItems(recordItems);
+            if (res.status === 'COMPLETED') {
+              hydrateItems(recordItems, undefined, true);
+              onItemsRebased?.();
+            } else if (!items.some(item => item.drugName.trim())) hydrateItems(recordItems);
           }
           if (!followUpInstructions && res.prescription.instructions) hydrateFollowUpInstructions(res.prescription.instructions);
         }

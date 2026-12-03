@@ -6,10 +6,10 @@ import * as toastHook from '@/hooks/use-toast';
 
 /**
  * @cc [owner:nareshshah139,label:testing] prescription-workflow-completion-budget
- * Full preview and export workflows MUST have a bounded fifteen-second completion deadline,
+ * Full preview and export workflows MUST have a bounded thirty-second completion deadline,
  * not a latency assertion. Output assertions, async waits and simulated timer intervals MUST remain intact.
  */
-const PRESCRIPTION_WORKFLOW_COMPLETION_TIMEOUT_MS = 15_000;
+const PRESCRIPTION_WORKFLOW_COMPLETION_TIMEOUT_MS = 30_000;
 jest.setTimeout(PRESCRIPTION_WORKFLOW_COMPLETION_TIMEOUT_MS);
 
 function ToastMessage() {

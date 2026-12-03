@@ -15,6 +15,7 @@ export interface ApiError extends Error {
 }
 
 import type {
+  AppointmentCalendar,
   ClinicDetails,
   DrugInventoryCatalogRow,
   DrugInventoryChangeRequest,
@@ -25,6 +26,7 @@ import type {
   UserPermissions,
 } from './types';
 import type { InventoryItemRequest, InventoryItemRequestStatus, PendingApprovalResponse } from './inventory-item-requests';
+import type { InboxKind, InboxNewerMessages, InboxOlderMessages, InboxStaff, InboxThreadDetail, InboxThreadPage, InboxUnread, SentInboxMessage } from './inbox';
 
 export type DoctorLetterhead = { id: string; url: string; source: 'uploaded' | 'bundled' };
 
@@ -538,8 +540,8 @@ export class ApiClient {
     return this.delete(`/appointments/rooms/${roomId}`);
   }
 
-  async getRoomSchedule(roomId: string, date: string) {
-    return this.get<import('./types').RoomSchedule>(`/appointments/room/${roomId}/schedule`, { date });
+  async getRoomSchedule(roomId: string, date: string, calendar?: AppointmentCalendar) {
+    return this.get<import('./types').RoomSchedule>(`/appointments/room/${roomId}/schedule`, { date, calendar });
   }
 
   // Visits
@@ -1316,6 +1318,42 @@ export class ApiClient {
 
   async disconnectGoogleCalendar() {
     return this.post('/google-calendar/disconnect', {});
+  }
+
+  async getInboxRecipients() {
+    return this.get<InboxStaff[]>('/inbox/recipients');
+  }
+
+  async getInboxThreads(params?: { kind?: InboxKind; cursor?: string; limit?: number }) {
+    return this.get<InboxThreadPage>('/inbox/threads', params);
+  }
+
+  async getInboxUnreadCount() {
+    return this.get<InboxUnread>('/inbox/unread-count');
+  }
+
+  async getInboxThread(id: string) {
+    return this.get<InboxThreadDetail>(`/inbox/threads/${id}`);
+  }
+
+  async getInboxMessagesBefore(threadId: string, before: string) {
+    return this.get<InboxOlderMessages>(`/inbox/threads/${threadId}/messages`, { before });
+  }
+
+  async getInboxMessagesAfter(threadId: string, after: string) {
+    return this.get<InboxNewerMessages>(`/inbox/threads/${threadId}/messages`, { after });
+  }
+
+  async createInboxThread(data: { recipientIds: string[]; subject?: string; body: string }) {
+    return this.post<InboxThreadDetail>('/inbox/threads', data);
+  }
+
+  async sendInboxMessage(threadId: string, body: string) {
+    return this.post<SentInboxMessage>(`/inbox/threads/${threadId}/messages`, { body });
+  }
+
+  async markInboxThreadRead(threadId: string) {
+    return this.post<{ lastReadAt: string }>(`/inbox/threads/${threadId}/read`, {});
   }
 }
 

@@ -25,9 +25,9 @@ import {
 } from '@/lib/voice-bar';
 import {
   flashFilledElements,
-  fetchVoiceFillStatus,
   mergeVoiceFillFields,
   requestVoiceFillFromText,
+  useVoiceFillAvailable,
 } from '@/lib/voice-fill';
 import { useVoiceBar } from './VoiceBarProvider';
 import { VoiceCommandDialog } from './VoiceCommandDialog';
@@ -194,7 +194,7 @@ export function VoiceBar() {
   const { active, state, dispatch, collapsed, setCollapsed, pendingFocus } = useVoiceBar();
   const [text, setText] = useState('');
   const [toCommand, setToCommand] = useState(false);
-  const [available, setAvailable] = useState(false);
+  const available = useVoiceFillAvailable();
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const stripRef = useRef<HTMLButtonElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -215,16 +215,6 @@ export function VoiceBar() {
   activeRef.current = active;
   const idPrefix = useId();
   const shown = available && !!user;
-
-  useEffect(() => {
-    let cancelled = false;
-    void fetchVoiceFillStatus().then((ok) => {
-      if (!cancelled) setAvailable(ok);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     const target = pendingFocus.current;

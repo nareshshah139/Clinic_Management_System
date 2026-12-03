@@ -1,7 +1,14 @@
 import { Injectable, BadRequestException, NotFoundException, ConflictException } from '@nestjs/common';
 import { PaymentMode, Prisma } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
-import { addDays, clinicDay, clinicInstants } from '../pharmacy/register-utils';
+import {
+  addDays,
+  clinicDay,
+  clinicDayRange,
+  clinicDayStart,
+  clinicInstants,
+  money,
+} from '../pharmacy/register-utils';
 import { InvoiceNumbersService } from '../../shared/numbering/invoice-numbers.service';
 import { 
   CreateInvoiceDto, 
@@ -9,7 +16,7 @@ import {
   PaymentDto, 
   RefundDto, 
   BulkPaymentDto,
-  // InvoiceStatus,
+  InvoiceStatus,
   // PaymentStatus,
 } from './dto/invoice.dto';
 import { 
@@ -19,11 +26,22 @@ import {
   RevenueReportDto,
   OutstandingInvoicesDto,
 } from './dto/query-billing.dto';
-import { VOID, heldPaise, leftToRefund, metadataOf, paise, refundedByPayment, rupees } from './clinic-bill-register';
+import {
+  VOID,
+  billStatus,
+  heldPaise,
+  leftToRefund,
+  metadataOf,
+  paise,
+  refundedByPayment,
+  rupees,
+} from './clinic-bill-register';
 import { receivedAtFor } from './received-on';
 
 const RUPEES = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const PAYMENT_INVOICE = { invoice: { select: { id: true, invoiceNo: true, total: true } } } as const;
+const receivedStatus = (balance: number) =>
+  balance === 0 ? InvoiceStatus.PAID : InvoiceStatus.PARTIALLY_PAID;
 
 @Injectable()
 export class BillingService {
@@ -176,7 +194,13 @@ export class BillingService {
     const {
       patientId,
       visitId,
+      appointmentId,
+      status,
+      startDate,
+      endDate,
+      dueDate,
       search,
+      category,
       page = 1,
       limit = 20,
       sortBy = 'createdAt',
@@ -185,13 +209,25 @@ export class BillingService {
 
     const skip = (page - 1) * limit;
 
-    const where: any = {
+    const created = clinicInstants(startDate, endDate);
+    const dueAt = clinicInstants(dueDate).gte;
+    if ([created.gte, created.lt, dueAt].some((bound) => bound && Number.isNaN(bound.getTime()))) {
+      throw new BadRequestException('Dates must be YYYY-MM-DD or an ISO timestamp');
+    }
+
+    const where: Prisma.NewInvoiceWhereInput = {
       branchId,
       ...(patientId && { patientId }),
     };
 
-    // Apply filters (only fields that exist in schema)
     if (visitId) where.visitId = visitId;
+    if (appointmentId) {
+      where.AND = { OR: [{ appointmentId }, { appointmentId: null, visit: { appointmentId, deletedAt: null } }] };
+    }
+    if (status) where.status = status;
+    if (startDate || endDate) where.createdAt = created;
+    if (dueAt) where.dueDate = clinicDayRange(clinicDay(dueAt), clinicDay(dueAt));
+    if (category) where.items = { some: { service: { type: { equals: category, mode: 'insensitive' } } } };
 
     // Search filter (only in existing fields)
     if (search) {
@@ -341,12 +377,35 @@ export class BillingService {
       if (replaceItems) await tx.newInvoiceItem.deleteMany({ where: { invoiceId: id } });
       const updated = await tx.newInvoice.update({ where: { id }, data: updateData, include });
       if (total === undefined) return updated;
-      if (paise(updated.received) > paise(total)) {
+      const received = paise(updated.received);
+      const balance = paise(total) - received;
+      if (balance < 0) {
         throw new BadRequestException(
           `Bill ${invoice.invoiceNo} has already received ${RUPEES.format(updated.received)}, so its total cannot go below that. Refund the difference first, then change the bill.`,
         );
       }
-      return tx.newInvoice.update({ where: { id }, data: { balance: rupees(paise(total) - paise(updated.received)) }, include });
+      let status = updated.status;
+      if (balance === 0 || received > 0 || status === InvoiceStatus.PAID) {
+        const refunded = money(
+          -updated.payments.reduce(
+            (sum, payment) =>
+              sum +
+              (payment.reconStatus === 'COMPLETED'
+                ? Math.min(0, payment.amount)
+                : 0),
+            0,
+          ),
+        );
+        status = billStatus(
+          { status, received: rupees(received), balance: rupees(balance) },
+          refunded,
+        );
+      }
+      return tx.newInvoice.update({
+        where: { id },
+        data: { balance: rupees(balance), status },
+        include,
+      });
     });
   }
 
@@ -482,9 +541,14 @@ export class BillingService {
     if (bill.status === VOID || taken > bill.balance) {
       throw new Refusal(this.refusal(invoice, bill.status, rupees(bill.balance), amount));
     }
+    const balance = bill.balance - taken;
     await tx.newInvoice.update({
       where: { id: invoice.id },
-      data: { received: rupees(bill.received + taken), balance: rupees(bill.balance - taken) },
+      data: {
+        received: rupees(bill.received + taken),
+        balance: rupees(balance),
+        status: receivedStatus(balance),
+      },
     });
   }
 
@@ -558,9 +622,20 @@ export class BillingService {
       const left = leftToRefund(payment, refundedByPayment(payments));
       if (refund > left) throw new BadRequestException(this.refundRefusal(payment.amount, left, refund));
       if (refund > bill.received) throw new BadRequestException('Refund amount exceeds the amount still received on the invoice');
+      const received = bill.received - refund;
+      const balance = bill.balance + refund;
       await tx.newInvoice.update({
         where: { id: payment.invoiceId },
-        data: { received: rupees(bill.received - refund), balance: rupees(bill.balance + refund) },
+        data: {
+          received: rupees(received),
+          balance: rupees(balance),
+          status:
+            bill.status === VOID
+              ? VOID
+              : received === 0
+                ? InvoiceStatus.REFUNDED
+                : receivedStatus(balance),
+        },
       });
       return tx.newPayment.create({
         data: {
@@ -745,7 +820,12 @@ export class BillingService {
   }
 
   async getOutstandingInvoices(query: OutstandingInvoicesDto, branchId: string) {
-    const { patientId, limit = 50 } = query;
+    const { patientId, overdueAfter, limit = 50 } = query;
+    const overdueDate = clinicInstants(overdueAfter).gte ?? new Date();
+    if (Number.isNaN(overdueDate.getTime())) {
+      throw new BadRequestException('overdueAfter must be a valid date');
+    }
+    const cutoff = clinicDayStart(clinicDay(overdueDate));
 
     const where: any = {
       branchId,
@@ -768,13 +848,13 @@ export class BillingService {
       ...inv,
       paidAmount: inv.received ?? 0,
       outstandingAmount: Math.max((inv.total ?? 0) - (inv.received ?? 0), 0),
-      isOverdue: false,
+      isOverdue: inv.dueDate !== null && inv.dueDate < cutoff,
     }));
 
     return {
       invoices: result,
       totalOutstanding: result.reduce((sum, i) => sum + i.outstandingAmount, 0),
-      overdueCount: 0,
+      overdueCount: result.filter((i) => i.isOverdue).length,
     };
   }
 
@@ -876,8 +956,6 @@ export class BillingService {
     const { sequence, periodKey } = await this.invoiceNumbers.reserve({ type: 'BILLING', branchId });
     return `INV-${periodKey}-${String(sequence).padStart(3, '0')}`;
   }
-
-  // Removed updateInvoiceStatus since schema has no status; balances are updated in processPayment/updateInvoice
 
   private groupPaymentsByPeriod(payments: any[], groupBy: string) {
     const groups: Record<string, any> = {};

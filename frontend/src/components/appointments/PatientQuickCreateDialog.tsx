@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import { apiClient } from '@/lib/api';
 import { track } from '@/lib/analytics';
 import { getErrorMessage, formatPatientName } from '@/lib/utils';
+import { existingPatientFrom } from '@/lib/registered-patient';
 import type { Patient } from '@/lib/types';
 import { VoiceFillButton } from '@/components/voice/VoiceFillButton';
 import { applyPatientVoiceFill } from '@/lib/voice-fill-patient';
@@ -70,6 +71,9 @@ function parseInitialValues(initialName?: string, initialPhone?: string): Partia
 
   return defaults;
 }
+
+const asPatient = (record: Patient, firstName: string, lastName: string): Patient =>
+  ({ ...record, name: formatPatientName(record), firstName: record?.firstName || firstName, lastName: record?.lastName || lastName }) as Patient;
 
 export default function PatientQuickCreateDialog({
   open,
@@ -155,12 +159,7 @@ export default function PatientQuickCreateDialog({
 
       const created = (await apiClient.createPatient(payload)) as Patient & { data?: Patient };
       track('patient_registered', { source: 'quick_create' });
-      const patient: Patient = {
-        ...(created?.data ?? created),
-        name: formatPatientName(created?.data ?? created),
-        firstName: (created?.data ?? created)?.firstName || form.firstName,
-        lastName: (created?.data ?? created)?.lastName || form.lastName,
-      } as Patient;
+      const patient = asPatient(created?.data ?? created, form.firstName, form.lastName);
 
       toast({
         variant: 'success',
@@ -171,6 +170,19 @@ export default function PatientQuickCreateDialog({
       onPatientCreated(patient);
       onOpenChange(false);
     } catch (error) {
+      const existing = existingPatientFrom(error);
+      if (existing) {
+        const [first = '', ...rest] = (existing.name ?? '').split(/\s+/);
+        const patient = asPatient(existing, first, rest.join(' '));
+        toast({
+          variant: 'success',
+          title: 'Already registered',
+          description: `${formatPatientName(patient)} is already a patient, so they are selected instead of added again.`,
+        });
+        onPatientCreated(patient);
+        onOpenChange(false);
+        return;
+      }
       const message = getErrorMessage(error) || 'Failed to create patient';
       toast({
         variant: 'destructive',

@@ -1,5 +1,6 @@
 import { VoiceFillModule } from './modules/voice-fill/voice-fill.module';
 import { IssueReportsModule } from './modules/issue-reports/issue-reports.module';
+import { DeployNoticesModule } from './modules/deploy-notices/deploy-notices.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
@@ -12,6 +13,7 @@ import { PatientsModule } from './modules/patients/patients.module';
 import { AppointmentsModule } from './modules/appointments/appointments.module';
 import { ClinicInvestigationsModule } from './modules/clinic-investigations/clinic-investigations.module';
 import { DoctorAvailabilityModule } from './modules/doctor-availability/doctor-availability.module';
+import { InboxModule } from './modules/inbox/inbox.module';
 import { VisitsModule } from './modules/visits/visits.module';
 import { PrescriptionsModule } from './modules/prescriptions/prescriptions.module';
 import { BillingModule } from './modules/billing/billing.module';
@@ -58,6 +60,7 @@ const fullFeatureModules = [
   PatientsModule,
   AppointmentsModule,
   DoctorAvailabilityModule,
+  InboxModule,
   ClinicInvestigationsModule,
   VisitsModule,
   PrescriptionsModule,
@@ -76,6 +79,7 @@ const fullFeatureModules = [
   GoogleCalendarModule,
   VoiceFillModule,
   IssueReportsModule,
+  DeployNoticesModule,
 ];
 
 const minimalModules = [AuthModule];

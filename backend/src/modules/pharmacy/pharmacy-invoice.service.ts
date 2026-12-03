@@ -889,6 +889,7 @@ export class PharmacyInvoiceService {
               email: true,
               gstNumber: true,
               licenseNumber: true,
+              openingHours: true,
             },
           },
         },
@@ -977,6 +978,7 @@ export class PharmacyInvoiceService {
           email: invoice.branch.email,
           gstNumber: invoice.branch.gstNumber,
           drugLicenseNumber: invoice.branch.licenseNumber,
+          openingHours: invoice.branch.openingHours,
         },
         patient: {
           id: invoice.patient.id,
@@ -2555,6 +2557,8 @@ export class PharmacyInvoiceService {
     branchId: string,
   ) {
     this.assertRequestKey(dto.requestKey);
+    if (!Number.isFinite(dto.amount) || dto.amount <= 0)
+      throw new BadRequestException('Refund amount must be a positive number');
     const { requestKey: clientKey, ...payload } = dto;
     const requestKey = `refund:${clientKey}`;
     const payloadHash = this.payloadHash(payload);

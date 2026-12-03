@@ -81,17 +81,17 @@ describe('Daily Collection in the main menu', () => {
   });
 });
 
-const CLINIC_AND_PHARMACY = ['Dashboard', 'Patients', 'Appointments', 'Visits', 'Procedures', 'Rooms', 'Pharmacy Desk', 'Pharmacy Counter', 'Sales', 'Inventory', 'Daily Collection', 'Pharmacy Report'];
+const CLINIC_AND_PHARMACY = ['Dashboard', 'Inbox', 'Patients', 'Appointments', 'Visits', 'Procedures', 'Rooms', 'Pharmacy Desk', 'Pharmacy Counter', 'Sales', 'Inventory', 'Daily Collection', 'Pharmacy Report'];
 
 it.each([
   ['OWNER', [...CLINIC_AND_PHARMACY, 'Billing', 'Reports', 'Users', 'Fee list', 'Audit log']],
   ['ADMIN', [...CLINIC_AND_PHARMACY, 'Billing', 'Reports', 'Users', 'Fee list', 'Audit log']],
-  ['MANAGER', ['Dashboard', 'Patients', 'Appointments', 'Visits', 'Procedures', 'Pharmacy Desk', 'Pharmacy Counter', 'Inventory', 'Daily Collection', 'Pharmacy Report', 'Reports', 'Users']],
+  ['MANAGER', ['Dashboard', 'Inbox', 'Patients', 'Appointments', 'Visits', 'Procedures', 'Pharmacy Desk', 'Pharmacy Counter', 'Inventory', 'Daily Collection', 'Pharmacy Report', 'Reports', 'Users']],
   ['DOCTOR', [...CLINIC_AND_PHARMACY, 'Billing', 'Reports']],
-  ['NURSE', ['Dashboard', 'Patients', 'Appointments', 'Visits', 'Rooms']],
-  ['RECEPTION', ['Dashboard', 'Patients', 'Appointments', 'Rooms', 'Pharmacy Desk', 'Pharmacy Counter', 'Inventory', 'Billing']],
-  ['PHARMACIST', ['Dashboard', 'Pharmacy Desk', 'Pharmacy Counter', 'Sales', 'Inventory', 'Daily Collection', 'Pharmacy Report']],
-  ['ACCOUNTANT', ['Dashboard', 'Daily Collection', 'Pharmacy Report']],
+  ['NURSE', ['Dashboard', 'Inbox', 'Patients', 'Appointments', 'Visits', 'Rooms']],
+  ['RECEPTION', ['Dashboard', 'Inbox', 'Patients', 'Appointments', 'Rooms', 'Pharmacy Desk', 'Pharmacy Counter', 'Inventory', 'Billing']],
+  ['PHARMACIST', ['Dashboard', 'Inbox', 'Pharmacy Desk', 'Pharmacy Counter', 'Sales', 'Inventory', 'Daily Collection', 'Pharmacy Report']],
+  ['ACCOUNTANT', ['Dashboard', 'Inbox', 'Daily Collection', 'Pharmacy Report']],
 ])('gives %s only pages its grants open, so no page refuses it on load', (role, expected) => {
   mockRole = role as string;
   render(<Sidebar />);

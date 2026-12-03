@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { CircleAlert, CheckCircle2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -69,16 +69,21 @@ export function AppointmentBillDialog({
   const [receivedOn, setReceivedOn] = useState<string | null>(null);
   const [formRound, setFormRound] = useState(0);
 
+  const loadSeqRef = useRef(0);
   const invoiceIds = (appointment?.billing?.invoices ?? []).map((i) => i.id).join(',');
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    setLoadError(null);
     if (!invoiceIds) {
       setInvoices([]);
       return;
     }
-    setLoadError(null);
     try {
-      setInvoices(await Promise.all(invoiceIds.split(',').map((id) => apiClient.getInvoiceById(id) as Promise<InvoiceDetail>)));
+      const loaded = await Promise.all(invoiceIds.split(',').map((id) => apiClient.getInvoiceById(id) as Promise<InvoiceDetail>));
+      if (loadSeqRef.current !== seq) return;
+      setInvoices(loaded);
     } catch (e) {
+      if (loadSeqRef.current !== seq) return;
       setLoadError(getErrorMessage(e));
     }
   }, [invoiceIds]);
@@ -97,12 +102,21 @@ export function AppointmentBillDialog({
 
   useEffect(() => {
     setInvoices(null);
+    setLoadError(null);
     setError(null);
+    setPayFor(null);
     resetForm();
   }, [appointment?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (appointment) void load();
+    if (appointment) {
+      void load();
+    } else {
+      loadSeqRef.current += 1;
+    }
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [appointment, load]);
 
   const withDue = (invoices ?? []).filter((i) => i.balance > 0);

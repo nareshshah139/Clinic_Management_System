@@ -272,7 +272,7 @@ export class PharmacyPrescriptionQueueService {
     const now = new Date();
     return this.prisma.$transaction(async (tx) => {
       const [selection] = await tx.$queryRaw<{ ids: string[]; total: number; lifecycle: Record<string, PrescriptionQueueLifecycle>; counts: Partial<Record<PrescriptionQueueStatus, number>>; paused: number }[]>(
-        queueStatusPage(branchId, query.status, page, limit, now, query.paused),
+        queueStatusPage(branchId, query.status, page, limit, now, query.paused, query.patientId, query.billable),
       );
       const prescriptions = await this.withInvoiceInventory(tx, await tx.prescription.findMany({
         where: { id: { in: selection.ids } },

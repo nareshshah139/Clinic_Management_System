@@ -16,6 +16,16 @@ export const JSON_BODY_LIMIT_BYTES = 5 * 1024 * 1024;
  * @cc [owner:nareshshah139,label:security] other-body-limits
  * URL-encoded parser defaults and multipart interceptor limits remain unchanged.
  */
+/**
+ * @cc [owner:nareshshah139,label:security] raw-json-bytes
+ * Every JSON request exposes the exact bytes received as req.rawBody, whichever way the app
+ * is booted, so signed webhooks can be verified.
+ */
 export function configureRequestBody(app: NestExpressApplication): void {
-  app.useBodyParser('json', { limit: JSON_BODY_LIMIT_BYTES });
+  app.useBodyParser('json', {
+    limit: JSON_BODY_LIMIT_BYTES,
+    verify: (req: { rawBody?: Buffer }, _res: unknown, bytes: Buffer) => {
+      req.rawBody = bytes;
+    },
+  });
 }

@@ -1541,7 +1541,12 @@ export class PharmacyAgentService implements OnModuleInit {
           throw new BadRequestException('targetId is required');
         return this.purchaseInvoiceService.markReviewed(
           action.targetId,
-          input,
+          {
+            ...input,
+            expectedUpdatedAt: action.expectedVersion
+              ? new Date(action.expectedVersion).toISOString()
+              : input.expectedUpdatedAt,
+          },
           user.branchId,
         );
       case 'commit_purchase_invoice_stock':

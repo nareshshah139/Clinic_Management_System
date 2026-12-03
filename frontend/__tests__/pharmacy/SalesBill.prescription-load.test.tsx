@@ -21,7 +21,10 @@ jest.mock('next/navigation', () => {
     useSearchParams: () => useSyncExternalStore(subscribe, () => mockNav.query),
   };
 });
-jest.mock('@/components/layout/dashboard-user-context', () => ({ useDashboardUser: () => ({ user: { id: 'u1', role: 'PHARMACIST' }, loading: false }) }));
+jest.mock('@/components/layout/dashboard-user-context', () => {
+  const value = { user: { id: 'u1', role: 'PHARMACIST' }, loading: false };
+  return { useDashboardUser: () => value, useOptionalDashboardUser: () => value };
+});
 jest.mock('@/lib/api', () => ({ apiClient: {
   get: jest.fn(), getPatients: jest.fn(), getPatient: jest.fn(), getUsers: jest.fn(),
   getPrescription: jest.fn(), post: jest.fn(), patch: jest.fn(), getPharmacyInvoicePrintData: jest.fn(),
@@ -378,6 +381,8 @@ it('tells the Counter queue to refresh after confirmation while preserving the p
 });
 
 it('starts a new patient bill after prescription checkout without the previous context', async () => {
+  const get = api.get.getMockImplementation()!;
+  api.get.mockImplementation(async (url, query: any) => url === '/pharmacy/prescription-queue' && query?.patientId === secondPatient.id ? { data: [] } as any : get(url, query));
   render(<SalesBillPage />);
   await loadPatient();
   await screen.findByRole('heading', { name: names[0], level: 4 });
