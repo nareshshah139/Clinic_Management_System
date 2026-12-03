@@ -1,4 +1,5 @@
 import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, productStrengthConflict, searchPackKey } from '../../shared/search/product-search';
+import { purchaseNameKey } from './purchase-invoice-identity';
 import { purchaseProductKind } from './purchase-product-catalog';
 
 type PurchaseLineIdentity = { productName: string; packSize?: string; packUnitType?: string; productKind?: string };
@@ -26,8 +27,8 @@ export function hasPurchaseNameEvidence(line: PurchaseLineIdentity, product: Sav
 export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: SavedProductIdentity): string[] {
   const reasons: string[] = [];
   const query = ocrProductSearchQuery(line.productName).query;
-  const compact = (value: string) => normalizeProductSearch(value).replace(/ /g, '');
-  if (compact(query) !== compact(product.name)) reasons.push('Product names differ');
+  // The same name, or the same words once case, punctuation and tab/tablet-style synonyms are ignored.
+  if (purchaseNameKey(query) !== purchaseNameKey(product.name) && normalizeProductSearch(query) !== normalizeProductSearch(product.name)) reasons.push('Product names differ');
   if (line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
   const pack = searchPackKey(line.packSize || ''), savedPack = searchPackKey(product.packSizeLabel || '');
   const units = (value: string) => normalizeProductSearch(value).split(' ').filter(t => ['ml', 'g'].includes(t));
