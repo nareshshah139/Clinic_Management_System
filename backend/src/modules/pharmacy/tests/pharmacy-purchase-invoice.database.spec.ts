@@ -268,20 +268,22 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     const names = ['Folic Acid 400µg Tablet', 'Thyronorm 25 µg Tab', 'Straße Soap', 'Beta Care Cream'];
     const saved = await Promise.all(names.map(make));
     const spaced = await make('Max Rich Yu Cream');
+    const wide = await make('Aqua Pure　Gel');
     try {
       const line = (productName: string, manufacturer = '') => ({ ...draft.items[0], productName, manufacturer, packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 120 });
-      const lines = [...names.map(name => line(name)), line('FOLIC ACID 400µG TABLET'), line('Beta Care Cream'), line('MAXRICH YU CREAM'), line('Folic Acid 400mcg Tablet')];
+      const lines = [...names.map(name => line(name)), line('FOLIC ACID 400µG TABLET'), line('Beta Care Cream'), line('MAXRICH YU CREAM'), line('Folic Acid 400mcg Tablet'), line('AQUAPURE GEL')];
       const { matches } = await service.suggestMasterMatches(lines, branchId);
-      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready', 'ready', 'ready', 'missing']);
+      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready', 'ready', 'ready', 'missing', 'ready']);
       expect(matches.slice(0, 4).map(match => match.catalogueResolution.product?.id)).toEqual(saved.map(drug => drug.id));
       expect(matches[6].catalogueResolution).toMatchObject({ product: { id: spaced.id } });
+      expect(matches[8].catalogueResolution).toMatchObject({ product: { id: wide.id } });
       for (const [index, drug] of saved.entries()) {
         await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lines[index], lineNumber: index + 1 }, branchId)).resolves.toMatchObject({ id: drug.id });
       }
       const enriched = await (service as any).enrichKnownProducts({ items: names.map(name => line(name)) }, branchId);
       expect(enriched.items.map((item: any) => item.manufacturer)).toEqual(names.map(() => 'Sidac Pharma'));
     } finally {
-      await prisma.drug.deleteMany({ where: { id: { in: [...saved, spaced].map(drug => drug.id) } } });
+      await prisma.drug.deleteMany({ where: { id: { in: [...saved, spaced, wide].map(drug => drug.id) } } });
     }
   });
 

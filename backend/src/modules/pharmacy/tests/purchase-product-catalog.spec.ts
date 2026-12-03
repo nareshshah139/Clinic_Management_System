@@ -7,8 +7,7 @@ describe('Invoice product catalog correctness', () => {
   beforeEach(() => {
     db = { drug: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn(),
       create: jest.fn().mockImplementation(async ({ data }) => ({ id: 'new-product', ...data })), update: jest.fn() },
-      inventoryItem: { findMany: jest.fn().mockResolvedValue([]), create: jest.fn().mockImplementation(async ({data}) => data) },
-      $queryRaw: jest.fn().mockResolvedValue([{ id: 'cosmetic' }]) };
+      inventoryItem: { findMany: jest.fn().mockResolvedValue([]), create: jest.fn().mockImplementation(async ({data}) => data) } };
     service = new PharmacyPurchaseInvoiceService(db);
   });
   const create = (catalog?: any) => service.confirmMasterRecord({ action: 'CREATE_NEW', item, catalog } as any, 'branch-1');

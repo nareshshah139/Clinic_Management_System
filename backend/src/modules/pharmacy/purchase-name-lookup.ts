@@ -1,14 +1,20 @@
 import { Prisma } from '@prisma/client';
 import { canonicalPurchasePack, normalizedIdentity, purchaseNameKey } from './purchase-invoice-identity';
 
+// Every character JavaScript counts as white space. [[:space:]] alone misses some of them in PostgreSQL, the no-break space among them.
+const SPACE_RUN = '[[:space:]   -     　﻿]+';
+
 /**
- * Narrows the catalogue to names that equal the invoice name once all spaces are ignored. That is wider than
- * purchaseNameKey, so purchaseLineCandidates does the actual comparison on the rows this returns.
+ * Narrows the catalogue to names that equal the invoice name once all spaces are ignored. Both sides are folded in PostgreSQL,
+ * so no character is case-mapped by JavaScript. That is wider than purchaseNameKey, so compactNameCandidates does the actual
+ * comparison on the rows this returns.
  */
 export async function drugIdsNamedLike(tx: Pick<Prisma.TransactionClient, '$queryRaw'>, branchId: string, productName: string): Promise<string[]> {
+  if (!productName.trim()) return [];
   const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
     SELECT id FROM drugs
-    WHERE "branchId" = ${branchId} AND lower(regexp_replace(name, '[[:space:]]+', '', 'g')) = lower(${productName.toUpperCase().replace(/\s+/g, '')})`);
+    WHERE "branchId" = ${branchId}
+      AND lower(regexp_replace(name, ${SPACE_RUN}, '', 'g')) = lower(regexp_replace(${productName}, ${SPACE_RUN}, '', 'g'))`);
   return rows.map((row) => row.id);
 }
 
@@ -16,21 +22,27 @@ type SavedProduct = { name: string; packSizeLabel?: string | null; manufacturerN
 type InvoiceLine = { productName: string; packSize: string; packUnitType?: string; manufacturer?: string | null };
 
 /**
- * The saved products an invoice line can be, from products already limited to the active, same-branch and same-maker ones.
- * The pack is compared exactly as it always was, by canonicalPurchasePack. What the earlier rule matched is matched exactly
- * as before and wins whenever it finds anything: the same name ignoring case, with the same pack. Only when it finds nothing
- * does the compact name apply: the same name once spaces beside letters are ignored, with the same pack. Among those, a product
- * spelled like the invoice (leading and trailing spaces aside) is preferred, except that an invoice with no maker whose
- * candidates span several makers is left for review.
+ * The saved products an invoice line can be by its compact name, from products already limited to the active, same-branch and
+ * same-maker ones: the same name once spaces beside letters are ignored, with the same pack (canonicalPurchasePack, as always).
+ * Among those, a product spelled like the invoice (leading and trailing spaces aside) is preferred, except that an invoice with
+ * no maker whose candidates span several makers is left for review.
  */
-export function purchaseLineCandidates<T extends SavedProduct>(drugs: T[], line: InvoiceLine): T[] {
+export function compactNameCandidates<T extends SavedProduct>(drugs: T[], line: InvoiceLine): T[] {
   const wantedPack = canonicalPurchasePack(line.packSize, line.packUnitType);
-  const samePack = drugs.filter((drug) => canonicalPurchasePack(drug.packSizeLabel || '') === wantedPack);
-  const unchanged = samePack.filter((drug) => drug.name.toLowerCase() === line.productName.trim().toLowerCase());
-  if (unchanged.length) return unchanged;
-
-  const compact = samePack.filter((drug) => purchaseNameKey(drug.name) === purchaseNameKey(line.productName));
+  const compact = drugs.filter((drug) => canonicalPurchasePack(drug.packSizeLabel || '') === wantedPack
+    && purchaseNameKey(drug.name) === purchaseNameKey(line.productName));
   if (!line.manufacturer?.trim() && new Set(compact.map((drug) => normalizedIdentity(drug.manufacturerName))).size > 1) return compact;
   const spelled = compact.filter((drug) => drug.name.trim().toLowerCase() === line.productName.trim().toLowerCase());
   return spelled.length ? spelled : compact;
+}
+
+/**
+ * The compact-name match, for a line the original name match (a case-insensitive name equal to the invoice's, with the same pack)
+ * found nothing for. The caller loads the narrowed rows with its own filters.
+ */
+export async function compactNameMatches<T extends SavedProduct>(
+  tx: Pick<Prisma.TransactionClient, '$queryRaw'>, branchId: string, line: InvoiceLine, load: (ids: string[]) => Promise<T[]>,
+): Promise<T[]> {
+  const ids = await drugIdsNamedLike(tx, branchId, line.productName);
+  return ids.length ? compactNameCandidates(await load(ids), line) : [];
 }

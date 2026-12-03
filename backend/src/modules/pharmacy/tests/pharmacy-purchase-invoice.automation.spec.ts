@@ -216,8 +216,7 @@ describe('Automatic purchase invoice intake', () => {
   });
 
   it.each(['missing', 'ambiguous'])('saves an invoice with %s product matches for review', async (kind) => {
-    const same = { name: 'Example Cream', manufacturerName: 'Example Pharma', packSizeLabel: '20g' };
-    prisma.drug.findMany.mockResolvedValue(kind === 'missing' ? [] : [{ id: 'a', ...same }, { id: 'b', ...same }]);
+    prisma.drug.findMany.mockResolvedValue(kind === 'missing' ? [] : [{ id: 'a' }, { id: 'b' }]);
     const result = await importInvoice();
     expect(result.automation.status).toBe('SAVED_FOR_REVIEW');
     expect(prisma.inventoryItem.create).not.toHaveBeenCalled();

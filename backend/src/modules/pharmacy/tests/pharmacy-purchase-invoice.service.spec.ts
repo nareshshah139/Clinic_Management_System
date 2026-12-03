@@ -652,7 +652,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(result.matches.map(m=>m.lineIndex)).toEqual(Array.from({length:20},(_,i)=>i));
     expect(result.matches.map(m=>m.candidates.map(c=>c.drug.id))).toEqual(Array.from({length:20},(_,i)=>[i%2?'different-pack':'five']));
     expect(result.matches[0].candidates[0].reasons).toContain('Search omitted supplier annotation (DPC); verify the original line');
-    expect(prisma.$queryRaw).toHaveBeenCalledTimes(21);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
     expect(prisma.drug.findMany).toHaveBeenCalledTimes(21);
     expect(JSON.stringify(items)).toBe(before);
     for(const entity of [prisma.drug,prisma.inventoryItem,prisma.pharmacyPurchaseInvoice,prisma.stockTransaction]) {
@@ -680,7 +680,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
   });
 
   it('does not treat a complete fuzzy suggestion as exact readiness', async () => {
-    prisma.drug.findMany.mockImplementation(({ where }: any) => where.id ? Promise.resolve([]) : Promise.resolve([completeDrug({ name: 'Tyrodin Cream', dosageForm: 'Cream', packSizeLabel: '20g' })]));
+    prisma.drug.findMany.mockImplementation(({ where }: any) => where.name?.equals ? Promise.resolve([]) : Promise.resolve([completeDrug({ name: 'Tyrodin Cream', dosageForm: 'Cream', packSizeLabel: '20g' })]));
     const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName: 'Tyrodni Cream', manufacturer: '', packSize: '' }], branchId);
     expect(result.matches[0].candidates).toHaveLength(1);
     expect(result.matches[0].catalogueResolution).toEqual({ state: 'missing' });
@@ -691,16 +691,20 @@ describe('PharmacyPurchaseInvoiceService', () => {
     prisma.drug.findMany.mockImplementation(({ where }: any) => Promise.resolve(where.branchId === product.branchId && where.isActive === product.isActive && where.isDiscontinued === product.isDiscontinued ? [product] : []));
     const result = await service.suggestMasterMatches(validDto().items, branchId);
     expect(result.matches[0].catalogueResolution).toEqual({ state: 'missing' });
+    expect(prisma.drug.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ branchId: 'branch-1', isActive: true, isDiscontinued: false, name: { equals: 'Azithral 500 Tablet', mode: 'insensitive' } }) }));
+    // The compact-name lookup runs only after that finds nothing, and loads its rows under the same scope.
+    expect(prisma.$queryRaw).toHaveBeenCalledWith(expect.objectContaining({ values: expect.arrayContaining(['branch-1', 'Azithral 500 Tablet']) }));
     expect(prisma.drug.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ branchId: 'branch-1', isActive: true, isDiscontinued: false, id: { in: ['drug-1', 'drug-2'] } }) }));
-    expect(prisma.$queryRaw).toHaveBeenCalledWith(expect.objectContaining({ values: ['branch-1', 'AZITHRAL500TABLET'] }));
   });
 
   describe('a saved name spaced differently from the invoice', () => {
     const cream = (id: string, name: string, overrides: any = {}) => completeDrug({ id, name, manufacturerName: 'Sidac Pharma', packSizeLabel: '100 g', type: 'cosmetic', category: 'Skin care', composition1: null, dosageForm: null, strength: null, ...overrides });
     const lineFor = (productName: string, packSize = '100 G') => ({ ...validDto().items[0], productName, manufacturer: '', packSize, packUnitType: 'Tube', hsnCode: '33049930', mrp: 499 });
     const resolution = async (drugs: any[], item: any) => (await service.suggestMasterMatches([item], branchId)).matches[0].catalogueResolution;
-    const find = (drugs: any[]) => prisma.drug.findMany.mockImplementation(({ where }: any) => Promise.resolve(where.id
-      ? drugs.filter((drug: any) => !where.manufacturerName || drug.manufacturerName.toLowerCase() === where.manufacturerName.equals.toLowerCase()) : []));
+    // The saved products as the two lookups would load them: by the invoice name as written (main's query), or by the ids the compact-name lookup returned.
+    const find = (drugs: any[]) => prisma.drug.findMany.mockImplementation(({ where }: any) => Promise.resolve(drugs.filter((drug: any) =>
+      (where.id || drug.name.toLowerCase() === where.name?.equals?.toLowerCase())
+      && (!where.manufacturerName || drug.manufacturerName.toLowerCase() === where.manufacturerName.equals.toLowerCase()))));
     const enriched = async (item: any) => { const draft = { items: [item] }; await (service as any).enrichKnownProducts(draft, branchId); return draft.items[0]; };
 
     it('is ready when the pack is the same', async () => {
@@ -764,6 +768,15 @@ describe('PharmacyPurchaseInvoiceService', () => {
         expect((await enriched(lineFor('DERMACARE CREAM'))).manufacturer).toBe('');
       });
 
+      it.each(['Folic Acid 400µg Tablet', 'Straße Soap', 'Beta Care Cream'])('takes what main\'s own name query returns for %p, without running the compact-name lookup or comparing the names again', async name => {
+        prisma.drug.findMany.mockResolvedValue([cream('saved', name)]);
+        await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lineFor(name), lineNumber: 1 }, branchId)).resolves.toMatchObject({ id: 'saved' });
+        expect((await enriched(lineFor(name))).manufacturer).toBe('Sidac Pharma');
+        expect(prisma.drug.findMany).toHaveBeenCalledTimes(2);
+        expect(prisma.drug.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({ where: expect.objectContaining({ branchId, isActive: true, isDiscontinued: false, name: { equals: name, mode: 'insensitive' } }) }));
+        expect(prisma.$queryRaw).not.toHaveBeenCalled();
+      });
+
       it('is ready on the spelled-exactly product when a spacing variant belongs to another named maker', async () => {
         find([cream('a', 'Derma Care Cream', { manufacturerName: 'Maker A' }), cream('b', 'Dermacare Cream', { manufacturerName: 'Maker B' })]);
         expect(await resolution([], lineFor('DERMACARE CREAM'))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'b' }) });
@@ -816,7 +829,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
   });
 
   it('keeps duplicate exact products ambiguous independently of ranked suggestions', async () => {
-    prisma.drug.findMany.mockImplementation(({ where }: any) => Promise.resolve(where.id ? [completeDrug(), completeDrug({ id: 'duplicate' })] : [completeDrug()]));
+    prisma.drug.findMany.mockImplementation(({ where }: any) => Promise.resolve(where.name?.equals ? [completeDrug(), completeDrug({ id: 'duplicate' })] : [completeDrug()]));
     const result = await service.suggestMasterMatches(validDto().items, branchId);
     expect(result.matches[0].candidates).toHaveLength(1);
     expect(result.matches[0].catalogueResolution).toEqual({ state: 'ambiguous' });
@@ -825,7 +838,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
 
   it.each(['cosmetic', 'consumable'])('uses existing %s requirements and carries the exact product even outside suggestions', async type => {
     const product = completeDrug({ type, composition1: null, dosageForm: null, strength: null, category: 'Skin care' });
-    prisma.drug.findMany.mockImplementation(({ where }: any) => Promise.resolve(where.id ? [product] : []));
+    prisma.drug.findMany.mockImplementation(({ where }: any) => Promise.resolve(where.name?.equals ? [product] : []));
     const result = await service.suggestMasterMatches(validDto().items, branchId);
     expect(result.matches[0].candidates).toEqual([]);
     expect(result.matches[0].catalogueResolution).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'drug-1', category: 'Skin care', composition1: null }) });
@@ -977,9 +990,8 @@ describe('PharmacyPurchaseInvoiceService', () => {
     Object.assign(invoice.items[0], { productName: 'Moisturex Hydra Gel Cream', packSize: '50 ml', packUnitType: 'Tube', manufacturer: 'Sun Pharma' });
     prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValueOnce(invoice).mockResolvedValueOnce({ ...invoice, status: 'STOCK_COMMITTED' });
     prisma.pharmacyPurchaseInvoice.updateMany.mockResolvedValue({ count: 1 });
-    prisma.$queryRaw.mockResolvedValue([{ id: 'moisturex' }]);
     prisma.drug.findMany.mockImplementation(async ({ where }: any) => {
-      expect(where.id.in).toEqual(['moisturex']);
+      expect(where.name.equals).toBe('Moisturex Hydra Gel Cream');
       return [completeDrug({ id: 'moisturex', name: 'Moisturex Hydra Gel Cream', packSizeLabel: '50 ml', type: 'cosmetic', category: 'Cosmetic' })];
     });
     prisma.inventoryItem.findMany.mockImplementation(async ({ where }: any) => { expect(where.drugs.some.id).toBe('moisturex'); return []; });
