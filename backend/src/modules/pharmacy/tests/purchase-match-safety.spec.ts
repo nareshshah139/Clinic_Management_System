@@ -22,4 +22,12 @@ describe('purchase match name rule', () => {
   it.each([['Dolo 650 Tab', 'Dolo 650 Tablet'], ['Dolo-650 Tablet', 'Dolo 650 Tablet'], ['Thyronorm 12.5 mcg', 'THYRONORM 12.5 MCG']])('keeps treating %p and %p as the same name', (invoiceName, savedName) => {
     expect(purchaseMatchMismatches({ productName: invoiceName }, { name: savedName })).toEqual([]);
   });
+
+  it.each([['.5 mL', '5 mL'], ['5 mL', '.5 mL'], ['.5 g', '5 g']])('warns that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
+    expect(purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack })).toContain('Pack sizes or types differ');
+  });
+
+  it.each([['.5 mL', '0.5 mL'], ['Tube of 100 g', '100 G'], ['2.50 mL', '2.5 ml']])('does not warn that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
+    expect(purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack })).toEqual([]);
+  });
 });
