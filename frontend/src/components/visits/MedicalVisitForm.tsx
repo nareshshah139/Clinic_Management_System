@@ -195,6 +195,7 @@ const INITIAL_VITALS: VitalsState = {
 
 const AUTO_SAVE_INTERVAL_MS = 8000;
 const AUTO_SAVE_RETRY_MS = 15000;
+const CLOSING_SAVE_MAX_BYTES = 60_000;
 const DRAFT_STORAGE_VERSION = 1;
 
 const createDraftStorageKey = (
@@ -946,7 +947,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
   const syncPrescriptionRef = useRef<(savedVisitId: string) => Promise<void>>(null);
   const pendingCarryRef = useRef<() => PendingCarry | null>(null);
   const manualSaveInFlight = useRef(false);
-  const autoSaveRunner = useRef<() => Promise<void>>(async () => {});
+  const autoSaveRunner = useRef<(closing?: boolean) => Promise<void>>(async () => {});
   const latestDraftWriter = useRef(persistDraftToStorage);
   latestDraftWriter.current = persistDraftToStorage;
 
@@ -981,7 +982,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
    * the draft. New edits may retry ordinary rejections, but version conflicts remain
    * blocked until explicit reconciliation under visit-save-version. 408, 425 and 429 may retry.
    */
-  const runAutoSave = useCallback(async () => {
+  const runAutoSave = useCallback(async (closing = false) => {
     if (!visitId || !canEdit || !hasUnsavedChangesRef.current || manualSaveInFlight.current || automaticSaveBlocked.current) {
       return;
     }
@@ -998,6 +999,8 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
       setSaveStatus('unsaved');
       return;
     }
+    const keepalive = closing && new Blob([JSON.stringify(payload)]).size <= CLOSING_SAVE_MAX_BYTES;
+    if (closing && !keepalive) return;
     autoSavePromiseRef.current = (async () => {
       let retryAllowed = true;
       try {
@@ -1009,7 +1012,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
           idemKey = currentKey;
           lastIdempotencyKeyRef.current = idemKey;
         }
-        const saved = await apiClient.updateVisit(visitId, payload, { idempotencyKey: idemKey }) as VisitDetails;
+        const saved = await apiClient.updateVisit(visitId, payload, { idempotencyKey: idemKey, ...(keepalive && { keepalive }) }) as VisitDetails;
         const newerChanges = JSON.stringify(payload) !== JSON.stringify(latestPayload.current());
         acknowledgeMutationVersion(saved.version);
         editBaselineRef.current = savedSignature;
@@ -1386,6 +1389,17 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [persistDraftToStorage]);
+
+  useEffect(() => {
+    const flush = () => { if (autoSaveTimerRef.current) void autoSaveRunner.current(true); };
+    const flushWhenHidden = () => { if (document.visibilityState === 'hidden') flush(); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', flushWhenHidden);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', flushWhenHidden);
+    };
+  }, []);
   const patientDetails: VisitContextPatient | null = patient ?? appointmentData?.patient ?? null;
 
 
