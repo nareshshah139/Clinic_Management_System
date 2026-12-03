@@ -135,8 +135,8 @@ describe('Purchase identity and access', () => {
     expect(canonicalPurchasePack(saved)).not.toBe(canonicalPurchasePack('50 mL'));
   });
 
-  it.each(['Ｔube of ５０ ｍＬ', '０.５ mL'])('still reads the full-width single pack %p as one measure', saved => {
-    expect(canonicalPurchasePack(saved)).toBe(canonicalPurchasePack(saved.includes('０') ? '0.5 mL' : '50 mL'));
+  it.each([['Ｔube of ５０ ｍＬ', '50 mL'], ['０.５ mL', '0.5 mL']])('still reads the full-width single pack %p as %p', (saved, plain) => {
+    expect(canonicalPurchasePack(saved)).toBe(canonicalPurchasePack(plain));
   });
 
   it.each(['Tube of 50 g', '100 ml', 'Bottle of 100 ml', '1 tube', '1 Tube (100 g)', '10 tablets'])('keeps %p distinct from the invoice pack 100 G', saved => {

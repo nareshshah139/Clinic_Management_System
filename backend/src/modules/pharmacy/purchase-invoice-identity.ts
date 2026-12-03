@@ -1,3 +1,5 @@
+import { normalizeProductSearch } from '../../shared/search/product-search';
+
 export const normalizedIdentity = (value: unknown) => String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 // Decimal points and + signs can change a product's strength or formulation.
 const normalizedProductName = (value: string) => value.toUpperCase().replace(/\s+/g, '');
@@ -10,10 +12,10 @@ const normalizedProductName = (value: string) => value.toUpperCase().replace(/\s
 export const purchaseNameKey = (value: string) => value.trim().toUpperCase().replace(/\s+/g, ' ').replace(/(?<=\p{L}) | (?=\p{L})/gu, '');
 
 // A pack that is one weight or volume ("100 g", "Tube of 100 g", ".5 millilitres"), as a normalised amount and unit.
-// Several numbers ("2 x 50 ml", "1 Tube (100 g)") and loose or source packs are not read here.
+// Several numbers ("2 x 50 ml", "2×50 mL", "1 Tube (100 g)"), source or loose packs and digits it cannot read are not read here.
 export function purchasePackMeasure(size: string): string | null {
-  const text = size.toUpperCase();
-  if (/LOOSE|SOURCE\s*PACK/.test(text) || text.match(/\d*\.?\d+/g)?.length !== 1) return null;
+  const text = size.normalize('NFKC').toUpperCase();
+  if (/loose|sourcepack/.test(normalizeProductSearch(text).replace(/ /g, '')) || /(?![0-9])\p{Nd}/u.test(text) || text.match(/\d*\.?\d+/g)?.length !== 1) return null;
   const measure = text.match(/(\d*\.?\d+)\s*(ML|MILLILIT(?:RE|ER)S?|G|GMS?|GRAMS?)\b/);
   const amount = Number(measure?.[1]);
   return measure && amount > 0 ? `${amount}${measure[2].startsWith('M') ? 'ML' : 'G'}` : null;

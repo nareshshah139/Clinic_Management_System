@@ -243,7 +243,7 @@ export class PharmacyPurchaseInvoiceService {
         id: { in: await drugIdsNamedLike(this.prisma, branchId, item.productName) } } });
       const exact = preferLiteralName(candidates.filter(drug => sameProductName(drug.name, item.productName)
         && canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType)
-        && (!item.manufacturer || normalizedIdentity(drug.manufacturerName) === normalizedIdentity(item.manufacturer))), item.productName);
+        && (!item.manufacturer || normalizedIdentity(drug.manufacturerName) === normalizedIdentity(item.manufacturer))), item.productName, item.manufacturer);
       if (exact.length !== 1 || !exact[0].packSizeLabel) continue;
       const drug = exact[0];
       item.manufacturer = drug.manufacturerName || '';
@@ -1964,7 +1964,7 @@ export class PharmacyPurchaseInvoiceService {
     });
 
     const candidates = preferLiteralName<any>(rawCandidates.filter((drug: any) => sameProductName(drug.name, item.productName)
-      && canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType)), item.productName);
+      && canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType)), item.productName, item.manufacturer);
     if (candidates.length === 0) return { state: 'missing' as const };
     if (candidates.length > 1) return { state: 'ambiguous' as const };
     const drug = candidates[0];
