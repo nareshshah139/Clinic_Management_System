@@ -239,6 +239,48 @@ it('still guards leaving once a medicine of an open visit is changed', async () 
   await waitFor(() => expect(leavePrompted()).toBe(true));
 });
 
+const lockedAmendedMedicine = () => waitFor(() => {
+  expect(screen.getByDisplayValue(MINOCYCLINE)).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Edit visit' })).toBeInTheDocument();
+}, { timeout: 20_000 });
+
+const amendAndLeave = async () => {
+  const server = clinicServer('COMPLETED');
+  const first = render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" />);
+  await lockedMedicine();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
+  fireEvent.change(screen.getByDisplayValue(doxycycline.drugName), { target: { value: MINOCYCLINE } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })); });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Edit visit' })).toBeInTheDocument(), { timeout: 10_000 });
+  expect(server.record.map((item) => item.drugName)).toEqual([MINOCYCLINE]);
+  first.unmount();
+  return server;
+};
+
+it('reopens a visit amended in this browser as saved, so leaving for the pharmacy is not prompted', async () => {
+  const server = await amendAndLeave();
+  const writes = server.writes.length;
+  const unsaved: boolean[] = [];
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" onUnsavedChange={(value) => unsaved.push(value)} />);
+  await lockedAmendedMedicine();
+  await screen.findByRole('button', { name: 'Go to Pharmacy' });
+
+  expect(unsaved.at(-1)).toBe(false);
+  expect(leavePrompted()).toBe(false);
+  expect(server.writes).toHaveLength(writes);
+});
+
+it('still guards leaving once a medicine is changed again after reopening an amended visit', async () => {
+  await amendAndLeave();
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" />);
+  await lockedAmendedMedicine();
+  expect(leavePrompted()).toBe(false);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
+  fireEvent.change(screen.getByDisplayValue(MINOCYCLINE), { target: { value: 'Isotretinoin 20' } });
+  await waitFor(() => expect(leavePrompted()).toBe(true));
+});
+
 it('opens a completed visit as saved even when this browser holds a stale local prescription draft', async () => {
   clinicServer('COMPLETED');
   localStorage.setItem('rxDraft:p:v1', JSON.stringify({
