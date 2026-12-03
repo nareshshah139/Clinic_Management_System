@@ -270,7 +270,8 @@ describe('reopening in the same browser after the page died mid-save', () => {
       deferReceipt();
       await reopen();
       await act(async () => { fireEvent.keyDown(document, { key: 's', ctrlKey: true }); });
-      await act(async () => { jest.advanceTimersByTime(20000); });
+      closeTab();
+      await act(async () => { jest.advanceTimersByTime(7000); });
       expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
       await act(async () => { answer({ id: 'v', version: 4, status: 'IN_PROGRESS' }); });
       await flush(); await flush();
