@@ -148,6 +148,8 @@ const hasLabValue = (entry: unknown): boolean => {
   return Object.values(entry).some(hasLabValue);
 };
 
+type CloseSave = { key: string; version: number; payload: Record<string, unknown>; unchanged: boolean };
+
 type MedicalVisitDraftState = {
   dirtyClinicalFields?: string[];
   visitVersion?: number;
@@ -654,6 +656,8 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
   const lastEditSignatureRef = useRef<string | null>(null);
   const editBaselineRef = useRef<string | null>(null);
   const restoredSavedDraftRef = useRef<MedicalVisitDraftState | null>(null);
+  const closeSaveRef = useRef<{ key: string; version: number; payload: Record<string, unknown>; draft: string } | null>(null);
+  const restoredCloseSave = useRef<CloseSave | null>(null);
   const [baselineEpoch, setBaselineEpoch] = useState(0);
   const hydratedValues = useRef(new Map<string, string>());
 
@@ -827,6 +831,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
       if (discardDraftRef.current || !draftStorageKey || typeof window === 'undefined') return false;
       try {
     const payload = draftOverride ?? serializeDraft();
+    const sent = closeSaveRef.current;
     const record = {
       version: DRAFT_STORAGE_VERSION,
       saved: force || !hasUnsavedChangesRef.current,
@@ -836,6 +841,9 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
       appointmentId,
       visitDate,
       data: payload,
+      closeSave: sent && sent.version === visitVersionRef.current
+        ? { key: sent.key, version: sent.version, payload: sent.payload, unchanged: JSON.stringify(payload) === sent.draft }
+        : undefined,
     };
     const serialized = JSON.stringify(record);
         if (!force && serialized === lastDraftJsonRef.current) {
@@ -1012,6 +1020,10 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
           idemKey = currentKey;
           lastIdempotencyKeyRef.current = idemKey;
         }
+        if (keepalive && typeof payload.version === 'number') {
+          closeSaveRef.current = { key: idemKey, version: payload.version, payload, draft: JSON.stringify(latestDraftStateRef.current) };
+          persistDraftToStorage();
+        }
         const saved = await apiClient.updateVisit(visitId, payload, { idempotencyKey: idemKey, ...(keepalive && { keepalive }) }) as VisitDetails;
         const newerChanges = JSON.stringify(payload) !== JSON.stringify(latestPayload.current());
         acknowledgeMutationVersion(saved.version);
@@ -1154,9 +1166,11 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
           appointmentId?: string | null;
           patientId?: string;
           doctorId?: string;
+          closeSave?: CloseSave;
         };
         if (parsed?.version === DRAFT_STORAGE_VERSION && parsed.data) {
           applyDraft(parsed.data);
+          if (parsed.closeSave && parsed.closeSave.version === parsed.data.visitVersion) restoredCloseSave.current = parsed.closeSave;
           if (parsed.saved) {
             editBaselineRef.current = editSignature(parsed.data);
             restoredSavedDraftRef.current = parsed.data;
@@ -1202,13 +1216,38 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
     })();
   }, [appointmentId, visitId, persistDraftToStorage]);
 
+  const adoptOwnCloseSave = async (id: string, serverVersion: number) => {
+    const sent = restoredCloseSave.current;
+    restoredCloseSave.current = null;
+    if (!sent || automaticSaveBlocked.current) return false;
+    try {
+      const receipt = await apiClient.updateVisit(id, sent.payload, { idempotencyKey: sent.key }) as VisitDetails;
+      if (receipt.version !== serverVersion) return false;
+    } catch {
+      return false;
+    }
+    restoredDraftVersion.current = serverVersion;
+    acknowledgeMutationVersion(serverVersion);
+    if (sent.unchanged) {
+      editBaselineRef.current = editSignature(latestDraftStateRef.current);
+      visitSaveAttempt.current = null;
+      latestDraftWriter.current(true);
+      hasUnsavedChangesRef.current = false;
+      justSavedRef.current = true;
+      setSaveStatus('saved');
+      setLastSavedAt(Date.now());
+    }
+    return true;
+  };
+
   // If initialVisitId is provided, load existing visit data to prefill controls
   useEffect(() => {
     const load = async () => {
       if (!visitId) return;
       try {
         const res: any = initialVisitSnapshot ?? await apiClient.get<VisitDetails>(`/visits/${visitId}`);
-        if (restoredDraftVersion.current !== undefined && res.version !== undefined && restoredDraftVersion.current !== res.version) {
+        if (restoredDraftVersion.current !== undefined && res.version !== undefined && restoredDraftVersion.current !== res.version
+          && !(await adoptOwnCloseSave(visitId, res.version))) {
           blockAutomaticSave();
         }
         if (visitVersionRef.current === undefined && !automaticSaveBlocked.current) visitVersionRef.current = res.version;
