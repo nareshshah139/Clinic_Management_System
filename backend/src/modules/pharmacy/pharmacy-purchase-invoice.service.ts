@@ -6,7 +6,7 @@ import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
 import { canonicalPurchasePack, normalizedIdentity, verifyPurchaseRead } from './purchase-invoice-identity';
-import { drugIdsNamedLike, preferLiteralName, sameProductName } from './purchase-name-lookup';
+import { drugIdsNamedLike, purchaseLineCandidates } from './purchase-name-lookup';
 import { AppliedLesson, applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, CatalogueChange, CatalogueDrug, LearningExampleRow, lessonLookupKeys, Origin, pickOcrRead, productRawKey, PurchaseOcrRead, trustedLessonsEnabled } from './purchase-learning';
 import { forgetPurchaseLesson, LearnedBoosts, listPurchaseLessons, loadPurchaseLearnedAliases, loadPurchaseLessons, purchaseLearningMetrics, recordPurchaseOutcome } from './purchase-learning.repository';
 import { PURCHASE_INVOICE_EXTRACTION_PROMPT, PURCHASE_INVOICE_VERIFICATION_PROMPT, PURCHASE_INVOICE_SOURCE_PROMPT, PURCHASE_INVOICE_OCR_PROMPT_VERSION } from './purchase-invoice-ocr.prompts';
@@ -241,9 +241,7 @@ export class PharmacyPurchaseInvoiceService {
     for (const item of draft.items) {
       const candidates = await this.prisma.drug.findMany({ where: { branchId, isActive: true, isDiscontinued: false,
         id: { in: await drugIdsNamedLike(this.prisma, branchId, item.productName) } } });
-      const exact = preferLiteralName(candidates.filter(drug => sameProductName(drug.name, item.productName)
-        && canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType)
-        && (!item.manufacturer || normalizedIdentity(drug.manufacturerName) === normalizedIdentity(item.manufacturer))), item.productName, item.manufacturer);
+      const exact = purchaseLineCandidates(candidates.filter(drug => !item.manufacturer || normalizedIdentity(drug.manufacturerName) === normalizedIdentity(item.manufacturer)), item);
       if (exact.length !== 1 || !exact[0].packSizeLabel) continue;
       const drug = exact[0];
       item.manufacturer = drug.manufacturerName || '';
@@ -1963,8 +1961,7 @@ export class PharmacyPurchaseInvoiceService {
       },
     });
 
-    const candidates = preferLiteralName<any>(rawCandidates.filter((drug: any) => sameProductName(drug.name, item.productName)
-      && canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType)), item.productName, item.manufacturer);
+    const candidates = purchaseLineCandidates<any>(rawCandidates, item);
     if (candidates.length === 0) return { state: 'missing' as const };
     if (candidates.length > 1) return { state: 'ambiguous' as const };
     const drug = candidates[0];

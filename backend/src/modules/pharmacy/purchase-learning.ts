@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery } from '../../shared/search/product-search';
-import { canonicalPurchasePack, legacyCanonicalPurchasePack, normalizedIdentity } from './purchase-invoice-identity';
+import { canonicalPurchasePack, normalizedIdentity } from './purchase-invoice-identity';
 import { purchaseFormsConflict, purchaseMatchMismatches } from './purchase-match-safety';
 
 export type LearnableField = 'product' | 'manufacturer' | 'distributorName';
@@ -140,7 +140,7 @@ export interface LearningExampleRow extends LearningExample {
 
 export const productRawKey = (line: { productName?: string; packSize?: string; packUnitType?: string }) => {
   const name = normalizeProductSearch(ocrProductSearchQuery(line.productName || '').query);
-  return name ? `${name}|${legacyCanonicalPurchasePack(line.packSize || '', line.packUnitType || '')}` : '';
+  return name ? `${name}|${canonicalPurchasePack(line.packSize || '', line.packUnitType || '')}` : '';
 };
 
 type LineSource = { productName?: string; manufacturer?: string; packSize?: string; packUnitType?: string };
