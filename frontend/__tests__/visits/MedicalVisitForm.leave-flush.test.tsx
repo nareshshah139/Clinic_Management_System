@@ -254,13 +254,14 @@ describe('reopening in the same browser after the page died mid-save', () => {
       server(4, { pastHistory: 'Eczema' });
       deferReceipt();
       await reopen();
-      expect(screen.getByLabelText('Clinical note')).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Save Draft' })).toBeDisabled();
+      expect(screen.queryByLabelText('Clinical note')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Save Draft' })).not.toBeInTheDocument();
       expect(screen.getByRole('status')).toHaveTextContent('Restoring your last changes…');
       expect(screen.getByRole('status')).not.toHaveTextContent(/Saved/);
       await act(async () => { answer({ id: 'v', version: 4, status: 'IN_PROGRESS' }); });
       await flush();
       expect(screen.getByLabelText('Clinical note')).toBeEnabled();
+      expect(screen.getByLabelText('Clinical note')).toHaveValue('Eczema');
       expect(screen.getByRole('status')).toHaveTextContent(/^Saved/);
       expect(conflict()).not.toBeInTheDocument();
     });
@@ -312,9 +313,10 @@ describe('reopening in the same browser after the page died mid-save', () => {
       server(4, { pastHistory: 'Eczema as a child' });
       deferReceipt();
       await reopen();
-      expect(screen.getByLabelText('Clinical note')).toBeDisabled();
+      expect(screen.queryByLabelText('Clinical note')).not.toBeInTheDocument();
       await act(async () => { jest.advanceTimersByTime(8000); });
       expect(screen.getByLabelText('Clinical note')).toBeEnabled();
+      expect(screen.getByLabelText('Clinical note')).toHaveValue('Eczema as a child');
       expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
       expect(conflict()).not.toBeInTheDocument();
       await type('Eczema as a child, resolved');
