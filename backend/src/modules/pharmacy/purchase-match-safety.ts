@@ -33,9 +33,10 @@ export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: Sav
   // searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
   const withZero = (value: string) => value.normalize('NFKC').replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');
   const pack = searchPackKey(withZero(line.packSize || '')), savedPack = searchPackKey(withZero(product.packSizeLabel || ''));
-  // searchPackKey reads only ASCII digits. A pack with a digit from another script that is left after folding is the same pack only as the same text.
-  const wantedText = (line.packSize || '').normalize('NFKC'), savedText = (product.packSizeLabel || '').normalize('NFKC');
-  const otherDigits = [wantedText, savedText].some(text => /(?![0-9])\p{Nd}/u.test(text));
+  // searchPackKey reads only ASCII digits. When both packs are written and one has a digit from another script left after folding, they are the same pack only as the same text, ignoring case and spacing.
+  const packText = (value: string | null | undefined) => (value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const wantedText = packText(line.packSize), savedText = packText(product.packSizeLabel);
+  const otherDigits = !!wantedText && !!savedText && [wantedText, savedText].some(text => /(?![0-9])\p{Nd}/u.test(text));
   const packsDiffer = otherDigits ? wantedText !== savedText : pack && savedPack && pack !== savedPack;
   const units = (value: string) => normalizeProductSearch(value).split(' ').filter(t => ['ml', 'g'].includes(t));
   const wantedUnits = units(`${line.packSize || ''} ${line.packUnitType || ''}`), savedUnits = units(product.packSizeLabel || '');
