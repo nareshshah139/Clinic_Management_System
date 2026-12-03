@@ -190,6 +190,20 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     });
   });
 
+  it('treats a saved name that differs from the invoice only in spacing or case as the same exact product', async () => {
+    const saved = await prisma.drug.create({ data: { branchId, name: 'Max Rich Yu Cream', manufacturerName: 'Sidac Pharma',
+      packSizeLabel: '100 g', price: 499, composition1: 'Urea', category: 'Skin care', dosageForm: 'Cream', strength: '10%',
+    } });
+    const line = (productName: string, packSize = '100 G') => ({ ...draft.items[0], productName, manufacturer: '', packSize, packUnitType: 'Tube', hsnCode: '33049930', mrp: 499 });
+    const lines = [line('MAXRICH YU CREAM'), line('maxrich  yu  cream '), line('Maxich Yu Cream'), line('Max Rich Yu Lotion'), line('MAXRICH YU CREAM', '50 G')];
+    const { matches } = await service.suggestMasterMatches(lines, branchId);
+    expect(matches.map(match => match.catalogueResolution.state)).toEqual(['ready', 'ready', 'missing', 'missing', 'missing']);
+    expect(matches[0].catalogueResolution).toMatchObject({ product: { id: saved.id, name: 'Max Rich Yu Cream' } });
+    await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lines[0], lineNumber: 1 }, branchId)).resolves.toMatchObject({ id: saved.id });
+    await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lines[2], lineNumber: 3 }, branchId)).rejects.toMatchObject({ response: { reason: 'missing' } });
+    await prisma.drug.delete({ where: { id: saved.id } });
+  });
+
   it('automatically commits a manufacturer-free product and rejects ambiguous or conflicting product identities', async () => {
     const name = `Manufacturer optional ${randomUUID()}`;
     const product = await service.confirmMasterRecord({ action: 'CREATE_NEW' as any,
