@@ -30,7 +30,9 @@ export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: Sav
   // The same name, or the same words once case, punctuation and tab/tablet-style synonyms are ignored.
   if (purchaseNameKey(query) !== purchaseNameKey(product.name) && normalizeProductSearch(query) !== normalizeProductSearch(product.name)) reasons.push('Product names differ');
   if (line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
-  const pack = searchPackKey(line.packSize || ''), savedPack = searchPackKey(product.packSizeLabel || '');
+  // searchPackKey drops a leading decimal point (".5" reads as "5"), so a bare one gets its zero first. A point after any digit, full-width ones included, is left as it is.
+  const withZero = (value: string) => value.replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');
+  const pack = searchPackKey(withZero(line.packSize || '')), savedPack = searchPackKey(withZero(product.packSizeLabel || ''));
   const units = (value: string) => normalizeProductSearch(value).split(' ').filter(t => ['ml', 'g'].includes(t));
   const wantedUnits = units(`${line.packSize || ''} ${line.packUnitType || ''}`), savedUnits = units(product.packSizeLabel || '');
   if ((pack && savedPack && pack !== savedPack) || (wantedUnits.length && savedUnits.length && wantedUnits.some(unit => !savedUnits.includes(unit)))) reasons.push('Pack sizes or types differ');
