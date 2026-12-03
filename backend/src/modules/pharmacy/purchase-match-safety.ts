@@ -26,7 +26,8 @@ export function hasPurchaseNameEvidence(line: PurchaseLineIdentity, product: Sav
 export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: SavedProductIdentity): string[] {
   const reasons: string[] = [];
   const query = ocrProductSearchQuery(line.productName).query;
-  if (normalizeProductSearch(query) !== normalizeProductSearch(product.name)) reasons.push('Product names differ');
+  const compact = (value: string) => normalizeProductSearch(value).replace(/ /g, '');
+  if (compact(query) !== compact(product.name)) reasons.push('Product names differ');
   if (line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
   const pack = searchPackKey(line.packSize || ''), savedPack = searchPackKey(product.packSizeLabel || '');
   const units = (value: string) => normalizeProductSearch(value).split(' ').filter(t => ['ml', 'g'].includes(t));

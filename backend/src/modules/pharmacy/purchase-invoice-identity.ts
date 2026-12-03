@@ -2,7 +2,7 @@ import { searchPackKey } from '../../shared/search/product-search';
 
 export const normalizedIdentity = (value: unknown) => String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 // Decimal points and + signs can change a product's strength or formulation.
-const normalizedProductName = (value: string) => value.toUpperCase().replace(/\s+/g, '');
+export const normalizedProductName = (value: string) => value.toUpperCase().replace(/\s+/g, '');
 
 // Preserve pack dimensions: 30 ML is distinct from 30 tablets or 30 G.
 export function canonicalPurchasePack(size: string, unit = ''): string {

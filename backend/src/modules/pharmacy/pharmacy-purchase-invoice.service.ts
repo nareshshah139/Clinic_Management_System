@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
 import { canonicalPurchasePack, normalizedIdentity, verifyPurchaseRead } from './purchase-invoice-identity';
+import { drugIdsNamedLike } from './purchase-name-lookup';
 import { AppliedLesson, applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, CatalogueChange, CatalogueDrug, LearningExampleRow, lessonLookupKeys, Origin, pickOcrRead, productRawKey, PurchaseOcrRead, trustedLessonsEnabled } from './purchase-learning';
 import { forgetPurchaseLesson, LearnedBoosts, listPurchaseLessons, loadPurchaseLearnedAliases, loadPurchaseLessons, purchaseLearningMetrics, recordPurchaseOutcome } from './purchase-learning.repository';
 import { PURCHASE_INVOICE_EXTRACTION_PROMPT, PURCHASE_INVOICE_VERIFICATION_PROMPT, PURCHASE_INVOICE_SOURCE_PROMPT, PURCHASE_INVOICE_OCR_PROMPT_VERSION } from './purchase-invoice-ocr.prompts';
@@ -239,7 +240,7 @@ export class PharmacyPurchaseInvoiceService {
   private async enrichKnownProducts(draft: CreatePharmacyPurchaseInvoiceDto, branchId: string) {
     for (const item of draft.items) {
       const candidates = await this.prisma.drug.findMany({ where: { branchId, isActive: true, isDiscontinued: false,
-        name: { equals: item.productName.trim(), mode: 'insensitive' } } });
+        id: { in: await drugIdsNamedLike(this.prisma, branchId, item.productName) } } });
       const exact = candidates.filter(drug => canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType)
         && (!item.manufacturer || normalizedIdentity(drug.manufacturerName) === normalizedIdentity(item.manufacturer)));
       if (exact.length !== 1 || !exact[0].packSizeLabel) continue;
@@ -1938,10 +1939,7 @@ export class PharmacyPurchaseInvoiceService {
         branchId,
         isActive: true,
         isDiscontinued: false,
-        name: {
-          equals: item.productName.trim(),
-          mode: 'insensitive',
-        },
+        id: { in: await drugIdsNamedLike(tx, branchId, item.productName) },
         ...(item.manufacturer?.trim() ? { manufacturerName: {
           equals: item.manufacturer.trim(),
           mode: 'insensitive',
