@@ -30,4 +30,28 @@ describe('purchase match name rule', () => {
   it.each([['100 G', '50 g'], ['5 mL', '10 mL'], ['100 G', '100 mL']])('still warns that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
     expect(purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack })).toContain('Pack sizes or types differ');
   });
+
+  describe('a bare leading decimal point in the pack', () => {
+    const packWarning = (invoicePack: string, savedPack: string) => purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack }).includes('Pack sizes or types differ');
+
+    it.each([['.5 mL', '5 mL vial'], ['5 mL vial', '.5 mL'], ['.5 g', '5 g']])('warns that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
+      expect(packWarning(invoicePack, savedPack)).toBe(true);
+    });
+
+    it.each([['.5 mL', '0.5 mL vial'], ['0.5 mL', '.5 mL vial'], ['.5 mL', '.5 mL']])('does not warn that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
+      expect(packWarning(invoicePack, savedPack)).toBe(false);
+    });
+
+    it('warns that 10.5 is not 1.5, so a full-width digit before the point is not given a zero', () => {
+      expect(packWarning('１.5 mL vial', '10.5 mL vial')).toBe(true);
+    });
+
+    it('treats a full-width 1.5 as main does, the same as 1.5', () => {
+      expect(packWarning('１.5 mL vial', '1.5 mL vial')).toBe(false);
+    });
+
+    it('warns on Aquapure Gel .5 mL against Aqua Pure Gel 5 mL vial, although the names differ only in spacing', () => {
+      expect(purchaseMatchMismatches({ productName: 'Aquapure Gel', packSize: '.5 mL', packUnitType: '' }, { name: 'Aqua Pure Gel', packSizeLabel: '5 mL vial' })).toEqual(['Pack sizes or types differ']);
+    });
+  });
 });
