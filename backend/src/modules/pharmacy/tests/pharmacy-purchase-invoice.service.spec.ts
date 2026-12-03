@@ -801,6 +801,12 @@ describe('PharmacyPurchaseInvoiceService', () => {
       expect(await resolution([], lineFor('DERMACARE CREAM', packSize))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'single' }) });
     });
 
+    it.each(['\u00a0', '\u2009', '\u202f', '\t'])('keeps a maker whose pack label uses the space %j in the ambiguity check', async space => {
+      find([cream('a', 'Dermacare Cream', { manufacturerName: 'Maker A', packSizeLabel: 'Tube of 100 g' }), cream('b', 'Dermacare Cream', { manufacturerName: 'Maker B', packSizeLabel: `Tube of 100${space}g` })]);
+      expect(await resolution([], lineFor('DERMACARE CREAM'))).toEqual({ state: 'ambiguous' });
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lineFor('DERMACARE CREAM'), lineNumber: 1 }, branchId)).rejects.toMatchObject({ response: { reason: 'ambiguous' }, status: 409 });
+    });
+
     describe('a saved name with stray spaces', () => {
       it('is preferred as the spelled-exactly product in the looser set when the maker is the same', async () => {
         find([cream('trailing', 'Dermacare Cream '), cream('spaced', 'Derma Care Cream')]);

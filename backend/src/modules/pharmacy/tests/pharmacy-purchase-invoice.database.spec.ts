@@ -258,6 +258,21 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     }
   });
 
+  it('keeps a maker whose pack label has a non-breaking space in the different-maker ambiguity check', async () => {
+    const make = (manufacturerName: string, packSizeLabel: string) => prisma.drug.create({ data: { branchId, name: 'Dermacare Cream', manufacturerName, packSizeLabel, price: 120,
+      composition1: 'Urea', category: 'Skin care', dosageForm: 'Cream', strength: '10%' } });
+    const saved = [await make('Maker A', 'Tube of 100 g'), await make('Maker B', 'Tube of 100\u00a0g')];
+    try {
+      const line = (manufacturer = '') => ({ ...draft.items[0], productName: 'DERMACARE CREAM', manufacturer, packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 120 });
+      const { matches } = await service.suggestMasterMatches([line(), line('Maker A'), line('Maker B')], branchId);
+      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['ambiguous', 'ready', 'ready']);
+      const enriched = await (service as any).enrichKnownProducts({ items: [line()] }, branchId);
+      expect(enriched.items[0].manufacturer).toBe('');
+    } finally {
+      await prisma.drug.deleteMany({ where: { id: { in: saved.map(drug => drug.id) } } });
+    }
+  });
+
   it('automatically commits a manufacturer-free product and rejects ambiguous or conflicting product identities', async () => {
     const name = `Manufacturer optional ${randomUUID()}`;
     const product = await service.confirmMasterRecord({ action: 'CREATE_NEW' as any,

@@ -114,6 +114,14 @@ describe('Purchase identity and access', () => {
       expect(purchasePackMeasure(saved)).toBe('100G');
     });
 
+    it.each(['Tube of 100\u00a0g', '100\tg', 'Tube\u00a0of 100 g', '100\u2009g', '100\u202fg', '100\u3000g', '100\u2003g', '100\u205fg', 'Tube of\u00a0100\u00a0gm\u00a0Cream'])('reads %p as 100 G, because only a listed space character is read as a space', saved => {
+      expect(purchasePackMeasure(saved)).toBe('100G');
+    });
+
+    it.each([['5 mL vial', '5ML'], ['5 ML Vials', '5ML'], ['2 mL ampoule', '2ML'], ['2 mL ampoules', '2ML'], ['10 g sachet', '10G'], ['10 g sachets', '10G'], ['0.5 mL vial', '0.5ML']])('reads %p as %p', (saved, measure) => {
+      expect(purchasePackMeasure(saved)).toBe(measure);
+    });
+
     it.each(['.5 mL', '0.5 mL', '0.50 ml', '.5 millilitres', 'Tube of 0.5 milliliter'])('reads %p as half a millilitre', saved => {
       expect(purchasePackMeasure(saved)).toBe('0.5ML');
     });
@@ -141,7 +149,7 @@ describe('Purchase identity and access', () => {
       expect(purchasePackMeasure(saved)).toBeNull();
     });
 
-    it.each(['Tube of １50 g', '２ × 50 mL', '٢ × 50 mL', 'Ｔube of ５０ ｍＬ', '０.５ mL', '２×５０ｍＬ', '50 mL × ②', '² × 50 mL', '50 mL × ²', '⑩ x 50 mL', '50 mL ×  ③', 'Tube of 100 g ¹', '½ mL', '50\u00a0mL', '100\tg', '50 mL\u2062× 2', 'Ｓｏｕｒｃｅ-ｐａｃｋ 50 mL'])('does not read %p, because it has a character outside printable ASCII', saved => {
+    it.each(['Tube of １50 g', '２ × 50 mL', '٢ × 50 mL', 'Ｔube of ５０ ｍＬ', '０.５ mL', '２×５０ｍＬ', '50 mL × ②', '² × 50 mL', '50 mL × ²', '⑩ x 50 mL', '50 mL ×  ③', 'Tube of 100 g ¹', '½ mL', '50 mL\u2062× 2', '100\u200bg', '100\u00adg', '100\u2028g', 'Ｓｏｕｒｃｅ-ｐａｃｋ 50 mL'])('does not read %p, because it has a character outside printable ASCII', saved => {
       expect(purchasePackMeasure(saved)).toBeNull();
     });
 
