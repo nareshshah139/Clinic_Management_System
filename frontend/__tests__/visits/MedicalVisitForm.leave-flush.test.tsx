@@ -1,0 +1,124 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import MedicalVisitForm from '@/components/visits/MedicalVisitForm';
+import { apiClient } from '@/lib/api';
+jest.mock('@/lib/api', () => ({ apiClient: { get: jest.fn(), getPatient: jest.fn(), getPatientVisitHistory: jest.fn(), getAllPatientVisitHistory: jest.fn(), getVisits: jest.fn(), updateVisit: jest.fn(), createVisit: jest.fn(), completeVisit: jest.fn() } }));
+jest.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: jest.fn() }) }));
+jest.mock('@/components/visits/VisitPhotos', () => function Photos() { return null; });
+jest.mock('@/components/tours/DoctorTour', () => ({ DoctorTour: () => null }));
+jest.mock('@/components/visits/PrescriptionBuilder', () => function Editor({ onClinicalDataChange }: any) {
+  const React = jest.requireActual('react');
+  const [note, setNote] = React.useState(undefined);
+  React.useEffect(() => { onClinicalDataChange({ history: { pastHistory: note } }); }, [note, onClinicalDataChange]);
+  return <input aria-label="Clinical note" onChange={(event: any) => setNote(event.target.value)} />;
+});
+
+const flush = async () => { await act(async () => { jest.advanceTimersByTime(100); await Promise.resolve(); }); };
+const type = async (value: string) => { fireEvent.change(screen.getByLabelText('Clinical note'), { target: { value } }); await flush(); };
+const hide = () => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  document.dispatchEvent(new Event('visibilitychange'));
+};
+const closeTab = () => { window.dispatchEvent(new Event('pagehide')); };
+const open = async () => {
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v" userRole="ADMIN" />);
+  await flush(); await flush();
+};
+
+beforeEach(() => {
+  jest.useFakeTimers(); jest.clearAllMocks(); localStorage.clear();
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  (apiClient.get as jest.Mock).mockResolvedValue({ id: 'v', patientId: 'p', version: 3, status: 'IN_PROGRESS', consultationType: 'IN_PERSON', complaints: [], history: {}, plan: {}, exam: {} });
+  (apiClient.getPatient as jest.Mock).mockResolvedValue({ id: 'p', name: 'Synthetic Patient' });
+  (apiClient.getPatientVisitHistory as jest.Mock).mockResolvedValue({ visits: [] });
+  (apiClient.getAllPatientVisitHistory as jest.Mock).mockResolvedValue([]);
+  (apiClient.getVisits as jest.Mock).mockResolvedValue({ visits: [] });
+  (apiClient.updateVisit as jest.Mock).mockResolvedValue({ id: 'v', version: 4, status: 'IN_PROGRESS' });
+  (apiClient.createVisit as jest.Mock).mockResolvedValue({ id: 'new-visit', version: 1, status: 'IN_PROGRESS' });
+});
+afterEach(() => { jest.useRealTimers(); });
+
+const pending = (note: string) => [
+  'v',
+  expect.objectContaining({ version: 3, history: { pastHistory: note } }),
+  expect.objectContaining({ keepalive: true, idempotencyKey: expect.any(String) }),
+];
+
+it('sends an edit made seconds before the tab closes, without waiting for autosave', async () => {
+  await open();
+  await type('Eczema as a child');
+  expect(apiClient.updateVisit).not.toHaveBeenCalled();
+  closeTab();
+  expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
+  expect(apiClient.updateVisit).toHaveBeenCalledWith(...pending('Eczema as a child'));
+});
+
+it('sends the pending edit when the page is hidden, then keeps autosaving on the new version', async () => {
+  await open();
+  await type('Eczema as a child');
+  hide();
+  expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
+  expect(apiClient.updateVisit).toHaveBeenCalledWith(...pending('Eczema as a child'));
+  await flush();
+  expect(screen.getByRole('status')).toHaveTextContent(/^Saved/);
+  await type('Eczema as a child, resolved');
+  await act(async () => { jest.advanceTimersByTime(8000); });
+  expect(apiClient.updateVisit).toHaveBeenCalledTimes(2);
+  expect(apiClient.updateVisit).toHaveBeenLastCalledWith('v', expect.objectContaining({ version: 4 }), expect.anything());
+});
+
+it('sends once when the tab close hides and then unloads the page', async () => {
+  await open();
+  await type('Eczema as a child');
+  hide();
+  closeTab();
+  expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
+});
+
+it('does not send a second save while autosave is already in flight', async () => {
+  let finish: (visit: unknown) => void = () => {};
+  (apiClient.updateVisit as jest.Mock).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  await open();
+  await type('Eczema as a child');
+  await act(async () => { jest.advanceTimersByTime(8000); });
+  expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
+  closeTab();
+  expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
+  await act(async () => { finish({ id: 'v', version: 4, status: 'IN_PROGRESS' }); });
+});
+
+it('sends nothing when the page is hidden before any edit', async () => {
+  await open();
+  hide();
+  closeTab();
+  expect(apiClient.updateVisit).not.toHaveBeenCalled();
+});
+
+it('sends nothing when autosave already saved the last edit', async () => {
+  await open();
+  await type('Eczema as a child');
+  await act(async () => { jest.advanceTimersByTime(8000); });
+  expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
+  hide();
+  closeTab();
+  expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
+});
+
+it('leaves a new visit with no id to the explicit save', async () => {
+  render(<MedicalVisitForm patientId="p" doctorId="d" userRole="ADMIN" />);
+  await flush(); await flush();
+  await type('Eczema as a child');
+  hide();
+  closeTab();
+  expect(apiClient.updateVisit).not.toHaveBeenCalled();
+  expect(apiClient.createVisit).not.toHaveBeenCalled();
+});
+
+it('leaves an edit too large for a closing request to the normal autosave', async () => {
+  await open();
+  await type('x'.repeat(70000));
+  closeTab();
+  expect(apiClient.updateVisit).not.toHaveBeenCalled();
+  await act(async () => { jest.advanceTimersByTime(8000); });
+  expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
+  expect(apiClient.updateVisit).toHaveBeenCalledWith('v', expect.anything(), expect.not.objectContaining({ keepalive: true }));
+});
