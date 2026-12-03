@@ -695,7 +695,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.$queryRaw).toHaveBeenCalledWith(expect.objectContaining({ values: ['branch-1', 'AZITHRAL500TABLET'] }));
   });
 
-  it.each(['Tube of 100 g', 'tube of 100 gm Cream', '100 g tube'])('treats the saved pack %p as the same 100 G pack the invoice prints', async packSizeLabel => {
+  it.each(['Tube of 100 g', 'tube of 100 gm Cream', 'Jar of 100 grams'])('treats the saved pack %p as the same 100 G pack the invoice prints', async packSizeLabel => {
     const product = completeDrug({ id: 'maxrich', name: 'MAXRICH YU CREAM', manufacturerName: 'Sidac Pharma', packSizeLabel, type: 'cosmetic', category: 'Skin care', composition1: null, dosageForm: null, strength: null });
     prisma.drug.findMany.mockResolvedValue([product]);
     const item = { ...validDto().items[0], productName: 'MAXRICH YU CREAM', manufacturer: '', packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 499 };
@@ -704,7 +704,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(result.matches[0].catalogueResolution).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'maxrich', packSizeLabel }) });
   });
 
-  it.each(['Tube of 50 g', '50 G', '100 ml'])('still flags a MAXRICH YU CREAM saved as %p when the invoice prints 100 G', async packSizeLabel => {
+  it.each(['Tube of 50 g', '50 G', '100 ml', '100 g tube', '2 x 100 g'])('still flags a MAXRICH YU CREAM saved as %p when the invoice prints 100 G', async packSizeLabel => {
     const product = completeDrug({ id: 'maxrich', name: 'MAXRICH YU CREAM', manufacturerName: 'Sidac Pharma', packSizeLabel, type: 'cosmetic', category: 'Skin care', composition1: null, dosageForm: null, strength: null });
     prisma.drug.findMany.mockResolvedValue([product]);
     const item = { ...validDto().items[0], productName: 'MAXRICH YU CREAM', manufacturer: '', packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 499 };
@@ -787,6 +787,30 @@ describe('PharmacyPurchaseInvoiceService', () => {
       it('prefers the spelled-exactly product when every candidate has the same maker', async () => {
         find([cream('spaced', 'Derma Care Cream', { manufacturerName: 'Maker A', packSizeLabel: 'Tube of 100 g' }), cream('literal', 'Dermacare Cream', { manufacturerName: 'maker a', packSizeLabel: 'Tube of 100 g' })]);
         expect(await resolution([], lineFor('DERMACARE CREAM'))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'literal' }) });
+      });
+    });
+
+    it.each(['50 mL × ②', '² × 50 mL', '50 mL × ²', 'Tube of １50 mL', '２ × 50 mL', 'Source-pack 50 mL', '2 x 50 mL', 'Tube of 50 mL x 2'])('does not post the pack %p against a single 50 mL product', async packSize => {
+      find([cream('single', 'Dermacare Cream', { packSizeLabel: '50 mL' })]);
+      expect(await resolution([], lineFor('DERMACARE CREAM', packSize))).toEqual({ state: 'missing' });
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lineFor('DERMACARE CREAM', packSize), lineNumber: 1 }, branchId)).rejects.toMatchObject({ response: { reason: 'missing' } });
+    });
+
+    it.each([['Tube of 50 mL', '50 mL'], ['50 mL', 'Tube of 50 mL']])('still reads the single pack %p as the saved %p', async (packSize, packSizeLabel) => {
+      find([cream('single', 'Dermacare Cream', { packSizeLabel })]);
+      expect(await resolution([], lineFor('DERMACARE CREAM', packSize))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'single' }) });
+    });
+
+    describe('a saved name with stray spaces', () => {
+      it('is preferred as the spelled-exactly product in the looser set when the maker is the same', async () => {
+        find([cream('trailing', 'Dermacare Cream '), cream('spaced', 'Derma Care Cream')]);
+        expect(await resolution([], lineFor('DERMACARE CREAM'))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'trailing' }) });
+        await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lineFor('DERMACARE CREAM'), lineNumber: 1 }, branchId)).resolves.toMatchObject({ id: 'trailing' });
+      });
+
+      it('is still ambiguous across makers when the invoice names none', async () => {
+        find([cream('trailing', 'Dermacare Cream ', { manufacturerName: 'Maker A' }), cream('spaced', 'Derma Care Cream', { manufacturerName: 'Maker B' })]);
+        expect(await resolution([], lineFor('DERMACARE CREAM'))).toEqual({ state: 'ambiguous' });
       });
     });
 

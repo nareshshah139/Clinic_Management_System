@@ -110,7 +110,7 @@ describe('Purchase identity and access', () => {
   });
 
   describe('single weight or volume, read only as a fallback', () => {
-    it.each(['Tube of 100 g', 'tube of 100 gm Cream', '100 g tube', 'Tube 100 GMS', '100.0 g', '100 G'])('reads %p as 100 G', saved => {
+    it.each(['Tube of 100 g', 'tube of 100 gm Cream', 'Pack of 100 GMS', 'Jar of 100 grams', '100.0 g', '100 G', ' 100 g '])('reads %p as 100 G', saved => {
       expect(purchasePackMeasure(saved)).toBe('100G');
     });
 
@@ -141,7 +141,11 @@ describe('Purchase identity and access', () => {
       expect(purchasePackMeasure(saved)).toBeNull();
     });
 
-    it.each(['Tube of １50 g', '２ × 50 mL', '٢ × 50 mL', 'Ｔube of ５０ ｍＬ', '０.５ mL', '２×５０ｍＬ'])('does not read %p, because it has a digit outside 0-9', saved => {
+    it.each(['Tube of １50 g', '２ × 50 mL', '٢ × 50 mL', 'Ｔube of ５０ ｍＬ', '０.５ mL', '２×５０ｍＬ', '50 mL × ②', '² × 50 mL', '50 mL × ²', '⑩ x 50 mL', '50 mL ×  ③', 'Tube of 100 g ¹', '½ mL', '50\u00a0mL', '100\tg', '50 mL\u2062× 2', 'Ｓｏｕｒｃｅ-ｐａｃｋ 50 mL'])('does not read %p, because it has a character outside printable ASCII', saved => {
+      expect(purchasePackMeasure(saved)).toBeNull();
+    });
+
+    it.each(['100 g tube', 'Tube 100 GMS', '2 Tube of 50 mL', 'Tube of 50 mL x 2', 'Tube of 2 x 50 mL', 'Tube of 100 g (Pack of 2)', 'Free 50 mL', 'Tube of 100 g free', 'Tube of 50 mL x', '50 mL / 100 g', 'Tube of 50-100 g', 'Tube of 50 mL, 5 pcs', 'Box of 10 x 50 mL', 'Tube of ml', 'Tube of 100', 'of 100 g', 'Tube of Tube of 100 g', 'Source pack of 50 mL', 'Loose pack of 50 mL'])('does not read %p, because it is not one amount and unit', saved => {
       expect(purchasePackMeasure(saved)).toBeNull();
     });
 
