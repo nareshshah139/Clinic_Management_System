@@ -381,6 +381,8 @@ it('tells the Counter queue to refresh after confirmation while preserving the p
 });
 
 it('starts a new patient bill after prescription checkout without the previous context', async () => {
+  const get = api.get.getMockImplementation()!;
+  api.get.mockImplementation(async (url, query: any) => url === '/pharmacy/prescription-queue' && query?.patientId === secondPatient.id ? { data: [] } as any : get(url, query));
   render(<SalesBillPage />);
   await loadPatient();
   await screen.findByRole('heading', { name: names[0], level: 4 });

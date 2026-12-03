@@ -97,6 +97,7 @@ export function queueStatusPage(
   limit: number,
   now: Date,
   paused?: boolean,
+  patientId?: string,
 ): Prisma.Sql {
   const explicit = positiveNumber(
     Prisma.sql`coalesce(item->>'quantity', item->>'prescribedQuantity', item->>'totalQuantity', item->>'qty')`,
@@ -120,7 +121,7 @@ export function queueStatusPage(
   const invoiceName = normalized(Prisma.sql`coalesce(d.name, '')`);
   return Prisma.sql`
     WITH RECURSIVE branch_prescriptions AS MATERIALIZED (
-      SELECT p.id, p."createdAt", t.status::text AS task_status,
+      SELECT p.id, p."createdAt", v."patientId" AS patient_id, t.status::text AS task_status,
         coalesce(to_jsonb(p)->>'status', 'ACTIVE') AS prescription_status,
         coalesce((to_jsonb(p)->>'validUntil')::timestamp < ${now}, false) AS clinically_expired,
         inventory_read_json(p.items) AS items
@@ -233,6 +234,7 @@ export function queueStatusPage(
     ), filtered AS MATERIALIZED (
       SELECT id, "createdAt" FROM visible_statuses WHERE (${status ?? null}::text IS NULL OR ${status ?? null} = visible_status)
         AND (${paused ?? null}::boolean IS NULL OR ${paused ?? null} = coalesce(workflow_status = 'PAUSED', false))
+        AND (${patientId ?? null}::text IS NULL OR ${patientId ?? null} = patient_id)
     ), page_ids AS MATERIALIZED (
       SELECT id, "createdAt" FROM filtered ORDER BY "createdAt" DESC, id DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}
     )

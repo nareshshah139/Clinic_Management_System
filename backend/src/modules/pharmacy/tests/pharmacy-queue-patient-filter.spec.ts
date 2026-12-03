@@ -18,6 +18,6 @@ describe('prescription queue patient filter', () => {
     const all = queueStatusPage('branch-1', undefined, 1, 20, now);
     expect(one.values).toContain('patient-1');
     expect(all.values).not.toContain('patient-1');
-    expect(one.sql).toMatch(/filtered AS MATERIALIZED \([^)]*patient_id[^)]*\),\s*page_ids/);
+    expect(one.sql).toMatch(/filtered AS MATERIALIZED \([\s\S]*= patient_id\)\s*\), page_ids/);
   });
 });

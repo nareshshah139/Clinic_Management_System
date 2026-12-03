@@ -2,11 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PharmacyInvoiceBuilderFixed } from './PharmacyInvoiceBuilderFixed';
 import { apiClient } from '@/lib/api';
+import type { SavedDraft } from './sales/sales-bill-model';
 
 jest.mock('@/lib/api', () => ({
   apiClient: {
     get: jest.fn(),
     post: jest.fn(),
+    updatePharmacyInvoice: jest.fn(),
     getPatients: jest.fn(),
     getUsers: jest.fn(),
     getPatient: jest.fn(),
@@ -14,7 +16,7 @@ jest.mock('@/lib/api', () => ({
   },
 }));
 
-const api = apiClient as unknown as Record<'get' | 'post' | 'getPatients' | 'getUsers' | 'getPrescription', jest.Mock>;
+const api = apiClient as unknown as Record<'get' | 'post' | 'updatePharmacyInvoice' | 'getPatients' | 'getUsers' | 'getPrescription', jest.Mock>;
 
 const acnosis = {
   id: 'acnosis',
@@ -107,6 +109,10 @@ describe('the bill follows the selected patient', () => {
   };
   const NO_PENDING = 'No pending prescription for this patient. Add medicines by search.';
 
+  beforeAll(() => {
+    window.HTMLElement.prototype.scrollIntoView = jest.fn();
+  });
+
   type QueueRow = { prescriptionId: string; status: string; dispensingEligible?: boolean };
   const stockWith = (queue: Record<string, QueueRow[]>) => {
     api.getUsers.mockResolvedValue({
@@ -125,6 +131,7 @@ describe('the bill follows the selected patient', () => {
       items: [{ drugName: prescriptions[id].drugName }],
     }));
     api.post.mockResolvedValue({ id: 'invoice-1', mutationVersion: 1, invoiceNumber: 'DRAFT-1' });
+    api.updatePharmacyInvoice.mockResolvedValue({ id: 'draft-1', mutationVersion: 2, invoiceNumber: 'DRAFT-1' });
     api.get.mockImplementation(async (url: string, params?: { patientId?: string }) => {
       if (url === '/pharmacy/prescription-queue') return { data: queue[params?.patientId ?? ''] ?? [] };
       if (url === '/drugs/autocomplete') return [crocin];
@@ -172,7 +179,7 @@ describe('the bill follows the selected patient', () => {
     await pickPatient('Asha Rao');
     expect(await screen.findByLabelText('Unit price for Tab. Acnosis')).toBeInTheDocument();
 
-    await userEvent.type(screen.getByLabelText('Search Drugs'), 'croc');
+    await userEvent.type(screen.getByLabelText('Search Drugs'), 'crocin');
     const row = (await screen.findByRole('heading', { name: 'Tab. Crocin' })).closest('[role="button"]') as HTMLElement;
     await userEvent.click(within(row).getByRole('button', { name: 'Add' }));
     expect(await screen.findByLabelText('Unit price for Tab. Crocin')).toBeInTheDocument();
@@ -250,5 +257,35 @@ describe('the bill follows the selected patient', () => {
     expect(url).toBe('/pharmacy/invoices');
     expect(body).toEqual(expect.objectContaining({ patientId: 'p-bina', prescriptionId: 'rx-bina', billingName: 'Bina Shah' }));
     expect(body.items.map((line: { drugId: string }) => line.drugId)).toEqual(['betnovate']);
+  });
+
+  it('keeps the lines saved on a reopened draft, tells staff, and links the draft to the new prescription', async () => {
+    stockWith({ 'p-bina': [pending('rx-bina')] });
+    const draft: SavedDraft = {
+      session: { kind: 'draft', id: 'draft-1', version: 1, number: null },
+      fields: {
+        patientId: 'p-asha', doctorId: 'dr-1', prescriptionId: 'rx-asha', paymentMethod: 'CASH', billingName: 'Asha Rao',
+        billingPhone: '9000000001', billingAddress: '', billingCity: '', billingState: '', billingPincode: '', notes: '',
+      },
+      billDiscount: null,
+      lines: [{
+        id: 'line-1', itemType: 'DRUG', drugId: 'acnosis', inventoryItemId: 'batch-rx-asha', packageId: null, quantity: 1,
+        unitPrice: 250, discountPercent: 0, taxPercent: 12, dosage: null, frequency: null, duration: null, instructions: null,
+        name: 'Tab. Acnosis', drug: { id: 'acnosis', name: 'Acnosis' }, package: null,
+      }],
+      patient: { id: 'p-asha', name: 'Asha Rao', phone: '9000000001' },
+      doctor: { id: 'dr-1', firstName: 'Priya', lastName: 'Menon' },
+    };
+    render(<PharmacyInvoiceBuilderFixed canLinkInventory draft={draft} />);
+    expect(await screen.findByLabelText('Unit price for Tab. Acnosis')).toBeInTheDocument();
+
+    await pickPatient('Bina Shah');
+
+    expect(await screen.findByLabelText('Unit price for Cream Betnovate')).toBeInTheDocument();
+    expect(screen.getByLabelText('Unit price for Tab. Acnosis')).toBeInTheDocument();
+    expect(screen.getByText(/Lines saved earlier on this draft were kept/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(api.updatePharmacyInvoice).toHaveBeenCalled());
+    expect(api.updatePharmacyInvoice.mock.calls[0][1]).toEqual(expect.objectContaining({ patientId: 'p-bina', prescriptionId: 'rx-bina' }));
   });
 });

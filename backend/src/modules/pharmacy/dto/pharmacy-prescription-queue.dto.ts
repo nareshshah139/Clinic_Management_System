@@ -26,6 +26,12 @@ export class QueryPrescriptionQueueDto {
   @IsBoolean()
   paused?: boolean;
 
+  @ApiPropertyOptional({ description: 'Only this patient\'s prescriptions. Status counts still cover the whole branch queue' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  patientId?: string;
+
   @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 100 })
   @IsOptional()
   @Transform(({ value }) => {

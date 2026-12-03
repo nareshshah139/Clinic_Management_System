@@ -114,6 +114,11 @@ export function prefillFrom(params: Pick<URLSearchParams, 'get'>): BillPrefill |
   return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
+export type PendingQueueEntry = { prescriptionId: string; status: string; dispensingEligible?: boolean };
+
+export const isBillableQueueEntry = (entry: Pick<PendingQueueEntry, 'status' | 'dispensingEligible'>) =>
+  entry.dispensingEligible !== false && entry.status !== 'dispensed';
+
 const BILLING_SECTIONS = new Set(['billing', 'invoices', 'payments']);
 
 /**

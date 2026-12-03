@@ -61,11 +61,13 @@ import {
   draftName,
   draftProblem,
   draftRefusal,
+  isBillableQueueEntry,
   type BillFields,
   type BillPrefill,
   type BillSession,
   type DraftRefusal,
   type DraftSession,
+  type PendingQueueEntry,
   type SavedDraft,
 } from './sales/sales-bill-model';
 
@@ -366,6 +368,7 @@ export function PharmacyInvoiceBuilderFixed({
   const [loading, setLoading] = useState(false);
   const [loadingPrescription, setLoadingPrescription] = useState(false);
   const [prefillError, setPrefillError] = useState<string | null>(null);
+  const [patientNotes, setPatientNotes] = useState<string[]>([]);
   const [substitutingItemId, setSubstitutingItemId] = useState<string | null>(null);
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
   const [printPreviewData, setPrintPreviewData] =
@@ -1905,6 +1908,7 @@ export function PharmacyInvoiceBuilderFixed({
     setSubstitutingItemId(null);
     setLoadingPrescription(false);
     setPrefillError(null);
+    setPatientNotes([]);
     setPrintPreviewOpen(false);
     setPrintPreviewData(null);
     setPrintPreviewCopyType('ORIGINAL');
@@ -1921,6 +1925,71 @@ export function PharmacyInvoiceBuilderFixed({
       '',
       `${url.pathname}${url.search}${url.hash}`
     );
+  };
+
+  const followPatient = async (patient: Patient) => {
+    ++billingContextVersion.current;
+    const request = ++prescriptionRequestRef.current;
+    setClearedPrefillKey(incomingPrefillKey);
+    const dropped = prescriptionItems.length;
+    const kept = items.length - dropped;
+    const remaining = items.filter((item) => !isPrescriptionItem(item.id));
+    invoiceItemsRef.current = remaining;
+    setItems(remaining);
+    removedPrescriptionIdsRef.current.clear();
+    setPrescriptionData(null);
+    setSuppliedLineCount(0);
+    setSubstitutingItemId(null);
+    setPrefillError(null);
+    setInvoiceData((prev) => ({ ...prev, prescriptionId: '' }));
+    const savedOnDraft = invoiceData.prescriptionId !== '' && remaining.some((item) => item.id.startsWith('saved_'));
+    setPatientNotes(
+      dropped
+        ? [`Removed ${plural(dropped, 'line')} from the previous patient's prescription.${kept ? ' Medicines you added by hand were kept.' : ''}`]
+        : savedOnDraft
+          ? ["Lines saved earlier on this draft were kept. Remove any that came from the previous patient's prescription."]
+          : [],
+    );
+    setLoadingPrescription(true);
+    try {
+      const queue = await apiClient.get<{ data?: PendingQueueEntry[] }>('/pharmacy/prescription-queue', {
+        patientId: patient.id,
+        limit: 20,
+      });
+      if (request !== prescriptionRequestRef.current) return;
+      const billable = (queue.data ?? []).filter(isBillableQueueEntry);
+      if (billable.length === 0) {
+        setPatientNotes((notes) => [...notes, 'No pending prescription for this patient. Add medicines by search.']);
+        return;
+      }
+      if (billable.length > 1) {
+        setPatientNotes((notes) => [
+          ...notes,
+          `${plural(billable.length, 'pending prescription')} found. Loaded the latest; open the others from Pharmacy Counter.`,
+        ]);
+      }
+      setInvoiceData((prev) => ({ ...prev, prescriptionId: billable[0].prescriptionId }));
+      void loadPrescriptionData(billable[0].prescriptionId);
+    } catch (error) {
+      if (request !== prescriptionRequestRef.current) return;
+      setPrefillError(`Could not check this patient's prescriptions: ${getErrorMessage(error)}. Select the patient again to retry.`);
+    } finally {
+      if (request === prescriptionRequestRef.current) setLoadingPrescription(false);
+    }
+  };
+
+  const selectPatient = (patient: Patient) => {
+    const changed = patient.id !== selectedPatient?.id;
+    setSelectedPatient(patient);
+    setInvoiceData((prev) => ({
+      ...prev,
+      patientId: patient.id,
+      billingName: patient.name,
+      billingPhone: patient.phone || '',
+    }));
+    setPatientSearchQuery(`${patient.name}${patient.phone ? ` (${patient.phone})` : ''}`);
+    setShowPatientSearchResults(false);
+    if (changed || !invoiceData.prescriptionId) void followPatient(patient);
   };
 
   const renderPrescriptionHeader = () => {
@@ -2044,19 +2113,7 @@ export function PharmacyInvoiceBuilderFixed({
                           <div
                             key={p.id}
                             className="cursor-pointer px-3 py-2 text-sm hover:bg-accent"
-                            onMouseDown={() => {
-                              setSelectedPatient(p);
-                              setInvoiceData((prev) => ({
-                                ...prev,
-                                patientId: p.id,
-                                billingName: p.name,
-                                billingPhone: p.phone || '',
-                              }));
-                              setPatientSearchQuery(
-                                `${p.name}${p.phone ? ` (${p.phone})` : ''}`
-                              );
-                              setShowPatientSearchResults(false);
-                            }}
+                            onMouseDown={() => selectPatient(p)}
                           >
                             <div className="font-medium">{p.name}</div>
                             <div className="text-xs text-muted-foreground">
@@ -2095,6 +2152,12 @@ export function PharmacyInvoiceBuilderFixed({
                 </Select>
               </div>
             </div>
+
+            {patientNotes.length > 0 && (
+              <p role="status" className="rounded-md border border-info-border bg-info-soft px-3 py-2 text-sm text-info-text">
+                {patientNotes.join(' ')}
+              </p>
+            )}
 
             <Tabs
               value={selectedTab}
