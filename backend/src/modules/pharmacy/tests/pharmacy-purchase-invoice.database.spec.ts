@@ -223,6 +223,24 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     }
   });
 
+  it('keeps a manufacturer-free line ambiguous when spacing variants belong to different makers', async () => {
+    const make = (name: string, manufacturerName: string, packSizeLabel: string) => prisma.drug.create({ data: { branchId, name, manufacturerName, packSizeLabel, price: 120,
+      composition1: 'Urea', category: 'Skin care', dosageForm: 'Cream', strength: '10%' } });
+    const saved = [await make('Derma Care Cream', 'Maker A', 'Tube of 100 g'), await make('Dermacare Cream', 'Maker B', '100 g')];
+    try {
+      const line = (manufacturer: string) => ({ ...draft.items[0], productName: 'DERMACARE CREAM', manufacturer, packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 120 });
+      const { matches } = await service.suggestMasterMatches([line(''), line('Maker A'), line('Maker B')], branchId);
+      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['ambiguous', 'ready', 'ready']);
+      expect(matches[1].catalogueResolution).toMatchObject({ product: { id: saved[0].id } });
+      expect(matches[2].catalogueResolution).toMatchObject({ product: { id: saved[1].id } });
+      const enriched = await (service as any).enrichKnownProducts({ items: [line('')] }, branchId);
+      expect(enriched.items[0].manufacturer).toBe('');
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...line(''), lineNumber: 1 }, branchId)).rejects.toMatchObject({ response: { reason: 'ambiguous' } });
+    } finally {
+      await prisma.drug.deleteMany({ where: { id: { in: saved.map(drug => drug.id) } } });
+    }
+  });
+
   it('automatically commits a manufacturer-free product and rejects ambiguous or conflicting product identities', async () => {
     const name = `Manufacturer optional ${randomUUID()}`;
     const product = await service.confirmMasterRecord({ action: 'CREATE_NEW' as any,
