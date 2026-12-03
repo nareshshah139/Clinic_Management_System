@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import MedicalVisitForm from '@/components/visits/MedicalVisitForm';
 import { apiClient } from '@/lib/api';
@@ -158,6 +159,21 @@ describe('reopening in the same browser after the page died mid-save', () => {
     expect(apiClient.updateVisit).toHaveBeenLastCalledWith('v', expect.objectContaining({ version: 4, history: { pastHistory: 'Eczema as a child, resolved' } }), expect.anything());
     expect(conflict()).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(/^Saved/);
+  });
+
+  it('accepts its own close save when the form mounts twice, as the dev server does', async () => {
+    const { body, key } = await closeWithoutAnswer('Eczema as a child');
+    server(4, { pastHistory: 'Eczema as a child' });
+    (apiClient.updateVisit as jest.Mock).mockResolvedValue({ id: 'v', version: 4, status: 'IN_PROGRESS' });
+    render(<StrictMode><MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v" userRole="ADMIN" /></StrictMode>);
+    await flush(); await flush();
+    expect(conflict()).not.toBeInTheDocument();
+    expect(apiClient.updateVisit).toHaveBeenCalledWith('v', body, { idempotencyKey: key });
+    expect(screen.getByRole('status')).toHaveTextContent(/^Saved/);
+    await type('Eczema as a child, resolved');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Draft' })); });
+    expect(apiClient.updateVisit).toHaveBeenLastCalledWith('v', expect.objectContaining({ version: 4 }), expect.anything());
+    expect(conflict()).not.toBeInTheDocument();
   });
 
   it('keeps an edit typed while the close save was in flight as unsaved on the new version', async () => {
