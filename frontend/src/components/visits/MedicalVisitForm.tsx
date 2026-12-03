@@ -53,7 +53,7 @@ import { TELE_VIDEO_CONSENT_REQUIRED, type ConsultationType } from '@/lib/tele-c
 import { apiClient } from '@/lib/api';
 import { track } from '@/lib/analytics';
 import { handleUnauthorizedRedirect } from '@/lib/authRedirect';
-import { compactClinicalPatch, mergeClinicalPatch, useClinicalState, acknowledgedVisitVersion } from '@/lib/clinical-patch';
+import { compactClinicalPatch, mergeClinicalPatch, stableStringify, useClinicalState, acknowledgedVisitVersion } from '@/lib/clinical-patch';
 import { usePatientHistory, loadPatientHistory as fetchPatientHistory, visitEntries } from './usePatientHistory';
 import { encounterTime } from '@/lib/patient-history';
 import PatientHistoryVisitCard from '@/components/visits/PatientHistoryVisitCard';
@@ -653,6 +653,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
   const lastEditSignatureRef = useRef<string | null>(null);
   const editBaselineRef = useRef<string | null>(null);
   const restoredSavedDraftRef = useRef<MedicalVisitDraftState | null>(null);
+  const [baselineEpoch, setBaselineEpoch] = useState(0);
   const hydratedValues = useRef(new Map<string, string>());
 
   const visitSaveAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
@@ -749,24 +750,32 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
    * Unsaved changes MUST mean the doctor edited a field since the visit loaded or
    * last saved. Server loads, restored saved drafts, save receipts and the
    * prescription editor's echoed consultation type and personal history MUST NOT.
-   * A completed visit's medicines come from its saved record, never from a restored draft.
+   * Medicines the prescription editor replaces from the saved record MUST NOT count as edits,
+   * whether or not a restored draft held them.
    */
   const editSignature = useCallback((draft: MedicalVisitDraftState) => {
     const sinceHydration = (key: string, value: unknown) => {
       if (value === undefined) return undefined;
-      const json = JSON.stringify(value);
+      const json = stableStringify(value);
       if (!hydratedValues.current.has(key)) hydratedValues.current.set(key, json);
       return hydratedValues.current.get(key) === json ? undefined : value;
     };
     const { consultationType: _type, teleVideoConsent: _consent, history, ...rx } = draft.prescriptionClinical ?? {};
     const { personalHistory, ...rxHistory } = (history ?? {}) as Record<string, unknown>;
     const valueAt = (path: string) => path.split('.').reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], draft);
-    return JSON.stringify({
+    return stableStringify({
       edited: [...(draft.dirtyClinicalFields ?? [])].sort().map((path) => [path, valueAt(path)]),
       consultation: sinceHydration('consultation', draft.consultationType && [draft.consultationType, draft.teleVideoConsent]),
       rx: { ...rx, history: rxHistory, personalHistory: sinceHydration('personalHistory', personalHistory) },
     });
   }, []);
+
+  const rebaseMedicinesToRecord = useCallback(() => {
+    if (!restoredSavedDraftRef.current) return;
+    editBaselineRef.current = editSignature(withoutSavedMedicines(restoredSavedDraftRef.current));
+    lastEditSignatureRef.current = null;
+    setBaselineEpoch((epoch) => epoch + 1);
+  }, [editSignature]);
 
   const latestDraftStateRef = useRef(serializeDraft());
   latestDraftStateRef.current = serializeDraft();
@@ -1200,10 +1209,6 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
           blockAutomaticSave();
         }
         if (visitVersionRef.current === undefined && !automaticSaveBlocked.current) visitVersionRef.current = res.version;
-        if (res.status === 'COMPLETED' && restoredSavedDraftRef.current) {
-          editBaselineRef.current = editSignature(withoutSavedMedicines(restoredSavedDraftRef.current));
-          lastEditSignatureRef.current = null;
-        }
         if (res.status) setVisitStatus(res.status);
         setAmending(false);
         if (!latestDraftStateRef.current.consultationType) {
@@ -1314,6 +1319,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
     serializeDraft,
     persistDraftToStorage,
     scheduleAutoSave,
+    baselineEpoch,
     vitals,
     painScore,
     skinConcerns,
@@ -2121,6 +2127,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
                       readOnly={!canEdit}
                       syncPrescriptionRef={syncPrescriptionRef}
                       pendingCarryRef={pendingCarryRef}
+                      onItemsRebased={rebaseMedicinesToRecord}
                       onBeforeExport={async () => {
                         const savedId = await save(false, true);
                         if (!savedId) {

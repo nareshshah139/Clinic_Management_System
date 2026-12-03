@@ -6,6 +6,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
 }
 
+export function stableStringify(value: unknown): string {
+  return JSON.stringify(value, (_key, child) => isRecord(child)
+    ? Object.fromEntries(Object.entries(child).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    : child);
+}
+
 /**
  * @cc [owner:nareshshah139,label:product] clinical-field-edit-intent
  * Edits mark changed leaf fields as dirty, including empty values. Hydration MUST
