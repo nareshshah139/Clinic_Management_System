@@ -1216,7 +1216,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
     })();
   }, [appointmentId, visitId, persistDraftToStorage]);
 
-  const adoptOwnCloseSave = async (id: string, serverVersion: number) => {
+  const replayOwnCloseSave = async (id: string, serverVersion: number) => {
     const sent = restoredCloseSave.current;
     restoredCloseSave.current = null;
     if (!sent || automaticSaveBlocked.current) return false;
@@ -1238,6 +1238,11 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
       setLastSavedAt(Date.now());
     }
     return true;
+  };
+  const closeSaveAdoption = useRef<Promise<boolean> | null>(null);
+  const adoptOwnCloseSave = (id: string, serverVersion: number) => {
+    closeSaveAdoption.current ??= replayOwnCloseSave(id, serverVersion).finally(() => { closeSaveAdoption.current = null; });
+    return closeSaveAdoption.current;
   };
 
   // If initialVisitId is provided, load existing visit data to prefill controls
