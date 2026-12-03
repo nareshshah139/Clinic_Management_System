@@ -262,6 +262,29 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     }
   });
 
+  it('still matches a saved name with a micro sign, a sharp s or a no-break space when the invoice prints the same text, as before', async () => {
+    const make = (name: string) => prisma.drug.create({ data: { branchId, name, manufacturerName: 'Sidac Pharma', packSizeLabel: '100 g', price: 120,
+      composition1: 'Urea', category: 'Skin care', dosageForm: 'Cream', strength: '10%' } });
+    const names = ['Folic Acid 400µg Tablet', 'Thyronorm 25 µg Tab', 'Straße Soap', 'Beta Care Cream'];
+    const saved = await Promise.all(names.map(make));
+    const spaced = await make('Max Rich Yu Cream');
+    try {
+      const line = (productName: string, manufacturer = '') => ({ ...draft.items[0], productName, manufacturer, packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 120 });
+      const lines = [...names.map(name => line(name)), line('FOLIC ACID 400µG TABLET'), line('Beta Care Cream'), line('MAXRICH YU CREAM'), line('Folic Acid 400mcg Tablet')];
+      const { matches } = await service.suggestMasterMatches(lines, branchId);
+      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready', 'ready', 'ready', 'missing']);
+      expect(matches.slice(0, 4).map(match => match.catalogueResolution.product?.id)).toEqual(saved.map(drug => drug.id));
+      expect(matches[6].catalogueResolution).toMatchObject({ product: { id: spaced.id } });
+      for (const [index, drug] of saved.entries()) {
+        await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lines[index], lineNumber: index + 1 }, branchId)).resolves.toMatchObject({ id: drug.id });
+      }
+      const enriched = await (service as any).enrichKnownProducts({ items: names.map(name => line(name)) }, branchId);
+      expect(enriched.items.map((item: any) => item.manufacturer)).toEqual(names.map(() => 'Sidac Pharma'));
+    } finally {
+      await prisma.drug.deleteMany({ where: { id: { in: [...saved, spaced].map(drug => drug.id) } } });
+    }
+  });
+
   it('automatically commits a manufacturer-free product and rejects ambiguous or conflicting product identities', async () => {
     const name = `Manufacturer optional ${randomUUID()}`;
     const product = await service.confirmMasterRecord({ action: 'CREATE_NEW' as any,
