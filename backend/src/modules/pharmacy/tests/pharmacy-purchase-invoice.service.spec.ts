@@ -713,6 +713,41 @@ describe('PharmacyPurchaseInvoiceService', () => {
     await expect((service as any).resolvePurchaseLineDrug(prisma, { ...item, lineNumber: 1 }, branchId)).rejects.toMatchObject({ response: { code: 'PURCHASE_CATALOG_REVIEW_REQUIRED', reason: 'missing' } });
   });
 
+  describe('exact name rule', () => {
+    const cream = (id: string, name: string, overrides: any = {}) => completeDrug({ id, name, manufacturerName: 'Sidac Pharma', packSizeLabel: '100 g', type: 'cosmetic', category: 'Skin care', composition1: null, dosageForm: null, strength: null, ...overrides });
+    const lineFor = (productName: string, packSize = '100 G') => ({ ...validDto().items[0], productName, manufacturer: '', packSize, packUnitType: 'Tube', hsnCode: '33049930', mrp: 499 });
+    const resolution = async (drugs: any[], item: any) => (await service.suggestMasterMatches([item], branchId)).matches[0].catalogueResolution;
+    const find = (drugs: any[]) => prisma.drug.findMany.mockImplementation(({ where }: any) => Promise.resolve(where.id ? drugs : []));
+
+    it.each([
+      ['an OCR-split decimal strength', 'Thyronorm 12 5 mcg', 'Thyronorm 125 mcg'],
+      ['a fraction against a whole number', 'Syringe 1/2 mL', 'Syringe 12 mL'],
+    ])('does not read %s as the product it collapses into', async (_label, invoiceName, savedName) => {
+      find([cream('other', savedName, { packSizeLabel: '100 g' })]);
+      expect(await resolution([], lineFor(invoiceName))).toEqual({ state: 'missing' });
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lineFor(invoiceName), lineNumber: 1 }, branchId)).rejects.toMatchObject({ response: { reason: 'missing' } });
+    });
+
+    it('prefers the product spelled exactly like the invoice over one that differs only in spacing', async () => {
+      find([cream('spaced', 'Max Rich Yu Cream'), cream('literal', 'MaxRich Yu Cream')]);
+      expect(await resolution([], lineFor('MAXRICH YU CREAM'))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'literal' }) });
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lineFor('MAXRICH YU CREAM'), lineNumber: 1 }, branchId)).resolves.toMatchObject({ id: 'literal' });
+    });
+
+    it('uses a spacing variant when the spelled-exactly product has another pack', async () => {
+      find([cream('spaced', 'Max Rich Yu Cream'), cream('literal', 'MaxRich Yu Cream', { packSizeLabel: '50 g' })]);
+      expect(await resolution([], lineFor('MAXRICH YU CREAM'))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'spaced' }) });
+    });
+
+    it.each([
+      ['two products spelled the same apart from case', [cream('a', 'MaxRich Yu Cream'), cream('b', 'MAXRICH YU CREAM')]],
+      ['two spacing variants and none spelled exactly', [cream('a', 'Max Rich Yu Cream'), cream('b', 'Max  Rich Yu Cream')]],
+    ])('keeps %s ambiguous', async (_label, drugs) => {
+      find(drugs);
+      expect(await resolution([], lineFor('MAXRICH YU CREAM'))).toEqual({ state: 'ambiguous' });
+    });
+  });
+
   it('keeps duplicate exact products ambiguous independently of ranked suggestions', async () => {
     prisma.drug.findMany.mockImplementation(({ where }: any) => Promise.resolve(where.id ? [completeDrug(), completeDrug({ id: 'duplicate' })] : [completeDrug()]));
     const result = await service.suggestMasterMatches(validDto().items, branchId);

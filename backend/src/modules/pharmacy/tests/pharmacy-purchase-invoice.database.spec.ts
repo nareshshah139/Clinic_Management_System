@@ -204,6 +204,25 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     await prisma.drug.delete({ where: { id: saved.id } });
   });
 
+  it('keeps a split decimal and a fraction apart from the products they would collapse into, and prefers the spelling on the invoice', async () => {
+    const make = (name: string) => prisma.drug.create({ data: { branchId, name, manufacturerName: 'Sidac Pharma', packSizeLabel: '100 g', price: 499,
+      composition1: 'Urea', category: 'Skin care', dosageForm: 'Cream', strength: '10%' } });
+    const saved = { thyronorm: await make('Thyronorm 125 mcg'), syringe: await make('Syringe 12 mL'), spaced: await make('Max Rich Yu Cream'), literal: await make('MaxRich Yu Cream') };
+    try {
+      const line = (productName: string) => ({ ...draft.items[0], productName, manufacturer: '', packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 499 });
+      const lines = ['Thyronorm 12 5 mcg', 'Syringe 1/2 mL', 'MAXRICH YU CREAM', 'Max Rich Yu Cream', 'MAX  RICH YU CREAM', 'THYRONORM 125 MCG'].map(line);
+      const { matches } = await service.suggestMasterMatches(lines, branchId);
+      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['missing', 'missing', 'ready', 'ready', 'ambiguous', 'ready']);
+      expect(matches[2].catalogueResolution).toMatchObject({ product: { id: saved.literal.id } });
+      expect(matches[3].catalogueResolution).toMatchObject({ product: { id: saved.spaced.id } });
+      expect(matches[5].catalogueResolution).toMatchObject({ product: { id: saved.thyronorm.id } });
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lines[0], lineNumber: 1 }, branchId)).rejects.toMatchObject({ response: { reason: 'missing' } });
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lines[2], lineNumber: 3 }, branchId)).resolves.toMatchObject({ id: saved.literal.id });
+    } finally {
+      await prisma.drug.deleteMany({ where: { id: { in: Object.values(saved).map(drug => drug.id) } } });
+    }
+  });
+
   it('automatically commits a manufacturer-free product and rejects ambiguous or conflicting product identities', async () => {
     const name = `Manufacturer optional ${randomUUID()}`;
     const product = await service.confirmMasterRecord({ action: 'CREATE_NEW' as any,

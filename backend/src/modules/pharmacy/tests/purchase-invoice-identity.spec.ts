@@ -106,6 +106,27 @@ describe('Purchase identity and access', () => {
     expect(canonicalPurchasePack(saved)).toBe(canonicalPurchasePack('100 G'));
   });
 
+  it.each(['.5 mL', '0.5 mL', '0.50 ml', '.5 millilitres', 'Tube of 0.5 milliliter'])('reads %p as half a millilitre', saved => {
+    expect(canonicalPurchasePack(saved)).toBe(canonicalPurchasePack('0.5 ML'));
+  });
+
+  it.each([['.5 mL', '5 mL'], ['.5 g', '5 g'], ['0.5 mL', '5 mL']])('keeps %p distinct from %p', (half, whole) => {
+    expect(canonicalPurchasePack(half)).not.toBe(canonicalPurchasePack(whole));
+  });
+
+  it.each([['2.50 millilitres', '2.50 mL'], ['2.5 mL', '2.50 millilitres'], ['2.50 milliliters', '2.5 ml'], ['10.0 grams', '10 g'], ['10 gm', '10 GRAMS'], ['10 gms', '10g']])('reads %p and %p as the same pack', (a, b) => {
+    expect(canonicalPurchasePack(a)).toBe(canonicalPurchasePack(b));
+  });
+
+  it('reads a bare decimal with a unit column the same as the spelled-out pack', () => {
+    expect(canonicalPurchasePack('.5', 'ML')).toBe(canonicalPurchasePack('0.5 mL'));
+    expect(canonicalPurchasePack('2.50', 'GM')).toBe(canonicalPurchasePack('2.5 g'));
+  });
+
+  it.each([['2 x 50 ml', '50 ml'], ['2 x 50 ml', '100 ml'], ['10 x 10', '10'], ['10 x 10', "10'S"], ['Loose 10 g', '10 g'], ['Source pack 10 g', '10 g']])('keeps %p on the old rules, distinct from %p', (a, b) => {
+    expect(canonicalPurchasePack(a)).not.toBe(canonicalPurchasePack(b));
+  });
+
   it.each(['Tube of 50 g', '100 ml', 'Bottle of 100 ml', '1 tube', '1 Tube (100 g)', '10 tablets'])('keeps %p distinct from the invoice pack 100 G', saved => {
     expect(canonicalPurchasePack(saved)).not.toBe(canonicalPurchasePack('100 G'));
   });
