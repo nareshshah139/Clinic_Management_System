@@ -1,5 +1,5 @@
 import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, productStrengthConflict, searchPackKey } from '../../shared/search/product-search';
-import { purchaseNameKey, purchasePackMeasure } from './purchase-invoice-identity';
+import { purchaseNameKey } from './purchase-invoice-identity';
 import { purchaseProductKind } from './purchase-product-catalog';
 
 type PurchaseLineIdentity = { productName: string; packSize?: string; packUnitType?: string; productKind?: string };
@@ -30,15 +30,10 @@ export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: Sav
   // The same name, or the same words once case, punctuation and tab/tablet-style synonyms are ignored.
   if (purchaseNameKey(query) !== purchaseNameKey(product.name) && normalizeProductSearch(query) !== normalizeProductSearch(product.name)) reasons.push('Product names differ');
   if (line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
-  // searchPackKey drops a leading decimal point (".5" reads as "5"), so give a bare one its zero first.
-  const withZero = (value: string) => value.replace(/(^|[^0-9])\.(\d)/g, (_match, before: string, digit: string) => `${before}0.${digit}`);
-  const pack = searchPackKey(withZero(line.packSize || '')), savedPack = searchPackKey(withZero(product.packSizeLabel || ''));
+  const pack = searchPackKey(line.packSize || ''), savedPack = searchPackKey(product.packSizeLabel || '');
   const units = (value: string) => normalizeProductSearch(value).split(' ').filter(t => ['ml', 'g'].includes(t));
   const wantedUnits = units(`${line.packSize || ''} ${line.packUnitType || ''}`), savedUnits = units(product.packSizeLabel || '');
-  // A single weight or volume is compared by its amount and unit.
-  const wantedMeasure = purchasePackMeasure(line.packSize || ''), savedMeasure = purchasePackMeasure(product.packSizeLabel || '');
-  const packsDiffer = wantedMeasure && savedMeasure ? wantedMeasure !== savedMeasure : pack && savedPack && pack !== savedPack;
-  if (packsDiffer || (wantedUnits.length && savedUnits.length && wantedUnits.some(unit => !savedUnits.includes(unit)))) reasons.push('Pack sizes or types differ');
+  if ((pack && savedPack && pack !== savedPack) || (wantedUnits.length && savedUnits.length && wantedUnits.some(unit => !savedUnits.includes(unit)))) reasons.push('Pack sizes or types differ');
   if (productStrengthConflict(query, { names: [product.name], strength: product.strength })) reasons.push('Product strengths differ');
   return reasons;
 }
