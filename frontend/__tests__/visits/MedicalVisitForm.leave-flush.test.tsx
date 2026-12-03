@@ -7,9 +7,9 @@ jest.mock('@/components/visits/VisitPhotos', () => function Photos() { return nu
 jest.mock('@/components/tours/DoctorTour', () => ({ DoctorTour: () => null }));
 jest.mock('@/components/visits/PrescriptionBuilder', () => function Editor({ onClinicalDataChange }: any) {
   const React = jest.requireActual('react');
-  const [note, setNote] = React.useState(undefined);
+  const [note, setNote] = React.useState(() => localStorage.getItem('editor-draft-note') ?? undefined);
   React.useEffect(() => { onClinicalDataChange({ history: { pastHistory: note } }); }, [note, onClinicalDataChange]);
-  return <input aria-label="Clinical note" onChange={(event: any) => setNote(event.target.value)} />;
+  return <input aria-label="Clinical note" value={note ?? ''} onChange={(event: any) => { localStorage.setItem('editor-draft-note', event.target.value); setNote(event.target.value); }} />;
 });
 
 const flush = async () => { await act(async () => { jest.advanceTimersByTime(100); await Promise.resolve(); }); };
@@ -121,4 +121,97 @@ it('leaves an edit too large for a closing request to the normal autosave', asyn
   await act(async () => { jest.advanceTimersByTime(8000); });
   expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
   expect(apiClient.updateVisit).toHaveBeenCalledWith('v', expect.anything(), expect.not.objectContaining({ keepalive: true }));
+});
+
+describe('reopening in the same browser after the page died mid-save', () => {
+  const server = (version: number, history: Record<string, unknown> = {}) =>
+    (apiClient.get as jest.Mock).mockResolvedValue({ id: 'v', patientId: 'p', version, status: 'IN_PROGRESS', consultationType: 'IN_PERSON', complaints: [], history, plan: {}, exam: {} });
+  const closeWithoutAnswer = async (note: string) => {
+    (apiClient.updateVisit as jest.Mock).mockReturnValueOnce(new Promise(() => {}));
+    const view = render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v" userRole="ADMIN" />);
+    await flush(); await flush();
+    await type(note);
+    closeTab();
+    const [, body, options] = (apiClient.updateVisit as jest.Mock).mock.calls[0];
+    view.unmount();
+    (apiClient.updateVisit as jest.Mock).mockClear();
+    return { body, key: options.idempotencyKey as string };
+  };
+  const reopen = async () => {
+    render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v" userRole="ADMIN" />);
+    await flush(); await flush();
+  };
+  const conflict = () => screen.queryByText(/changed elsewhere/);
+
+  it('accepts the server version its own close save produced and shows the edit as saved', async () => {
+    const { body, key } = await closeWithoutAnswer('Eczema as a child');
+    server(4, { pastHistory: 'Eczema as a child' });
+    (apiClient.updateVisit as jest.Mock).mockResolvedValue({ id: 'v', version: 4, status: 'IN_PROGRESS' });
+    await reopen();
+    expect(conflict()).not.toBeInTheDocument();
+    expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
+    expect(apiClient.updateVisit).toHaveBeenCalledWith('v', body, { idempotencyKey: key });
+    expect(screen.getByRole('status')).toHaveTextContent(/^Saved/);
+    expect(screen.getByLabelText('Clinical note')).toHaveValue('Eczema as a child');
+    await type('Eczema as a child, resolved');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Draft' })); });
+    expect(apiClient.updateVisit).toHaveBeenLastCalledWith('v', expect.objectContaining({ version: 4, history: { pastHistory: 'Eczema as a child, resolved' } }), expect.anything());
+    expect(conflict()).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/^Saved/);
+  });
+
+  it('keeps an edit typed while the close save was in flight as unsaved on the new version', async () => {
+    (apiClient.updateVisit as jest.Mock).mockReturnValueOnce(new Promise(() => {}));
+    const view = render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v" userRole="ADMIN" />);
+    await flush(); await flush();
+    await type('Eczema');
+    closeTab();
+    await type('Eczema as a child');
+    view.unmount();
+    (apiClient.updateVisit as jest.Mock).mockClear();
+    server(4, { pastHistory: 'Eczema' });
+    (apiClient.updateVisit as jest.Mock).mockResolvedValue({ id: 'v', version: 4, status: 'IN_PROGRESS' });
+    await reopen();
+    expect(conflict()).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
+    expect(screen.getByLabelText('Clinical note')).toHaveValue('Eczema as a child');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Draft' })); });
+    expect(apiClient.updateVisit).toHaveBeenLastCalledWith('v', expect.objectContaining({ version: 4, history: { pastHistory: 'Eczema as a child' } }), expect.anything());
+    expect(conflict()).not.toBeInTheDocument();
+  });
+
+  it('restores the edit as unsaved when the close save never reached the server', async () => {
+    await closeWithoutAnswer('Eczema as a child');
+    server(3);
+    await reopen();
+    expect(conflict()).not.toBeInTheDocument();
+    expect(apiClient.updateVisit).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
+    expect(screen.getByLabelText('Clinical note')).toHaveValue('Eczema as a child');
+  });
+
+  it('still reports a conflict when someone else saved and the close save never landed', async () => {
+    await closeWithoutAnswer('Eczema as a child');
+    server(4, { pastHistory: 'Written elsewhere' });
+    (apiClient.updateVisit as jest.Mock).mockRejectedValue(Object.assign(new Error('Visit changed; reload before saving'), { status: 409 }));
+    await reopen();
+    expect(conflict()).toBeInTheDocument();
+    expect(screen.getByLabelText('Clinical note')).toHaveValue('Eczema as a child');
+  });
+
+  it('still reports a conflict when someone saved after the close save landed', async () => {
+    await closeWithoutAnswer('Eczema as a child');
+    server(5, { pastHistory: 'Written elsewhere' });
+    (apiClient.updateVisit as jest.Mock).mockResolvedValue({ id: 'v', version: 4, status: 'IN_PROGRESS' });
+    await reopen();
+    expect(conflict()).toBeInTheDocument();
+  });
+
+  it('still reports a conflict when the receipt cannot be fetched', async () => {
+    await closeWithoutAnswer('Eczema as a child');
+    server(4);
+    (apiClient.updateVisit as jest.Mock).mockRejectedValue(Object.assign(new Error('Unable to reach the server'), {}));
+    await reopen();
+    expect(conflict()).toBeInTheDocument();
+  });
 });
