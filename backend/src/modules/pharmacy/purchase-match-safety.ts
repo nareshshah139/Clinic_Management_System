@@ -1,4 +1,5 @@
 import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, productStrengthConflict, searchPackKey } from '../../shared/search/product-search';
+import { purchaseNameKey } from './purchase-invoice-identity';
 import { purchaseProductKind } from './purchase-product-catalog';
 
 type PurchaseLineIdentity = { productName: string; packSize?: string; packUnitType?: string; productKind?: string };
@@ -26,12 +27,20 @@ export function hasPurchaseNameEvidence(line: PurchaseLineIdentity, product: Sav
 export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: SavedProductIdentity): string[] {
   const reasons: string[] = [];
   const query = ocrProductSearchQuery(line.productName).query;
-  if (normalizeProductSearch(query) !== normalizeProductSearch(product.name)) reasons.push('Product names differ');
+  // The same name, or the same words once case, punctuation and tab/tablet-style synonyms are ignored.
+  if (purchaseNameKey(query) !== purchaseNameKey(product.name) && normalizeProductSearch(query) !== normalizeProductSearch(product.name)) reasons.push('Product names differ');
   if (line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
-  const pack = searchPackKey(line.packSize || ''), savedPack = searchPackKey(product.packSizeLabel || '');
+  // searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
+  const withZero = (value: string) => value.normalize('NFKC').replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');
+  const pack = searchPackKey(withZero(line.packSize || '')), savedPack = searchPackKey(withZero(product.packSizeLabel || ''));
+  // searchPackKey reads only ASCII digits. When both packs are written and one has a digit from another script left after folding, they are the same pack only as the same text, ignoring case and spacing.
+  const packText = (value: string | null | undefined) => (value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const wantedText = packText(line.packSize), savedText = packText(product.packSizeLabel);
+  const otherDigits = !!wantedText && !!savedText && [wantedText, savedText].some(text => /(?![0-9])\p{Nd}/u.test(text));
+  const packsDiffer = otherDigits ? wantedText !== savedText : pack && savedPack && pack !== savedPack;
   const units = (value: string) => normalizeProductSearch(value).split(' ').filter(t => ['ml', 'g'].includes(t));
   const wantedUnits = units(`${line.packSize || ''} ${line.packUnitType || ''}`), savedUnits = units(product.packSizeLabel || '');
-  if ((pack && savedPack && pack !== savedPack) || (wantedUnits.length && savedUnits.length && wantedUnits.some(unit => !savedUnits.includes(unit)))) reasons.push('Pack sizes or types differ');
+  if (packsDiffer || (wantedUnits.length && savedUnits.length && wantedUnits.some(unit => !savedUnits.includes(unit)))) reasons.push('Pack sizes or types differ');
   if (productStrengthConflict(query, { names: [product.name], strength: product.strength })) reasons.push('Product strengths differ');
   return reasons;
 }
