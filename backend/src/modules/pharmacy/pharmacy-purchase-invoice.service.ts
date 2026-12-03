@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
 import { canonicalPurchasePack, normalizedIdentity, verifyPurchaseRead } from './purchase-invoice-identity';
+import { compactNameMatches } from './purchase-name-lookup';
 import { AppliedLesson, applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, CatalogueChange, CatalogueDrug, LearningExampleRow, lessonLookupKeys, Origin, pickOcrRead, productRawKey, PurchaseOcrRead, trustedLessonsEnabled } from './purchase-learning';
 import { forgetPurchaseLesson, LearnedBoosts, listPurchaseLessons, loadPurchaseLearnedAliases, loadPurchaseLessons, purchaseLearningMetrics, recordPurchaseOutcome } from './purchase-learning.repository';
 import { PURCHASE_INVOICE_EXTRACTION_PROMPT, PURCHASE_INVOICE_VERIFICATION_PROMPT, PURCHASE_INVOICE_SOURCE_PROMPT, PURCHASE_INVOICE_OCR_PROMPT_VERSION } from './purchase-invoice-ocr.prompts';
@@ -240,8 +241,12 @@ export class PharmacyPurchaseInvoiceService {
     for (const item of draft.items) {
       const candidates = await this.prisma.drug.findMany({ where: { branchId, isActive: true, isDiscontinued: false,
         name: { equals: item.productName.trim(), mode: 'insensitive' } } });
-      const exact = candidates.filter(drug => canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType)
+      let exact = candidates.filter(drug => canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType)
         && (!item.manufacturer || normalizedIdentity(drug.manufacturerName) === normalizedIdentity(item.manufacturer)));
+      if (!exact.length) {
+        exact = await compactNameMatches(this.prisma, branchId, item, async ids => (await this.prisma.drug.findMany({ where: { branchId, isActive: true, isDiscontinued: false, id: { in: ids } } }))
+          .filter(drug => !item.manufacturer || normalizedIdentity(drug.manufacturerName) === normalizedIdentity(item.manufacturer)));
+      }
       if (exact.length !== 1 || !exact[0].packSizeLabel) continue;
       const drug = exact[0];
       item.manufacturer = drug.manufacturerName || '';
@@ -1936,6 +1941,25 @@ export class PharmacyPurchaseInvoiceService {
     item: any,
     branchId: string,
   ) {
+    const sameManufacturer = item.manufacturer?.trim() ? { manufacturerName: {
+      equals: item.manufacturer.trim(),
+      mode: 'insensitive',
+    } } : {};
+    const select = {
+      id: true,
+      name: true,
+      price: true,
+      manufacturerName: true,
+      type: true,
+      requiresPrescription: true,
+      packSizeLabel: true,
+      composition1: true,
+      category: true,
+      dosageForm: true,
+      strength: true,
+      minStockLevel: true,
+      maxStockLevel: true,
+    };
     const rawCandidates = await tx.drug.findMany({
       where: {
         branchId,
@@ -1945,29 +1969,17 @@ export class PharmacyPurchaseInvoiceService {
           equals: item.productName.trim(),
           mode: 'insensitive',
         },
-        ...(item.manufacturer?.trim() ? { manufacturerName: {
-          equals: item.manufacturer.trim(),
-          mode: 'insensitive',
-        } } : {}),
+        ...sameManufacturer,
       },
-      select: {
-        id: true,
-        name: true,
-        price: true,
-        manufacturerName: true,
-        type: true,
-        requiresPrescription: true,
-        packSizeLabel: true,
-        composition1: true,
-        category: true,
-        dosageForm: true,
-        strength: true,
-        minStockLevel: true,
-        maxStockLevel: true,
-      },
+      select,
     });
 
-    const candidates = rawCandidates.filter((drug: any) => canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType));
+    let candidates = rawCandidates.filter((drug: any) => canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType));
+    if (candidates.length === 0) {
+      candidates = await compactNameMatches<any>(tx, branchId, item, ids => tx.drug.findMany({
+        where: { branchId, isActive: true, isDiscontinued: false, id: { in: ids }, ...sameManufacturer }, select,
+      }));
+    }
     if (candidates.length === 0) return { state: 'missing' as const };
     if (candidates.length > 1) return { state: 'ambiguous' as const };
     const drug = candidates[0];
