@@ -13,6 +13,12 @@ describe('prescription queue patient filter', () => {
     expect(query.patientId).toBe('patient-1');
   });
 
+  it('keeps billable from the query string as a boolean instead of whitelisting it away', () => {
+    const query = parse({ billable: 'true' });
+    expect(validateSync(query, { whitelist: true })).toHaveLength(0);
+    expect(query).toHaveProperty('billable', true);
+  });
+
   it('binds the patient into the page query without narrowing the status counts', () => {
     const one = queueStatusPage('branch-1', undefined, 1, 20, now, undefined, 'patient-1');
     const all = queueStatusPage('branch-1', undefined, 1, 20, now);

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PharmacyInvoiceBuilderFixed } from './PharmacyInvoiceBuilderFixed';
 import { apiClient } from '@/lib/api';
@@ -16,7 +16,7 @@ jest.mock('@/lib/api', () => ({
   },
 }));
 
-const api = apiClient as unknown as Record<'get' | 'post' | 'updatePharmacyInvoice' | 'getPatients' | 'getUsers' | 'getPrescription', jest.Mock>;
+const api = apiClient as unknown as Record<'get' | 'post' | 'updatePharmacyInvoice' | 'getPatients' | 'getPatient' | 'getUsers' | 'getPrescription', jest.Mock>;
 
 const acnosis = {
   id: 'acnosis',
@@ -102,10 +102,9 @@ describe('the bill follows the selected patient', () => {
   ];
   const betnovate = { ...acnosis, id: 'betnovate', name: 'Betnovate', stockName: 'Cream Betnovate', stockPrice: 90 };
   const crocin = { ...acnosis, id: 'crocin', name: 'Crocin', stockName: 'Tab. Crocin', stockPrice: 30 };
-  const prescriptions: Record<string, { drug: typeof acnosis; drugName: string; doctorId: string }> = {
-    'rx-asha': { drug: acnosis, drugName: 'Acnosis tablet', doctorId: 'dr-1' },
-    'rx-bina': { drug: betnovate, drugName: 'Betnovate cream', doctorId: 'dr-2' },
-    'rx-bina-2': { drug: betnovate, drugName: 'Betnovate cream', doctorId: 'dr-2' },
+  const prescriptions: Record<string, { drug: typeof acnosis; drugName: string; doctorId: string; patientId: string }> = {
+    'rx-asha': { drug: acnosis, drugName: 'Acnosis tablet', doctorId: 'dr-1', patientId: 'p-asha' },
+    'rx-bina': { drug: betnovate, drugName: 'Betnovate cream', doctorId: 'dr-2', patientId: 'p-bina' },
   };
   const NO_PENDING = 'No pending prescription for this patient. Add medicines by search.';
 
@@ -114,7 +113,7 @@ describe('the bill follows the selected patient', () => {
   });
 
   type QueueRow = { prescriptionId: string; status: string; dispensingEligible?: boolean };
-  const stockWith = (queue: Record<string, QueueRow[]>) => {
+  const stockWith = (queue: Record<string, QueueRow[]>, options: { totals?: Record<string, number>; unmatched?: string[] } = {}) => {
     api.getUsers.mockResolvedValue({
       users: [
         { id: 'dr-1', firstName: 'Priya', lastName: 'Menon' },
@@ -128,16 +127,25 @@ describe('the bill follows the selected patient', () => {
       id,
       updatedAt: 'v1',
       doctorId: prescriptions[id].doctorId,
+      patientId: prescriptions[id].patientId,
       items: [{ drugName: prescriptions[id].drugName }],
     }));
+    api.getPatient.mockImplementation(async (id: string) => people.find((person) => person.id === id));
     api.post.mockResolvedValue({ id: 'invoice-1', mutationVersion: 1, invoiceNumber: 'DRAFT-1' });
     api.updatePharmacyInvoice.mockResolvedValue({ id: 'draft-1', mutationVersion: 2, invoiceNumber: 'DRAFT-1' });
     api.get.mockImplementation(async (url: string, params?: { patientId?: string }) => {
-      if (url === '/pharmacy/prescription-queue') return { data: queue[params?.patientId ?? ''] ?? [] };
+      if (url === '/pharmacy/prescription-queue') {
+        const rows = queue[params?.patientId ?? ''] ?? [];
+        return { data: rows, pagination: { total: options.totals?.[params?.patientId ?? ''] ?? rows.length } };
+      }
       if (url === '/drugs/autocomplete') return [crocin];
+      if (url === '/pharmacy/prescription-queue/inventory-suggestions')
+        return [{ inventoryItemId: 'batch-1', name: 'Tab. Acnosis', unit: 'STRIPS', packSizeLabel: '10 tablets', totalStock: 20, manufacturerName: 'Lakshmi Pharma' }];
       const stock = url.match(/^\/pharmacy\/prescription-queue\/([^/]+)\/stock-check$/);
       if (stock) {
         const { drug, drugName } = prescriptions[stock[1]];
+        if (options.unmatched?.includes(stock[1]))
+          return { items: [{ prescriptionVersion: 'v1', drugName, stockStatus: 'NOT_FOUND', totalNonExpiredStock: 0 }] };
         return {
           items: [{
             prescriptionVersion: 'v1', drugName, inventoryItemId: `batch-${stock[1]}`, stockName: drug.stockName,
@@ -159,6 +167,22 @@ describe('the bill follows the selected patient', () => {
     await userEvent.click(await screen.findByText(name));
   };
   const doctor = () => screen.getByRole('combobox', { name: 'Doctor' });
+  const addCrocinByHand = async () => {
+    await userEvent.type(screen.getByLabelText('Search Drugs'), 'crocin');
+    const row = (await screen.findByRole('heading', { name: 'Tab. Crocin' })).closest('[role="button"]') as HTMLElement;
+    await userEvent.click(within(row).getByRole('button', { name: 'Add' }));
+    expect(await screen.findByLabelText('Unit price for Tab. Crocin')).toBeInTheDocument();
+  };
+  const hold = (path: string) => {
+    const answer = api.get.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    api.get.mockImplementation(async (url: string, params?: unknown) => {
+      if (url === path) await gate;
+      return answer(url, params);
+    });
+    return release;
+  };
 
   it('loads the pending prescription of the patient picked in the bill, with its doctor', async () => {
     stockWith({ 'p-bina': [pending('rx-bina')] });
@@ -210,22 +234,75 @@ describe('the bill follows the selected patient', () => {
     await waitFor(() => expect(doctor()).toHaveTextContent('Priya Menon'));
   });
 
-  it('loads the newest prescription that can still be billed and says when there are more', async () => {
-    stockWith({
-      'p-bina': [
-        { prescriptionId: 'rx-done', status: 'dispensed', dispensingEligible: true },
-        { prescriptionId: 'rx-lapsed', status: 'expired', dispensingEligible: false },
-        pending('rx-bina'),
-        { prescriptionId: 'rx-bina-2', status: 'partial', dispensingEligible: true },
-      ],
-    });
+  it('asks for the newest billable prescription only, and counts the pending ones from the server total', async () => {
+    stockWith({ 'p-bina': [pending('rx-bina')] }, { totals: { 'p-bina': 3 } });
     render(<PharmacyInvoiceBuilderFixed canLinkInventory />);
 
     await pickPatient('Bina Shah');
 
     expect(await screen.findByLabelText('Unit price for Cream Betnovate')).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/pharmacy/prescription-queue', { patientId: 'p-bina', billable: true, limit: 1 });
     expect(api.getPrescription.mock.calls.map(([id]) => id)).toEqual(['rx-bina']);
-    expect(screen.getByText(/2 pending prescriptions found/)).toBeInTheDocument();
+    expect(screen.getByText(/3 pending prescriptions found/)).toBeInTheDocument();
+  });
+
+  it('holds Save draft and Print Preview while the new patient\'s prescriptions are being looked up', async () => {
+    stockWith({ 'p-bina': [pending('rx-bina')] });
+    const release = hold('/pharmacy/prescription-queue');
+    render(<PharmacyInvoiceBuilderFixed canLinkInventory />);
+    await addCrocinByHand();
+
+    await pickPatient('Bina Shah');
+
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Print Preview/ })).toBeDisabled();
+    await act(async () => release());
+    expect(await screen.findByLabelText('Unit price for Cream Betnovate')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Print Preview/ })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(api.post.mock.calls[0][1].items.map((line: { drugId: string }) => line.drugId)).toEqual(['betnovate', 'crocin']);
+  });
+
+  it('holds Save draft and Print Preview while the new patient\'s stock is being checked', async () => {
+    stockWith({ 'p-bina': [pending('rx-bina')] });
+    const release = hold('/pharmacy/prescription-queue/rx-bina/stock-check');
+    render(<PharmacyInvoiceBuilderFixed canLinkInventory />);
+    await addCrocinByHand();
+
+    await pickPatient('Bina Shah');
+    await waitFor(() => expect(api.getPrescription).toHaveBeenCalledWith('rx-bina'));
+
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Print Preview/ })).toBeDisabled();
+    await act(async () => release());
+    expect(await screen.findByLabelText('Unit price for Cream Betnovate')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(api.post.mock.calls[0][1].items.map((line: { drugId: string }) => line.drugId)).toEqual(['betnovate', 'crocin']);
+  });
+
+  it('ignores an inventory link that finishes saving after the bill moved to another patient', async () => {
+    stockWith({ 'p-asha': [pending('rx-asha')], 'p-chitra': [] }, { unmatched: ['rx-asha'] });
+    let finishLink!: () => void;
+    api.post.mockImplementation(() => new Promise((resolve) => { finishLink = () => resolve({}); }));
+    render(<PharmacyInvoiceBuilderFixed canLinkInventory />);
+    await pickPatient('Asha Rao');
+    await userEvent.click(await screen.findByRole('button', { name: 'Link inventory for Acnosis tablet' }));
+    await userEvent.click(await screen.findByRole('radio'));
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm and remember match' }));
+    expect(await screen.findByRole('button', { name: 'Saving…' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    await pickPatient('Chitra Nair');
+    expect(await screen.findByText(new RegExp(NO_PENDING))).toBeInTheDocument();
+    await act(async () => finishLink());
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(screen.getByLabelText('Billing Name *')).toHaveValue('Chitra Nair');
+    expect(screen.queryByText('From prescription')).not.toBeInTheDocument();
+    expect(screen.queryByText('Linked Prescription')).not.toBeInTheDocument();
+    expect(api.getPrescription.mock.calls.map(([id]) => id)).toEqual(['rx-asha']);
   });
 
   it('does not snap back to the patient the bill was opened for, or restore its prescription', async () => {
