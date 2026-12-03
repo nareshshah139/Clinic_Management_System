@@ -50,6 +50,16 @@ describe('purchase match name rule', () => {
       expect(packWarning('１.5 mL vial', '1.5 mL vial')).toBe(false);
     });
 
+    it.each([['१.5 mL', '5 mL'], ['١.5 mL', '5 mL'], ['٣.5 mL', '5 mL'], ['१.5 mL', '0.5 mL'], ['٣.5 mL', '0.5 mL'], ['१.5 mL', '1.5 mL'], ['१.5 mL', '१.50 mL']])('warns that a pack of %p is not %p, in either position, because a digit outside 0-9 makes the packs differ unless they are the same text', (a, b) => {
+      expect(packWarning(a, b)).toBe(true);
+      expect(packWarning(b, a)).toBe(true);
+    });
+
+    it('does not warn when both packs are the same text with a digit outside 0-9', () => {
+      expect(packWarning('१.5 mL', '१.5 mL')).toBe(false);
+      expect(packWarning('٣.5 mL vial', '٣.5 mL vial')).toBe(false);
+    });
+
     it.each([['१.5 mL', '0.5 mL'], ['१.5 mL', '10.5 mL'], ['٣.5 mL', '0.5 mL']])('warns that an invoice pack of %p is not the saved pack %p, because a digit in any script is not given a zero before its point', (invoicePack, savedPack) => {
       expect(packWarning(invoicePack, savedPack)).toBe(true);
     });
