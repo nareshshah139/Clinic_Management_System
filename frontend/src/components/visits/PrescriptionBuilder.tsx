@@ -1408,7 +1408,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
           if (Array.isArray(savedItems)) {
             const recordItems = savedItems.map(mapPrevRxItem).filter(Boolean) as PrescriptionItemForm[];
             recordItemsKey.current = JSON.stringify(recordItems.map(toItemPayload));
-            if (res.status === 'COMPLETED') setItems(recordItems);
+            if (res.status === 'COMPLETED') hydrateItems(recordItems, undefined, true);
             else if (!items.some(item => item.drugName.trim())) hydrateItems(recordItems);
           }
           if (!followUpInstructions && res.prescription.instructions) hydrateFollowUpInstructions(res.prescription.instructions);

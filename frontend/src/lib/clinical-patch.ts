@@ -9,8 +9,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * @cc [owner:nareshshah139,label:product] clinical-field-edit-intent
  * Edits mark changed leaf fields as dirty, including empty values. Hydration MUST
- * preserve dirty fields and MUST NOT mark server values dirty. Restored drafts
- * retain their saved dirty fields; legacy drafts restore only populated fields.
+ * preserve dirty fields, unless the caller replaces them with the saved record, and
+ * MUST NOT mark server values dirty. Restored drafts retain their saved dirty fields;
+ * legacy drafts restore only populated fields.
  */
 export function useClinicalState<T>(initial: T, field: string, dirty: ClinicalDirtyFields) {
   const [state, setState] = useState({ value: initial });
@@ -30,7 +31,8 @@ export function useClinicalState<T>(initial: T, field: string, dirty: ClinicalDi
       return { value };
     });
   }, [dirty, field]);
-  const hydrate = useCallback((value: T, restored?: readonly string[] | 'populated') => {
+  const hydrate = useCallback((value: T, restored?: readonly string[] | 'populated', replaceEdits = false) => {
+    if (replaceEdits) dirty.current = new Set(Array.from(dirty.current).filter(path => path !== field && !path.startsWith(`${field}.`)));
     const dirtyBeforeHydration = new Set(dirty.current);
     setState(previous => {
       const merge = (current: unknown, incoming: unknown, path: string): unknown => {
