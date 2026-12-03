@@ -217,6 +217,12 @@ const createDraftStorageKey = (
   return parts.join(':');
 };
 
+const withoutSavedMedicines = (draft: MedicalVisitDraftState): MedicalVisitDraftState => {
+  const { treatmentPlan, ...rest } = (draft.prescriptionClinical ?? {}) as { treatmentPlan?: { dermatology?: Record<string, unknown> } };
+  const { medicationPlan: _saved, ...dermatology } = treatmentPlan?.dermatology ?? {};
+  return { ...draft, prescriptionClinical: compactClinicalPatch({ ...rest, treatmentPlan: { ...treatmentPlan, dermatology } }) };
+};
+
 const DERM_DIAGNOSES = [
   'Acne vulgaris','Atopic dermatitis','Psoriasis','Tinea corporis','Melasma','Post-inflammatory hyperpigmentation','Urticaria','Rosacea','Seborrheic dermatitis','Lichen planus','Vitiligo'
 ];
@@ -646,6 +652,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
   const mountedRef = useRef(true);
   const lastEditSignatureRef = useRef<string | null>(null);
   const editBaselineRef = useRef<string | null>(null);
+  const restoredSavedDraftRef = useRef<MedicalVisitDraftState | null>(null);
   const hydratedValues = useRef(new Map<string, string>());
 
   const visitSaveAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
@@ -742,6 +749,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
    * Unsaved changes MUST mean the doctor edited a field since the visit loaded or
    * last saved. Server loads, restored saved drafts, save receipts and the
    * prescription editor's echoed consultation type and personal history MUST NOT.
+   * A completed visit's medicines come from its saved record, never from a restored draft.
    */
   const editSignature = useCallback((draft: MedicalVisitDraftState) => {
     const sinceHydration = (key: string, value: unknown) => {
@@ -1137,7 +1145,10 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
         };
         if (parsed?.version === DRAFT_STORAGE_VERSION && parsed.data) {
           applyDraft(parsed.data);
-          if (parsed.saved) editBaselineRef.current = editSignature(parsed.data);
+          if (parsed.saved) {
+            editBaselineRef.current = editSignature(parsed.data);
+            restoredSavedDraftRef.current = parsed.data;
+          }
           if (parsed.visitId && typeof parsed.visitId === 'string') {
             setVisitId(parsed.visitId);
           }
@@ -1189,6 +1200,10 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
           blockAutomaticSave();
         }
         if (visitVersionRef.current === undefined && !automaticSaveBlocked.current) visitVersionRef.current = res.version;
+        if (res.status === 'COMPLETED' && restoredSavedDraftRef.current) {
+          editBaselineRef.current = editSignature(withoutSavedMedicines(restoredSavedDraftRef.current));
+          lastEditSignatureRef.current = null;
+        }
         if (res.status) setVisitStatus(res.status);
         setAmending(false);
         if (!latestDraftStateRef.current.consultationType) {
