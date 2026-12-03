@@ -10,18 +10,19 @@ const normalizedProductName = (value: string) => value.toUpperCase().replace(/\s
 export const purchaseNameKey = (value: string) => value.trim().toUpperCase().replace(/\s+/g, ' ').replace(/(?<=\p{L}) | (?=\p{L})/gu, '');
 
 const PACK_CONTAINERS = 'TUBE|TUB|JAR|BOTTLE|PACK|PACKET|BOX|SACHET|VIAL|POUCH|CAN|CANISTER|BAG|CARTON|AMPOULE|TIN|PUMP';
-const PACK_FORMS = 'CREAM|GEL|OINTMENT|LOTION|SYRUP|SUSPENSION|SOLUTION|DROPS|POWDER|SHAMPOO|SOAP|OIL|SPRAY|FOAM|PASTE|SERUM|LIQUID|WASH|EMULSION|GRANULES';
-// [container "of"] amount unit [dosage form], and nothing else.
+const PACK_FORMS = 'VIALS?|AMPOULES?|SACHETS?|CREAM|GEL|OINTMENT|LOTION|SYRUP|SUSPENSION|SOLUTION|DROPS|POWDER|SHAMPOO|SOAP|OIL|SPRAY|FOAM|PASTE|SERUM|LIQUID|WASH|EMULSION|GRANULES';
+// [container "of"] amount unit [dosage form, vial, ampoule or sachet], and nothing else.
 const SINGLE_MEASURE_PACK = new RegExp(`^ *(?:(?:${PACK_CONTAINERS}) +OF +)?(\\d*\\.?\\d+) *(ML|MILLILIT(?:RE|ER)S?|GRAMS?|GMS?|G)(?: +(?:${PACK_FORMS}))? *$`);
 
 /**
  * A pack that is exactly one weight or volume ("100 g", "Tube of 100 g", "tube of 100 gm Cream", ".5 millilitres"), as a
  * normalised amount and unit. It is only a fallback after canonicalPurchasePack finds nothing. It is a whitelist: the text must
- * be printable ASCII and have the shape [container "of"] amount unit [dosage form]. Anything else, such as a multiplier in any
- * script ("2 x 50 mL", "50 mL x ②"), source or loose wording, or full-width digits, reads no measure and keeps the old rules.
+ * be printable ASCII, after a listed set of space characters (tab, no-break and the other Unicode spaces) is read as a space,
+ * and have the shape [container "of"] amount unit [dosage form or vial, ampoule, sachet]. Anything else, such as a multiplier
+ * in any script ("2 x 50 mL", "50 mL x ②"), source or loose wording, or full-width digits, reads no measure and keeps the old rules.
  */
 export function purchasePackMeasure(size: string, unit = ''): string | null {
-  const text = /^\s*\d*\.?\d+\s*$/.test(size) && /^(ML|G|GM|GMS)$/i.test(unit) ? `${size} ${unit}` : size;
+  const text = (/^\s*\d*\.?\d+\s*$/.test(size) && /^(ML|G|GM|GMS)$/i.test(unit) ? `${size} ${unit}` : size).replace(/[\t\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, ' ');
   const measure = /^[\x20-\x7E]*$/.test(text) ? text.toUpperCase().match(SINGLE_MEASURE_PACK) : null;
   const amount = Number(measure?.[1]);
   return measure && amount > 0 ? `${amount}${measure[2].startsWith('M') ? 'ML' : 'G'}` : null;
