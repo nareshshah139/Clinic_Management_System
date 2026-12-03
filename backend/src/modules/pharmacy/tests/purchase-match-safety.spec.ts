@@ -60,6 +60,19 @@ describe('purchase match name rule', () => {
       expect(packWarning('٣.5 mL vial', '٣.5 mL vial')).toBe(false);
     });
 
+    it.each([['१२ ML', '१२ mL'], ['  १२   mL ', '१२ mL'], ['१.5 ML', '१.5 mL'], ['٣.5 ML VIAL', '٣.5 mL vial']])('does not warn that a pack of %p is not %p, because only spacing and case differ', (a, b) => {
+      expect(packWarning(a, b)).toBe(false);
+      expect(packWarning(b, a)).toBe(false);
+    });
+
+    it.each([['१२ mL', '१३ mL'], ['१२ mL', '१२ g'], ['१२ mL', '१.2 mL'], ['१.5 mL', '१.50 mL']])('still warns that a pack of %p is not %p, because digits and points are compared as they are', (a, b) => {
+      expect(packWarning(a, b)).toBe(true);
+    });
+
+    it.each([['', '१२ tablets'], ['  ', '१२ tablets'], ['१२ tablets', ''], ['१२ mL', '']])('does not warn that a pack of %p is not %p, because a blank pack has nothing to compare', (a, b) => {
+      expect(packWarning(a, b)).toBe(false);
+    });
+
     it.each([['१.5 mL', '0.5 mL'], ['१.5 mL', '10.5 mL'], ['٣.5 mL', '0.5 mL']])('warns that an invoice pack of %p is not the saved pack %p, because a digit in any script is not given a zero before its point', (invoicePack, savedPack) => {
       expect(packWarning(invoicePack, savedPack)).toBe(true);
     });
