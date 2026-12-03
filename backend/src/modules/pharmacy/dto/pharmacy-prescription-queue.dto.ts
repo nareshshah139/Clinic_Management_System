@@ -9,6 +9,9 @@ export enum PrescriptionQueueStatus {
   EXPIRED = 'expired',
 }
 
+const toBoolean = ({ value }: { value: unknown }) =>
+  value === 'true' || value === true ? true : value === 'false' || value === false ? false : value;
+
 export class QueryPrescriptionQueueDto {
   @ApiPropertyOptional({
     enum: PrescriptionQueueStatus,
@@ -22,9 +25,17 @@ export class QueryPrescriptionQueueDto {
     description: 'With status=expired: true keeps only paused tasks, false keeps only the rest',
   })
   @IsOptional()
-  @Transform(({ value }) => (value === 'true' || value === true ? true : value === 'false' || value === false ? false : value))
+  @Transform(toBoolean)
   @IsBoolean()
   paused?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'true keeps only prescriptions that can still be billed (active, unexpired, not dispensed), before pagination. Status counts still cover the whole branch queue',
+  })
+  @IsOptional()
+  @Transform(toBoolean)
+  @IsBoolean()
+  billable?: boolean;
 
   @ApiPropertyOptional({ description: 'Only this patient\'s prescriptions. Status counts still cover the whole branch queue' })
   @IsOptional()

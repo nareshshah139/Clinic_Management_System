@@ -98,6 +98,7 @@ export function queueStatusPage(
   now: Date,
   paused?: boolean,
   patientId?: string,
+  billable?: boolean,
 ): Prisma.Sql {
   const explicit = positiveNumber(
     Prisma.sql`coalesce(item->>'quantity', item->>'prescribedQuantity', item->>'totalQuantity', item->>'qty')`,
@@ -235,6 +236,7 @@ export function queueStatusPage(
       SELECT id, "createdAt" FROM visible_statuses WHERE (${status ?? null}::text IS NULL OR ${status ?? null} = visible_status)
         AND (${paused ?? null}::boolean IS NULL OR ${paused ?? null} = coalesce(workflow_status = 'PAUSED', false))
         AND (${patientId ?? null}::text IS NULL OR ${patientId ?? null} = patient_id)
+        AND (${billable ?? null}::boolean IS NULL OR ${billable ?? null} = (visible_status <> 'dispensed' AND prescription_status = 'ACTIVE' AND NOT clinically_expired))
     ), page_ids AS MATERIALIZED (
       SELECT id, "createdAt" FROM filtered ORDER BY "createdAt" DESC, id DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}
     )

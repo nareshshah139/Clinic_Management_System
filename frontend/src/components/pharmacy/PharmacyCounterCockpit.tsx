@@ -38,7 +38,6 @@ import { prescriptionAmount, prescriptionLabel } from '@/lib/prescription-labels
 import { cn } from '@/lib/utils';
 import { PrescriptionInventoryLink, type InventorySuggestion } from './PrescriptionInventoryLink';
 import { PurchaseHelp } from './PurchaseHelp';
-import { isBillableQueueEntry as isBillable } from './sales/sales-bill-model';
 
 type QueueStatus = 'pending' | 'partial' | 'dispensed' | 'expired';
 type CancelledDispenseTaskStatus = `CANCEL${'LED'}`;
@@ -267,6 +266,8 @@ function resolveTaskLine(task: QueueEntry, entry: QueueEntry, medication: QueueM
   }
   return line;
 }
+
+const isBillable = (entry: QueueEntry) => entry.dispensingEligible !== false && entry.status !== 'dispensed';
 
 const billingPrefill = (entry: QueueEntry): PharmacyBillingPrefill => ({
   patientId: entry.patient.id,

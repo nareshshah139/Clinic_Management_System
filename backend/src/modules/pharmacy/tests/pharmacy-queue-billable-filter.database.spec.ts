@@ -55,8 +55,8 @@ databaseTests("A patient's billable prescriptions with PostgreSQL", () => {
     const ask = (query: Partial<QueryPrescriptionQueueDto>) => queue.findAll({ page: 1, limit: 1, ...query } as QueryPrescriptionQueueDto, branchId);
 
     const everything = await ask({ patientId: asha });
-    const billable = await ask({ patientId: asha, billable: true } as Partial<QueryPrescriptionQueueDto>);
-    const olderBillable = await ask({ patientId: asha, billable: true, page: 2 } as Partial<QueryPrescriptionQueueDto>);
+    const billable = await ask({ patientId: asha, billable: true });
+    const olderBillable = await ask({ patientId: asha, billable: true, page: 2 });
 
     expect(everything.data.map(entry => entry.prescriptionId)).toEqual(['asha-lapsed']);
     expect(everything.pagination.total).toBe(4);
