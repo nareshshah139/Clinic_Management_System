@@ -50,6 +50,10 @@ describe('purchase match name rule', () => {
       expect(packWarning('１.5 mL vial', '1.5 mL vial')).toBe(false);
     });
 
+    it.each([['१.5 mL', '0.5 mL'], ['१.5 mL', '10.5 mL'], ['٣.5 mL', '0.5 mL']])('warns that an invoice pack of %p is not the saved pack %p, because a digit in any script is not given a zero before its point', (invoicePack, savedPack) => {
+      expect(packWarning(invoicePack, savedPack)).toBe(true);
+    });
+
     it.each([['².5 mL', '20.5 mL'], ['².5 mL', '2.0 mL'], ['⁰.5 mL', '5 mL']])('warns that an invoice pack of %p is not the saved pack %p, because a superscript is a digit', (invoicePack, savedPack) => {
       expect(packWarning(invoicePack, savedPack)).toBe(true);
     });
