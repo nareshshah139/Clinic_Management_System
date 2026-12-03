@@ -11,7 +11,7 @@ export const purchaseNameKey = (value: string) => value.trim().toUpperCase().rep
 
 // A pack that is one weight or volume ("100 g", "Tube of 100 g", ".5 millilitres"), as a normalised amount and unit.
 // Several numbers ("2 x 50 ml", "1 Tube (100 g)") and loose or source packs are not read here.
-function singleMeasurePack(size: string): string | null {
+export function purchasePackMeasure(size: string): string | null {
   const text = size.toUpperCase();
   if (/LOOSE|SOURCE\s*PACK/.test(text) || text.match(/\d*\.?\d+/g)?.length !== 1) return null;
   const measure = text.match(/(\d*\.?\d+)\s*(ML|MILLILIT(?:RE|ER)S?|G|GMS?|GRAMS?)\b/);
@@ -22,7 +22,7 @@ function singleMeasurePack(size: string): string | null {
 // Preserve pack dimensions: 30 ML is distinct from 30 tablets or 30 G.
 export function canonicalPurchasePack(size: string, unit = ''): string {
   const bareAmount = /^\s*\d*\.?\d+\s*$/.test(size) && /^(ML|G|GM|GMS)$/i.test(unit);
-  return singleMeasurePack(bareAmount ? `${size} ${unit}` : size) ?? legacyCanonicalPurchasePack(size, unit);
+  return purchasePackMeasure(bareAmount ? `${size} ${unit}` : size) ?? legacyCanonicalPurchasePack(size, unit);
 }
 
 // Saved OCR lessons are keyed on this spelling. Do not change it: a changed key silently retires every lesson saved under it.

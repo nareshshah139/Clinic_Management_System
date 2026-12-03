@@ -1,5 +1,5 @@
 import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, productStrengthConflict, searchPackKey } from '../../shared/search/product-search';
-import { purchaseNameKey } from './purchase-invoice-identity';
+import { purchaseNameKey, purchasePackMeasure } from './purchase-invoice-identity';
 import { purchaseProductKind } from './purchase-product-catalog';
 
 type PurchaseLineIdentity = { productName: string; packSize?: string; packUnitType?: string; productKind?: string };
@@ -33,7 +33,10 @@ export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: Sav
   const pack = searchPackKey(line.packSize || ''), savedPack = searchPackKey(product.packSizeLabel || '');
   const units = (value: string) => normalizeProductSearch(value).split(' ').filter(t => ['ml', 'g'].includes(t));
   const wantedUnits = units(`${line.packSize || ''} ${line.packUnitType || ''}`), savedUnits = units(product.packSizeLabel || '');
-  if ((pack && savedPack && pack !== savedPack) || (wantedUnits.length && savedUnits.length && wantedUnits.some(unit => !savedUnits.includes(unit)))) reasons.push('Pack sizes or types differ');
+  // A single weight or volume is compared by its amount and unit, because searchPackKey drops a leading decimal point (".5" reads as "5").
+  const wantedMeasure = purchasePackMeasure(line.packSize || ''), savedMeasure = purchasePackMeasure(product.packSizeLabel || '');
+  const packsDiffer = wantedMeasure && savedMeasure ? wantedMeasure !== savedMeasure : pack && savedPack && pack !== savedPack;
+  if (packsDiffer || (wantedUnits.length && savedUnits.length && wantedUnits.some(unit => !savedUnits.includes(unit)))) reasons.push('Pack sizes or types differ');
   if (productStrengthConflict(query, { names: [product.name], strength: product.strength })) reasons.push('Product strengths differ');
   return reasons;
 }
