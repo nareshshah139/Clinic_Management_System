@@ -50,6 +50,14 @@ describe('purchase match name rule', () => {
       expect(packWarning('１.5 mL vial', '1.5 mL vial')).toBe(false);
     });
 
+    it.each([['².5 mL', '20.5 mL'], ['².5 mL', '2.0 mL'], ['⁰.5 mL', '5 mL']])('warns that an invoice pack of %p is not the saved pack %p, because a superscript is a digit', (invoicePack, savedPack) => {
+      expect(packWarning(invoicePack, savedPack)).toBe(true);
+    });
+
+    it.each([['².5 mL', '2.5 mL'], ['．5 mL', '.5 mL'], ['．5 mL', '0.5 mL'], ['.5 mL', '．5 mL']])('does not warn that an invoice pack of %p is not the saved pack %p, because compatibility characters read as their plain forms', (invoicePack, savedPack) => {
+      expect(packWarning(invoicePack, savedPack)).toBe(false);
+    });
+
     it('warns on Aquapure Gel .5 mL against Aqua Pure Gel 5 mL vial, although the names differ only in spacing', () => {
       expect(purchaseMatchMismatches({ productName: 'Aquapure Gel', packSize: '.5 mL', packUnitType: '' }, { name: 'Aqua Pure Gel', packSizeLabel: '5 mL vial' })).toEqual(['Pack sizes or types differ']);
     });
