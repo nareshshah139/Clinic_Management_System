@@ -1,6 +1,6 @@
 import {
   applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, deriveLessons, drugIdentity, LearningDrug, LearningExample,
-  lessonLookupKeys, pairOcrLines, parseLessonKey, productRawKey, PurchaseOcrRead, summarizeLearningMetrics, trustedLessonsEnabled,
+  lessonLookupKeys, pairOcrLines, parseLessonKey, PurchaseOcrRead, summarizeLearningMetrics, trustedLessonsEnabled,
 } from '../purchase-learning';
 
 const GSTIN = '36AAACM1234F1Z5';
@@ -267,17 +267,5 @@ describe('Purchase OCR learning', () => {
       ['2026-01-05', 4, 50, 0], ['2026-01-12', 0, 0, 100],
     ]);
     expect(summary.bySupplier.map(row => [row.weekStart, row.supplierGstin, row.lines])).toEqual([['2026-01-05', GSTIN, 4], ['2026-01-12', GSTIN, 1]]);
-  });
-});
-
-describe('saved lesson keys', () => {
-  it.each([
-    [{ productName: 'MAXRICH YU CREAM', packSize: 'Tube of 100 g' }, 'maxrich yu cream|TUBEOF100G'],
-    [{ productName: 'Foo', packSize: '2.50 mL' }, 'foo|2.50ML'],
-    [{ productName: 'Foo', packSize: '.5 mL' }, 'foo|.5ML'],
-    [{ productName: 'Foo', packSize: '100 G', packUnitType: 'Tube' }, 'foo|100G'],
-    [{ productName: 'Foo', packSize: '30', packUnitType: 'ML' }, 'foo|30ML'],
-  ])('keeps the key %j that lessons were already saved under', (line, key) => {
-    expect(productRawKey(line)).toBe(key);
   });
 });

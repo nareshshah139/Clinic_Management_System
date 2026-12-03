@@ -23,23 +23,11 @@ describe('purchase match name rule', () => {
     expect(purchaseMatchMismatches({ productName: invoiceName }, { name: savedName })).toEqual([]);
   });
 
-  it.each([['.5 mL', '5 mL'], ['5 mL', '.5 mL'], ['.5 g', '5 g']])('warns that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
+  it('lets Confirm Match through for MAXRICH YU CREAM 100 G against the saved Max Rich Yu Cream, Tube of 100 g', () => {
+    expect(purchaseMatchMismatches(line, { name: 'Max Rich Yu Cream', packSizeLabel: 'Tube of 100 g' })).toEqual([]);
+  });
+
+  it.each([['100 G', '50 g'], ['5 mL', '10 mL'], ['100 G', '100 mL']])('still warns that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
     expect(purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack })).toContain('Pack sizes or types differ');
-  });
-
-  it.each([['.5 mL', '0.5 mL'], ['Tube of 100 g', '100 G'], ['2.50 mL', '2.5 ml']])('does not warn that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
-    expect(purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack })).toEqual([]);
-  });
-
-  it.each([['.5 mL', '5 mL vial'], ['5 mL vial', '.5 mL'], ['.5 mL', '5 mL bottle (sterile)'], ['.5 g', '5 g sachet']])('warns that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
-    expect(purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack })).toContain('Pack sizes or types differ');
-  });
-
-  it.each([['.5 mL', '0.5 mL vial'], ['.5 mL', '0.5 mL bottle (sterile)'], ['0.5 mL', '.5 mL vial']])('does not warn that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
-    expect(purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack })).not.toContain('Pack sizes or types differ');
-  });
-
-  it('warns on Aquapure Gel .5 mL against Aqua Pure Gel 5 mL vial, although the names differ only in spacing', () => {
-    expect(purchaseMatchMismatches({ productName: 'Aquapure Gel', packSize: '.5 mL', packUnitType: '' }, { name: 'Aqua Pure Gel', packSizeLabel: '5 mL vial' })).toEqual(['Pack sizes or types differ']);
   });
 });

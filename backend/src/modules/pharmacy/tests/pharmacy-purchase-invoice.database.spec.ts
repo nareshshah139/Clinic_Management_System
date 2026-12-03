@@ -226,48 +226,37 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
   it('matches as before when a spelled-exactly product exists, and treats makers as ambiguous only for looser matches', async () => {
     const make = (name: string, manufacturerName: string, packSizeLabel: string) => prisma.drug.create({ data: { branchId, name, manufacturerName, packSizeLabel, price: 120,
       composition1: 'Urea', category: 'Skin care', dosageForm: 'Cream', strength: '10%' } });
-    const saved = [await make('Derma Care Cream', 'Maker A', 'Tube of 100 g'), await make('Dermacare Cream', 'Maker B', '100 g')];
+    const saved = [await make('Derma Care Cream', 'Maker A', '100 g'), await make('Dermacare Cream', 'Maker B', '100 g')];
     try {
       const line = (productName: string, manufacturer = '') => ({ ...draft.items[0], productName, manufacturer, packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 120 });
-      const { matches } = await service.suggestMasterMatches([line('DERMACARE CREAM'), line('Derma Care Cream'), line('DERMACARE CREAM', 'Maker A'), line('DERMACARE CREAM', 'Maker B')], branchId);
+      const { matches } = await service.suggestMasterMatches([line('DERMACARE CREAM'), line('DERMA  CARE CREAM'), line('DERMACARE CREAM', 'Maker A'), line('DERMACARE CREAM', 'Maker B')], branchId);
       expect(matches.map(match => match.catalogueResolution.state)).toEqual(['ready', 'ambiguous', 'ready', 'ready']);
       expect(matches[0].catalogueResolution).toMatchObject({ product: { id: saved[1].id } });
       expect(matches[2].catalogueResolution).toMatchObject({ product: { id: saved[0].id } });
       expect(matches[3].catalogueResolution).toMatchObject({ product: { id: saved[1].id } });
-      const enriched = await (service as any).enrichKnownProducts({ items: [line('DERMACARE CREAM'), line('Derma Care Cream')] }, branchId);
+      const enriched = await (service as any).enrichKnownProducts({ items: [line('DERMACARE CREAM'), line('DERMA  CARE CREAM')] }, branchId);
       expect(enriched.items.map((item: any) => item.manufacturer)).toEqual(['Maker B', '']);
-      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...line('Derma Care Cream'), lineNumber: 2 }, branchId)).rejects.toMatchObject({ response: { reason: 'ambiguous' } });
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...line('DERMA  CARE CREAM'), lineNumber: 2 }, branchId)).rejects.toMatchObject({ response: { reason: 'ambiguous' } });
     } finally {
       await prisma.drug.deleteMany({ where: { id: { in: saved.map(drug => drug.id) } } });
     }
   });
 
-  it('reads only a single weight or volume as the same pack, and tolerates a stray space in a saved name', async () => {
+  it('leaves the pack comparison as it was, and tolerates a stray space in a saved name', async () => {
     const make = (name: string, packSizeLabel: string) => prisma.drug.create({ data: { branchId, name, manufacturerName: 'Sidac Pharma', packSizeLabel, price: 120,
       composition1: 'Urea', category: 'Skin care', dosageForm: 'Cream', strength: '10%' } });
-    const saved = [await make('Dermacare Cream ', '100 g'), await make('Derma Care Cream', '100 g'), await make('Fullwidth Cream', '50 mL')];
+    const saved = [await make('Dermacare Cream ', '100 g'), await make('Derma Care Cream', '100 g'), await make('Max Rich Yu Cream', 'Tube of 100 g'), await make('Aqua Pure Gel', '5 mL vial')];
     try {
       const line = (productName: string, packSize = '100 G') => ({ ...draft.items[0], productName, manufacturer: '', packSize, packUnitType: 'Tube', hsnCode: '33049930', mrp: 120 });
-      const lines = [line('DERMACARE CREAM'), line('Fullwidth Cream', '50 mL'), line('Fullwidth Cream', 'Tube of 50 mL'), line('Fullwidth Cream', '50 mL × ②'), line('Fullwidth Cream', '² × 50 mL'), line('Fullwidth Cream', 'Tube of １50 mL')];
+      const lines = [line('DERMACARE CREAM'), line('MAXRICH YU CREAM'), line('MAXRICH YU CREAM', 'Tube of 100 g'), line('Aquapure Gel', '5 mL ampoule'), line('Aquapure Gel', '5 mL'), line('Aquapure Gel', '.5 mL')];
       const { matches } = await service.suggestMasterMatches(lines, branchId);
-      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['ready', 'ready', 'ready', 'missing', 'missing', 'missing']);
+      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['ready', 'missing', 'ready', 'missing', 'missing', 'missing']);
       expect(matches[0].catalogueResolution).toMatchObject({ product: { id: saved[0].id } });
-      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lines[3], lineNumber: 4 }, branchId)).rejects.toMatchObject({ response: { reason: 'missing' } });
-    } finally {
-      await prisma.drug.deleteMany({ where: { id: { in: saved.map(drug => drug.id) } } });
-    }
-  });
-
-  it('keeps a maker whose pack label has a non-breaking space in the different-maker ambiguity check', async () => {
-    const make = (manufacturerName: string, packSizeLabel: string) => prisma.drug.create({ data: { branchId, name: 'Dermacare Cream', manufacturerName, packSizeLabel, price: 120,
-      composition1: 'Urea', category: 'Skin care', dosageForm: 'Cream', strength: '10%' } });
-    const saved = [await make('Maker A', 'Tube of 100 g'), await make('Maker B', 'Tube of 100\u00a0g')];
-    try {
-      const line = (manufacturer = '') => ({ ...draft.items[0], productName: 'DERMACARE CREAM', manufacturer, packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 120 });
-      const { matches } = await service.suggestMasterMatches([line(), line('Maker A'), line('Maker B')], branchId);
-      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['ambiguous', 'ready', 'ready']);
-      const enriched = await (service as any).enrichKnownProducts({ items: [line()] }, branchId);
-      expect(enriched.items[0].manufacturer).toBe('');
+      expect(matches[1].candidates[0]).toMatchObject({ drug: { id: saved[2].id }, mismatches: [] });
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lines[1], lineNumber: 2 }, branchId)).rejects.toMatchObject({ response: { reason: 'missing' } });
+      const confirmed = await service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: saved[2].id, item: lines[1] }, branchId);
+      expect(confirmed.linePatch).toMatchObject({ productName: 'Max Rich Yu Cream', packSize: 'Tube of 100 g' });
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lines[1], ...confirmed.linePatch, lineNumber: 2 }, branchId)).resolves.toMatchObject({ id: saved[2].id });
     } finally {
       await prisma.drug.deleteMany({ where: { id: { in: saved.map(drug => drug.id) } } });
     }
