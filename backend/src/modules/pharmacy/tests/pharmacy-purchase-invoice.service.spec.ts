@@ -740,22 +740,37 @@ describe('PharmacyPurchaseInvoiceService', () => {
       expect(await resolution([], lineFor('MAXRICH YU CREAM'))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'spaced' }) });
     });
 
-    describe('an invoice that prints no manufacturer', () => {
-      const makers = () => [cream('a', 'Derma Care Cream', { manufacturerName: 'Maker A', packSizeLabel: 'Tube of 100 g' }), cream('b', 'Dermacare Cream', { manufacturerName: 'Maker B', packSizeLabel: '100 g' })];
+    describe("whatever main matched is matched exactly as main did", () => {
+      const enriched = async (item: any) => { const draft = { items: [item] }; await (service as any).enrichKnownProducts(draft, branchId); return draft.items[0]; };
 
-      it('stays ambiguous when spacing variants belong to different makers, whichever spelling the invoice has', async () => {
-        find(makers());
-        for (const name of ['DERMACARE CREAM', 'Derma Care Cream']) {
-          expect(await resolution([], lineFor(name))).toEqual({ state: 'ambiguous' });
-          await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lineFor(name), lineNumber: 1 }, branchId)).rejects.toMatchObject({ response: { reason: 'ambiguous' }, status: 409 });
-        }
+      it('is ready on the spelled-exactly product with no maker, although a spacing variant of another maker also fits', async () => {
+        find([cream('literal', 'Dermacare Cream', { manufacturerName: '' }), cream('variant', 'Derma Care Cream', { manufacturerName: 'Maker B' })]);
+        expect(await resolution([], lineFor('DERMACARE CREAM'))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'literal' }) });
+        await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lineFor('DERMACARE CREAM'), lineNumber: 1 }, branchId)).resolves.toMatchObject({ id: 'literal' });
+        expect((await enriched(lineFor('DERMACARE CREAM'))).manufacturer).toBe('');
       });
 
-      it('does not copy a maker onto the line when the makers differ', async () => {
+      it('is ready on the spelled-exactly product when a spacing variant belongs to another named maker', async () => {
+        find([cream('a', 'Derma Care Cream', { manufacturerName: 'Maker A', packSizeLabel: 'Tube of 100 g' }), cream('b', 'Dermacare Cream', { manufacturerName: 'Maker B' })]);
+        expect(await resolution([], lineFor('DERMACARE CREAM'))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'b' }) });
+        expect((await enriched(lineFor('DERMACARE CREAM'))).manufacturer).toBe('Maker B');
+      });
+
+      it('takes the product whose pack is equal under the old rule, although another pack reads as the same weight', async () => {
+        find([cream('tube', 'MAXRICH YU CREAM', { packSizeLabel: 'Tube of 100 g' }), cream('plain', 'MAXRICH YU CREAM', { packSizeLabel: '100 g' })]);
+        expect(await resolution([], lineFor('MAXRICH YU CREAM'))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'plain' }) });
+      });
+    });
+
+    describe('the looser rules apply only when main finds nothing', () => {
+      const makers = () => [cream('a', 'Derma Care Cream', { manufacturerName: 'Maker A', packSizeLabel: 'Tube of 100 g' }), cream('b', 'Dermacare Cream', { manufacturerName: 'Maker B', packSizeLabel: '100 g' })];
+      const enriched = async (item: any) => { const draft = { items: [item] }; await (service as any).enrichKnownProducts(draft, branchId); return draft.items[0]; };
+
+      it('stays ambiguous across makers when the invoice names none and neither product matches the old way', async () => {
         find(makers());
-        const draft = { items: [lineFor('DERMACARE CREAM')] };
-        await (service as any).enrichKnownProducts(draft, branchId);
-        expect(draft.items[0].manufacturer).toBe('');
+        expect(await resolution([], lineFor('Derma Care Cream'))).toEqual({ state: 'ambiguous' });
+        await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lineFor('Derma Care Cream'), lineNumber: 1 }, branchId)).rejects.toMatchObject({ response: { reason: 'ambiguous' }, status: 409 });
+        expect((await enriched(lineFor('Derma Care Cream'))).manufacturer).toBe('');
       });
 
       it.each([['Maker A', 'a'], ['Maker B', 'b']])('resolves the same line once the invoice names %s', async (manufacturer, id) => {
@@ -763,16 +778,14 @@ describe('PharmacyPurchaseInvoiceService', () => {
         expect(await resolution([], { ...lineFor('DERMACARE CREAM'), manufacturer })).toEqual({ state: 'ready', product: expect.objectContaining({ id }) });
       });
 
-      it('still resolves a single matching product and copies its maker, as before', async () => {
-        find([makers()[1]]);
-        expect(await resolution([], lineFor('DERMACARE CREAM'))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'b' }) });
-        const draft = { items: [lineFor('DERMACARE CREAM')] };
-        await (service as any).enrichKnownProducts(draft, branchId);
-        expect(draft.items[0].manufacturer).toBe('Maker B');
+      it('resolves a single product found only by the looser rules and copies its maker', async () => {
+        find([makers()[0]]);
+        expect(await resolution([], lineFor('DERMACARE CREAM'))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'a' }) });
+        expect((await enriched(lineFor('DERMACARE CREAM'))).manufacturer).toBe('Maker A');
       });
 
-      it('still prefers the spelled-exactly product when every candidate has the same maker', async () => {
-        find([cream('spaced', 'Derma Care Cream', { manufacturerName: 'Maker A' }), cream('literal', 'Dermacare Cream', { manufacturerName: 'maker a' })]);
+      it('prefers the spelled-exactly product when every candidate has the same maker', async () => {
+        find([cream('spaced', 'Derma Care Cream', { manufacturerName: 'Maker A', packSizeLabel: 'Tube of 100 g' }), cream('literal', 'Dermacare Cream', { manufacturerName: 'maker a', packSizeLabel: 'Tube of 100 g' })]);
         expect(await resolution([], lineFor('DERMACARE CREAM'))).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'literal' }) });
       });
     });

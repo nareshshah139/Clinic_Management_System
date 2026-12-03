@@ -223,19 +223,20 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     }
   });
 
-  it('keeps a manufacturer-free line ambiguous when spacing variants belong to different makers', async () => {
+  it('matches as before when a spelled-exactly product exists, and treats makers as ambiguous only for looser matches', async () => {
     const make = (name: string, manufacturerName: string, packSizeLabel: string) => prisma.drug.create({ data: { branchId, name, manufacturerName, packSizeLabel, price: 120,
       composition1: 'Urea', category: 'Skin care', dosageForm: 'Cream', strength: '10%' } });
     const saved = [await make('Derma Care Cream', 'Maker A', 'Tube of 100 g'), await make('Dermacare Cream', 'Maker B', '100 g')];
     try {
-      const line = (manufacturer: string) => ({ ...draft.items[0], productName: 'DERMACARE CREAM', manufacturer, packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 120 });
-      const { matches } = await service.suggestMasterMatches([line(''), line('Maker A'), line('Maker B')], branchId);
-      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['ambiguous', 'ready', 'ready']);
-      expect(matches[1].catalogueResolution).toMatchObject({ product: { id: saved[0].id } });
-      expect(matches[2].catalogueResolution).toMatchObject({ product: { id: saved[1].id } });
-      const enriched = await (service as any).enrichKnownProducts({ items: [line('')] }, branchId);
-      expect(enriched.items[0].manufacturer).toBe('');
-      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...line(''), lineNumber: 1 }, branchId)).rejects.toMatchObject({ response: { reason: 'ambiguous' } });
+      const line = (productName: string, manufacturer = '') => ({ ...draft.items[0], productName, manufacturer, packSize: '100 G', packUnitType: 'Tube', hsnCode: '33049930', mrp: 120 });
+      const { matches } = await service.suggestMasterMatches([line('DERMACARE CREAM'), line('Derma Care Cream'), line('DERMACARE CREAM', 'Maker A'), line('DERMACARE CREAM', 'Maker B')], branchId);
+      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['ready', 'ambiguous', 'ready', 'ready']);
+      expect(matches[0].catalogueResolution).toMatchObject({ product: { id: saved[1].id } });
+      expect(matches[2].catalogueResolution).toMatchObject({ product: { id: saved[0].id } });
+      expect(matches[3].catalogueResolution).toMatchObject({ product: { id: saved[1].id } });
+      const enriched = await (service as any).enrichKnownProducts({ items: [line('DERMACARE CREAM'), line('Derma Care Cream')] }, branchId);
+      expect(enriched.items.map((item: any) => item.manufacturer)).toEqual(['Maker B', '']);
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...line('Derma Care Cream'), lineNumber: 2 }, branchId)).rejects.toMatchObject({ response: { reason: 'ambiguous' } });
     } finally {
       await prisma.drug.deleteMany({ where: { id: { in: saved.map(drug => drug.id) } } });
     }
