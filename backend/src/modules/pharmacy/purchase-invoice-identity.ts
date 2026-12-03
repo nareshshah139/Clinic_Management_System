@@ -1,9 +1,13 @@
+import { searchPackKey } from '../../shared/search/product-search';
+
 export const normalizedIdentity = (value: unknown) => String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 // Decimal points and + signs can change a product's strength or formulation.
 const normalizedProductName = (value: string) => value.toUpperCase().replace(/\s+/g, '');
 
 // Preserve pack dimensions: 30 ML is distinct from 30 tablets or 30 G.
 export function canonicalPurchasePack(size: string, unit = ''): string {
+  const measure = searchPackKey(size)?.match(/^(\d+(?:\.\d+)?):(g|ml)$/);
+  if (measure) return measure[1] + measure[2].toUpperCase();
   let value = size.toUpperCase().replace(/\s+/g, '').replace(/GRAMS?|GMS?/g, 'G').replace(/MILLILIT(?:RE|ER)S?/g, 'ML');
   if (/^\d+(\.\d+)?$/.test(value) && /^(ML|G|GM|GMS)$/i.test(unit)) value += unit.toUpperCase().replace(/GMS?/, 'G');
   return value.replace(/^(STRIPOF|PACKOF)/, '').replace(/^1X/, '').replace(/('S|S|TABLETS?|CAPSULES?)$/, '');
