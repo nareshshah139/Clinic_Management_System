@@ -39,7 +39,11 @@ export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: Sav
   const packText = (value: string | null | undefined) => (value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
   const wantedText = packText(line.packSize), savedText = packText(product.packSizeLabel);
   const otherDigits = !!wantedText && !!savedText && [wantedText, savedText].some(text => /(?![0-9])\p{Nd}/u.test(text));
-  const packsDiffer = otherDigits ? wantedText !== savedText : pack && savedPack && pack !== savedPack;
+  const numbers = (value: string | null | undefined) => withZero(value || '').match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  const wantedNumbers = numbers(line.packSize), savedNumbers = numbers(product.packSizeLabel);
+  const multipackDiffers = (!pack || !savedPack) && !otherDigits && wantedNumbers.length > 0 && savedNumbers.length > 0 && Math.max(wantedNumbers.length, savedNumbers.length) > 1
+    && !/\b(mg|mcg|iu)\b|%/i.test(`${line.packSize} ${product.packSizeLabel}`) && wantedNumbers.join() !== savedNumbers.join();
+  const packsDiffer = otherDigits ? wantedText !== savedText : multipackDiffers || pack && savedPack && pack !== savedPack;
   const units = (value: string) => normalizeProductSearch(value).split(' ').filter(t => ['ml', 'g'].includes(t));
   const wantedUnits = units(`${line.packSize || ''} ${line.packUnitType || ''}`), savedUnits = units(product.packSizeLabel || '');
   if (packsDiffer || (wantedUnits.length && savedUnits.length && wantedUnits.some(unit => !savedUnits.includes(unit)))) reasons.push('Pack sizes or types differ');

@@ -983,7 +983,7 @@ describe('PurchaseInvoiceWorkbench', () => {
         await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenLastCalledWith(expect.objectContaining({ items: [expect.objectContaining({ packSize: '60ML', recordPackOnProduct: undefined })] })));
         fireEvent.click(await screen.findByRole('button', { name: 'Save draft' }));
         await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledTimes(1));
-        expect(api.updatePharmacyPurchaseInvoiceDraft.mock.calls[0][1].items[0].recordPackOnProduct).toBeUndefined();
+        expect((api.updatePharmacyPurchaseInvoiceDraft.mock.calls[0] as any[])[1].items[0].recordPackOnProduct).toBeUndefined();
       });
     });
 

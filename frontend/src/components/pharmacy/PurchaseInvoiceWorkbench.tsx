@@ -145,6 +145,7 @@ type HeaderForm = {
 
 type LineForm = {
   productKind?: PurchaseProductCatalog["productKind"];
+  recordPackOnProduct?: string;
   ocrSourceRef?: string;
   ocrLineKey?: string;
   learnedCorrections?: string;
@@ -812,6 +813,7 @@ function buildDraftPayload(header: HeaderForm, lines: LineForm[]) {
         ocrSourceRef: line.ocrSourceRef,
         ocrLineKey: line.ocrLineKey,
         serialNumber: Number(line.serialNumber || index + 1),
+        recordPackOnProduct: line.recordPackOnProduct || undefined,
         productName: line.productName.trim(),
         manufacturer: line.manufacturer.trim(),
         packSize: line.packSize.trim(),
@@ -1530,7 +1532,7 @@ function PurchaseInvoiceEditor({
     const index = lines.findIndex(line => line.localId === localId);
     const line = lines[index];
     if (!line) return;
-    const next = { ...line, [key]: value };
+    const next = { ...line, [key]: value, ...(["productName", "manufacturer", "packSize", "packUnitType"].includes(key) ? { recordPackOnProduct: undefined } : {}) };
     const review = confirmPurchaseChecks(pendingPurchaseOcrFlags(currentLineFlags[index], next, checkedOcr[localId], index), next, checkedOcr[localId], index, key);
     setCheckedOcr(current => ({ ...current, [localId]: review.checked }));
     setLines(current => current.map(row => row.localId === localId ? { ...next, ocrFlags: review.flags.join(', ') } : row));
@@ -1803,6 +1805,7 @@ function PurchaseInvoiceEditor({
             patch.packUnitType !== undefined
               ? formString(patch.packUnitType)
               : line.packUnitType,
+          recordPackOnProduct: patch.recordPackOnProduct ? formString(patch.recordPackOnProduct) : undefined,
           mrp: patch.mrp !== undefined ? formString(patch.mrp) : line.mrp,
           purchaseRate:
             patch.purchaseRate !== undefined

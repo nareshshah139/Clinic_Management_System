@@ -273,9 +273,9 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
       expect(matches[0].candidates[0]).toMatchObject({ drug: { id: saved.blank.id }, sameName: true, differences: ['Pack: saved product has none recorded, bill says 30ML'] });
       expect(matches[1].candidates[0]).toMatchObject({ drug: { id: saved.other.id }, sameName: true, differences: ['Pack: bill 30ML, saved 60 ml'], mismatches: ['Pack sizes or types differ'] });
       expect(matches[4].candidates[0]).toMatchObject({ drug: { id: saved.maker.id }, sameName: true, differences: ['Maker: bill Rega Labs, saved Rega Pharma'] });
-      const confirmed = await service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: saved.blank.id, item: lines[0] }, branchId);
-      expect(confirmed.linePatch).toMatchObject({ productName: 'Rega Np Serum', packSize: '30ML' });
-      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...lines[0], ...confirmed.linePatch, lineNumber: 1 }, branchId)).resolves.toMatchObject({ id: saved.blank.id });
+      const confirmed = await service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: saved.blank.id, item: lines[0] }, branchId, userId, true);
+      expect(confirmed.linePatch).toMatchObject({ productName: 'Rega Np Serum', packSize: '30ML', recordPackOnProduct: saved.blank.id });
+      expect((await prisma.drug.findUniqueOrThrow({ where: { id: saved.blank.id } })).packSizeLabel).toBe('');
       await expect(service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: saved.other.id, item: lines[1] }, branchId)).rejects.toMatchObject({ response: { code: 'PURCHASE_PRODUCT_MISMATCH' } });
       await expect(service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: saved.kind.id, item: lines[3] }, branchId)).resolves.toMatchObject({ drug: { id: saved.kind.id } });
       expect(await prisma.drug.count({ where: { branchId, name: { in: ['Rega Np Serum', 'Anaboom Pro Serum', 'Kind Serum', 'Maker Serum'] } } })).toBe(4);
