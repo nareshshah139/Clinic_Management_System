@@ -3,6 +3,8 @@ import { UserRole } from '@prisma/client';
 
 export const ROLES_KEY = 'roles';
 export const Roles = (...roles: UserRole[]) => SetMetadata(ROLES_KEY, roles);
+export const ENFORCE_LISTED_ROLES_KEY = 'enforceListedRoles';
+export const EnforceListedRoles = () => SetMetadata(ENFORCE_LISTED_ROLES_KEY, true);
 export const AUTHENTICATED_KEY = 'allowAuthenticated';
 /**
  * @cc [owner:nareshshah139,label:security] authenticated-route-scope
