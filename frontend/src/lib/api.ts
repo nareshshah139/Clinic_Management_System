@@ -360,13 +360,14 @@ export class ApiClient {
     );
   }
 
-  async patch<T>(endpoint: string, data: unknown, opts?: { idempotencyKey?: string }): Promise<T> {
+  async patch<T>(endpoint: string, data: unknown, opts?: { idempotencyKey?: string; keepalive?: boolean }): Promise<T> {
     const headers: Record<string, string> = {};
     if (opts?.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
     return this.request<T>(endpoint, {
       method: 'PATCH',
       body: JSON.stringify(data),
       headers,
+      ...(opts?.keepalive && { keepalive: true }),
     }, { retryUnsafe: Boolean(opts?.idempotencyKey) });
   }
 
@@ -557,7 +558,7 @@ export class ApiClient {
     return this.post('/visits', data, opts);
   }
 
-  async updateVisit(id: string, data: Record<string, unknown>, opts?: { idempotencyKey?: string }) {
+  async updateVisit(id: string, data: Record<string, unknown>, opts?: { idempotencyKey?: string; keepalive?: boolean }) {
     return this.patch(`/visits/${id}`, data, opts);
   }
 
