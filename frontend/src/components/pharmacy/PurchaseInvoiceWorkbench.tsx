@@ -3691,7 +3691,7 @@ function PurchaseInvoiceEditor({
       <div className="flex flex-wrap gap-2">
         {catalogueIssue && !stockAdded && !stockStatusUnknown && !savedFormLocked && access.create && <Button variant="outline" onClick={openProductRecovery} disabled={busy || draftWriteBlocked}>Fix products on this invoice</Button>}
         {canReview && !comparison && !pendingMismatch && !duplicateRefusal && <Button disabled={busy} onClick={() => focusPurchaseField("purchase-review-checklist")}>Continue to final review</Button>}
-        {access.create && !savedFormLocked && !draftWriteBlocked && !comparison && !duplicateRefusal && <Button variant="outline" disabled={busy} onClick={() => saveDraft()}>Save corrections and check again</Button>}
+        {access.create && !savedFormLocked && !draftWriteBlocked && !comparison && !duplicateRefusal && <Button variant="outline" disabled={editsLocked} onClick={() => saveDraft()}>Save corrections and check again</Button>}
         {(needsHandoff || (recovery && (recovery.kind === 'duplicate' || recovery.kind === 'receipt') && !recovery.existingInvoiceId)) && <Button variant="outline" onClick={copyHandoff}>Copy handoff details</Button>}
       </div>
       {activeInvoice && !['STOCK_COMMITTED', 'CANCELLED'].includes(activeInvoice.status) && !activeInvoice.stockCommittedAt && access.create && access.review && !draftWriteBlocked && <Button variant="outline" disabled={busy} onClick={rejectSavedInvoice}>Reject invoice</Button>}
@@ -3807,7 +3807,7 @@ function PurchaseInvoiceEditor({
         )}
         {!stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice) && (
           <>
-            <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={() => {
+            <Button variant="outline" disabled={editsLocked || draftWriteBlocked} onClick={() => {
               const errors = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts)];
               setValidationErrors(errors);
               return errors.length ? saveIncompleteDraft() : saveDraft();
