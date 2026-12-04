@@ -32,3 +32,21 @@ it('keeps each request context inside deferred handlers and their asynchronous w
   ]);
   expect(storage.get()).toBeUndefined();
 });
+
+it('records the trusted-proxy client IP, not a client-written X-Forwarded-For entry', async () => {
+  const storage = new RequestContextService();
+  const interceptor = new RequestContextInterceptor(storage);
+  const context = {
+    switchToHttp: () => ({
+      getRequest: () => ({
+        user: { id: 'user', branchId: 'branch' },
+        headers: { 'x-forwarded-for': '6.6.6.6, 203.0.113.9' },
+        ip: '203.0.113.9',
+      }),
+    }),
+  } as ExecutionContext;
+  const recorded = await firstValueFrom(
+    interceptor.intercept(context, { handle: () => defer(async () => storage.get()?.ipAddress) }),
+  );
+  expect(recorded).toBe('203.0.113.9');
+});

@@ -17,16 +17,17 @@ export class RequestContextInterceptor implements NestInterceptor {
    * Deferred handler subscriptions and their async work MUST retain this request's
    * audit identity without leaking it to concurrent requests; cancellation unsubscribes the handler.
    */
+  /**
+   * @cc [owner:nareshshah139,label:security] audit-ip-from-trusted-proxy
+   * The audit IP MUST be Express req.ip, which honours only the configured trusted proxy hops,
+   * never a raw X-Forwarded-For entry a client can write.
+   */
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const http = context.switchToHttp();
     const req = http.getRequest<Request>();
 
-    // Extract metadata
     const userId = (req as any)?.user?.userId ?? (req as any)?.user?.id ?? null;
-    const xff = (req.headers['x-forwarded-for'] as string | undefined)
-      ?.split(',')[0]
-      ?.trim();
-    const ipAddress = xff || (req as any).ip || null;
+    const ipAddress = req.ip || null;
     const userAgent = (req.headers['user-agent'] as string | undefined) || null;
 
     return new Observable((subscriber) => {
