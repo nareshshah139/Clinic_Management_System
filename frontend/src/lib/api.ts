@@ -1314,8 +1314,8 @@ export class ApiClient {
     return this.get<{ url: string }>('/google-calendar/auth-url', redirect ? { redirect } : undefined);
   }
 
-  async exchangeGoogleCalendarCode(code: string) {
-    return this.post<{ success: boolean; calendarId?: string; email?: string | null }>('/google-calendar/exchange', { code });
+  async exchangeGoogleCalendarCode(code: string, state: string | null) {
+    return this.post<{ success: boolean; calendarId?: string; email?: string | null; redirect?: string }>('/google-calendar/exchange', { code, state });
   }
 
   async disconnectGoogleCalendar() {

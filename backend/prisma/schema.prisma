@@ -2820,6 +2820,17 @@ model InventoryMailboxConnection {
   @@map("inventory_mailbox_connections")
 }
 
+model GoogleCalendarAuthState {
+  id String @id @default(cuid())
+  userId String @unique
+  branchId String
+  stateHash String
+  redirectPath String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  @@map("google_calendar_auth_states")
+}
+
 model InventoryMigration {
   id String @id @default(cuid())
   branchId String

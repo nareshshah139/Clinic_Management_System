@@ -224,6 +224,7 @@ Smart inventory tracking:
 - `JWT_EXPIRES_IN` - Token expiration (default: "1d")
 - `OPENAI_API_KEY` - For AI features (translations, transcription)
 - `OPENAI_TRANSLATION_MODEL` - Model for translations (default: "gpt-4o-mini")
+- `TOKEN_ENCRYPTION_KEY` - 32 random bytes, base64 (`openssl rand -base64 32`); required to link Google Calendar and save per-doctor WhatsApp tokens
 - `NODE_ENV` - Environment mode (production/development)
 
 ### Frontend Required

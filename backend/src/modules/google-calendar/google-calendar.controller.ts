@@ -4,11 +4,17 @@ import { Controller, Get, Post, Query, Body, Param, Request, UseGuards, Res, Log
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
-import { GoogleCalendarService } from './google-calendar.service';
+import { CalendarActor, GoogleCalendarService } from './google-calendar.service';
+import { localRedirectPath } from './redirect-path';
 
 interface AuthenticatedRequest {
-  user: { sub: string; id?: string };
+  user: { sub?: string; id?: string; branchId: string };
 }
+
+const actorOf = (req: AuthenticatedRequest): CalendarActor => ({
+  id: req.user?.sub || req.user?.id || '',
+  branchId: req.user?.branchId,
+});
 
 @ApiTags('GoogleCalendar')
 @ApiBearerAuth()
@@ -32,8 +38,8 @@ export class GoogleCalendarController {
   }
 
   @Get('status/:doctorId')
-  async doctorStatus(@Param('doctorId') doctorId: string) {
-    return this.googleCalendar.getStatus(doctorId);
+  async doctorStatus(@Request() req: AuthenticatedRequest, @Param('doctorId') doctorId: string) {
+    return this.googleCalendar.getDoctorStatus(doctorId, req.user?.branchId);
   }
 
   @Get('auth-url')
@@ -41,8 +47,7 @@ export class GoogleCalendarController {
     @Request() req: AuthenticatedRequest,
     @Query('redirect') redirect?: string,
   ) {
-    const state = redirect || '/dashboard/appointments';
-    const url = await this.googleCalendar.generateAuthUrl(state);
+    const url = await this.googleCalendar.createAuthUrl(actorOf(req), redirect);
     return { url };
   }
 
@@ -50,10 +55,11 @@ export class GoogleCalendarController {
   async exchange(
     @Request() req: AuthenticatedRequest,
     @Body('code') code: string,
+    @Body('state') state: string,
   ) {
-    const userId = req.user?.sub || req.user?.id || '';
-    this.logger.log(`OAuth exchange for user ${userId}`);
-    const result = await this.googleCalendar.handleOAuthCallback(userId, code);
+    const actor = actorOf(req);
+    this.logger.log(`OAuth exchange for user ${actor.id}`);
+    const result = await this.googleCalendar.connect(actor, code, state);
     return { success: true, ...result };
   }
 
@@ -71,12 +77,10 @@ export class GoogleCalendarController {
     @Query('state') state: string,
     @Res() res: Response,
   ) {
-    const userId = req.user?.sub || req.user?.id || '';
-    this.logger.log(`OAuth callback for user ${userId}`);
-    await this.googleCalendar.handleOAuthCallback(userId, code);
-
-    const redirect = typeof state === 'string' && state ? state : '/dashboard/appointments';
-    res.redirect(303, redirect);
+    const actor = actorOf(req);
+    this.logger.log(`OAuth callback for user ${actor.id}`);
+    const { redirect } = await this.googleCalendar.connect(actor, code, state);
+    res.redirect(303, localRedirectPath(redirect));
   }
 }
 

@@ -35,6 +35,10 @@ export function validateEnv(config: Record<string, unknown>) {
     config['OPENAI_TEMPLATE_MODEL'] = 'gpt-5-mini';
   }
 
+  if (!config['TOKEN_ENCRYPTION_KEY']) {
+    logger.warn('TOKEN_ENCRYPTION_KEY is not set. Google Calendar linking and per-doctor WhatsApp tokens are disabled until it is set (openssl rand -base64 32).');
+  }
+
   // Google Calendar (optional)
   const hasGoogle = config['GCAL_CLIENT_ID'] && config['GCAL_CLIENT_SECRET'] && config['GCAL_REDIRECT_URI'];
   if (!hasGoogle) {

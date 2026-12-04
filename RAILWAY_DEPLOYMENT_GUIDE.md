@@ -193,6 +193,7 @@ npm run seed
 | `JWT_EXPIRES_IN` | JWT expiration time | `1d` | e.g., `7d`, `24h` |
 | `OPENAI_API_KEY` | OpenAI API key for translations | - | Optional but recommended |
 | `OPENAI_TRANSLATION_MODEL` | OpenAI model for translations | `gpt-4o-mini` | Optional |
+| `TOKEN_ENCRYPTION_KEY` | Encrypts Google Calendar and doctor WhatsApp tokens at rest | - | Optional; `openssl rand -base64 32` |
 | `NODE_ENV` | Environment mode | `production` | Auto-set by Railway |
 
 ### Frontend Required Variables

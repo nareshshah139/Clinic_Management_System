@@ -9,6 +9,7 @@ import { readDoctorSignature, signatureDataUrl } from './doctor-signature';
 import { letterheadDataUrl, readDoctorLetterhead } from './doctor-letterhead';
 import { fixedGrants, permissionDeltas, tickedPermissions } from '../../shared/access/permission-grants';
 import { canManageRole } from '../../shared/guards/roles.guard';
+import { sealMetadata } from './whatsapp-token';
 
 const ADMIN_ROLES: UserRole[] = [UserRole.OWNER, UserRole.ADMIN];
 
@@ -149,7 +150,7 @@ export class UsersService {
         ...(createUserDto.permissions
           ? await this.permissionColumns(createUserDto.role, createUserDto.permissions)
           : { permissions: null }),
-        metadata: createUserDto.metadata ? JSON.stringify(createUserDto.metadata) : null,
+        metadata: createUserDto.metadata ? JSON.stringify(sealMetadata(createUserDto.metadata)) : null,
       },
       include: {
         branch: true,
@@ -1007,7 +1008,7 @@ export class UsersService {
         const stored = await this.prisma.user.findUnique({ where: { id }, select: { metadata: true } });
         const { count } = await this.prisma.user.updateMany({
           where: { id, metadata: stored?.metadata ?? null },
-          data: { metadata: JSON.stringify(mergeMetadata(stored?.metadata ?? null, metadata)) },
+          data: { metadata: JSON.stringify(sealMetadata(mergeMetadata(stored?.metadata ?? null, metadata), 'whatsappAccessToken' in metadata)) },
         });
         if (count === 1) break;
         if (attempt >= 20) throw new ConflictException('Settings changed while saving; please try again.');
