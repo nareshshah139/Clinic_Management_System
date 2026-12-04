@@ -28,6 +28,7 @@ describe('AppointmentsService.create', () => {
 
   const txMock: any = {
     $executeRaw: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'patient-1' }]),
     user: { findUnique: jest.fn().mockResolvedValue(null) },
     room: { findFirst: jest.fn() },
     doctorWorkingHours: { findMany: jest.fn().mockResolvedValue([]) },

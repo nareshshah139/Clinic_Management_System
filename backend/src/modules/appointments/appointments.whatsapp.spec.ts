@@ -67,6 +67,7 @@ describe('AppointmentsService WhatsApp flow', () => {
       $transaction: jest.fn().mockImplementation(async (cb: any) =>
         cb({
           $executeRaw: jest.fn(),
+          $queryRaw: jest.fn().mockResolvedValue([{ id: 'pat-1' }]),
           appointment: txAppointment,
         }),
       ),
