@@ -319,7 +319,7 @@ export class PharmacyPurchaseInvoiceService {
       if (document.sourceMap) return document.sourceMap;
       // Locate older uploads without changing the saved invoice, review state or stock.
       const result = await this.extractDocumentDraft({ buffer: Buffer.from(document.data), size: document.sizeBytes,
-        mimetype: document.mimeType, originalname: document.fileName } as Express.Multer.File, branchId);
+        mimetype: document.mimeType, originalname: document.fileName } as Express.Multer.File, branchId, { verify: false });
       if (!result.sourceMap) throw new ServiceUnavailableException('Source locations could not be read. Retry or review the original without highlights.');
       const updated = await this.prisma.pharmacyPurchaseInvoiceDocument.updateMany({ where: { id, branchId, sourceMap: { equals: Prisma.DbNull } }, data: { sourceMap: result.sourceMap as any } });
       return updated.count === 1 ? result.sourceMap : (await this.getOriginalDocument(id,branchId)).sourceMap;
@@ -714,35 +714,38 @@ export class PharmacyPurchaseInvoiceService {
    * Acceptance: INV-11. Validation and open gaps:
    * docs/qa/inventory-workflow-contract-review.md. This is a target obligation, not a pass claim.
    */
-  async extractDocumentDraft(file: Express.Multer.File, branchId: string) {
+  async extractDocumentDraft(file: Express.Multer.File, branchId: string, { verify = true } = {}) {
     if (!file || !file.buffer || file.size <= 0) {
       throw new BadRequestException('No invoice file provided');
     }
+    const startedAt = Date.now();
     const document = await this.buildOcrImageDataUrls(file);
     const { model, reasoningEffort } = purchaseOcrCodexConfig();
-    const raw = await this.extractPurchaseInvoiceJson(document.imageDataUrls);
-    const sizes = await Promise.all(document.imageDataUrls.map(async url => {
+    const rawPromise = this.extractPurchaseInvoiceJson(document.imageDataUrls);
+    const sizes = Promise.all(document.imageDataUrls.map(async url => {
       const metadata = await sharp(Buffer.from(url.split(',')[1], 'base64')).metadata();
       return { width: metadata.width!, height: metadata.height! };
     }));
     // Geometry has no authority over invoice values, confidence or reconciliation.
     // All external passes receive only the original images, never saved invoice data.
-    const sourcePromise = readPurchaseSourcePages(document.imageDataUrls, async image => {
+    const locations = readPurchaseSourcePages(document.imageDataUrls, async image => {
       try { return this.parseJsonObject(await extractWithCodexOAuth(PURCHASE_INVOICE_SOURCE_PROMPT,[image])); }
       catch (error) {
         this.logger.warn(`Optional invoice source page unavailable: ${error instanceof HttpException ? error.message : 'invalid location response'}`);
         throw error;
       }
-    }).then(locations => {
-        const map = alignPurchaseSource(raw, locations, sizes);
+    });
+    const sourcePromise = Promise.all([rawPromise, locations, sizes]).then(([raw, located, pageSizes]) => {
+        const map = alignPurchaseSource(raw, located, pageSizes);
         return Object.keys(map.headers).length || map.rows.some(row => Object.keys(row.regions).length) ? map : undefined;
       })
       .catch(error => {
         this.logger.warn(`Optional invoice source locations unavailable: ${error instanceof HttpException ? error.message : 'invalid location response'}`);
         return undefined;
       });
+    const raw = await rawPromise;
     let draft = this.normalizeExtractedPurchaseDraft(raw, document.flags);
-    try {
+    if (verify) try {
       const verificationText = await extractWithCodexOAuth(
         PURCHASE_INVOICE_VERIFICATION_PROMPT,
         document.imageDataUrls,
@@ -754,7 +757,7 @@ export class PharmacyPurchaseInvoiceService {
 
     return {
       draft,
-      sourceMap: await sourcePromise,
+      sourceMap: await this.withinSourceBudget(sourcePromise, startedAt),
       extraction: {
         source: PharmacyPurchaseInvoiceSourceDto.OCR,
         model,
@@ -2424,6 +2427,17 @@ export class PharmacyPurchaseInvoiceService {
    * OCR MUST receive every page or reject before extraction. Over-limit originals MUST remain
    * archived for complete manual transcription; a partial page set MUST NOT be posted as complete.
    */
+  // Source locations are optional; the HTTP proxy ends the request at 300 seconds.
+  private async withinSourceBudget<T>(sourcePromise: Promise<T | undefined>, startedAt: number) {
+    const budget = this.toPositiveInt(Number(process.env.PHARMACY_PURCHASE_SOURCE_BUDGET_MS || 240000), 240000);
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<undefined>(resolve => { timer = setTimeout(() => {
+      this.logger.warn('Optional invoice source locations skipped: time budget exceeded');
+      resolve(undefined);
+    }, Math.max(0, budget - (Date.now() - startedAt))); });
+    try { return await Promise.race([sourcePromise, expired]); } finally { clearTimeout(timer); }
+  }
+
   private ocrMaxPages() {
     return this.toPositiveInt(Number(process.env.PHARMACY_PURCHASE_OCR_MAX_PAGES || 5), 5);
   }
