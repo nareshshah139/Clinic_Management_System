@@ -13,6 +13,7 @@ jest.mock('../../../shared/codex/codex-oauth', () => ({
 import { extractWithCodexOAuth } from '../../../shared/codex/codex-oauth';
 import { PURCHASE_INVOICE_EXTRACTION_PROMPT, PURCHASE_INVOICE_SOURCE_PROMPT, PURCHASE_INVOICE_VERIFICATION_PROMPT } from '../purchase-invoice-ocr.prompts';
 import sharp from 'sharp';
+import { ServiceUnavailableException } from '@nestjs/common';
 
 describe('Invoice source evidence', () => {
   it('batches page-only reads, remaps page coordinates, and keeps final totals on the last page', async () => {
@@ -350,6 +351,17 @@ describe('Invoice source evidence', () => {
       await expect(service.extractDocumentDraft({ buffer: Buffer.from('test'), size: 4 } as any, 'branch'))
         .resolves.toMatchObject({ draft: { invoiceNumber: 'SOURCE-1' } });
     }, 3000);
+
+    it('logs why the independent read was unavailable', async () => {
+      jest.mocked(extractWithCodexOAuth).mockImplementation(async prompt => {
+        if (prompt === PURCHASE_INVOICE_VERIFICATION_PROMPT) throw new ServiceUnavailableException('Codex timed out. Try again.');
+        return prompt === PURCHASE_INVOICE_SOURCE_PROMPT ? '{}' : read;
+      });
+      const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+      const result = await service.extractDocumentDraft({ buffer: Buffer.from('test'), size: 4 } as any, 'branch');
+      expect(result.draft.ocrFlags).toContain('independent_read_unavailable_review_critical_fields');
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/independent read unavailable.*Codex timed out/i));
+    });
 
     it('locates an older document without a second verification read', async () => {
       const db: any = { pharmacyPurchaseInvoiceDocument: {

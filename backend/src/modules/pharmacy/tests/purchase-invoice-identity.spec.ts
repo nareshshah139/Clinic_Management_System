@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import { canonicalPurchasePack, verifyPurchaseRead } from '../purchase-invoice-identity';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
 
@@ -58,6 +59,14 @@ describe('Purchase identity and access', () => {
     expect(scanned.items[0].ocrFlags).toContain('missing_mrp');
     expect(scanned.items[1].ocrFlags).not.toContain('missing_mrp');
   });
+
+  it('reads a written-out invoice date as printed on a server east of UTC', () => {
+    const script = `const { PharmacyPurchaseInvoiceService } = require(${JSON.stringify(require.resolve('../pharmacy-purchase-invoice.service'))});
+      process.stdout.write(new PharmacyPurchaseInvoiceService({}).normalizeExtractedPurchaseDraft({ invoiceDate: '12 Sep 2026', items: [] }, []).invoiceDate);`;
+    const read = execFileSync(process.execPath, ['-r', require.resolve('ts-node/register/transpile-only'), '-e', script],
+      { env: { ...process.env, TZ: 'Asia/Kolkata' } }).toString();
+    expect(read).toBe('2026-09-12');
+  }, 30_000);
 
   describe('bill type of a scanned bill', () => {
     const scan = (extra: Record<string, unknown>, flags: string[] = []) =>

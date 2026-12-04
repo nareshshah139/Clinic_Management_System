@@ -156,6 +156,13 @@ describe('PharmacyPurchaseInvoiceService', () => {
     await expect(service.markReviewed(saved.id, { expectedUpdatedAt }, branchId)).rejects.toThrow();
   });
 
+  it('lists only the latest 20 unlinked uploads', async () => {
+    prisma.pharmacyPurchaseInvoiceDocument = { findMany: jest.fn().mockResolvedValue([]) };
+    await service.listUnlinkedDocuments(branchId);
+    expect(prisma.pharmacyPurchaseInvoiceDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { branchId, purchaseInvoiceId: null }, orderBy: { createdAt: 'desc' }, take: 20 }));
+  });
+
   it('saves a line without an MRP for correction and blocks review', async () => {
     const dto = validDto();
     dto.items[0].mrp = 0;
