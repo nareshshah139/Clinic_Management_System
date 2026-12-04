@@ -466,7 +466,7 @@ function metricSummary(examples: MetricExample[]) {
     lines,
     reviewedLines: humanLines,
     reviewerTouches: touches,
-    touchesPer100Lines: rate(touches, lines),
+    touchesPer100Lines: rate(touches, humanLines),
     rawCorrectionRate: rate(rawChanged, examples.length),
     invoices: invoices.size,
     automaticInvoices: automatic.size,
