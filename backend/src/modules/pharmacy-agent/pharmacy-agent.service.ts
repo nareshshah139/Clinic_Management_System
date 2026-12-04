@@ -1571,6 +1571,7 @@ export class PharmacyAgentService implements OnModuleInit {
               : input.expectedUpdatedAt,
           },
           user.branchId,
+          user.id,
         );
       case 'commit_purchase_invoice_stock':
         if (!action.targetId)

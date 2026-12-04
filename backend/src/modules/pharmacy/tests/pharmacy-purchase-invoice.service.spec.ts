@@ -153,7 +153,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     ]));
     expect(saved.reconciliationIssues.join(' ')).not.toContain('manufacturer');
     prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue({ ...saved, updatedAt });
-    await expect(service.markReviewed(saved.id, { expectedUpdatedAt }, branchId)).rejects.toThrow();
+    await expect(service.markReviewed(saved.id, { expectedUpdatedAt }, branchId, userId)).rejects.toThrow();
   });
 
   it('lists only the latest 20 unlinked uploads', async () => {
@@ -170,7 +170,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     const saved = await service.createDraft(dto, branchId, userId);
     expect(saved.reconciliationIssues).toContain('Line 1: mrp is required before review');
     prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue({ ...saved, updatedAt });
-    await expect(service.markReviewed(saved.id, { expectedUpdatedAt }, branchId)).rejects.toThrow();
+    await expect(service.markReviewed(saved.id, { expectedUpdatedAt }, branchId, userId)).rejects.toThrow();
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
   });
 
@@ -186,7 +186,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue({ ...saved, updatedAt });
     prisma.pharmacyPurchaseInvoice.update.mockImplementation(({ data }: any) => ({ ...saved, ...data }));
     prisma.drug.findMany.mockResolvedValue([completeDrug()]);
-    expect((await service.markReviewed(saved.id, { expectedUpdatedAt }, branchId)).status).toBe('REVIEWED');
+    expect((await service.markReviewed(saved.id, { expectedUpdatedAt }, branchId, userId)).status).toBe('REVIEWED');
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
   });
 
@@ -200,7 +200,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue(legacy);
     prisma.pharmacyPurchaseInvoice.update.mockImplementation(({ data }: any) => ({ ...legacy, ...data }));
     prisma.drug.findMany.mockResolvedValue([completeDrug()]);
-    const result = await service.markReviewed(legacy.id, { expectedUpdatedAt }, branchId);
+    const result = await service.markReviewed(legacy.id, { expectedUpdatedAt }, branchId, userId);
     expect(result).toMatchObject({ status: 'REVIEWED', unresolvedOcrFlags: 0, reconciliationIssues: [], items: [{ manufacturer: '', ocrFlags: [] }] });
     expect(prisma.pharmacyPurchaseInvoice.update.mock.calls[0][0].data.items).toBeUndefined();
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
@@ -214,7 +214,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     };
     prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue(legacy);
     prisma.drug.findMany.mockResolvedValue([completeDrug()]);
-    const failure = await service.markReviewed(legacy.id, { expectedUpdatedAt }, branchId).catch(error => error);
+    const failure = await service.markReviewed(legacy.id, { expectedUpdatedAt }, branchId, userId).catch(error => error);
     expect(failure).toBeInstanceOf(BadRequestException);
     expect(failure.getResponse()).toMatchObject({ code: 'PURCHASE_REVIEW_REQUIRED',
       issues: [{ message: expect.stringMatching(/mrp is required/), lineNumber: 1 }] });
@@ -231,10 +231,10 @@ describe('PharmacyPurchaseInvoiceService', () => {
     const displayed = (service as any).formatPurchaseInvoice(legacy);
     expect(displayed.unresolvedOcrFlags).toBe(1);
     expect(displayed.items[0].ocrFlags).toEqual(['independent_read_disagrees_batchNumber']);
-    await expect(service.markReviewed(legacy.id, { expectedUpdatedAt }, branchId)).rejects.toThrow('Resolve OCR flags');
+    await expect(service.markReviewed(legacy.id, { expectedUpdatedAt }, branchId, userId)).rejects.toThrow('Resolve OCR flags');
     legacy.unresolvedOcrFlags = 1;
     legacy.items[0].ocrFlags = JSON.stringify(['missing_manufacturer']);
-    await expect(service.markReviewed(legacy.id, { expectedUpdatedAt }, branchId)).rejects.toThrow('Header GST mismatch');
+    await expect(service.markReviewed(legacy.id, { expectedUpdatedAt }, branchId, userId)).rejects.toThrow('Header GST mismatch');
     expect(prisma.pharmacyPurchaseInvoice.update).not.toHaveBeenCalled();
   });
 
@@ -324,7 +324,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     const saved = await service.createDraft(dto, branchId, userId);
     expect(saved.reconciliationIssues).toContain('Due date is required for credit purchase bills before review');
     prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue({ ...saved, updatedAt });
-    await expect(service.markReviewed(saved.id, { expectedUpdatedAt }, branchId)).rejects.toThrow(BadRequestException);
+    await expect(service.markReviewed(saved.id, { expectedUpdatedAt }, branchId, userId)).rejects.toThrow(BadRequestException);
   });
 
   it('converts duplicate distributor invoice keys into conflict errors', async () => {
@@ -416,7 +416,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     });
 
     await expect(
-      service.markReviewed('purchase-1', { expectedUpdatedAt }, branchId),
+      service.markReviewed('purchase-1', { expectedUpdatedAt }, branchId, userId),
     ).rejects.toThrow(BadRequestException);
   });
 
@@ -449,6 +449,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
       'purchase-1',
       { expectedUpdatedAt, goodsReceivedDate: '2026-03-02' },
       branchId,
+      userId,
     );
 
     expect(result.status).toBe('REVIEWED');
@@ -516,12 +517,27 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
   });
 
+  it.each([undefined, '', '   '])('rejects purchase invoice review without an actor (%p)', async (actor) => {
+    const invoice = reviewedInvoice({ status: 'DRAFT' });
+    prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue(invoice);
+    prisma.drug.findMany.mockResolvedValue([completeDrug()]);
+    prisma.pharmacyPurchaseInvoice.update.mockImplementation(({ data }: any) => ({ ...invoice, ...data }));
+    await expect(service.markReviewed(invoice.id, { expectedUpdatedAt }, branchId, actor as string))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.pharmacyPurchaseInvoice.update).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
   it('reviews a corrected catalogue match without adding stock', async () => {
     const invoice = reviewedInvoice({ status: 'DRAFT' });
     prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue(invoice);
     prisma.drug.findMany.mockResolvedValue([completeDrug()]);
     prisma.pharmacyPurchaseInvoice.update.mockImplementation(({ data }: any) => ({ ...invoice, ...data }));
     expect((await service.markReviewed(invoice.id, { expectedUpdatedAt }, branchId, userId)).status).toBe('REVIEWED');
+    expect(prisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ entityId: invoice.id, action: 'REVIEWED', userId }),
+    }));
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
   });
 
