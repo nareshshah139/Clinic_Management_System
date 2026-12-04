@@ -86,6 +86,7 @@ export function securityHeaders(env: NodeJS.ProcessEnv = process.env): { key: st
 }
 
 const nextConfig: NextConfig = {
+  output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   transpilePackages: ["@cms/shared-types"],
   eslint: {
     // Warning: This allows production builds to successfully complete even if

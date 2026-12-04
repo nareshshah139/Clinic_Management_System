@@ -94,7 +94,7 @@ Default port: `4000`
 
 ### Service Settings
 
-1. **Root Directory**: Set to `frontend`
+1. **Root Directory**: Set to `frontend` (nixpacks builds). For the Docker image build from the repo root: `docker build -f frontend/Dockerfile -t cms-frontend .`; on Railway set Root Directory to `/` and Dockerfile Path to `frontend/Dockerfile`.
 2. **Build Command**: 
    ```bash
    npm ci && npm run build
