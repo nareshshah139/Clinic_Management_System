@@ -11,7 +11,7 @@ jest.mock('../../../shared/codex/codex-oauth', () => ({
   purchaseOcrCodexConfig: () => ({ model: 'test', reasoningEffort: 'medium' }),
 }));
 import { extractWithCodexOAuth } from '../../../shared/codex/codex-oauth';
-import { PURCHASE_INVOICE_SOURCE_PROMPT } from '../purchase-invoice-ocr.prompts';
+import { PURCHASE_INVOICE_EXTRACTION_PROMPT, PURCHASE_INVOICE_SOURCE_PROMPT, PURCHASE_INVOICE_VERIFICATION_PROMPT } from '../purchase-invoice-ocr.prompts';
 import sharp from 'sharp';
 
 describe('Invoice source evidence', () => {
@@ -316,5 +316,53 @@ describe('Invoice source evidence', () => {
     await expect(
       service.getDocumentPreview('doc', -1, 'branch'),
     ).rejects.toThrow(/Invalid/);
+  });
+
+  describe('optional source locations within the request time', () => {
+    const image = async () => 'data:image/png;base64,' + (await sharp({ create: { width: 8, height: 8, channels: 3, background: 'white' } }).png().toBuffer()).toString('base64');
+    const read = JSON.stringify({ draft: { invoiceNumber: 'SOURCE-1', items: [] } });
+    let service: PharmacyPurchaseInvoiceService;
+    beforeEach(async () => {
+      process.env.PHARMACY_PURCHASE_SOURCE_BUDGET_MS = '200';
+      jest.mocked(extractWithCodexOAuth).mockReset();
+      service = new PharmacyPurchaseInvoiceService({} as any);
+      jest.spyOn(service as any, 'buildOcrImageDataUrls').mockResolvedValue({ imageDataUrls: [await image()], flags: [], pageCount: 1 });
+    });
+    afterAll(() => { delete process.env.PHARMACY_PURCHASE_SOURCE_BUDGET_MS; });
+
+    it('returns the verified draft without locations when they miss the time budget', async () => {
+      jest.mocked(extractWithCodexOAuth).mockImplementation(async prompt =>
+        prompt === PURCHASE_INVOICE_SOURCE_PROMPT ? new Promise<string>(() => undefined) : read);
+      const result = await service.extractDocumentDraft({ buffer: Buffer.from('test'), size: 4 } as any, 'branch');
+      expect(result.draft.invoiceNumber).toBe('SOURCE-1');
+      expect(result.sourceMap).toBeUndefined();
+      expect(result.draft.ocrFlags?.join(' ') || '').not.toContain('independent_read_unavailable');
+    }, 3000);
+
+    it('reads source locations while the main read is still running', async () => {
+      let sourceStarted!: () => void;
+      const started = new Promise<void>(resolve => { sourceStarted = resolve; });
+      jest.mocked(extractWithCodexOAuth).mockImplementation(async prompt => {
+        if (prompt === PURCHASE_INVOICE_SOURCE_PROMPT) { sourceStarted(); return '{}'; }
+        if (prompt === PURCHASE_INVOICE_EXTRACTION_PROMPT) await started;
+        return read;
+      });
+      await expect(service.extractDocumentDraft({ buffer: Buffer.from('test'), size: 4 } as any, 'branch'))
+        .resolves.toMatchObject({ draft: { invoiceNumber: 'SOURCE-1' } });
+    }, 3000);
+
+    it('locates an older document without a second verification read', async () => {
+      const db: any = { pharmacyPurchaseInvoiceDocument: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'doc', data: Buffer.from('test'), sizeBytes: 4, mimeType: 'image/jpeg', fileName: 'test.jpg', sourceMap: null }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      } };
+      service = new PharmacyPurchaseInvoiceService(db);
+      jest.spyOn(service as any, 'buildOcrImageDataUrls').mockResolvedValue({ imageDataUrls: [await image()], flags: [], pageCount: 1 });
+      jest.mocked(extractWithCodexOAuth).mockImplementation(async prompt => prompt === PURCHASE_INVOICE_SOURCE_PROMPT ? '{}' : read);
+      await service.locateDocumentSources('doc', 'branch').catch(() => undefined);
+      const prompts = jest.mocked(extractWithCodexOAuth).mock.calls.map(([prompt]) => prompt);
+      expect(prompts).toContain(PURCHASE_INVOICE_EXTRACTION_PROMPT);
+      expect(prompts).not.toContain(PURCHASE_INVOICE_VERIFICATION_PROMPT);
+    });
   });
 });
