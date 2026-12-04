@@ -751,7 +751,8 @@ export class PharmacyPurchaseInvoiceService {
         document.imageDataUrls,
       );
       draft = verifyPurchaseRead(draft, this.parseJsonObject(verificationText));
-    } catch {
+    } catch (error) {
+      this.logger.warn(`Purchase OCR independent read unavailable: ${error instanceof Error ? error.message : 'unknown error'}`);
       draft.ocrFlags = [...(draft.ocrFlags || []), 'independent_read_unavailable_review_critical_fields'];
     }
 
