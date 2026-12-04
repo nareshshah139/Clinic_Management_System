@@ -1,8 +1,8 @@
 import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
 import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
-import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { configureApp } from './shared/http/configure-app';
+import { setupSwagger } from './shared/http/swagger';
 
 // Ensure iconv-lite encodings are available at runtime (workaround for raw-body/iconv-lite packaging issues)
 import 'iconv-lite/encodings';
@@ -23,16 +23,10 @@ async function bootstrap() {
       new ExpressAdapter(),
     );
     configureApp(app);
-
-    // Swagger setup
-    const config = new DocumentBuilder()
-      .setTitle('Clinic Management System API (Minimal)')
-      .setDescription('API docs available in minimal boot mode')
-      .setVersion('1.0.0')
-      .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' })
-      .build();
-    const document = SwaggerModule.createDocument(app, config);
-    SwaggerModule.setup('docs', app, document);
+    setupSwagger(app, {
+      title: 'Clinic Management System API (Minimal)',
+      description: 'API docs available in minimal boot mode',
+    });
 
     app.enableShutdownHooks();
 
@@ -52,16 +46,10 @@ async function bootstrap() {
   );
   configureApp(app);
   app.enableShutdownHooks();
-
-  // Swagger setup
-  const config = new DocumentBuilder()
-    .setTitle('Clinic Management System API')
-    .setDescription('Comprehensive API documentation for all modules')
-    .setVersion('1.0.0')
-    .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' })
-    .build();
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('docs', app, document);
+  setupSwagger(app, {
+    title: 'Clinic Management System API',
+    description: 'Comprehensive API documentation for all modules',
+  });
 
   const port = Number(process.env.PORT ?? 4000);
   await app.listen(port, '0.0.0.0');

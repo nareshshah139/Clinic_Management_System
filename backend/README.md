@@ -64,6 +64,8 @@ GITHUB_WEBHOOK_SECRET="long-random-string"
 THROTTLE_GLOBAL_LIMIT="600"
 # Optional – proxy hops to trust for the client address (default 1 when NODE_ENV=production, else 0); never "true"
 TRUST_PROXY_HOPS="1"
+# Optional – serve the API docs at /docs when NODE_ENV=production (always on outside production)
+ENABLE_SWAGGER="true"
 ```
 
 The application performs a startup validation and will refuse to boot if `DATABASE_URL` or `JWT_SECRET` are missing. Missing optional values log helpful warnings.

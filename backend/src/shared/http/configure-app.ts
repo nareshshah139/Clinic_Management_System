@@ -1,4 +1,5 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import helmet from 'helmet';
 import { CORS_OPTIONS } from '../cors-origins';
 import {
   diagnosticValidationPipe,
@@ -22,6 +23,18 @@ export function trustProxyHops(env: NodeJS.ProcessEnv): number {
 }
 
 /**
+ * @cc [owner:nareshshah139,label:security] api-security-headers
+ * Every API response, including CORS preflights and the /docs page when it is mounted, MUST carry
+ * helmet's default security headers: Content-Security-Policy, Strict-Transport-Security,
+ * X-Content-Type-Options nosniff, X-Frame-Options and Cross-Origin-Resource-Policy same-origin,
+ * and no X-Powered-By. CORS for the allowed frontend origins and the Swagger page MUST keep
+ * working under them.
+ */
+export function installSecurityHeaders(app: NestExpressApplication): void {
+  app.use(helmet());
+}
+
+/**
  * @cc [owner:nareshshah139,label:security] no-public-uploads
  * Every boot mode MUST configure the app through this function and it MUST NOT mount
  * static file serving. Stored patient, consultation and pharmacy files MUST be reachable
@@ -29,6 +42,7 @@ export function trustProxyHops(env: NodeJS.ProcessEnv): number {
  */
 export function configureApp(app: NestExpressApplication): void {
   app.set('trust proxy', trustProxyHops(process.env));
+  installSecurityHeaders(app);
   installHttpObservability(app);
   configureRequestBody(app);
   app.enableCors(CORS_OPTIONS);
