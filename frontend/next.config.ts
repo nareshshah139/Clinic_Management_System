@@ -62,13 +62,6 @@ const nextConfig: NextConfig = {
           ? process.env.NEXT_PUBLIC_API_PROXY.replace(/\/+$/, "") + "/:path*"
           : "http://localhost:4000/:path*",
       },
-      {
-        source: "/uploads/:path*",
-        destination: process.env.NEXT_PUBLIC_API_PROXY
-          ? process.env.NEXT_PUBLIC_API_PROXY.replace(/\/+$/, "") +
-            "/uploads/:path*"
-          : "http://localhost:4000/uploads/:path*",
-      },
     ];
   },
 };

@@ -1,12 +1,8 @@
 import { NestFactory } from '@nestjs/core';
-import { CORS_OPTIONS } from './shared/cors-origins';
 import { Logger } from '@nestjs/common';
 import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
-import * as express from 'express';
-import { join } from 'path';
-import { diagnosticValidationPipe, installHttpObservability } from './shared/logging/http-observability';
-import { configureRequestBody } from './shared/http/request-body';
+import { configureApp } from './shared/http/configure-app';
 
 // Ensure iconv-lite encodings are available at runtime (workaround for raw-body/iconv-lite packaging issues)
 import 'iconv-lite/encodings';
@@ -26,13 +22,7 @@ async function bootstrap() {
       mod.AppMinimalModule,
       new ExpressAdapter(),
     );
-    installHttpObservability(app);
-    configureRequestBody(app);
-    app.enableCors(CORS_OPTIONS);
-    app.useGlobalPipes(diagnosticValidationPipe());
-
-    // Serve uploads
-    app.use('/uploads', express.static(join(process.cwd(), 'uploads')));
+    configureApp(app);
 
     // Swagger setup
     const config = new DocumentBuilder()
@@ -60,14 +50,8 @@ async function bootstrap() {
     mod.AppModule,
     new ExpressAdapter(),
   );
-  installHttpObservability(app);
-  configureRequestBody(app);
-  app.enableCors(CORS_OPTIONS);
-  app.useGlobalPipes(diagnosticValidationPipe());
+  configureApp(app);
   app.enableShutdownHooks();
-
-  // Serve uploads
-  app.use('/uploads', express.static(join(process.cwd(), 'uploads')));
 
   // Swagger setup
   const config = new DocumentBuilder()

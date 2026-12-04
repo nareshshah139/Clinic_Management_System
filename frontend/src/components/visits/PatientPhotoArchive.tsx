@@ -7,7 +7,7 @@ import { encounterDay } from '@/lib/patient-history';
 import { Button } from '@/components/ui/button';
 
 type PhotoGroup = { key: string; day: string; draft: boolean; urls: string[] };
-const photoUrl = (url: string) => /^https?:\/\//i.test(url) || url.startsWith('/uploads/') ? url : `/api/${url.replace(/^\/?api\//, '').replace(/^\//, '')}`;
+const photoUrl = (url: string) => /^https?:\/\//i.test(url) ? url : `/api/${url.replace(/^\/?api\//, '').replace(/^\//, '')}`;
 
 /** Read-only access to other encounters and uploads that were never attached to a visit. */
 export default function PatientPhotoArchive({ patientId, currentVisitId, currentPhotoUrls = [] }: { patientId: string; currentVisitId: string; currentPhotoUrls?: string[] }) {

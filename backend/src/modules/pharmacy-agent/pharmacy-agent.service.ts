@@ -458,7 +458,7 @@ export class PharmacyAgentService implements OnModuleInit {
     const safeName = this.safeFileName(
       file.originalname || `attachment-${Date.now()}`,
     );
-    const diskName = `${Date.now()}-${randomUUID()}-${safeName}`;
+    const diskName = `${Date.now()}-${randomUUID()}.${kind}`;
     const storagePath = path.join(storageDir, diskName);
     await fs.writeFile(storagePath, file.buffer);
 

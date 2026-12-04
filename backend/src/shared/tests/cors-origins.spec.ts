@@ -41,10 +41,8 @@ describe('CORS origins', () => {
       path.join(__dirname, '..', '..', 'main.ts'),
       'utf8',
     );
-    expect(main.match(/enableCors\([^)]*\)/g)).toEqual([
-      'enableCors(CORS_OPTIONS)',
-      'enableCors(CORS_OPTIONS)',
-    ]);
+    expect(main.match(/configureApp\(app\)/g)).toHaveLength(2);
+    expect(main).not.toMatch(/enableCors/);
   });
 
   it('rejects credentialed CORS for an untrusted Railway tenant', async () => {

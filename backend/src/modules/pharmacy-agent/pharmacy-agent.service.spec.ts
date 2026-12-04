@@ -1,3 +1,7 @@
+import { mkdtempSync, readdirSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import sharp from 'sharp';
 import { PharmacyAgentService } from './pharmacy-agent.service';
 import { InventoryItemRequestService } from '../inventory/inventory-item-request.service';
 
@@ -615,5 +619,38 @@ describe('PharmacyAgentService medicines it proposes to add', () => {
     expect(reply.message.structured).toMatchObject({ needsFollowUp: true, proposals: [] });
     expect(prisma.pharmacyAgentProposal.create).not.toHaveBeenCalled();
     expect(inventory.createInventoryItem).not.toHaveBeenCalled();
+  });
+});
+
+describe('PharmacyAgentService attachment storage', () => {
+  it('stores an upload under a name the caller cannot choose and keeps the caller name on the record', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'pharmacy-agent-'));
+    jest.spyOn(process, 'cwd').mockReturnValue(root);
+    try {
+      const create = jest.fn(async ({ data }: any) => ({ id: 'attachment-1', status: 'READY', createdAt: new Date(), ...data }));
+      const agent = new PharmacyAgentService(
+        { pharmacyAgentAttachment: { create } } as any,
+        {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      ) as any;
+      agent.assertSession = async () => ({ id: 'session-1', status: 'ACTIVE' });
+      agent.assertSessionWritable = () => undefined;
+      agent.audit = async () => undefined;
+      const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#ffffff' } }).png().toBuffer();
+
+      const saved = await agent.attachFile(
+        'session-1',
+        { buffer: png, originalname: 'invoice.html', mimetype: 'image/png', size: png.length },
+        { id: 'user-1', branchId: 'branch-1' },
+      );
+
+      expect(saved.fileName).toBe('invoice.html');
+      const stored: string = create.mock.calls[0][0].data.storagePath;
+      expect(stored.startsWith(join(root, 'uploads', 'pharmacy-agent', 'session-1'))).toBe(true);
+      expect(stored).not.toMatch(/\.html$/);
+      expect(readdirSync(join(root, 'uploads', 'pharmacy-agent', 'session-1')).filter(name => /\.html$/.test(name))).toEqual([]);
+    } finally {
+      jest.restoreAllMocks();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

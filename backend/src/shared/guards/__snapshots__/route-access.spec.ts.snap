@@ -26,7 +26,7 @@ DELETE /users/permissions/:id | roles: OWNER,ADMIN | permissions: -
 DELETE /users/roles/:id | roles: OWNER,ADMIN | permissions: -
 DELETE /visits/:id | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 DELETE /visits/:id/photos/:attachmentId | roles: DOCTOR,ADMIN,OWNER | permissions: -
-DELETE /visits/:id/photos/legacy | roles: DOCTOR,ADMIN,OWNER | permissions: -
+DELETE /visits/:id/photos/legacy/:filename | roles: DOCTOR,ADMIN,OWNER | permissions: -
 DELETE /visits/photos/draft/:patientId/:dateStr/:attachmentId | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 DELETE /whatsapp/templates/:id | roles: ADMIN,DOCTOR | permissions: -
 GET / | public
@@ -263,12 +263,14 @@ GET /visits | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOU
 GET /visits/:id | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /visits/:id/photos | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /visits/:id/photos/:attachmentId | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
+GET /visits/:id/photos/legacy/:filename | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /visits/doctor/:doctorId | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /visits/open | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /visits/patient/:patientId/history | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /visits/patient/:patientId/personal-history | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /visits/photos/draft/:patientId | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /visits/photos/draft/:patientId/:dateStr/:attachmentId | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
+GET /visits/photos/draft/:patientId/:dateStr/legacy/:filename | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /visits/statistics | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /visits/transcribe/health | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /voice-fill/status | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -

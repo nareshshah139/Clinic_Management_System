@@ -10,8 +10,8 @@ const photos = (items: unknown[]) => jest.fn(async (input: RequestInfo | URL, in
   const url = String(input);
   if (init?.method === 'DELETE') return { ok: true, json: async () => ({ items: [] }) } as Response;
   if (url.includes('/visits/old/photos')) return { ok: true, json: async () => ({ items: [
-    { url: '/uploads/old-close-1.jpg', position: 'CLOSE_UP', uploadedAt: '2026-01-01T00:00:00Z' },
-    { url: '/uploads/old-close-2.jpg', position: 'CLOSE_UP', uploadedAt: '2026-01-01T00:01:00Z' },
+    { url: '/visits/old/photos/legacy/old-close-1.jpg', position: 'CLOSE_UP', uploadedAt: '2026-01-01T00:00:00Z' },
+    { url: '/visits/old/photos/legacy/old-close-2.jpg', position: 'CLOSE_UP', uploadedAt: '2026-01-01T00:01:00Z' },
   ] }) } as Response;
   return { ok: true, json: async () => ({ items }) } as Response;
 });
@@ -53,7 +53,7 @@ it('reaches every photo of the same position in compare mode and deletes only th
   await screen.findByText('Before / After Photos (2)');
   fireEvent.click(screen.getByRole('button', { name: 'Compare: Off' }));
   expect(await screen.findByText(/Position: Close-up • 1 \/ 2/)).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByAltText('before')).toHaveAttribute('src', '/uploads/old-close-1.jpg'));
+  await waitFor(() => expect(screen.getByAltText('before')).toHaveAttribute('src', '/api/visits/old/photos/legacy/old-close-1.jpg'));
   fireEvent.click(screen.getAllByRole('button', { name: 'Next' })[0]);
   expect(await screen.findByText(/Position: Close-up • 2 \/ 2/)).toBeInTheDocument();
   expect(screen.getByAltText('after')).toHaveAttribute('src', '/api/visits/cur/photos/b');

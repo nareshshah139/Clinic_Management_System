@@ -17,7 +17,6 @@ import {
   ServiceUnavailableException,
   HttpException,
   Res,
-  StreamableFile,
 } from '@nestjs/common';
 import { VisitsService } from './visits.service';
 import { ReviewBookingService } from './review-booking';
@@ -38,11 +37,9 @@ import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { Roles } from '../../shared/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
-import { memoryStorage, diskStorage } from 'multer';
-import { join } from 'path';
-import { randomBytes } from 'crypto';
+import { memoryStorage } from 'multer';
+import { basename } from 'path';
 import * as fs from 'fs';
-import { tmpdir } from 'os';
 import { fileTypeFromBuffer } from 'file-type';
 import sharp from 'sharp';
 import type { Express, Response } from 'express';
@@ -51,6 +48,8 @@ import { transcribeWithOpenAI } from '../../shared/transcription/openai-transcri
 import { createLiveTranscriptionCall } from '../../shared/transcription/openai-realtime';
 import { splitSpeakers } from '../../shared/transcription/speaker-split';
 import { LiveTranscriptionDto, SpeakerSplitDto } from './dto/transcribe.dto';
+import { attachmentResponse } from './attachment-response';
+import { audioMimeType, transcribeUploadOptions } from './transcribe-upload';
 
 const fsPromises = fs.promises;
 
@@ -61,28 +60,6 @@ interface AuthenticatedRequest {
     branchId: string;
     role: string;
   };
-}
-
-async function ensureUploadsDir() {
-  const dir = join(process.cwd(), 'uploads', 'visits');
-  await fsPromises.mkdir(dir, { recursive: true, mode: 0o700 });
-  return dir;
-}
-
-async function writeVisitFile(
-  targetDir: string,
-  buffer: Buffer,
-  preferredExt: string,
-) {
-  const ext = preferredExt.startsWith('.')
-    ? preferredExt.toLowerCase()
-    : `.${preferredExt.toLowerCase()}`;
-  const unique = randomBytes(8).toString('hex');
-  const filename = `${Date.now()}_${unique}${ext}`;
-  await fsPromises.writeFile(join(targetDir, filename), buffer, {
-    mode: 0o600,
-  });
-  return filename;
 }
 
 async function processImageUpload(file: Express.Multer.File) {
@@ -158,12 +135,6 @@ async function processImageUpload(file: Express.Multer.File) {
   }
 }
 
-async function ensureTranscribeTmpDir() {
-  const base = join(process.cwd(), 'uploads', 'tmp', 'transcribe');
-  await fsPromises.mkdir(base, { recursive: true, mode: 0o700 });
-  return base;
-}
-
 function imageFileFilter(_req: any, file: any, cb: any) {
   if (!file || !file.mimetype)
     return cb(new BadRequestException('Invalid file'), false);
@@ -195,12 +166,6 @@ async function pdfToImageBuffers(pdfBuffer: Buffer): Promise<Buffer[]> {
 const VISIT_UPLOAD_LIMIT_BYTES = (() => {
   const mb = Number(process.env.UPLOAD_MAX_FILE_MB || 25);
   const safeMb = Number.isFinite(mb) && mb > 0 ? mb : 25;
-  return safeMb * 1024 * 1024;
-})();
-
-const TRANSCRIBE_UPLOAD_LIMIT_BYTES = (() => {
-  const mb = Number(process.env.TRANSCRIBE_MAX_FILE_MB || 100);
-  const safeMb = Number.isFinite(mb) && mb > 0 ? mb : 100;
   return safeMb * 1024 * 1024;
 })();
 
@@ -358,13 +323,25 @@ export class VisitsController {
         attachmentId,
         (req.branchId ?? req.user.branchId),
       );
-    if (res) {
-      res.set({
-        'Content-Type': contentType,
-        'Cache-Control': 'private, no-store',
-      });
-    }
-    return new StreamableFile(data);
+    return attachmentResponse(res, data, contentType);
+  }
+
+  @Get('photos/draft/:patientId/:dateStr/legacy/:filename')
+  async getLegacyDraftPhoto(
+    @Param('patientId') patientId: string,
+    @Param('dateStr') dateStr: string,
+    @Param('filename') filename: string,
+    @Request() req: AuthenticatedRequest,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const { data, contentType } =
+      await this.visitsService.getLegacyDraftAttachmentBinary(
+        patientId,
+        dateStr,
+        filename,
+        (req.branchId ?? req.user.branchId),
+      );
+    return attachmentResponse(res, data, contentType);
   }
 
   @Delete('photos/draft/:patientId/:dateStr/:attachmentId')
@@ -596,27 +573,33 @@ export class VisitsController {
         attachmentId,
         (req.branchId ?? req.user.branchId),
       );
-    if (res) {
-      res.set({
-        'Content-Type': contentType,
-        'Cache-Control': 'public, max-age=31536000, immutable',
-      });
-    }
-    return new StreamableFile(data);
+    return attachmentResponse(res, data, contentType);
   }
 
-  @Delete(':id/photos/legacy')
+  @Get(':id/photos/legacy/:filename')
+  async getLegacyVisitPhoto(
+    @Param('id') id: string,
+    @Param('filename') filename: string,
+    @Request() req: AuthenticatedRequest,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const { data, contentType } =
+      await this.visitsService.getLegacyVisitAttachmentBinary(
+        id,
+        filename,
+        (req.branchId ?? req.user.branchId),
+      );
+    return attachmentResponse(res, data, contentType);
+  }
+
+  @Delete(':id/photos/legacy/:filename')
   @Roles(UserRole.DOCTOR, UserRole.ADMIN, UserRole.OWNER)
   async deleteLegacyPhoto(
     @Param('id') id: string,
-    @Body() body: { url?: string },
+    @Param('filename') filename: string,
     @Request() req: AuthenticatedRequest,
   ) {
-    const url = typeof body?.url === 'string' ? body.url : '';
-    if (!url) {
-      throw new BadRequestException('Missing url');
-    }
-    const { visitVersion } = await this.visitsService.deleteLegacyAttachment(id, url, (req.branchId ?? req.user.branchId));
+    const { visitVersion } = await this.visitsService.deleteLegacyAttachment(id, filename, (req.branchId ?? req.user.branchId));
     return { ...await this.visitsService.listAttachments(id, (req.branchId ?? req.user.branchId)), visitVersion };
   }
 
@@ -637,32 +620,7 @@ export class VisitsController {
 
   // Speech-to-text proxy to OpenAI Transcription API
   @Post('transcribe')
-  @UseInterceptors(
-    FileInterceptor('file', {
-      storage: diskStorage({
-        destination: async (_req, _file, cb) => {
-          try {
-            const dir = await ensureTranscribeTmpDir();
-            cb(null, dir);
-          } catch (e) {
-            cb(e as any, undefined as any);
-          }
-        },
-        filename: (_req, file, cb) => {
-          const base = file.originalname?.split(/[\/]/).pop() || 'audio';
-          const unique = `${Date.now()}_${randomBytes(6).toString('hex')}`;
-          const ext = base.includes('.')
-            ? base.slice(base.lastIndexOf('.'))
-            : '.bin';
-          cb(null, `${unique}${ext}`);
-        },
-      }),
-      limits: {
-        fileSize: TRANSCRIBE_UPLOAD_LIMIT_BYTES,
-        files: 1,
-      },
-    }),
-  )
+  @UseInterceptors(FileInterceptor('file', transcribeUploadOptions))
   async transcribeAudio(
     @UploadedFile() file: Express.Multer.File,
     @Request() _req: AuthenticatedRequest,
@@ -671,29 +629,18 @@ export class VisitsController {
       this.logger.warn('transcribeAudio: no file provided');
       return { text: '' };
     }
-    if ((file.size || 0) <= 0) {
-      throw new BadRequestException('Empty audio upload');
-    }
-    const allowedAudioTypes = [
-      'audio/webm',
-      'audio/mpeg',
-      'audio/mp4',
-      'audio/wav',
-      'audio/ogg',
-      'audio/x-m4a',
-      'audio/m4a',
-    ];
-    if (!file.mimetype || !allowedAudioTypes.includes(file.mimetype)) {
-      throw new BadRequestException('Unsupported audio type');
-    }
-    const uploadedPath =
-      (file as any).path ||
-      join((file as any).destination || '', (file as any).filename);
     try {
+      if ((file.size || 0) <= 0) {
+        throw new BadRequestException('Empty audio upload');
+      }
+      const mimetype = audioMimeType(file.mimetype);
+      if (!mimetype) {
+        throw new BadRequestException('Unsupported audio type');
+      }
       const { text, segments } = await transcribeWithOpenAI({
-        path: uploadedPath,
-        mimetype: file.mimetype,
-        filename: file.originalname || 'audio.webm',
+        path: file.path,
+        mimetype,
+        filename: basename(file.path),
       });
 
       if (!text) {
@@ -735,7 +682,7 @@ export class VisitsController {
         'Speech transcription failed. Please try again.',
       );
     } finally {
-      await fsPromises.unlink(uploadedPath).catch(() => {});
+      await fsPromises.unlink(file.path).catch(() => {});
     }
   }
 
