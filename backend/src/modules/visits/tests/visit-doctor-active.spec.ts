@@ -20,6 +20,7 @@ function service(doctor: Row) {
         return { id: 'visit', ...data, plan: null, doctor: null };
       },
     },
+    $queryRaw: async () => [{ id: 'patient' }],
     $transaction: async (run: (tx: unknown) => unknown) => run(db),
   };
   return { visits, service: new VisitsService(db as unknown as PrismaService) };
