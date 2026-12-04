@@ -14,6 +14,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Roles } from '../../shared/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
+import { AI_THROTTLE } from '../../shared/http/throttling';
 import {
   CreateTemplateBody,
   GenerateTemplateBody,
@@ -69,6 +70,7 @@ export class WhatsAppTemplatesController {
   }
 
   @Post('generate')
+  @AI_THROTTLE
   @Roles(UserRole.ADMIN, UserRole.DOCTOR)
   @ApiOperation({ summary: 'Generate a WhatsApp template suggestion via OpenAI GPT' })
   async generate(@Body() body: GenerateTemplateBody) {

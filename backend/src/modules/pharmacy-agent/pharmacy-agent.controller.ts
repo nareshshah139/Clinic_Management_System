@@ -21,6 +21,7 @@ import { UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
 import { Roles } from '../../shared/decorators/roles.decorator';
 import { Permissions } from '../../shared/decorators/permissions.decorator';
+import { AI_THROTTLE } from '../../shared/http/throttling';
 import { PharmacyAgentService } from './pharmacy-agent.service';
 import {
   CreatePharmacyAgentSessionDto,
@@ -97,6 +98,7 @@ export class PharmacyAgentController {
   }
 
   @Post('sessions/:sessionId/messages')
+  @AI_THROTTLE
   @ApiOperation({
     summary: 'Send a message to embedded Codex for pharmacy work',
   })

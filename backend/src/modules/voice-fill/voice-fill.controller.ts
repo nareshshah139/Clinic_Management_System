@@ -19,6 +19,7 @@ import { memoryStorage } from 'multer';
 import { CLINIC_STAFF_ROLES } from '../../shared/decorators/clinic-staff-roles';
 import { Roles } from '../../shared/decorators/roles.decorator';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
+import { AI_THROTTLE } from '../../shared/http/throttling';
 import { VoiceFillTextDto } from './voice-fill-text.dto';
 import { findVoiceFillForm, VOICE_FILL_ROUTE_ROLES, type VoiceFillForm } from './voice-fill.registry';
 import { VoiceFillService, type VoiceFillAudioExtension } from './voice-fill.service';
@@ -64,6 +65,7 @@ export class VoiceFillController {
   }
 
   @Post(':form')
+  @AI_THROTTLE
   @HttpCode(200)
   @Roles(...VOICE_FILL_ROUTE_ROLES)
   @ApiConsumes('multipart/form-data')
@@ -93,6 +95,7 @@ export class VoiceFillController {
    * The typed route MUST enforce the same unknown-form 404 and per-form role 403 as the audio route before any model call. It MUST NOT log the submitted text.
    */
   @Post(':form/text')
+  @AI_THROTTLE
   @HttpCode(200)
   @Roles(...VOICE_FILL_ROUTE_ROLES)
   async fillText(

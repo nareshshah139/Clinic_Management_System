@@ -29,6 +29,7 @@ import { UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
 import { Roles } from '../../shared/decorators/roles.decorator';
 import { Permissions } from '../../shared/decorators/permissions.decorator';
+import { AI_THROTTLE } from '../../shared/http/throttling';
 import { PharmacyPurchaseInvoiceService } from './pharmacy-purchase-invoice.service';
 import {
   ConfirmPharmacyPurchaseMasterDto,
@@ -158,18 +159,21 @@ export class PharmacyPurchaseInvoiceController {
   }
 
   @Post('ocr/pages/extract')
+  @AI_THROTTLE
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
   @Permissions(['pharmacy:purchase-invoice:create', 'inventory:po:create'])
   @UseInterceptors(FilesInterceptor('files',10,{storage:memoryStorage(),limits:{fileSize:PURCHASE_OCR_UPLOAD_LIMIT_BYTES},fileFilter:purchaseInvoiceDocumentFilter}))
   extractPages(@UploadedFiles() files:Express.Multer.File[],@Request() req:any){return this.purchaseInvoiceService.extractMany(files,req.user.branchId,req.user.id);}
 
   @Post('ocr/pages/import')
+  @AI_THROTTLE
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
   @Permissions(['pharmacy:purchase-invoice:create','inventory:po:create'],['pharmacy:purchase-invoice:review','inventory:po:update'],['pharmacy:purchase-invoice:commit','inventory:transaction:create'])
   @UseInterceptors(FilesInterceptor('files',10,{storage:memoryStorage(),limits:{fileSize:PURCHASE_OCR_UPLOAD_LIMIT_BYTES},fileFilter:purchaseInvoiceDocumentFilter}))
   async importPages(@UploadedFiles() files:Express.Multer.File[],@Body() dto:ImportPharmacyPurchaseInvoiceDto,@Request() req:any){return this.purchaseInvoiceService.importWithRecovery(files,dto.attemptId,req.user.branchId,req.user.id,dto.goodsReceivedDate,(await this.purchaseInvoiceService.capabilities(req.user)).read);}
 
   @Post('ocr/extract')
+  @AI_THROTTLE
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
   @Permissions(['pharmacy:purchase-invoice:create', 'inventory:po:create'])
   @ApiConsumes('multipart/form-data')
@@ -219,6 +223,7 @@ export class PharmacyPurchaseInvoiceController {
   }
 
   @Post('documents/:documentId/source-map')
+  @AI_THROTTLE
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
   @Permissions(['pharmacy:purchase-invoice:read', 'inventory:po:read'], ['pharmacy:purchase-invoice:create', 'inventory:po:create'])
   locateSources(@Param('documentId') id: string, @Request() req: any) {
@@ -287,6 +292,7 @@ export class PharmacyPurchaseInvoiceController {
   }
 
   @Post('ocr/import')
+  @AI_THROTTLE
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
   @Permissions(
     ['pharmacy:purchase-invoice:create', 'inventory:po:create'],

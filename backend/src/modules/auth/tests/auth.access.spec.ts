@@ -4,7 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { Prisma } from '@prisma/client';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -19,6 +19,7 @@ import { JwtStrategy, passwordStamp } from '../strategies/jwt.strategy';
 import { PrismaService } from '../../../shared/database/prisma.service';
 import { JwtAuthGuard } from '../../../shared/guards/jwt-auth.guard';
 import { RolesGuard } from '../../../shared/guards/roles.guard';
+import { GLOBAL_THROTTLER } from '../../../shared/http/throttling';
 import { diagnosticValidationPipe } from '../../../shared/logging/http-observability';
 
 jest.mock('child_process', () => ({
@@ -91,7 +92,7 @@ describe('/auth access control', () => {
   const boot = async () => {
     const module = await Test.createTestingModule({
       imports: [
-        ThrottlerModule.forRoot([{ ttl: 60, limit: 10 }]),
+        GLOBAL_THROTTLER,
         JwtModule.register({
           secret: 'synthetic-secret',
           signOptions: { expiresIn: '1h' },

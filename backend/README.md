@@ -60,6 +60,10 @@ GITHUB_ISSUES_ATTACHMENTS_REPO="nareshshah139/clinic-issue-attachments" # keep p
 GITHUB_ISSUES_ATTACHMENTS_BRANCH="issue-attachments"
 # Optional – lets the developer's GitHub comments and closes reach the reporter's inbox (see below)
 GITHUB_WEBHOOK_SECRET="long-random-string"
+# Optional – requests a minute per client and route before 429 (default 600; login, reset, AI and export routes have their own lower limits)
+THROTTLE_GLOBAL_LIMIT="600"
+# Optional – proxy hops to trust for the client address (default 1 when NODE_ENV=production, else 0); never "true"
+TRUST_PROXY_HOPS="1"
 ```
 
 The application performs a startup validation and will refuse to boot if `DATABASE_URL` or `JWT_SECRET` are missing. Missing optional values log helpful warnings.

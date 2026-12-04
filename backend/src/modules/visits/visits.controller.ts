@@ -50,6 +50,7 @@ import { splitSpeakers } from '../../shared/transcription/speaker-split';
 import { LiveTranscriptionDto, SpeakerSplitDto } from './dto/transcribe.dto';
 import { attachmentResponse } from './attachment-response';
 import { audioMimeType, transcribeUploadOptions } from './transcribe-upload';
+import { AI_THROTTLE } from '../../shared/http/throttling';
 
 const fsPromises = fs.promises;
 
@@ -620,6 +621,7 @@ export class VisitsController {
 
   // Speech-to-text proxy to OpenAI Transcription API
   @Post('transcribe')
+  @AI_THROTTLE
   @UseInterceptors(FileInterceptor('file', transcribeUploadOptions))
   async transcribeAudio(
     @UploadedFile() file: Express.Multer.File,
@@ -688,11 +690,13 @@ export class VisitsController {
 
   // The browser sends its WebRTC offer here; the API key never leaves the server.
   @Post('transcribe/live')
+  @AI_THROTTLE
   async startLiveTranscription(@Body() dto: LiveTranscriptionDto) {
     return { sdp: await createLiveTranscriptionCall(dto.sdp) };
   }
 
   @Post('transcribe/speakers')
+  @AI_THROTTLE
   async splitTranscriptSpeakers(@Body() dto: SpeakerSplitDto) {
     const split = await splitSpeakers({ text: dto.text });
     return {
@@ -704,6 +708,7 @@ export class VisitsController {
 
   // Quick OpenAI key health check (uses chat completions; no PHI/data sent)
   @Get('transcribe/health')
+  @AI_THROTTLE
   async transcribeHealth(@Request() _req: AuthenticatedRequest) {
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) {
@@ -756,6 +761,7 @@ export class VisitsController {
 
   // Extract lab results from an uploaded image or PDF using OpenAI Vision
   @Post('labs/autofill')
+  @AI_THROTTLE
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),
@@ -884,6 +890,7 @@ export class VisitsController {
   }
 
   @Post('translate')
+  @AI_THROTTLE
   async translateTexts(
     @Body()
     body: {
