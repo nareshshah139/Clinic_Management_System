@@ -617,9 +617,9 @@ describe('PharmacyPurchaseInvoiceService', () => {
   });
 
   it.each([
-    [{ productKind: 'COSMETIC' }, {}, 'Product kinds differ'],
+    [{ productName: 'Azithral 500 Tablet Plus', productKind: 'COSMETIC' }, {}, 'Product kinds differ'],
     [{ packSize: '50 ml' }, { packSizeLabel: '50 gm' }, 'Pack sizes or types differ'],
-  ])('CR-15: guards kind and pack mismatches even with identical names', async (lineChanges, drugChanges, reason) => {
+  ])('CR-15: guards kind mismatches between different names and pack mismatches even with identical names', async (lineChanges, drugChanges, reason) => {
     prisma.drug.findFirst.mockResolvedValue(completeDrug({ type: 'allopathy', ...drugChanges }));
     await expect(service.confirmMasterRecord({ action: PharmacyPurchaseMasterActionDto.MATCH_EXISTING, drugId: 'drug-1', item: { ...validDto().items[0], ...lineChanges } as any }, branchId)).rejects.toMatchObject({ response: { mismatches: expect.arrayContaining([reason]) } });
     expect(prisma.drug.update).not.toHaveBeenCalled();
@@ -874,6 +874,80 @@ describe('PharmacyPurchaseInvoiceService', () => {
     ])('keeps %s ambiguous', async (_label, drugs) => {
       find(drugs);
       expect(await resolution([], lineFor('MAXRICH YU CREAM'))).toEqual({ state: 'ambiguous' });
+    });
+  });
+
+  describe('a saved product with the same name that is not exactly the bill line (#316, #318)', () => {
+    const serum = (overrides: any = {}) => completeDrug({ id: 'rega', name: 'REGA-NP SERUM', manufacturerName: 'Rega Pharma', packSizeLabel: '30 ml', type: 'cosmetic', composition1: null, dosageForm: null, strength: null, category: 'Skin care', price: 559, ...overrides });
+    const line = (overrides: any = {}) => ({ ...validDto().items[0], productName: 'REGA-NP SERUM', manufacturer: '', packSize: '30ML', packUnitType: 'Bottle', mrp: 559, ...overrides });
+    const find = (drugs: any[]) => prisma.drug.findMany.mockImplementation(({ where }: any) => Promise.resolve(drugs.filter((drug: any) =>
+      !where.manufacturerName || drug.manufacturerName.toLowerCase() === where.manufacturerName.equals.toLowerCase())));
+    const matchFor = async (item: any) => (await service.suggestMasterMatches([item], branchId)).matches[0];
+
+    it.each(['30ML', '30 ml', '30 Ml', '30 mL', ' 30 ML '])('reads the bill pack %p as the saved "30 ml" and is ready whatever kind the line carries', async packSize => {
+      find([serum()]);
+      expect((await matchFor(line({ packSize, productKind: 'MEDICINE' }))).catalogueResolution).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'rega' }) });
+    });
+
+    it.each([
+      ['another pack', { packSize: '60ML' }, {}, 'Pack: bill 60ML, saved 30 ml'],
+      ['a pack worded differently', { packSize: '30ML' }, { packSizeLabel: 'Bottle of 30 ml' }, 'Pack: bill 30ML, saved Bottle of 30 ml'],
+      ['no saved pack', {}, { packSizeLabel: '' }, 'Pack: saved product has none recorded, bill says 30ML'],
+      ['another maker', { manufacturer: 'Rega Labs' }, {}, 'Maker: bill Rega Labs, saved Rega Pharma'],
+    ])('offers the same-name product, and says what differs, when it differs by %s', async (_label, lineChanges, drugChanges, difference) => {
+      find([serum(drugChanges)]);
+      const match = await matchFor(line(lineChanges));
+      expect(match.catalogueResolution).toEqual({ state: 'missing' });
+      expect(match.candidates[0]).toMatchObject({ drug: expect.objectContaining({ id: 'rega' }), sameName: true, differences: [difference] });
+      expect(match.recommendedAction).not.toBe('CREATE_NEW');
+      expect(match.matchLabel).not.toBe('Not in inventory');
+    });
+
+    it('does not hide the same-name product because the line carries another product kind', async () => {
+      find([serum()]);
+      const match = await matchFor(line({ packSize: '60ML', productKind: 'MEDICINE' }));
+      expect(match.candidates[0]).toMatchObject({ drug: expect.objectContaining({ id: 'rega', productKind: 'COSMETIC' }), sameName: true, mismatches: ['Pack sizes or types differ'] });
+    });
+
+    it('still hides a product with a different name and kind', async () => {
+      find([serum({ name: 'REGA-NP SERUM PLUS' })]);
+      const match = await matchFor(line({ productKind: 'MEDICINE' }));
+      expect(match.candidates).toEqual([]);
+    });
+
+    it('lets staff use a same-name product whose kind differs from the line without an acknowledgement', async () => {
+      prisma.drug.findFirst.mockResolvedValue(serum());
+      prisma.drug.update.mockResolvedValue(serum());
+      const item = line({ productKind: 'MEDICINE', packSize: '30 ml' });
+      const confirmed = await service.confirmMasterRecord({ action: PharmacyPurchaseMasterActionDto.MATCH_EXISTING, drugId: 'rega', item }, branchId, userId);
+      expect(confirmed.linePatch).toMatchObject({ productName: 'REGA-NP SERUM', manufacturer: 'Rega Pharma', packSize: '30 ml' });
+      expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
+      expect(prisma.inventoryItem.update).not.toHaveBeenCalled();
+    });
+
+    it('still asks before using a same-name product whose pack really differs', async () => {
+      prisma.drug.findFirst.mockResolvedValue(serum());
+      await expect(service.confirmMasterRecord({ action: PharmacyPurchaseMasterActionDto.MATCH_EXISTING, drugId: 'rega', item: line({ packSize: '60ML' }) }, branchId, userId))
+        .rejects.toMatchObject({ response: { code: 'PURCHASE_PRODUCT_MISMATCH', mismatches: ['Pack sizes or types differ'] } });
+      expect(prisma.drug.update).not.toHaveBeenCalled();
+    });
+
+    it('records the bill pack on a saved product that has none, so the line reads as the exact product afterwards', async () => {
+      prisma.drug.findFirst.mockResolvedValue(serum({ packSizeLabel: '' }));
+      prisma.drug.update.mockResolvedValue(serum({ packSizeLabel: '30ML' }));
+      const item = line();
+      const confirmed = await service.confirmMasterRecord({ action: PharmacyPurchaseMasterActionDto.MATCH_EXISTING, drugId: 'rega', item }, branchId, userId);
+      expect(prisma.drug.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'rega' }, data: expect.objectContaining({ packSizeLabel: '30ML' }) }));
+      expect(confirmed.linePatch).toMatchObject({ packSize: '30ML' });
+      find([serum({ packSizeLabel: '30ML' })]);
+      expect((await matchFor({ ...item, ...confirmed.linePatch })).catalogueResolution).toEqual({ state: 'ready', product: expect.objectContaining({ id: 'rega' }) });
+    });
+
+    it('keeps a recorded pack as it is when staff use the product', async () => {
+      prisma.drug.findFirst.mockResolvedValue(serum({ packSizeLabel: 'Bottle of 30 ml' }));
+      prisma.drug.update.mockResolvedValue(serum({ packSizeLabel: 'Bottle of 30 ml' }));
+      await service.confirmMasterRecord({ action: PharmacyPurchaseMasterActionDto.MATCH_EXISTING, drugId: 'rega', item: line() }, branchId, userId);
+      expect(prisma.drug.update.mock.calls[0]?.[0].data).not.toHaveProperty('packSizeLabel');
     });
   });
 
