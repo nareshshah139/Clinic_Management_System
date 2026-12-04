@@ -261,10 +261,10 @@ describe('Purchase OCR learning', () => {
       example({ invoiceId: 'd', provenance: 'LESSON_KEPT', origin: 'AUTOMATIC', committedAt: at(12) }),
     ];
     const summary = summarizeLearningMetrics(rows);
-    expect(summary.totals).toEqual({ lines: 5, reviewedLines: 4, reviewerTouches: 2, touchesPer100Lines: 40, rawCorrectionRate: 80,
+    expect(summary.totals).toEqual({ lines: 5, reviewedLines: 4, reviewerTouches: 2, touchesPer100Lines: 50, rawCorrectionRate: 80,
       invoices: 4, automaticInvoices: 1, autoCommitRate: 25, lessonsKept: 2, lessonsOverridden: 1, overrideRate: 33.3 });
     expect(summary.weeks.map(week => [week.weekStart, week.reviewedLines, week.touchesPer100Lines, week.autoCommitRate])).toEqual([
-      ['2026-01-05', 4, 50, 0], ['2026-01-12', 0, 0, 100],
+      ['2026-01-05', 4, 50, 0], ['2026-01-12', 0, null, 100],
     ]);
     expect(summary.bySupplier.map(row => [row.weekStart, row.supplierGstin, row.lines])).toEqual([['2026-01-05', GSTIN, 4], ['2026-01-12', GSTIN, 1]]);
   });

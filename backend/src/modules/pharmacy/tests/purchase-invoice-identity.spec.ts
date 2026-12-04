@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import { canonicalPurchasePack, verifyPurchaseRead } from '../purchase-invoice-identity';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
 
@@ -21,6 +22,20 @@ describe('Purchase identity and access', () => {
     expect(checked.items.every((row: any) => row.ocrFlags.length === 0)).toBe(true);
   });
 
+  it('agrees when the first read split the pack unit into its own column', () => {
+    const first = invoice(twentyRows().map(row => ({ ...row, packSize: '30', packUnitType: 'ML' })));
+    const checked = verifyPurchaseRead(first, { ...first, complete: true,
+      items: first.items.map(({ packUnitType, ...row }) => ({ ...row, packSize: '30ML' })) });
+    expect(checked.items.flatMap((row: any) => row.ocrFlags)).toEqual([]);
+  });
+
+  it('treats a blank number in the second read as unread, not as zero', () => {
+    const first = invoice(twentyRows().map(row => ({ ...row, freeQuantity: 0 })));
+    const checked = verifyPurchaseRead(first, { ...first, complete: true,
+      items: first.items.map(row => ({ ...row, freeQuantity: ' ' })) });
+    expect(checked.items[0].ocrFlags).toContain('independent_read_disagrees_freeQuantity');
+  });
+
   it('blocks a dropped final row without truncating the first 20-row read', () => {
     const first = invoice(twentyRows());
     const checked = verifyPurchaseRead(first, { ...first, complete: true, items: first.items.slice(0, 19) });
@@ -37,6 +52,21 @@ describe('Purchase identity and access', () => {
     expect(checked.items[19].ocrFlags).toContain(`independent_read_disagrees_${field}`);
     expect(checked.items[19][field]).toBe((first.items[19] as any)[field]);
   });
+
+  it.each([[undefined], [null], ['']])('flags a scanned line whose MRP %j was not read', mrp => {
+    const scanned = (new PharmacyPurchaseInvoiceService({} as any) as any).normalizeExtractedPurchaseDraft(
+      invoice(twentyRows().map((row, index) => index === 0 ? { ...row, mrp } : row)), []);
+    expect(scanned.items[0].ocrFlags).toContain('missing_mrp');
+    expect(scanned.items[1].ocrFlags).not.toContain('missing_mrp');
+  });
+
+  it('reads a written-out invoice date as printed on a server east of UTC', () => {
+    const script = `const { PharmacyPurchaseInvoiceService } = require(${JSON.stringify(require.resolve('../pharmacy-purchase-invoice.service'))});
+      process.stdout.write(new PharmacyPurchaseInvoiceService({}).normalizeExtractedPurchaseDraft({ invoiceDate: '12 Sep 2026', items: [] }, []).invoiceDate);`;
+    const read = execFileSync(process.execPath, ['-r', require.resolve('ts-node/register/transpile-only'), '-e', script],
+      { env: { ...process.env, TZ: 'Asia/Kolkata' } }).toString();
+    expect(read).toBe('2026-09-12');
+  }, 30_000);
 
   describe('bill type of a scanned bill', () => {
     const scan = (extra: Record<string, unknown>, flags: string[] = []) =>
