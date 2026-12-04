@@ -574,4 +574,41 @@ databaseTests('Clinic bill register on PostgreSQL', () => {
     expect(after.rows.map((r) => r.billNo)).toContain(concurrent.invoiceNo);
     expect(after.totals.billed).toBe(before.totals.billed + 900);
   });
+
+  it('persists PAID and PARTIALLY_PAID status on paid sample invoices', async () => {
+    const generateWithRoll = async (roll: number) => {
+      const random = jest.spyOn(Math, 'random').mockReturnValue(roll);
+      try {
+        const result = await billing.generateSampleInvoices(
+          { maxPatients: 1, perPatient: 1 },
+          'branch',
+        );
+        expect(result.invoices).toHaveLength(1);
+        return db.newInvoice.findUniqueOrThrow({
+          where: { id: result.invoices[0].id },
+        });
+      } finally {
+        random.mockRestore();
+      }
+    };
+
+    const paid = await generateWithRoll(0.1);
+    expect(paid).toMatchObject({
+      status: InvoiceStatus.PAID,
+      received: paid.total,
+      balance: 0,
+    });
+
+    const partial = await generateWithRoll(0.6);
+    expect(partial.received).toBeGreaterThan(0);
+    expect(partial.balance).toBeGreaterThan(0);
+    expect(partial.status).toBe(InvoiceStatus.PARTIALLY_PAID);
+
+    const unpaid = await generateWithRoll(0.9);
+    expect(unpaid).toMatchObject({
+      status: InvoiceStatus.DRAFT,
+      received: 0,
+      balance: unpaid.total,
+    });
+  });
 });
