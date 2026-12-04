@@ -2528,7 +2528,7 @@ export class PharmacyPurchaseInvoiceService {
     const invoiceDate = this.normalizeDateString(raw?.invoiceDate);
     const goodsReceivedDate = this.normalizeDateString(raw?.goodsReceivedDate);
     const dueDate = this.normalizeDateString(raw?.dueDate);
-    const billType = this.normalizeBillType(raw?.billType, dueDate);
+    const billType = this.normalizeBillType(raw?.billType);
     const printedTerms = this.cleanString(raw?.billType).toUpperCase();
     if (printedTerms && !['CASH', 'CREDIT'].includes(printedTerms)) flags.push('uncertain_bill_type');
     const distributorGstin = this.cleanString(raw?.distributorGstin).toUpperCase();
@@ -2728,12 +2728,9 @@ export class PharmacyPurchaseInvoiceService {
     };
   }
 
-  private normalizeBillType(
-    value: unknown,
-    dueDate?: string,
-  ): PharmacyPurchaseBillTypeDto {
+  private normalizeBillType(value: unknown): PharmacyPurchaseBillTypeDto {
     const raw = this.cleanString(value).toUpperCase();
-    return raw.includes('CASH') && !raw.includes('CREDIT') && !dueDate
+    return raw.includes('CASH') && !raw.includes('CREDIT')
       ? PharmacyPurchaseBillTypeDto.CASH
       : PharmacyPurchaseBillTypeDto.CREDIT;
   }
