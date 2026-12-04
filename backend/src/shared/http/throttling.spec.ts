@@ -275,11 +275,12 @@ describe('the throttle on bulk exports', () => {
   describe('on the patients list, which is also the normal listing route', () => {
     let app: INestApplication;
     const findAll = jest.fn(async () => ({ data: [] }));
+    const exportAll = jest.fn(async () => ({ data: [] }));
 
     beforeAll(async () => {
       app = await boot({
         controllers: [PatientsController],
-        providers: [{ provide: PatientsService, useValue: { findAll } }],
+        providers: [{ provide: PatientsService, useValue: { findAll, exportAll } }],
       });
     });
     afterAll(async () => {
