@@ -63,6 +63,9 @@ export function toMessage(message: MessageRow) {
     body: message.body,
     createdAt: message.createdAt,
     author: toAuthor(message),
+    ...(message.forwardedToGithub != null && {
+      forwardedToGithub: message.forwardedToGithub,
+    }),
   };
 }
 

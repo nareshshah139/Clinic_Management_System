@@ -1,14 +1,13 @@
 import { Injectable, CanActivate, ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { AUTHENTICATED_KEY, ROLES_KEY } from '../decorators/roles.decorator';
+import { AUTHENTICATED_KEY, ENFORCE_LISTED_ROLES_KEY, ROLES_KEY } from '../decorators/roles.decorator';
 import { PERMISSIONS_KEY, PermissionRequirement } from '../decorators/permissions.decorator';
 import { UserRole } from '@prisma/client';
 
 /**
  * @cc [owner:nareshshah139,label:security] manager-roles-pass-role-gate
- * OWNER, ADMIN and DOCTOR MUST pass every Roles() list, so a role list can never lock a
- * clinic manager or doctor out; other roles MUST be listed, and a request without a user role
- * MUST be denied on a role-listed route.
+ * OWNER, ADMIN and DOCTOR MUST pass Roles() lists by default. With EnforceListedRoles(),
+ * every role MUST be listed. A request without a user role MUST be denied on a role-listed route.
  */
 export function roleMeetsRoles(role: string | undefined, required: readonly UserRole[]): boolean {
   if (!role) return false;
@@ -42,6 +41,10 @@ export class RolesGuard implements CanActivate {
     if (!requiredRoles || requiredRoles.length === 0) {
       const permissions = this.reflector.getAllAndOverride<PermissionRequirement[]>(PERMISSIONS_KEY, targets);
       return !!user?.role && !!permissions?.length;
+    }
+
+    if (this.reflector.getAllAndOverride<boolean>(ENFORCE_LISTED_ROLES_KEY, targets)) {
+      return !!user?.role && requiredRoles.includes(user.role);
     }
 
     return roleMeetsRoles(user?.role, requiredRoles);

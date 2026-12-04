@@ -37,14 +37,14 @@ GET /appointments/doctor/:doctorId/schedule | roles: ADMIN,DOCTOR,NURSE,RECEPTIO
 GET /appointments/room/:roomId/schedule | roles: ADMIN,RECEPTION,DOCTOR,NURSE | permissions: appointments:read
 GET /appointments/rooms | roles: ADMIN,RECEPTION,DOCTOR,NURSE | permissions: rooms:read
 GET /appointments/rooms/all | roles: ADMIN,DOCTOR,RECEPTION,NURSE | permissions: rooms:read
-GET /audit-logs | roles: ADMIN,OWNER | permissions: audit:read
-GET /audit-logs/:id | roles: ADMIN,OWNER | permissions: audit:read
-GET /audit-logs/entity/:entity/:entityId | roles: ADMIN,OWNER,DOCTOR | permissions: audit:read
-GET /audit-logs/export | roles: ADMIN,OWNER | permissions: audit:export
-GET /audit-logs/export/json | roles: ADMIN,OWNER | permissions: audit:export
+GET /audit-logs | roles: ADMIN,OWNER (listed roles only) | permissions: audit:read
+GET /audit-logs/:id | roles: ADMIN,OWNER (listed roles only) | permissions: audit:read
+GET /audit-logs/entity/:entity/:entityId | roles: ADMIN,OWNER,DOCTOR (listed roles only) | permissions: audit:read
+GET /audit-logs/export | roles: ADMIN,OWNER (listed roles only) | permissions: audit:export
+GET /audit-logs/export/json | roles: ADMIN,OWNER (listed roles only) | permissions: audit:export
 GET /audit-logs/my-activity | roles: any signed-in user | permissions: -
-GET /audit-logs/statistics | roles: ADMIN,OWNER | permissions: audit:read
-GET /audit-logs/user/:userId | roles: ADMIN,OWNER | permissions: audit:read
+GET /audit-logs/statistics | roles: ADMIN,OWNER (listed roles only) | permissions: audit:read
+GET /audit-logs/user/:userId | roles: ADMIN,OWNER (listed roles only) | permissions: audit:read
 GET /auth/backup/:jobId | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /auth/me | roles: any signed-in user | permissions: -
 GET /auth/statistics | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -

@@ -235,7 +235,7 @@ describe('Inbox page', () => {
   });
 
   describe('a reply on a GitHub issue conversation', () => {
-    const NOT_DELIVERED = 'Saved here, but not delivered to the developer on GitHub.';
+    const UNCONFIRMED_DELIVERY = 'Saved here. Delivery to GitHub is not confirmed.';
     const issueDetail = (messages: object[] = []) =>
       detail({
         githubIssueNumber: 412,
@@ -270,16 +270,27 @@ describe('Inbox page', () => {
       expect(screen.getByText(PUBLIC_NOTE)).toBeInTheDocument();
     });
 
-    it('warns under the reply when GitHub did not get it', async () => {
+    it('warns under the reply when delivery to GitHub is not confirmed', async () => {
       const sent = await sendThanks(false);
       expect(sent).toHaveTextContent('Thanks');
-      expect(within(sent).getByRole('alert')).toHaveTextContent(NOT_DELIVERED);
+      expect(within(sent).getByRole('alert')).toHaveTextContent(UNCONFIRMED_DELIVERY);
+    });
+
+    it('shows the delivery warning from a reopened thread without sending again', async () => {
+      query = 'thread=t1';
+      api.getInboxThread.mockResolvedValue(issueDetail([{ ...reply, forwardedToGithub: false }]));
+      render(<InboxPage />);
+
+      const warning = await screen.findByRole('alert');
+      expect(warning).toHaveTextContent(UNCONFIRMED_DELIVERY);
+      expect(warning.closest('li')).toHaveTextContent('Thanks');
+      expect(api.sendInboxMessage).not.toHaveBeenCalled();
     });
 
     it.each([[true], [undefined]])('shows no warning when forwarding reports %s', async (forwarded) => {
       const sent = await sendThanks(forwarded);
       expect(sent).toHaveTextContent('Thanks');
-      expect(screen.queryByText(NOT_DELIVERED)).toBeNull();
+      expect(screen.queryByText(UNCONFIRMED_DELIVERY)).toBeNull();
     });
   });
 

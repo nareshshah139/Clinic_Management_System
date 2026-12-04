@@ -628,6 +628,11 @@ databaseTests('Staff inbox against PostgreSQL', () => {
           author: { kind: 'staff', id: nurse.id },
           forwardedToGithub: true,
         });
+        const reopened = await http(nurse)
+          .get(`/inbox/threads/${id}`)
+          .expect(200);
+        expect(reopened.body.messages[0]).not.toHaveProperty('forwardedToGithub');
+        expect(reopened.body.messages).toContainEqual(res.body);
         expect(githubCalls).toEqual([
           {
             url: 'https://api.github.com/repos/acme/clinic-issues/issues/4105/comments',
@@ -653,7 +658,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         ]);
       });
 
-      it('stays saved and says it was not delivered when GitHub refuses it', async () => {
+      it('still reports unconfirmed delivery when a reply is reopened after GitHub refuses it', async () => {
         const { id } = await issueThread(4106);
         githubStatus = 500;
         const res = await reply(id, 'Thanks').expect(201);
@@ -662,9 +667,14 @@ databaseTests('Staff inbox against PostgreSQL', () => {
           body: 'Thanks',
           forwardedToGithub: false,
         });
+        expect(githubCalls).toHaveLength(1);
         expect(await db.inboxMessage.count({ where: { threadId: id } })).toBe(
           2,
         );
+        const reopened = await http(nurse)
+          .get(`/inbox/threads/${id}`)
+          .expect(200);
+        expect(reopened.body.messages).toContainEqual(res.body);
       });
 
       it('is not sent anywhere when the conversation is not tied to an issue', async () => {

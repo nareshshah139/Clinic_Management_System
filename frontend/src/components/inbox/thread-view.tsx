@@ -20,7 +20,7 @@ const OTHERS_BUBBLE: Record<InboxAuthor['kind'], string> = {
   claude: 'border border-success-border bg-success-soft text-success-text',
 };
 
-function MessageBubble({ message, meId, undelivered }: { message: InboxMessage; meId: string | undefined; undelivered: boolean }) {
+function MessageBubble({ message, meId }: { message: InboxMessage; meId: string | undefined }) {
   const own = message.author.kind === 'staff' && message.author.id === meId;
   return (
     <li className={cn('flex min-w-0 flex-col gap-1', own ? 'items-end' : 'items-start')}>
@@ -35,9 +35,9 @@ function MessageBubble({ message, meId, undelivered }: { message: InboxMessage; 
       >
         {message.body}
       </p>
-      {undelivered && (
+      {message.forwardedToGithub === false && (
         <span role="alert" className="max-w-[85%] text-xs text-warning-text">
-          Saved here, but not delivered to the developer on GitHub.
+          Saved here. Delivery to GitHub is not confirmed.
         </span>
       )}
     </li>
@@ -48,14 +48,13 @@ type ThreadViewProps = {
   thread: InboxThreadDetail;
   meId: string | undefined;
   sending: boolean;
-  undeliveredIds: ReadonlySet<string>;
   loadingOlder: boolean;
   onBack: () => void;
   onSend: (body: string) => Promise<boolean>;
   onLoadOlder: () => Promise<boolean>;
 };
 
-export function ThreadView({ thread, meId, sending, undeliveredIds, loadingOlder, onBack, onSend, onLoadOlder }: ThreadViewProps) {
+export function ThreadView({ thread, meId, sending, loadingOlder, onBack, onSend, onLoadOlder }: ThreadViewProps) {
   const [draft, setDraft] = useState('');
   const [unseen, setUnseen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
@@ -150,7 +149,7 @@ export function ThreadView({ thread, meId, sending, undeliveredIds, loadingOlder
           )}
           <ul aria-label="Messages" className="space-y-4">
             {thread.messages.map((message) => (
-              <MessageBubble key={message.id} message={message} meId={meId} undelivered={undeliveredIds.has(message.id)} />
+              <MessageBubble key={message.id} message={message} meId={meId} />
             ))}
           </ul>
         </div>

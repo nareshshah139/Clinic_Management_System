@@ -62,13 +62,33 @@ describe('/audit-logs access control', () => {
     return role ? req.set('x-role', role) : req;
   };
 
-  describe.each(['OWNER', 'ADMIN', 'DOCTOR'])('%s', (role) => {
+  describe.each(['OWNER', 'ADMIN'])('%s', (role) => {
     it.each([...adminOwner, entityHistory, myActivity])(
       'may read %s',
       async (path) => {
         expect((await get(path, role)).status).toBe(200);
       },
     );
+  });
+
+  describe('DOCTOR', () => {
+    it.each(adminOwner)('may not read %s', async (path) => {
+      expect((await get(path, 'DOCTOR')).status).toBe(403);
+    });
+
+    it('may read entity history', async () => {
+      expect((await get(entityHistory, 'DOCTOR')).status).toBe(200);
+    });
+
+    it('may read only their own activity', async () => {
+      service.findByUser.mockClear();
+      expect((await get(myActivity, 'DOCTOR')).status).toBe(200);
+      expect(service.findByUser).toHaveBeenCalledWith(
+        'user-DOCTOR',
+        expect.anything(),
+        'branch-a',
+      );
+    });
   });
 
   describe.each(['RECEPTION', 'PHARMACIST', 'NURSE', 'PATIENT'])(
@@ -115,9 +135,12 @@ describe('/audit-logs access control', () => {
     }
   });
 
-  it('does not reach the service for a forbidden role', async () => {
+  it.each(['RECEPTION', 'DOCTOR'])('refuses %s access before the audit-log list is read', async (role) => {
     service.findAll.mockClear();
-    await get('/audit-logs', 'RECEPTION');
-    expect(service.findAll).not.toHaveBeenCalled();
+    const { status } = await get('/audit-logs', role);
+    expect({ status, reads: service.findAll.mock.calls.length }).toEqual({
+      status: 403,
+      reads: 0,
+    });
   });
 });
