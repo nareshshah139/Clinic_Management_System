@@ -27,6 +27,7 @@ build
 
 # misc
 *.local
+*.backup
 
 # database backups (contain sensitive data)
 backups/

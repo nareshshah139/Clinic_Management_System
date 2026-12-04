@@ -42,6 +42,14 @@ describe('OCR learning card', () => {
     expect(api.getPharmacyPurchaseLearningMetrics).toHaveBeenCalledWith({ from: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), to: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
   });
 
+  it('shows no rate for a week whose lines were all posted automatically', async () => {
+    api.getPharmacyPurchaseLearningMetrics.mockResolvedValue({ weeks: [...weeks.slice(0, 7), { weekStart: '2026-11-16', lines: 40, reviewedLines: 0, reviewerTouches: 0, touchesPer100Lines: null }] });
+    render(<PurchaseLearningCard />);
+    const bars = await screen.findByRole('list', { name: 'Reviewer touches per 100 lines, by week' });
+    expect(within(bars).getAllByRole('listitem').map(item => item.textContent?.split('Week of')[0]).at(-1)).toBe('–');
+    expect(screen.getByText(/in the latest week, from/)).toHaveTextContent(/^Reviewers changed 6 per 100 lines in the latest week/);
+  });
+
   it('names the supplier each lesson belongs to', async () => {
     render(<PurchaseLearningCard />);
     await userEvent.click(await screen.findByText('What it has learned (2)'));
