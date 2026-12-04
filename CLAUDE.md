@@ -21,4 +21,18 @@ Along with the question, offer a short draft of the message. Write it for clinic
 
 Send nothing until the owner chooses who gets it. If they say no, drop it and don't ask about that merge again.
 
-Note: as of 2026-11-30 the app has no in-app inbox. `backend/src/modules/notifications` only sends email and WhatsApp. Until an inbox exists, still ask, and if the owner wants an update sent, say it can't be delivered in the app yet and ask how they want it sent instead.
+The in-app inbox (`/dashboard/inbox`) can carry an update only to the staff member who filed a report that the merge fixes. See the next section. **All users** and **Particular users** beyond that reporter can't go through the inbox: there is no broadcast. If the owner picks either, say so and ask how they want it sent instead. `backend/src/modules/notifications` only sends email and WhatsApp.
+
+## How to post a staff update in a report thread
+
+Staff file reports from the app. Each report opens a GitHub issue and an inbox thread for the reporter, labelled "GitHub issue #N". Claude posts in that thread through the merged PR's body. To do it:
+
+1. Link the issue with a closing keyword in the PR body: `Fixes #N`, `Closes #N` or `Resolves #N`. `Refs #N` sends nothing. Use the number shown on the report thread. Write `owner/repo#N` only if the issue lives in a repo other than this one (`GITHUB_ISSUES_REPO`).
+2. Put the message under a `## For staff` heading in the PR body. Everything from that heading up to the next `##` heading becomes the message, at most 1,000 characters. Without the section, the reporter gets the default: "The fix for your report is now live. Reload the app to get it."
+3. Merge. Nothing is posted at merge time. When the next deploy starts, `DeployNoticesService` (`backend/src/modules/deploy-notices`) lists the PRs merged since the previous deploy, reads each body, and posts the note as "Claude · fix deployed" in each linked report thread. Each issue and PR pair posts once.
+
+The body is read when the deploy starts. Editing it after merge still works until then.
+
+Example: PR #307 said `Fixes #303` and had no `## For staff`, so the reporter of #303 got the default note. PR #306 said `Refs #303` and posted nothing.
+
+Separately, closing the GitHub issue posts "Marked as resolved on GitHub." in the same thread through the GitHub webhook (`backend/src/modules/issue-reports/github-webhook.event.ts`).
