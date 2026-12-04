@@ -21,7 +21,12 @@ Along with the question, offer a short draft of the message. Write it for clinic
 
 Send nothing until the owner chooses who gets it. If they say no, drop it and don't ask about that merge again.
 
-The in-app inbox (`/dashboard/inbox`) can carry an update only to the staff member who filed a report that the merge fixes. See the next section. **All users** and **Particular users** beyond that reporter can't go through the inbox: there is no broadcast. If the owner picks either, say so and ask how they want it sent instead. `backend/src/modules/notifications` only sends email and WhatsApp.
+The in-app inbox (`/dashboard/inbox`) carries an update in two ways:
+
+- **All users** and **Particular users** go out as a group message. A staff member opens **New message** and picks recipients from the active staff of their own branch, by name, by search, or with the "Select all <role>s" buttons. Patients and lab techs can't be picked. One message takes up to 50 recipients, a subject of up to 120 characters and a body of up to 4,000. Everyone on it shares one conversation and sees every reply.
+- The staff member who filed a report that the merge fixes gets an automatic note from the merged PR's body. See the next section.
+
+Claude has no inbox account, so it can't send a group message itself. Once the owner chooses who gets the update, give them the final text and say whom to pick. Recipients come only from the sender's branch, so each branch needs its own message, sent by someone signed in to that branch. More than 50 people takes more than one message, for example one per role. If the owner wants the update sent outside the app, `backend/src/modules/notifications` sends email and WhatsApp.
 
 ## How to post a staff update in a report thread
 
