@@ -288,7 +288,7 @@ export class PharmacyPurchaseInvoiceService {
 
   async listUnlinkedDocuments(branchId: string) {
     return this.prisma.pharmacyPurchaseInvoiceDocument.findMany({
-      where: { branchId, purchaseInvoiceId: null }, orderBy: { createdAt: 'desc' },
+      where: { branchId, purchaseInvoiceId: null }, orderBy: { createdAt: 'desc' }, take: 20,
       select: this.documentMetadata,
     });
   }
