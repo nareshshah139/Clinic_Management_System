@@ -1374,7 +1374,7 @@ export class PharmacyPurchaseInvoiceService {
 
     const withoutMrp = current.items.filter((item: any) => !(Number(item.mrp) > 0));
     if (withoutMrp.length > 0) {
-      const lineIssues = withoutMrp.map((item: any) => ({ message: `${this.lineLabel(item)}: mrp is required before review`, lineNumber: item.lineNumber }));
+      const lineIssues: { message: string; lineNumber: number }[] = withoutMrp.map((item: any) => ({ message: `${this.lineLabel(item)}: mrp is required before review`, lineNumber: item.lineNumber }));
       throw new BadRequestException({ code: 'PURCHASE_REVIEW_REQUIRED', message: lineIssues.map(issue => issue.message).join('; '), issues: lineIssues });
     }
 
