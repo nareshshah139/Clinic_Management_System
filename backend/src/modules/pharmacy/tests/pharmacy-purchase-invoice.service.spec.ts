@@ -206,6 +206,21 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
   });
 
+  it('keeps a legacy draft without a positive MRP out of review', async () => {
+    const dto = validDto();
+    const legacy = { ...dto, id: 'purchase-1', updatedAt, invoiceDate: new Date(dto.invoiceDate),
+      goodsReceivedDate: new Date(dto.goodsReceivedDate), status: 'DRAFT', unresolvedOcrFlags: 0, reconciliationIssues: null,
+      items: [{ ...dto.items[0], lineNumber: 1, mrp: 0, ocrFlags: null }],
+    };
+    prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue(legacy);
+    prisma.drug.findMany.mockResolvedValue([completeDrug()]);
+    const failure = await service.markReviewed(legacy.id, { expectedUpdatedAt }, branchId).catch(error => error);
+    expect(failure).toBeInstanceOf(BadRequestException);
+    expect(failure.getResponse()).toMatchObject({ code: 'PURCHASE_REVIEW_REQUIRED',
+      issues: [{ message: expect.stringMatching(/mrp is required/), lineNumber: 1 }] });
+    expect(prisma.pharmacyPurchaseInvoice.update).not.toHaveBeenCalled();
+  });
+
   it('keeps unrelated legacy OCR and reconciliation issues blocking review', async () => {
     const dto = validDto();
     const legacy = { ...dto, id: 'purchase-1', updatedAt, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 2,

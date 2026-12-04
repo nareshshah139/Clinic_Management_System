@@ -1372,6 +1372,12 @@ export class PharmacyPurchaseInvoiceService {
       throw new BadRequestException({ code: 'PURCHASE_REVIEW_REQUIRED', message: `Resolve reconciliation issues before review: ${issues.join('; ')}`, issues: issues.map((message: string) => ({ message })) });
     }
 
+    const withoutMrp = current.items.filter((item: any) => !(Number(item.mrp) > 0));
+    if (withoutMrp.length > 0) {
+      const lineIssues = withoutMrp.map((item: any) => ({ message: `${this.lineLabel(item)}: mrp is required before review`, lineNumber: item.lineNumber }));
+      throw new BadRequestException({ code: 'PURCHASE_REVIEW_REQUIRED', message: lineIssues.map(issue => issue.message).join('; '), issues: lineIssues });
+    }
+
     for (const item of invoice.items) {
       await this.resolvePurchaseLineDrug(prismaAny, item, branchId);
     }
