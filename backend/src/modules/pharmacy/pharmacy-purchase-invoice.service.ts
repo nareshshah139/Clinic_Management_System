@@ -61,6 +61,7 @@ type PurchaseValidationResult = {
   reconciliationIssues: string[];
 };
 
+const SOURCE_BUDGET_UNDER_PROXY_TIMEOUT_MS = 240_000;
 type OcrPages = { imageDataUrls: string[]; pageCount: number; flags: string[] };
 type PreparedOcrUpload = Express.Multer.File & { ocrPages?: OcrPages };
 type PurchaseAutomationStatus = 'NOT_SAVED' | 'SAVED_FOR_REVIEW' | 'STOCK_COMMITTED' | 'DUPLICATE';
@@ -2428,9 +2429,8 @@ export class PharmacyPurchaseInvoiceService {
    * OCR MUST receive every page or reject before extraction. Over-limit originals MUST remain
    * archived for complete manual transcription; a partial page set MUST NOT be posted as complete.
    */
-  // Source locations are optional; the HTTP proxy ends the request at 300 seconds.
   private async withinSourceBudget<T>(sourcePromise: Promise<T | undefined>, startedAt: number) {
-    const budget = this.toPositiveInt(Number(process.env.PHARMACY_PURCHASE_SOURCE_BUDGET_MS || 240000), 240000);
+    const budget = this.toPositiveInt(Number(process.env.PHARMACY_PURCHASE_SOURCE_BUDGET_MS || SOURCE_BUDGET_UNDER_PROXY_TIMEOUT_MS), SOURCE_BUDGET_UNDER_PROXY_TIMEOUT_MS);
     let timer: NodeJS.Timeout | undefined;
     const expired = new Promise<undefined>(resolve => { timer = setTimeout(() => {
       this.logger.warn('Optional invoice source locations skipped: time budget exceeded');
