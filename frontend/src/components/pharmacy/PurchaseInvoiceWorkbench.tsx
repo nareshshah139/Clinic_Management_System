@@ -3348,6 +3348,7 @@ function PurchaseInvoiceEditor({
   const flaggedFields = new Set([
     ...currentHeaderFlags.map(flag => purchaseReviewIssue(flag)),
     ...currentLineFlags.flatMap((flags, index) => flags.map(flag => purchaseReviewIssue(flag, index))),
+    ...activeIssues.map(raw => purchaseReviewIssue(raw)),
   ].filter(issue => issue.field).map(issue => `${issue.lineIndex ?? "header"}:${issue.field}`));
   const otherReviewIssues = uniquePurchaseReviewIssues([
     ...activeIssues,
@@ -5273,7 +5274,7 @@ function PurchaseInvoiceEditor({
                                 <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
 <Field id={`${line.localId}-product`} label="Product" value={line.productName} className="col-span-2" onChange={event => updateLine(line.localId, "productName", event.target.value)} />
 <Field id={`${line.localId}-pack-size`} label="Pack Size" value={line.packSize} onChange={event => updateLine(line.localId, "packSize", event.target.value)} />
-<StockUnitField id={`${line.localId}-unit`} value={line.packUnitType} onChange={unit => updateLine(line.localId, "packUnitType", unit)} />
+<StockUnitField id={`${line.localId}-unit`} value={line.packUnitType} locked={savedFormLocked} onChange={unit => updateLine(line.localId, "packUnitType", unit)} />
 <Field id={`${line.localId}-batch`} label="Batch" value={line.batchNumber} onChange={event => updateLine(line.localId, "batchNumber", event.target.value)} />
 <Field id={`${line.localId}-expiry-month`} label="Exp. Month" value={line.expiryMonth} type="number" min="1" max="12" onChange={event => updateLine(line.localId, "expiryMonth", event.target.value)} />
 <Field id={`${line.localId}-expiry-year`} label="Exp. Year" value={line.expiryYear} type="number" min="2020" max="2100" onChange={event => updateLine(line.localId, "expiryYear", event.target.value)} />
@@ -5788,9 +5789,11 @@ function Field({ id, label, className, ...props }: FieldProps) {
   );
 }
 
-function StockUnitField({ id, value, onChange }: { id: string; value: string; onChange: (unit: string) => void }) {
+function StockUnitField({ id, value, locked, onChange }: { id: string; value: string; locked: boolean; onChange: (unit: string) => void }) {
   const source = useContext(PurchaseSourceContext);
   const tone = usePurchaseFieldTone(id);
+  const storedText = locked && value.trim() && !stockUnitFor(value) ? value.trim() : undefined;
+  const className = `w-full rounded-md ${tone ? reviewColors[tone] : ""} ${source.enabled && source.selectedId === id ? "outline-2 outline-info" : ""}`;
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2">
@@ -5798,17 +5801,21 @@ function StockUnitField({ id, value, onChange }: { id: string; value: string; on
         <PurchaseFieldStatus id={id} />
         <SourceFieldLink id={id} label="Stock unit" />
       </div>
-      <NativeSelect
-        id={id}
-        value={stockUnitLabel(value) ?? ""}
-        onChange={event => onChange(event.target.value)}
-        aria-invalid={tone === "error" || undefined}
-        aria-describedby={tone ? `${id}-review-state` : undefined}
-        className={`w-full rounded-md ${tone ? reviewColors[tone] : ""} ${source.enabled && source.selectedId === id ? "outline-2 outline-info" : ""}`}
-      >
-        <option value="" disabled>Choose a unit</option>
-        {STOCK_UNITS.map(unit => <option key={unit.stored} value={unit.label}>{unit.label}</option>)}
-      </NativeSelect>
+      {storedText ? (
+        <Input id={id} value={storedText} readOnly aria-describedby={tone ? `${id}-review-state` : undefined} className={className} />
+      ) : (
+        <NativeSelect
+          id={id}
+          value={stockUnitLabel(value) ?? ""}
+          onChange={event => onChange(event.target.value)}
+          aria-invalid={tone === "error" || undefined}
+          aria-describedby={tone ? `${id}-review-state` : undefined}
+          className={className}
+        >
+          <option value="">Choose a unit</option>
+          {STOCK_UNITS.map(unit => <option key={unit.stored} value={unit.label}>{unit.label}</option>)}
+        </NativeSelect>
+      )}
     </div>
   );
 }

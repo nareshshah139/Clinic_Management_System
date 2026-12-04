@@ -16,6 +16,7 @@ export type StockUnit = (typeof STOCK_UNITS)[number]['stored'];
 const ALIASES = new Map<string, StockUnit>([
   ...STOCK_UNITS.flatMap(({ stored, label }): [string, StockUnit][] => [[label.toLowerCase(), stored], [stored.toLowerCase(), stored]]),
   ['amp', 'AMPOULES'], ['ampule', 'AMPOULES'], ['ampules', 'AMPOULES'],
+  ['syrup', 'BOTTLES'], ['syrups', 'BOTTLES'], ['syp', 'BOTTLES'], ['btl', 'BOTTLES'], ['btls', 'BOTTLES'], ['bottle(s)', 'BOTTLES'],
   ['tablet', 'PIECES'], ['tablets', 'PIECES'], ['capsule', 'PIECES'], ['capsules', 'PIECES'],
   ['unit', 'PIECES'], ['units', 'PIECES'],
 ]);
