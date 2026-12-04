@@ -1,4 +1,5 @@
 import { displayCalendarDate, displayClinicDateTime, displayUtcDate } from '../../common/date-display';
+import { csvCell } from '../../common/csv-cell';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { xlsxFromRecords } from '../../shared/spreadsheet/write-spreadsheet';
@@ -176,8 +177,7 @@ export class InventoryPurchaseActionsService {
       })));
     if (format === 'csv') {
       const keys = [...new Set(rows.flatMap(row => Object.keys(row)))];
-      const cell = (value: any) => { let text = String(scalar(value)); if (/^[\s]*[=+@-]/.test(text) && typeof value !== 'number') text = `'${text}`; return `"${text.replace(/"/g, '""')}"`; };
-      const csv = [keys.map(cell).join(','), ...rows.map(row => keys.map(key => cell(row[key])).join(','))].join('\r\n');
+      const csv = [keys.map(csvCell).join(','), ...rows.map(row => keys.map(key => csvCell(scalar(row[key]))).join(','))].join('\r\n');
       return { data: Buffer.from(`\uFEFF${csv}`), mimeType: 'text/csv; charset=utf-8', fileName: `${name}.csv` };
     }
     if (format === 'xlsx') {

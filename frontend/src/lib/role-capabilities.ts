@@ -4,7 +4,7 @@ export type Role = (typeof ROLES)[number];
 export type Capability =
   | 'dashboard' | 'patients' | 'appointments' | 'visits' | 'procedures' | 'rooms'
   | 'pharmacy-desk' | 'pharmacy-counter' | 'pharmacy-sales' | 'pharmacy-reports' | 'inventory'
-  | 'billing' | 'reports' | 'users' | 'fees' | 'audit-logs' | 'inbox';
+  | 'billing' | 'reports' | 'users' | 'fees' | 'audit-logs' | 'inbox' | 'patient-export';
 
 /**
  * What each role may open, read by the sidebar and the home dashboard.
@@ -14,19 +14,19 @@ export type Capability =
 export const ROLE_CAPABILITIES: Readonly<Record<Role, readonly Capability[]>> = {
   OWNER: [
     'dashboard', 'inbox', 'patients', 'appointments', 'visits', 'procedures', 'rooms', 'pharmacy-desk', 'pharmacy-counter',
-    'pharmacy-sales', 'inventory', 'pharmacy-reports', 'billing', 'reports', 'users', 'fees', 'audit-logs',
+    'pharmacy-sales', 'inventory', 'pharmacy-reports', 'billing', 'reports', 'users', 'fees', 'audit-logs', 'patient-export',
   ],
   ADMIN: [
     'dashboard', 'inbox', 'patients', 'appointments', 'visits', 'procedures', 'rooms', 'pharmacy-desk', 'pharmacy-counter',
-    'pharmacy-sales', 'inventory', 'pharmacy-reports', 'billing', 'reports', 'users', 'fees', 'audit-logs',
+    'pharmacy-sales', 'inventory', 'pharmacy-reports', 'billing', 'reports', 'users', 'fees', 'audit-logs', 'patient-export',
   ],
   MANAGER: [
     'dashboard', 'inbox', 'patients', 'appointments', 'visits', 'procedures', 'pharmacy-desk', 'pharmacy-counter',
-    'inventory', 'pharmacy-reports', 'reports', 'users',
+    'inventory', 'pharmacy-reports', 'reports', 'users', 'patient-export',
   ],
   DOCTOR: [
     'dashboard', 'inbox', 'patients', 'appointments', 'visits', 'procedures', 'rooms', 'pharmacy-desk', 'pharmacy-counter',
-    'pharmacy-sales', 'inventory', 'pharmacy-reports', 'billing', 'reports',
+    'pharmacy-sales', 'inventory', 'pharmacy-reports', 'billing', 'reports', 'patient-export',
   ],
   NURSE: ['dashboard', 'inbox', 'patients', 'appointments', 'visits', 'rooms'],
   RECEPTION: [

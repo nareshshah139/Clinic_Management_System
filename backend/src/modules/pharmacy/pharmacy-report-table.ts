@@ -1,5 +1,6 @@
 import * as ExcelJS from 'exceljs';
 import { money } from './gst-slabs';
+import { csvCell } from '../../common/csv-cell';
 
 /**
  * One shape for every Pharmacy Report: the screen, the Excel workbook, the CSV and the PDF are all
@@ -102,20 +103,9 @@ export function section(
 const headerLabel = (column: ReportColumn) =>
   column.group ? `${column.group} ${column.label}` : column.label;
 
-function textOf(value: CellValue, kind: ColumnKind): string {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'number' && (kind === 'money' || kind === 'percent'))
-    return value.toFixed(2);
-  return String(value);
-}
-
-/** Quotes when needed, and defuses a leading = + - @ in text so a spreadsheet cannot run it as a formula. */
-export function csvField(text: string) {
-  const safe =
-    /^[=+\-@]/.test(text) && Number.isNaN(Number(text)) ? `'${text}` : text;
-  return /[",\r\n]/.test(safe) || safe !== text
-    ? `"${safe.replace(/"/g, '""')}"`
-    : safe;
+function csvReportCell(value: CellValue, kind: ColumnKind): string {
+  if (typeof value !== 'number') return csvCell(value);
+  return kind === 'money' || kind === 'percent' ? value.toFixed(2) : String(value);
 }
 
 /** Header, then the totals row, then the rows, in the screen's column order. Multi-section reports are separated by their titles. */
@@ -125,10 +115,10 @@ export function reportCsv(report: PharmacyReport): string {
   report.sections.forEach((sec, index) => {
     if (many) {
       if (index) lines.push('');
-      lines.push(csvField(sec.title));
+      lines.push(csvCell(sec.title));
     }
     lines.push(
-      sec.columns.map((column) => csvField(headerLabel(column))).join(','),
+      sec.columns.map((column) => csvCell(headerLabel(column))).join(','),
     );
     const body = [
       ...(sec.totals ? [sec.totals] : []),
@@ -137,7 +127,7 @@ export function reportCsv(report: PharmacyReport): string {
     for (const cells of body)
       lines.push(
         sec.columns
-          .map((column) => csvField(textOf(cells[column.key], column.kind)))
+          .map((column) => csvReportCell(cells[column.key], column.kind))
           .join(','),
       );
   });

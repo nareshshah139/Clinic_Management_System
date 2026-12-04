@@ -23,7 +23,7 @@ import { userGrants } from './permission-grants';
 type FirstRead = { controller: Function; handler: string };
 const read = (controller: Function, handler: string): FirstRead => ({ controller, handler });
 
-const FIRST_READS: Record<Exclude<Capability, 'dashboard'>, FirstRead[]> = {
+const FIRST_READS: Record<Exclude<Capability, 'dashboard' | 'patient-export'>, FirstRead[]> = {
   patients: [read(PatientsController, 'findAll')],
   appointments: [read(AppointmentsController, 'findAll')],
   visits: [read(VisitsController, 'findAll')],
@@ -92,6 +92,12 @@ describe('the role capability table the sidebar and the home dashboard read', ()
     expect(await admits(read(PharmacySalesRegisterController, 'list'), 'MANAGER')).toBe(false);
     expect(await admits(read(BillingController, 'findAllInvoices'), 'ACCOUNTANT')).toBe(false);
     expect(await admits(read(AppointmentsController, 'getRooms'), 'MANAGER')).toBe(false);
+  });
+
+  it('offers the patient export to exactly the roles that hold patients:export by default', () => {
+    const holders = ROLES.filter((role) => userGrants({ role, permissions: null, revokedPermissions: null }, JSON.stringify(ROLE_PERMISSIONS[role])).has('patients:export'));
+    expect(holders).toEqual(['OWNER', 'ADMIN', 'MANAGER', 'DOCTOR']);
+    expect(rolesWith('patient-export')).toEqual(holders);
   });
 
   it('offers inventory only to roles that hold the grant its workspace reads stock with', () => {

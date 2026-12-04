@@ -380,12 +380,6 @@ export class PharmacyInvoiceService {
     });
 
     if (!patient) {
-      console.error(
-        '❌ Patient not found:',
-        createInvoiceDto.patientId,
-        'in branch:',
-        branchId,
-      );
       throw new NotFoundException(
         `Patient not found: ${createInvoiceDto.patientId}`,
       );

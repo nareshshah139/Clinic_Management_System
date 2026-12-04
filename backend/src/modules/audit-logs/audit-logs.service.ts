@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { QueryAuditLogsDto } from './dto/query-audit-logs.dto';
 import { Prisma } from '@prisma/client';
+import { csvCell } from '../../common/csv-cell';
 
 /**
  * @cc [owner:nareshshah139,label:integrity] audit-log-add-only
@@ -255,14 +256,7 @@ export class AuditLogsService {
       log.userAgent || '',
     ]);
 
-    const csvContent = [
-      headers.join(','),
-      ...rows.map(row =>
-        row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',')
-      ),
-    ].join('\n');
-
-    return csvContent;
+    return [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\n');
   }
 
   /**

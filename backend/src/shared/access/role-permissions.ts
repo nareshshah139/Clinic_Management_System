@@ -7,6 +7,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<UserRole, readonly string[]>> = {
     'appointments:*',
     'billing:*',
     'inventory:*',
+    'patients:export',
     'pharmacy:*',
     'reports:*',
     'users:read',

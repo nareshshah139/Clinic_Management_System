@@ -1,4 +1,5 @@
 import { displayClinicDateTime } from '../../common/date-display';
+import { csvCell } from '../../common/csv-cell';
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { addDays, clinicDay, clinicDayOf, clinicInstants } from '../pharmacy/register-utils';
@@ -1078,17 +1079,9 @@ export class ReportsService {
     const allKeys = new Set<string>();
     for (const r of rows) Object.keys(r).forEach((k) => allKeys.add(k));
     const headers = Array.from(allKeys);
-    const escape = (val: any) => {
-      if (val === null || val === undefined) return '';
-      const s = String(val);
-      if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-        return '"' + s.replace(/"/g, '""') + '"';
-      }
-      return s;
-    };
-    const lines = [headers.join(',')];
+    const lines = [headers.map(csvCell).join(',')];
     for (const r of rows) {
-      lines.push(headers.map((h) => escape(r[h])).join(','));
+      lines.push(headers.map((h) => csvCell(r[h])).join(','));
     }
     return lines.join('\n');
   }

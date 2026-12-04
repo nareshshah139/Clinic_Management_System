@@ -10,7 +10,6 @@ import {
   PharmacyReport,
   ReportColumn,
   columnTotals,
-  csvField,
   displayCell,
   reportCsv,
   reportFile,
@@ -99,10 +98,17 @@ describe('CSV', () => {
     expect(lines[2]).toBe('PHI-2026-536,2026-11-03,2,12.00,159656.74');
   });
 
-  it('defuses spreadsheet formulas and quotes fields that need it', () => {
-    expect(csvField('=HYPERLINK("x")')).toBe(`"'=HYPERLINK(""x"")"`);
-    expect(csvField('-27.10')).toBe('-27.10');
-    expect(csvField('Shah, Meera')).toBe('"Shah, Meera"');
+  it('defuses spreadsheet formulas, keeps negative money numeric and quotes fields that need it', () => {
+    const lines = reportCsv(report()).replace(/^﻿/, '').trim().split('\r\n');
+    expect(lines[3]).toBe(`"'=HYPERLINK(""x"")",2026-11-04,1,5.00,-27.10`);
+
+    const named = section({
+      id: 's',
+      title: 'Sales Register',
+      columns,
+      rows: [{ key: '1', cells: { billNo: 'Shah, Meera', billDate: '2026-11-03', qty: 1, rate: 0, amount: 0 } }],
+    });
+    expect(reportCsv(report([named]))).toContain('\r\n"Shah, Meera",2026-11-03,1,0.00,0.00\r\n');
   });
 
   it('names each section when a report has several', () => {

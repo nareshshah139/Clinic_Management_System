@@ -1,5 +1,5 @@
 import { displayUtcDate } from '../../common/date-display';
-import { Injectable, BadRequestException, NotFoundException, ConflictException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { CreatePatientDto } from './dto/create-patient.dto';
 import { UpdatePatientDto } from './dto/update-patient.dto';
@@ -12,6 +12,7 @@ import { generatePatientCode } from '../../shared/ids/patient-code.util';
 import { readUpcomingAppointments } from '../appointments/upcoming-appointments';
 import type { PatientSortField, PatientSortOrder } from './dto/list-patients-sort.dto';
 import { abhaKey, patientIdentity } from './patient-identity';
+import { viewerGrants } from '../../shared/access/viewer-grants';
 
 const PATIENT_LIST_SELECT = {
   id: true,
@@ -34,6 +35,9 @@ const PATIENT_LIST_SELECT = {
   primaryDoctor: { select: { id: true, firstName: true, lastName: true } },
   visits: { where: { deletedAt: null }, orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, createdAt: true } },
 } satisfies Prisma.PatientSelect;
+
+const PATIENT_EXPORT_PERMISSION = 'patients:export';
+const PATIENT_EXPORT_LIMIT = 10000;
 
 /**
  * @cc [owner:nareshshah139,label:security] portal-user-safe-fields
@@ -365,6 +369,46 @@ export class PatientsService {
         totalPages: Math.ceil(total / limit),
       },
     };
+  }
+
+  /**
+   * @cc [owner:nareshshah139,label:security] patient-bulk-export
+   * A bulk patient export MUST be refused with 403, returning no patient data, unless the caller holds
+   * patients:export under the grants the permission guard applies (by default OWNER, ADMIN, MANAGER
+   * and DOCTOR only), while the paginated list stays open to clinic staff. Every export it returns
+   * MUST first write exactly one audit entry holding the caller, branch, row count and filters,
+   * never patient data, and a failed audit write MUST fail the export.
+   */
+  async exportAll(
+    filters: Omit<Parameters<PatientsService['findAll']>[0], 'page' | 'limit'>,
+    viewer: { id: string; branchId: string; role: string },
+  ) {
+    const grants = await viewerGrants(this.prisma, viewer);
+    if (!grants.has(PATIENT_EXPORT_PERMISSION)) {
+      throw new ForbiddenException(`Exporting patients needs the ${PATIENT_EXPORT_PERMISSION} permission`);
+    }
+    const result = await this.findAll({ ...filters, page: 1, limit: PATIENT_EXPORT_LIMIT }, viewer.branchId);
+    await this.prisma.auditLog.create({
+      data: {
+        userId: viewer.id,
+        branchId: viewer.branchId,
+        action: 'PATIENTS_EXPORTED',
+        entity: 'Patient',
+        entityId: 'BULK',
+        newValues: JSON.stringify({
+          count: result.data.length,
+          total: result.meta.total,
+          filters: {
+            gender: filters.gender ?? null,
+            consultationType: filters.consultationType ?? null,
+            dateRange: filters.dateRange ?? null,
+            primaryDoctorId: filters.primaryDoctorId ?? null,
+            searched: Boolean(filters.search),
+          },
+        }),
+      },
+    });
+    return result;
   }
 
   /**
