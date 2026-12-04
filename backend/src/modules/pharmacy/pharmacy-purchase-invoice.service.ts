@@ -2711,6 +2711,7 @@ export class PharmacyPurchaseInvoiceService {
       ['batchNumber', batchNumber],
       ['expiry', expiry.month && expiry.year],
       ['quantityPurchased', raw?.quantityPurchased ?? raw?.paidQuantity ?? raw?.quantity ?? raw?.qty],
+      ['mrp', raw?.mrp],
       ['purchaseRate', raw?.purchaseRate ?? raw?.rate ?? raw?.ptr],
       ['taxableAmount', raw?.taxableAmount ?? raw?.taxableValue],
     ]) {
@@ -3012,6 +3013,7 @@ export class PharmacyPurchaseInvoiceService {
     for (const field of ['productName', 'packSize', 'packUnitType', 'hsnCode', 'batchNumber'] as const) {
       if (!item[field]?.trim()) issues.push(`${lineLabel}: ${field} is required before review`);
     }
+    if (!(Number(item.mrp) > 0)) issues.push(`${lineLabel}: mrp is required before review`);
     const quantityPurchased = Number(item.quantityPurchased);
     const freeQuantity = Number(item.freeQuantity ?? 0);
     if (quantityPurchased + freeQuantity <= 0) {
