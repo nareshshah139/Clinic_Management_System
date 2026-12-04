@@ -31,7 +31,7 @@ import type { InboxKind, InboxNewerMessages, InboxOlderMessages, InboxStaff, Inb
 export type DoctorLetterhead = { id: string; url: string; source: 'uploaded' | 'bundled' };
 
 const INVENTORY_EDITOR_REQUEST = /^\/inventory\/workspace\/(documents(\/by-request)?(\/[^/?#]+(\/(resolve|transition))?)?|reconciliation\/counts\/[^/?#]+)$/;
-const LONG_RUNNING_REQUEST = /^\/(prescriptions\/[^/?#]+\/(pdf|share)|pharmacy\/purchase-invoices\/[^/?#]+\/process|visits\/(translate|([^/?#]+\/)?transcribe(\/[^/?#]+)?)|auth\/backup)([?#]|$)/;
+const LONG_RUNNING_REQUEST = /^\/(prescriptions\/[^/?#]+\/(pdf|share)|pharmacy\/purchase-invoices\/[^/?#]+\/process|visits\/(translate|([^/?#]+\/)?transcribe(\/[^/?#]+)?))([?#]|$)/;
 const DEFAULT_TIMEOUT_MS = 30000;
 const LONG_RUNNING_TIMEOUT_MS = 120000;
 const MAX_RETRY_DELAY_MS = 5000;
@@ -160,7 +160,7 @@ export class ApiClient {
   /**
    * @cc [owner:nareshshah139,label:reliability] bounded-clinical-request
    * Every request times out after 30 seconds unless explicitly overridden. Uploads, PDF rendering
-   * and sharing, translation, transcription, invoice processing, backups and inventory editor
+   * and sharing, translation, transcription, invoice processing and inventory editor
    * mutations get 120 seconds. A caller's own abort signal cancels the request without a retry.
    * Only safe methods or mutations explicitly marked retryable may retry; deterministic 4xx
    * responses never retry.
@@ -1238,11 +1238,6 @@ export class ApiClient {
   }
   async oneMgCreateOrder(payload: Record<string, unknown>) {
     return this.post('/pharmacy/1mg/orders', payload);
-  }
-
-  // Admin operations
-  async createDatabaseBackup() {
-    return this.post('/auth/backup', {});
   }
 
   // Utilities

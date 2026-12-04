@@ -1,11 +1,8 @@
 'use client';
 
 import { LoadingSkeleton } from '@/components/ui/skeleton';
-import { Spinner } from '@/components/ui/spinner';
 import { PageHeader } from '@/components/ui/page-header';
-import { useCallback, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { Download } from 'lucide-react';
+import { useCallback } from 'react';
 import { apiClient } from '@/lib/api';
 import { useDashboardUser } from '@/components/layout/dashboard-user-context';
 import { QuickGuide } from '@/components/common/QuickGuide';
@@ -15,8 +12,7 @@ import {
   type DayAppointment, type DoctorQueueAppointment, type Loadable,
 } from '@/components/dashboard/ClinicDay';
 import { fmtMoney } from '@/components/inventory/workspace-model';
-import { getErrorMessage, getISTDateString } from '@/lib/utils';
-import { useToast } from '@/hooks/use-toast';
+import { getISTDateString } from '@/lib/utils';
 import { can, type Capability } from '@/lib/role-capabilities';
 import { appointmentsHref } from '@/lib/appointments-link';
 import { LOW_STOCK_DEFINITION, LOW_STOCK_HREF, OVERDUE_BILLS_DEFINITION, OVERDUE_BILLS_HREF, UPCOMING_DEFINITION } from '@/lib/clinic-counts';
@@ -196,7 +192,6 @@ function AdminDashboard({ role }: { role: string }) {
         <AttentionList rows={rows} />
       </DashboardSection>
       <TodaysAppointments state={day} retry={retryDay} />
-      {can(role, 'backup') && <DatabaseBackup />}
     </>
   );
 }
@@ -233,30 +228,6 @@ function BillingDashboard({ role }: { role: string }) {
   return (
     <DashboardSection title="Billing to follow up">
       <AttentionList rows={rows} />
-    </DashboardSection>
-  );
-}
-
-function DatabaseBackup() {
-  const { toast } = useToast();
-  const [busy, setBusy] = useState(false);
-  const backup = async () => {
-    try {
-      setBusy(true);
-      await apiClient.createDatabaseBackup();
-      toast({ variant: 'success', title: 'Backup started', description: 'The server is writing the backup now and keeps it with the earlier ones.' });
-    } catch (error: unknown) {
-      toast({ variant: 'destructive', title: 'Backup failed', description: getErrorMessage(error) });
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <DashboardSection title="Database backup" description="The server keeps each backup, and it contains patient data.">
-      <Button variant="outline" onClick={backup} disabled={busy}>
-        {busy ? <Spinner className="mr-2 h-4 w-4" /> : <Download className="mr-2 h-4 w-4" />}
-        {busy ? 'Creating…' : 'Create backup'}
-      </Button>
     </DashboardSection>
   );
 }

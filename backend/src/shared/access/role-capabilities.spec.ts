@@ -2,7 +2,6 @@ import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ROLE_CAPABILITIES, ROLES, rolesWith, type Capability, type Role } from '../../../../frontend/src/lib/role-capabilities';
 import { AuditLogsController } from '../../modules/audit-logs/audit-logs.controller';
-import { AuthController } from '../../modules/auth/auth.controller';
 import { AppointmentsController } from '../../modules/appointments/appointments.controller';
 import { BillingController } from '../../modules/billing/billing.controller';
 import { ClinicFeesController } from '../../modules/billing/clinic-fees.controller';
@@ -24,7 +23,7 @@ import { userGrants } from './permission-grants';
 type FirstRead = { controller: Function; handler: string };
 const read = (controller: Function, handler: string): FirstRead => ({ controller, handler });
 
-const FIRST_READS: Record<Exclude<Capability, 'dashboard' | 'backup'>, FirstRead[]> = {
+const FIRST_READS: Record<Exclude<Capability, 'dashboard'>, FirstRead[]> = {
   patients: [read(PatientsController, 'findAll')],
   appointments: [read(AppointmentsController, 'findAll')],
   visits: [read(VisitsController, 'findAll')],
@@ -93,14 +92,6 @@ describe('the role capability table the sidebar and the home dashboard read', ()
     expect(await admits(read(PharmacySalesRegisterController, 'list'), 'MANAGER')).toBe(false);
     expect(await admits(read(BillingController, 'findAllInvoices'), 'ACCOUNTANT')).toBe(false);
     expect(await admits(read(AppointmentsController, 'getRooms'), 'MANAGER')).toBe(false);
-  });
-
-  it('offers the database backup to OWNER and ADMIN, the only roles the backup route accepts', async () => {
-    expect(rolesWith('backup')).toEqual(['OWNER', 'ADMIN']);
-    const controller = new AuthController(null as never, null as never, null as never);
-    for (const role of ROLES.filter((name) => !rolesWith('backup').includes(name))) {
-      await expect(controller.createBackup({ user: { id: 'staff-1', branchId: 'branch-1', role } })).rejects.toMatchObject({ status: 403 });
-    }
   });
 
   it('offers inventory only to roles that hold the grant its workspace reads stock with', () => {

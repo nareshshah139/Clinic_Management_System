@@ -87,7 +87,6 @@ GET /audit-logs/export/json | roles: ADMIN,OWNER | permissions: audit:export
 GET /audit-logs/my-activity | roles: any signed-in user | permissions: -
 GET /audit-logs/statistics | roles: ADMIN,OWNER | permissions: audit:read
 GET /audit-logs/user/:userId | roles: ADMIN,OWNER | permissions: audit:read
-GET /auth/backup/:jobId | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /auth/me | roles: any signed-in user | permissions: -
 GET /auth/statistics | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /billing/fees | roles: ADMIN | permissions: -
@@ -359,7 +358,6 @@ POST /appointments | roles: ADMIN,DOCTOR,NURSE,RECEPTION | permissions: appointm
 POST /appointments/:id/reschedule | roles: ADMIN,DOCTOR,RECEPTION | permissions: appointments:reschedule
 POST /appointments/bulk-update | roles: ADMIN | permissions: appointments:bulkUpdate
 POST /appointments/rooms | roles: ADMIN,DOCTOR | permissions: rooms:manage
-POST /auth/backup | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 POST /auth/login | public
 POST /auth/logout | public
 POST /auth/reset-password | public
