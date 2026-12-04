@@ -9,9 +9,9 @@ jest.mock('@/components/visits/VisitPhotos', () => function Photos() { return nu
 jest.mock('@/components/tours/DoctorTour', () => ({ DoctorTour: () => null }));
 jest.mock('@/components/visits/PrescriptionBuilder', () => function Editor({ onClinicalDataChange, readOnly }: any) {
   const React = jest.requireActual('react');
-  const [note, setNote] = React.useState(undefined);
+  const [note, setNote] = React.useState(() => localStorage.getItem('editor-draft-note') ?? undefined);
   React.useEffect(() => { onClinicalDataChange({ history: { pastHistory: note } }); }, [note, onClinicalDataChange]);
-  return <input aria-label="Clinical note" disabled={!!readOnly} value={note ?? ''} onChange={(event: any) => setNote(event.target.value)} />;
+  return <input aria-label="Clinical note" disabled={!!readOnly} value={note ?? ''} onChange={(event: any) => { localStorage.setItem('editor-draft-note', event.target.value); setNote(event.target.value); }} />;
 });
 
 const flush = async () => { await act(async () => { jest.advanceTimersByTime(100); await Promise.resolve(); }); };
@@ -112,10 +112,9 @@ describe('the first edit on a visit that was never saved', () => {
     await act(async () => { finish(created); });
     await flush();
     expect(apiClient.createVisit).toHaveBeenCalledTimes(1);
-    expect(status()).toHaveTextContent('Unsaved changes');
-    await wait(8000);
     expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
     expect(apiClient.updateVisit).toHaveBeenCalledWith('new-visit', expect.objectContaining({ version: 1, history: { pastHistory: 'Eczema as a child' } }), expect.anything());
+    expect(status()).toHaveTextContent(/^Saved/);
   });
 
   it('lets Save Draft wait for the create, then saves what was typed meanwhile to the new visit', async () => {
@@ -160,10 +159,10 @@ describe('the first edit on a visit that was never saved', () => {
   });
 
   it('adopts the visit the appointment already has when the create is refused, and keeps the typed text', async () => {
-    (apiClient.getVisits as jest.Mock).mockResolvedValueOnce({ visits: [] });
-    (apiClient.createVisit as jest.Mock).mockRejectedValue(Object.assign(new Error('Visit already exists for this appointment'), { status: 409 }));
+    let refused = false;
+    (apiClient.createVisit as jest.Mock).mockImplementation(async () => { refused = true; throw Object.assign(new Error('Visit already exists for this appointment'), { status: 409 }); });
+    (apiClient.getVisits as jest.Mock).mockImplementation(async () => ({ visits: refused ? [{ id: 'new-visit', patientId: 'p', appointmentId: 'a' }] : [] }));
     await openNew({ appointmentId: 'a' });
-    (apiClient.getVisits as jest.Mock).mockResolvedValue({ visits: [{ id: 'new-visit', patientId: 'p', appointmentId: 'a' }] });
     await type('Eczema as a child');
     await wait(8000);
     expect(apiClient.createVisit).toHaveBeenCalledTimes(1);
@@ -195,7 +194,7 @@ describe('a new visit nobody edited', () => {
 });
 
 describe('reopening in the same browser after the tab closed before the create returned', () => {
-  it('restores the typed text as unsaved and creates the visit from it', async () => {
+  it('restores the typed text as unsaved, and the next edit creates the visit', async () => {
     (apiClient.createVisit as jest.Mock).mockReturnValueOnce(new Promise(() => {}));
     const view = await openNew();
     await type('Eczema as a child');
@@ -207,8 +206,9 @@ describe('reopening in the same browser after the tab closed before the create r
     expect(screen.getByLabelText('Clinical note')).toHaveValue('Eczema as a child');
     expect(status()).toHaveTextContent('Unsaved changes');
     expect(conflict()).not.toBeInTheDocument();
+    await type('Eczema as a child, resolved');
     await wait(8000);
     expect(apiClient.createVisit).toHaveBeenCalledTimes(1);
-    expect(apiClient.createVisit).toHaveBeenCalledWith(note('Eczema as a child'), expect.anything());
+    expect(apiClient.createVisit).toHaveBeenCalledWith(note('Eczema as a child, resolved'), expect.anything());
   });
 });

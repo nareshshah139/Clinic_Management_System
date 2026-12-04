@@ -104,16 +104,6 @@ it('sends nothing when autosave already saved the last edit', async () => {
   expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
 });
 
-it('leaves a new visit with no id to the explicit save', async () => {
-  render(<MedicalVisitForm patientId="p" doctorId="d" userRole="ADMIN" />);
-  await flush(); await flush();
-  await type('Eczema as a child');
-  hide();
-  closeTab();
-  expect(apiClient.updateVisit).not.toHaveBeenCalled();
-  expect(apiClient.createVisit).not.toHaveBeenCalled();
-});
-
 it('leaves an edit too large for a closing request to the normal autosave', async () => {
   await open();
   await type('x'.repeat(70000));

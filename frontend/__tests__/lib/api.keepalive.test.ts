@@ -20,8 +20,21 @@ describe('ApiClient saves that must outlive the page', () => {
     expect(init.headers.Authorization).toBeUndefined();
   });
 
+  it('sends a keepalive POST that creates a visit with the same cookie auth and idempotency key', async () => {
+    await new ApiClient().createVisit({ patientId: 'p1' }, { idempotencyKey: 'create-1', keepalive: true });
+    const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe('/api/visits');
+    expect(init).toMatchObject({ method: 'POST', keepalive: true, credentials: 'include', body: '{"patientId":"p1"}' });
+    expect(init.headers['Idempotency-Key']).toBe('create-1');
+  });
+
   it('does not ask for keepalive unless the caller does', async () => {
     await new ApiClient().updateVisit('v1', { version: 3 }, { idempotencyKey: 'save-1' });
+    expect((global.fetch as jest.Mock).mock.calls[0][1].keepalive).toBeUndefined();
+  });
+
+  it('does not ask for keepalive on a create unless the caller does', async () => {
+    await new ApiClient().createVisit({ patientId: 'p1' }, { idempotencyKey: 'create-1' });
     expect((global.fetch as jest.Mock).mock.calls[0][1].keepalive).toBeUndefined();
   });
 });

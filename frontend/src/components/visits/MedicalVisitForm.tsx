@@ -301,12 +301,18 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
   const consentMissing = consultationType === 'TELE_VIDEO' && !teleVideoConsent;
 
   // Core visit data
-  const [visitId, setVisitId] = useState<string | null>(initialVisitSnapshot?.id || initialVisitId || null);
+  const [visitId, setVisitIdState] = useState<string | null>(initialVisitSnapshot?.id || initialVisitId || null);
+  const visitIdRef = useRef(visitId);
+  const setVisitId = useCallback((id: string | null) => {
+    visitIdRef.current = id;
+    setVisitIdState(id);
+  }, []);
   useEffect(() => {
     onVisitIdChange?.(visitId);
   }, [visitId, onVisitIdChange]);
   const visitCreation = useRef<Promise<VisitDetails> | null>(null);
-  const createVisitOnce = (payload: Record<string, unknown>, options?: { idempotencyKey?: string }) => {
+  const catchUpAfterCreate = useRef(false);
+  const createVisitOnce = useCallback((payload: Record<string, unknown>, options?: { idempotencyKey?: string; keepalive?: boolean }) => {
     if (!visitCreation.current) {
       const creation = apiClient.createVisit(payload, options) as Promise<VisitDetails>;
       visitCreation.current = creation;
@@ -315,7 +321,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
       });
     }
     return visitCreation.current;
-  };
+  }, []);
   const [currentVisitNumber, setCurrentVisitNumber] = useState(visitNumber);
   const [visitStatus, setVisitStatus] = useState<VisitStatus | 'draft'>('draft');
   // A completed visit opens locked. Edit visit unlocks it until Save changes, a reload or leaving.
@@ -1000,6 +1006,23 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
     return latestPayload.current();
   }, []);
 
+  const createFirstVisit = useCallback(async (payload: Record<string, unknown>, options: { idempotencyKey: string; keepalive?: boolean }) => {
+    try {
+      const visit = await createVisitOnce(payload, options);
+      setVisitId((visit as VisitDetails).id);
+      return visit;
+    } catch (err: any) {
+      if (err?.status === 409 && appointmentId) {
+        blockAutomaticSave();
+        const res: any = await apiClient.getVisits({ appointmentId });
+        const list = (res?.visits || res?.data || []) as any[];
+        const existingId = list.find(v => v.patientId === patientId && (v.appointmentId === appointmentId || v.appointment?.id === appointmentId))?.id;
+        if (existingId && typeof existingId === 'string') setVisitId(existingId);
+      }
+      throw err;
+    }
+  }, [appointmentId, blockAutomaticSave, createVisitOnce, patientId, setVisitId]);
+
   /**
    * @cc [owner:nareshshah139,label:reliability] rejected-draft-retries
    * Deterministic HTTP 4xx failures MUST pause automatic resubmission while retaining
@@ -1007,7 +1030,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
    * blocked until explicit reconciliation under visit-save-version. 408, 425 and 429 may retry.
    */
   const runAutoSave = useCallback(async (closing = false) => {
-    if (!visitId || !canEdit || reconciliation.current?.open || !hasUnsavedChangesRef.current || manualSaveInFlight.current || automaticSaveBlocked.current) {
+    if (!canEdit || reconciliation.current?.open || !hasUnsavedChangesRef.current || manualSaveInFlight.current || automaticSaveBlocked.current) {
       return;
     }
 
@@ -1027,11 +1050,12 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
     if (closing && !keepalive) return;
     autoSavePromiseRef.current = (async () => {
       let retryAllowed = true;
+      const savedVisitId = visitIdRef.current;
       try {
         setSaveStatus((prev) => (prev === 'saving' ? 'saving' : 'autosaving'));
         // Reuse same idempotency key for retries of the same payload
         let idemKey = lastIdempotencyKeyRef.current;
-        const currentKey = buildIdempotencyKey('PATCH', visitId, payload as any);
+        const currentKey = buildIdempotencyKey(savedVisitId ? 'PATCH' : 'POST', savedVisitId, payload as any);
         if (idemKey !== currentKey) {
           idemKey = currentKey;
           lastIdempotencyKeyRef.current = idemKey;
@@ -1040,7 +1064,10 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
           closeSaveRef.current = { key: idemKey, version: payload.version, payload, draft: JSON.stringify(latestDraftStateRef.current) };
           persistDraftToStorage();
         }
-        const saved = await apiClient.updateVisit(visitId, payload, { idempotencyKey: idemKey, ...(keepalive && { keepalive }) }) as VisitDetails;
+        const requestOptions = { idempotencyKey: idemKey, ...(keepalive && { keepalive }) };
+        const saved = await (savedVisitId
+          ? apiClient.updateVisit(savedVisitId, payload, requestOptions)
+          : createFirstVisit(payload, requestOptions)) as VisitDetails;
         const newerChanges = JSON.stringify(payload) !== JSON.stringify(latestPayload.current());
         acknowledgeMutationVersion(saved.version);
         editBaselineRef.current = savedSignature;
@@ -1049,6 +1076,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
         if (newerChanges) {
           hasUnsavedChangesRef.current = true;
           setSaveStatus('unsaved');
+          catchUpAfterCreate.current = !savedVisitId;
           return;
         }
         hasUnsavedChangesRef.current = false;
@@ -1103,7 +1131,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
         }
       }
     })();
-  }, [blockAutomaticSave, buildPayload, clearAutoSaveTimer, editSignature, persistDraftToStorage, toast, visitId, canEdit]);
+  }, [blockAutomaticSave, buildPayload, clearAutoSaveTimer, createFirstVisit, editSignature, persistDraftToStorage, toast, canEdit]);
 
   autoSaveRunner.current = runAutoSave;
 
@@ -1440,6 +1468,13 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
   ]);
 
   useEffect(() => {
+    if (!visitId || !catchUpAfterCreate.current) return;
+    catchUpAfterCreate.current = false;
+    hasUnsavedChangesRef.current = true;
+    void autoSaveRunner.current();
+  }, [visitId]);
+
+  useEffect(() => {
     return () => {
       clearAutoSaveTimer();
       try {
@@ -1629,25 +1664,13 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
         const savedSignature = editSignature(latestDraftStateRef.current);
 
         let visit;
-        if (visitId) {
-          const idemKey = buildIdempotencyKey('PATCH', visitId, payload as any);
-          visit = await apiClient.updateVisit(visitId, payload, { idempotencyKey: idemKey });
+        const savedVisitId = visitIdRef.current;
+        if (savedVisitId) {
+          const idemKey = buildIdempotencyKey('PATCH', savedVisitId, payload as any);
+          visit = await apiClient.updateVisit(savedVisitId, payload, { idempotencyKey: idemKey });
         } else {
           const idemKey = buildIdempotencyKey('POST', null, payload as any);
-          try {
-            visit = await createVisitOnce(payload, { idempotencyKey: idemKey });
-            setVisitId((visit as VisitDetails).id);
-          } catch (err: any) {
-            const status = (err && typeof err === 'object' && 'status' in err) ? (err as any).status : undefined;
-            if (status === 409 && appointmentId) {
-              blockAutomaticSave();
-              const res: any = await apiClient.getVisits({ appointmentId });
-              const list = (res?.visits || res?.data || []) as any[];
-              const existingId = list.find(v => v.patientId === patientId && (v.appointmentId === appointmentId || v.appointment?.id === appointmentId))?.id;
-              if (existingId && typeof existingId === 'string') setVisitId(existingId);
-            }
-            throw err;
-          }
+          visit = await createFirstVisit(payload, { idempotencyKey: idemKey });
         }
         
         if (!(visit as VisitDetails)?.id) throw new Error('The server did not confirm the saved visit. Your draft is still available.');
