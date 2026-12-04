@@ -31,6 +31,18 @@ describe('purchase match name rule', () => {
     expect(purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack })).toContain('Pack sizes or types differ');
   });
 
+  describe('a multipack against a single pack', () => {
+    const packWarning = (invoicePack: string, savedPack: string) => purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack }).includes('Pack sizes or types differ');
+
+    it.each([['10 tablets', '10 x 10 tablets'], ['10 x 10 tablets', '10 tablets'], ['3 x 10', '10 tablets'], ['10 x 10', '10 x 20'], ['100 ml x 2', '100 ml'], ['1 x 10 tablets', '10 x 10']])('warns that an invoice pack of %p is not the saved pack %p, because the matcher cannot read them as one pack', (invoicePack, savedPack) => {
+      expect(packWarning(invoicePack, savedPack)).toBe(true);
+    });
+
+    it.each([['10 x 10', '10 x 10 tablets'], ['10X10', '10 x 10'], ['10 x 10 tabs', '10x10 tablets'], ['Strip', '10 x 10 tablets'], ['10 x 10 tablets', 'Pack'], ['10 tablets', 'Strip of 10'], ['500 mg x 10', '10 tablets']])('does not warn that an invoice pack of %p is not the saved pack %p, because they read alike or one names no count', (invoicePack, savedPack) => {
+      expect(packWarning(invoicePack, savedPack)).toBe(false);
+    });
+  });
+
   describe('a bare leading decimal point in the pack', () => {
     const packWarning = (invoicePack: string, savedPack: string) => purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack }).includes('Pack sizes or types differ');
 

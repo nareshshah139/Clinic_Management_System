@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process';
-import { canonicalPurchasePack, verifyPurchaseRead } from '../purchase-invoice-identity';
+import { canonicalPurchasePack, purchasePackLabel, verifyPurchaseRead } from '../purchase-invoice-identity';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
 
 describe('Purchase identity and access', () => {
@@ -130,6 +130,11 @@ describe('Purchase identity and access', () => {
     expect(canonicalPurchasePack("10'S")).toBe(canonicalPurchasePack('10 TABLETS'));
     expect(canonicalPurchasePack('30ML')).not.toBe(canonicalPurchasePack('30G'));
     expect(canonicalPurchasePack('10X10')).not.toBe(canonicalPurchasePack("10'S"));
+  });
+
+  it.each([['20', 'GM', '20 GM'], ['20', 'Gms', '20 Gms'], ['30', 'ML', '30 ML'], ['30ML', 'Bottle', '30ML'], ['20', 'Strip', '20'], ['  10 tablets ', 'Strip', '10 tablets'], ['50 g', 'GM', '50 g']])('writes a saved pack label for bill pack %p and unit %p that reads as the bill does', (size, unit, label) => {
+    expect(purchasePackLabel(size, unit)).toBe(label);
+    expect(canonicalPurchasePack(label)).toBe(canonicalPurchasePack(size, unit));
   });
 
   it('keeps container words, the leading decimal point and the spelling in the pack, so a pack is only equal to the same wording', () => {
