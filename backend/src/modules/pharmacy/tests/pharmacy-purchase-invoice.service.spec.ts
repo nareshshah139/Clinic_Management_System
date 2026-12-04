@@ -988,6 +988,21 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
   });
 
+  it('refuses to post stock for a reviewed line without a positive MRP', async () => {
+    const invoice = reviewedInvoice();
+    invoice.items[0].mrp = 0;
+    prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValueOnce(invoice);
+    prisma.pharmacyPurchaseInvoice.updateMany.mockResolvedValue({ count: 1 });
+    prisma.drug.findMany.mockResolvedValue([completeDrug()]);
+
+    await expect(
+      service.commitStock('purchase-1', branchId, userId),
+    ).rejects.toThrow(/mrp is required/);
+
+    expect(prisma.pharmacyPurchaseInvoice.updateMany).not.toHaveBeenCalled();
+    expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
+  });
+
   it('blocks stock commit when product master is missing', async () => {
     prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValueOnce(
       reviewedInvoice(),

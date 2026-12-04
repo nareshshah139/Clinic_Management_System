@@ -1725,6 +1725,9 @@ export class PharmacyPurchaseInvoiceService {
         );
       }
 
+      if (!(Number(item.mrp) > 0)) {
+        throw new BadRequestException(`${lineLabel}: mrp is required before stock commit`);
+      }
       this.getPurchaseStockQuantities(item);
       const expiryDate = this.getExpiryDate(item);
       if (this.isExpired(expiryDate)) {
