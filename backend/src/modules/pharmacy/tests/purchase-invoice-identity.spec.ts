@@ -21,6 +21,20 @@ describe('Purchase identity and access', () => {
     expect(checked.items.every((row: any) => row.ocrFlags.length === 0)).toBe(true);
   });
 
+  it('agrees when the first read split the pack unit into its own column', () => {
+    const first = invoice(twentyRows().map(row => ({ ...row, packSize: '30', packUnitType: 'ML' })));
+    const checked = verifyPurchaseRead(first, { ...first, complete: true,
+      items: first.items.map(({ packUnitType, ...row }) => ({ ...row, packSize: '30ML' })) });
+    expect(checked.items.flatMap((row: any) => row.ocrFlags)).toEqual([]);
+  });
+
+  it('treats a blank number in the second read as unread, not as zero', () => {
+    const first = invoice(twentyRows().map(row => ({ ...row, freeQuantity: 0 })));
+    const checked = verifyPurchaseRead(first, { ...first, complete: true,
+      items: first.items.map(row => ({ ...row, freeQuantity: ' ' })) });
+    expect(checked.items[0].ocrFlags).toContain('independent_read_disagrees_freeQuantity');
+  });
+
   it('blocks a dropped final row without truncating the first 20-row read', () => {
     const first = invoice(twentyRows());
     const checked = verifyPurchaseRead(first, { ...first, complete: true, items: first.items.slice(0, 19) });
