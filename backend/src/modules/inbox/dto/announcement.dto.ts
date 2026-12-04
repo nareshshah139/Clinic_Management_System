@@ -9,10 +9,10 @@ import {
   IsIn,
   IsNotEmpty,
   IsObject,
-  IsOptional,
   IsString,
   Matches,
   MaxLength,
+  ValidateIf,
   ValidateNested,
   validate,
 } from 'class-validator';
@@ -23,11 +23,13 @@ import { MAX_BODY_LENGTH, MAX_SUBJECT_LENGTH } from './inbox.dto';
 export const ANNOUNCEMENT_KEY_PATTERN = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 export const MAX_AUDIENCE_LIST = 200;
 
+const IsOmittable = () => ValidateIf((_, value) => value !== undefined);
+
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
 export class AnnouncementAudienceDto {
-  @IsOptional()
+  @IsOmittable()
   @IsArray()
   @ArrayNotEmpty()
   @ArrayMaxSize(INBOX_ROLES.length)
@@ -35,7 +37,7 @@ export class AnnouncementAudienceDto {
   @IsIn(INBOX_ROLES, { each: true })
   roles?: UserRole[];
 
-  @IsOptional()
+  @IsOmittable()
   @IsArray()
   @ArrayNotEmpty()
   @ArrayMaxSize(MAX_AUDIENCE_LIST)
@@ -44,7 +46,7 @@ export class AnnouncementAudienceDto {
   @IsNotEmpty({ each: true })
   branchIds?: string[];
 
-  @IsOptional()
+  @IsOmittable()
   @IsArray()
   @ArrayNotEmpty()
   @ArrayMaxSize(MAX_AUDIENCE_LIST)
@@ -76,7 +78,7 @@ export class AnnouncementDto {
   @Type(() => AnnouncementAudienceDto)
   audience: AnnouncementAudienceDto;
 
-  @IsOptional()
+  @IsOmittable()
   @IsBoolean()
   dryRun?: boolean;
 }
