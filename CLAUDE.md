@@ -29,10 +29,10 @@ Staff file reports from the app. Each report opens a GitHub issue and an inbox t
 
 1. Link the issue with a closing keyword in the PR body: `Fixes #N`, `Closes #N` or `Resolves #N`. `Refs #N` sends nothing. Use the number shown on the report thread. Write `owner/repo#N` only if the issue lives in a repo other than this one (`GITHUB_ISSUES_REPO`).
 2. Put the message under a `## For staff` heading in the PR body. Everything from that heading up to the next `##` heading becomes the message, at most 1,000 characters. Without the section, the reporter gets the default: "The fix for your report is now live. Reload the app to get it."
-3. Merge. Nothing is posted at merge time. When the next deploy starts, `DeployNoticesService` (`backend/src/modules/deploy-notices`) lists the PRs merged since the previous deploy, reads each body, and posts the note as "Claude · fix deployed" in each linked report thread. Each issue and PR pair posts once.
+3. Merge. The deploy note is not posted at merge time. When the next deploy starts, `DeployNoticesService` (`backend/src/modules/deploy-notices`) lists the PRs merged since the previous deploy, reads each body, and posts the note as "Claude · fix deployed" in each linked report thread. Each issue and PR pair posts once.
 
-The body is read when the deploy starts. Editing it after merge still works until then.
+The body is read when the deploy starts. Editing it after merge still works until then. The first deploy only records a starting point and posts nothing. Nothing posts without a GitHub token (`GITHUB_ISSUES_TOKEN`) or the deployed commit (`DEPLOY_COMMIT_SHA` or `RAILWAY_GIT_COMMIT_SHA`).
 
 Example: PR #307 said `Fixes #303` and had no `## For staff`, so the reporter of #303 got the default note. PR #306 said `Refs #303` and posted nothing.
 
-Separately, closing the GitHub issue posts "Marked as resolved on GitHub." in the same thread through the GitHub webhook (`backend/src/modules/issue-reports/github-webhook.event.ts`).
+Separately, the GitHub webhook (`backend/src/modules/issue-reports/github-webhook.event.ts`) posts in the same thread when the issue closes or reopens: "Marked as resolved on GitHub.", "Closed on GitHub as not planned." or "Reopened on GitHub." A closing keyword closes the issue at merge, so the reporter sees "Marked as resolved on GitHub." at merge and the deploy note after the next deploy. Changes made by a bot post nothing.
