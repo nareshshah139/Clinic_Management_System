@@ -6,7 +6,7 @@ import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
 import { canonicalPurchasePack, normalizedIdentity, verifyPurchaseRead } from './purchase-invoice-identity';
-import { compactNameMatches } from './purchase-name-lookup';
+import { compactNameMatches, sameNameDifferences } from './purchase-name-lookup';
 import { AppliedLesson, applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, CatalogueChange, CatalogueDrug, LearningExampleRow, lessonLookupKeys, Origin, pickOcrRead, productRawKey, PurchaseOcrRead, trustedLessonsEnabled } from './purchase-learning';
 import { forgetPurchaseLesson, LearnedBoosts, listPurchaseLessons, loadPurchaseLearnedAliases, loadPurchaseLessons, purchaseLearningMetrics, recordPurchaseOutcome } from './purchase-learning.repository';
 import { PURCHASE_INVOICE_EXTRACTION_PROMPT, PURCHASE_INVOICE_VERIFICATION_PROMPT, PURCHASE_INVOICE_SOURCE_PROMPT, PURCHASE_INVOICE_OCR_PROMPT_VERSION } from './purchase-invoice-ocr.prompts';
@@ -907,6 +907,9 @@ export class PharmacyPurchaseInvoiceService {
       const updateData: Record<string, unknown> = {};
       if (this.money(item.mrp) > 0) {
         updateData.price = this.money(item.mrp);
+      }
+      if (!existing.packSizeLabel?.trim() && item.packSize?.trim()) {
+        updateData.packSizeLabel = item.packSize.trim();
       }
       const updated = await this.prisma.$transaction(async tx => {
         const saved = Object.keys(updateData).length > 0
@@ -2346,15 +2349,19 @@ export class PharmacyPurchaseInvoiceService {
   /**
    * @cc [owner:nareshshah139,label:product] ocr-shared-search-suggestions-only
    * OCR suggestions MUST use shared name/alias scoring, exclude known strength, dosage-form and
-   * pack conflicts, and break score ties deterministically. Suggesting a product MUST NOT write
+   * pack conflicts (a product with the invoice's own name stays listed, with its differences, when no
+   * same-name product fits the pack), and break score ties deterministically. Suggesting a product MUST NOT write
    * catalogue, invoice or stock data or bypass explicit selection and exact commitment checks.
    * A low-confidence candidate MUST request review instead of recommending a duplicate new record.
    * Every candidate MUST have distinguishing name/alias evidence; generic forms or pack metadata
    * alone MUST produce no candidates, regardless of manufacturer, price or combined score.
    */
   private rankMasterMatchCandidates(item: CreatePharmacyPurchaseInvoiceItemDto, candidates: DrugSearchCandidate[], chosen?: Map<string, number>) {
-    return candidates.map(drug => this.scoreMasterCandidate(item, drug, chosen?.get(drug.id) || 0))
-      .filter((c): c is NonNullable<typeof c> => !!c && c.score >= 35)
+    const scored = candidates.map(drug => this.scoreMasterCandidate(item, drug, chosen?.get(drug.id) || 0))
+      .filter((c): c is NonNullable<typeof c> => !!c && c.score >= 35);
+    const packDiffers = (c: typeof scored[number]) => c.sameName && c.differences.some(difference => difference.startsWith('Pack:'));
+    const samePack = scored.some(c => c.sameName && !packDiffers(c));
+    return scored.filter(c => !(samePack && packDiffers(c)))
       .sort((a,b) => b.score-a.score || b.searchMatch.score-a.searchMatch.score || a.drug.name.localeCompare(b.drug.name) || a.drug.id.localeCompare(b.drug.id))
       .slice(0,3);
   }
@@ -2362,12 +2369,13 @@ export class PharmacyPurchaseInvoiceService {
   private scoreMasterCandidate(item: CreatePharmacyPurchaseInvoiceItemDto, drug: DrugSearchCandidate, chosen = 0) {
     if (!hasPurchaseNameEvidence(item, drug)) return null;
     const mismatches = purchaseMatchMismatches(item, drug);
+    const sameName = !mismatches.includes('Product names differ');
     if (mismatches.includes('Product kinds differ')) return null;
     const { query, notes } = ocrProductSearchQuery(item.productName);
     const name = matchProductSearch(query, searchableDrug(drug), 'name');
     if (!name) return null;
     const pack = searchPackKey(item.packSize || ''), candidatePack = searchPackKey(drug.packSizeLabel || '');
-    if (pack && candidatePack && pack !== candidatePack) return null;
+    if (!sameName && pack && candidatePack && pack !== candidatePack) return null;
     if (purchaseFormsConflict(item.productName, drug)) return null;
     const manufacturer = item.manufacturer ? matchProductSearch(item.manufacturer, {names:[drug.manufacturerName || '']}, 'name') : null;
     const score = this.money(Math.min(100, name.quality * 64 + (manufacturer?.quality || 0) * 18 + (pack && candidatePack && pack===candidatePack ? 14 : 0) + (purchaseFormsShared(item.productName, drug) ? 4 : 0) + Math.min(12, 4 * chosen)));
@@ -2376,7 +2384,7 @@ export class PharmacyPurchaseInvoiceService {
     if (manufacturer) reasons.push('manufacturer match');
     if (pack && pack===candidatePack) reasons.push('pack size match');
     if (chosen) reasons.push(`chosen ${chosen}× for this supplier`);
-    return { drug:this.masterDrugSummary(drug), score, confidence:score>=85?'HIGH':score>=65?'MEDIUM':'LOW', reasons, searchMatch:name, mismatches };
+    return { drug:this.masterDrugSummary(drug), score, confidence:score>=85?'HIGH':score>=65?'MEDIUM':'LOW', reasons, searchMatch:name, mismatches, sameName, differences: sameName ? sameNameDifferences(item, drug) : [] };
   }
 
   private masterLineSummary(item: CreatePharmacyPurchaseInvoiceItemDto) {

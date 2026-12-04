@@ -21,15 +21,17 @@ export function hasPurchaseNameEvidence(line: PurchaseLineIdentity, product: Sav
 
 /**
  * @cc [owner:nareshshah139,label:product] purchase-mismatch-warning-reasons
- * Different normalized names, known product kinds, strengths or pack dimensions MUST require
- * acknowledgement. Unknown kind/pack data MUST NOT be asserted equal or inferred from price.
+ * Different normalized names, strengths or pack dimensions MUST require acknowledgement, and a known
+ * product kind adds a reason only when the names differ. Unknown kind/pack data MUST NOT be asserted
+ * equal or inferred from price.
  */
 export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: SavedProductIdentity): string[] {
   const reasons: string[] = [];
   const query = ocrProductSearchQuery(line.productName).query;
   // The same name, or the same words once case, punctuation and tab/tablet-style synonyms are ignored.
-  if (purchaseNameKey(query) !== purchaseNameKey(product.name) && normalizeProductSearch(query) !== normalizeProductSearch(product.name)) reasons.push('Product names differ');
-  if (line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
+  const namesDiffer = purchaseNameKey(query) !== purchaseNameKey(product.name) && normalizeProductSearch(query) !== normalizeProductSearch(product.name);
+  if (namesDiffer) reasons.push('Product names differ');
+  if (namesDiffer && line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
   // searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
   const withZero = (value: string) => value.normalize('NFKC').replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');
   const pack = searchPackKey(withZero(line.packSize || '')), savedPack = searchPackKey(withZero(product.packSizeLabel || ''));
