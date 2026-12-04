@@ -37,6 +37,35 @@ describe('PharmacyAgentService safety helpers', () => {
     });
   });
 
+  it('records and returns a generic failure when Codex throws', async () => {
+    const createMessage = jest.fn(({ data }) => Promise.resolve(data));
+    const updateRun = jest.fn().mockResolvedValue({ count: 1 });
+    const prisma = {
+      pharmacyAgentSession: { findFirst: jest.fn().mockResolvedValue({ id: 'session-1', status: 'ACTIVE' }) },
+      pharmacyAgentMessage: { create: createMessage },
+      pharmacyAgentRun: { create: jest.fn().mockResolvedValue({ id: 'run-1' }), updateMany: updateRun },
+    };
+    const agent = new PharmacyAgentService(
+      prisma as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+    ) as any;
+    jest.spyOn(agent, 'buildBaseContext').mockResolvedValue({});
+    const runCodex = jest.spyOn(agent, 'runCodexAgent').mockRejectedValue(new Error('internal Codex output'));
+    const logger = jest.spyOn(agent.logger, 'error').mockImplementation(() => undefined);
+
+    const response = await agent.sendMessage('session-1', { message: 'Check inventory' }, { id: 'user-1', branchId: 'branch-1' });
+
+    const publicError = 'The embedded Codex run could not complete.';
+    expect(runCodex).toHaveBeenCalledTimes(1);
+    expect(updateRun).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'FAILED', error: publicError }),
+    }));
+    expect(createMessage).toHaveBeenNthCalledWith(2, { data: expect.objectContaining({
+      role: 'ASSISTANT', structured: { error: publicError },
+    }) });
+    expect(response.message.structured).toEqual({ error: publicError });
+    expect(logger.mock.calls).toEqual([['Agent run run-1 failed.']]);
+  });
+
   it('normalizes proposal actions with required permissions', () => {
     const actions = service.normalizeProposalActions([
       {
