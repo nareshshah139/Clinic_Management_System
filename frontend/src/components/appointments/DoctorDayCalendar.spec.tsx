@@ -27,6 +27,20 @@ const scheduled = () => screen.getByRole('region', { name: 'Scheduled' });
 const findScheduled = () => screen.findByRole('region', { name: 'Scheduled' });
 
 describe('DoctorDayCalendar', () => {
+  it.each(['01-02-2099', '2099-1-02', '2099-02-29', '2099-01-02T00:00:00Z'])(
+    'rejects invalid date %s before fetching',
+    async (date) => {
+      const getSchedule = jest.mocked(apiClient.getDoctorSchedule);
+      getSchedule.mockClear();
+
+      await act(async () => {
+        render(<DoctorDayCalendar doctorId="doc-1" date={date} />);
+      });
+
+      expect(getSchedule).not.toHaveBeenCalled();
+    },
+  );
+
   it('renders non-cancelled appointments from schedule', async () => {
     render(
       <DoctorDayCalendar
@@ -39,6 +53,7 @@ describe('DoctorDayCalendar', () => {
     );
 
     expect(await screen.findByRole('button', { name: 'Alice, 10:00-10:30, Scheduled' })).toBeInTheDocument();
+    expect(apiClient.getDoctorSchedule).toHaveBeenCalledWith('doc-1', '2099-01-01');
     expect(scheduled()).toHaveTextContent('Alice');
     expect(screen.queryByText(/Bob/i)).toBeNull();
     expect(screen.queryByRole('region', { name: /patient queue/i })).toBeNull();

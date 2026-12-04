@@ -210,3 +210,149 @@ it('creates the prescription record when a visit with medicines but no saved pre
   expect(server.writes).toEqual(['PATCH /api/visits/v1', 'POST /api/prescriptions', 'POST /api/visits/v1/complete']);
   expect(server.record.map((item) => item.drugName)).toEqual([doxycycline.drugName]);
 });
+
+const leavePrompted = () => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
+it('opens a completed visit with its medicines as saved, so leaving for the pharmacy is not prompted', async () => {
+  const server = clinicServer('COMPLETED');
+  const unsaved: boolean[] = [];
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" onUnsavedChange={(value) => unsaved.push(value)} />);
+  await lockedMedicine();
+  await screen.findByRole('button', { name: 'Go to Pharmacy' });
+
+  expect(screen.getByRole('status')).not.toHaveTextContent('Unsaved changes');
+  expect(unsaved.at(-1)).toBe(false);
+  expect(leavePrompted()).toBe(false);
+  expect(server.writes).toEqual([]);
+});
+
+it('still guards leaving once a medicine of an open visit is changed', async () => {
+  clinicServer('IN_PROGRESS');
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" />);
+  const field = await screen.findByDisplayValue(doxycycline.drugName, {}, { timeout: 20_000 });
+  expect(leavePrompted()).toBe(false);
+  fireEvent.change(field, { target: { value: MINOCYCLINE } });
+  await waitFor(() => expect(leavePrompted()).toBe(true));
+});
+
+const lockedAmendedMedicine = (name = MINOCYCLINE) => waitFor(() => {
+  expect(screen.getByDisplayValue(name)).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Edit visit' })).toBeInTheDocument();
+}, { timeout: 20_000 });
+
+const amendAndLeave = async () => {
+  const server = clinicServer('COMPLETED');
+  const first = render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" />);
+  await lockedMedicine();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
+  fireEvent.change(screen.getByDisplayValue(doxycycline.drugName), { target: { value: MINOCYCLINE } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })); });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Edit visit' })).toBeInTheDocument(), { timeout: 10_000 });
+  expect(server.record.map((item) => item.drugName)).toEqual([MINOCYCLINE]);
+  first.unmount();
+  return server;
+};
+
+it('reopens a visit amended in this browser as saved, so leaving for the pharmacy is not prompted', async () => {
+  const server = await amendAndLeave();
+  const writes = server.writes.length;
+  const unsaved: boolean[] = [];
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" onUnsavedChange={(value) => unsaved.push(value)} />);
+  await lockedAmendedMedicine();
+  await screen.findByRole('button', { name: 'Go to Pharmacy' });
+
+  expect(unsaved.at(-1)).toBe(false);
+  expect(leavePrompted()).toBe(false);
+  expect(server.writes).toHaveLength(writes);
+});
+
+it('reopens a visit completed in this browser as saved, so leaving for the pharmacy is not prompted', async () => {
+  const server = clinicServer('IN_PROGRESS');
+  const first = render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="DOCTOR" />);
+  fireEvent.change(await screen.findByDisplayValue(doxycycline.drugName, {}, { timeout: 20_000 }), { target: { value: MINOCYCLINE } });
+  await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Complete Visit' })[0]); });
+  await waitFor(() => expect(server.status).toBe('COMPLETED'), { timeout: 10_000 });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Edit visit' })).toBeInTheDocument(), { timeout: 10_000 });
+  expect(server.record.map((item) => item.drugName)).toEqual([MINOCYCLINE]);
+  first.unmount();
+
+  const writes = server.writes.length;
+  const unsaved: boolean[] = [];
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="DOCTOR" onUnsavedChange={(value) => unsaved.push(value)} />);
+  await lockedAmendedMedicine();
+  await screen.findByRole('button', { name: 'Go to Pharmacy' });
+
+  expect(unsaved.at(-1)).toBe(false);
+  expect(leavePrompted()).toBe(false);
+  expect(server.writes).toHaveLength(writes);
+});
+
+it('reopens a completed visit with no prescription, amended and saved as a draft, as saved', async () => {
+  const server = clinicServer('COMPLETED', { saved: false });
+  const first = render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" />);
+  await lockedMedicine();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
+  fireEvent.change(screen.getByDisplayValue(doxycycline.drugName), { target: { value: MINOCYCLINE } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Draft' })); });
+  await waitFor(() => expect(server.writes).toEqual(['PATCH /api/visits/v1']), { timeout: 10_000 });
+  first.unmount();
+
+  const unsaved: boolean[] = [];
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" onUnsavedChange={(value) => unsaved.push(value)} />);
+  await lockedAmendedMedicine();
+  await screen.findByRole('button', { name: 'Go to Pharmacy' });
+
+  expect(unsaved.at(-1)).toBe(false);
+  expect(leavePrompted()).toBe(false);
+});
+
+it('reopens a visit amended in its follow-up and examination only as saved, and still guards a new edit', async () => {
+  clinicServer('COMPLETED');
+  const first = render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" />);
+  await lockedMedicine();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
+  fireEvent.change(screen.getByLabelText('Follow-up instructions'), { target: { value: 'Review in 4 weeks' } });
+  fireEvent.change(screen.getByPlaceholderText('Detailed physical examination findings...'), { target: { value: 'Erythematous papules' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })); });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Edit visit' })).toBeInTheDocument(), { timeout: 10_000 });
+  first.unmount();
+
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" />);
+  await lockedAmendedMedicine(doxycycline.drugName);
+  await screen.findByRole('button', { name: 'Go to Pharmacy' });
+  expect(screen.getByLabelText('Follow-up instructions')).toHaveValue('Review in 4 weeks');
+  expect(screen.getByPlaceholderText('Detailed physical examination findings...')).toHaveValue('Erythematous papules');
+  expect(leavePrompted()).toBe(false);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
+  fireEvent.change(screen.getByLabelText('Follow-up instructions'), { target: { value: 'Review in 8 weeks' } });
+  await waitFor(() => expect(leavePrompted()).toBe(true));
+});
+
+it('still guards leaving once a medicine is changed again after reopening an amended visit', async () => {
+  await amendAndLeave();
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" />);
+  await lockedAmendedMedicine();
+  expect(leavePrompted()).toBe(false);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
+  fireEvent.change(screen.getByDisplayValue(MINOCYCLINE), { target: { value: 'Isotretinoin 20' } });
+  await waitFor(() => expect(leavePrompted()).toBe(true));
+});
+
+it('opens a completed visit as saved even when this browser holds a stale local prescription draft', async () => {
+  clinicServer('COMPLETED');
+  localStorage.setItem('rxDraft:p:v1', JSON.stringify({
+    dosageSchemaVersion: 1,
+    dirtyClinicalFields: ['items'],
+    items: [{ ...doxycycline, drugName: MINOCYCLINE, instructions: '', route: '', notes: '', timing: '', dosePattern: '', quantity: '' }],
+  }));
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v1" userRole="ADMIN" />);
+  await lockedMedicine();
+  await screen.findByRole('button', { name: 'Go to Pharmacy' });
+  expect(leavePrompted()).toBe(false);
+});

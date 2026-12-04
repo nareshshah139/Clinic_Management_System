@@ -2,6 +2,13 @@ export const normalizedIdentity = (value: unknown) => String(value ?? '').toUppe
 // Decimal points and + signs can change a product's strength or formulation.
 const normalizedProductName = (value: string) => value.toUpperCase().replace(/\s+/g, '');
 
+/**
+ * The key a purchase line's product name is compared on. Case and runs of spaces do not matter, and a
+ * space is dropped only beside a letter, so "MAX RICH" and "MAXRICH" are one name. A space between two
+ * digits stays and punctuation stays: "12 5" is not "125" and "1/2" is not "12".
+ */
+export const purchaseNameKey = (value: string) => value.trim().toUpperCase().replace(/\s+/g, ' ').replace(/(?<=\p{L}) | (?=\p{L})/gu, '');
+
 // Preserve pack dimensions: 30 ML is distinct from 30 tablets or 30 G.
 export function canonicalPurchasePack(size: string, unit = ''): string {
   let value = size.toUpperCase().replace(/\s+/g, '').replace(/GRAMS?|GMS?/g, 'G').replace(/MILLILIT(?:RE|ER)S?/g, 'ML');
@@ -25,15 +32,14 @@ export function verifyPurchaseRead(draft: any, verification: any) {
     for (const key of ['productName', 'hsnCode', 'packSize']) {
       const normalize = key === 'packSize' ? canonicalPurchasePack
         : key === 'productName' ? normalizedProductName : normalizedIdentity;
-      if (!other?.[key] || normalize(String(item[key] ?? '')) !== normalize(String(other[key]))) {
-        itemFlags.push(`independent_read_disagrees_${key}`);
-      }
+      const read = key === 'packSize' ? canonicalPurchasePack(String(item.packSize ?? ''), String(item.packUnitType ?? '')) : normalize(String(item[key] ?? ''));
+      if (!other?.[key] || read !== normalize(String(other[key]))) itemFlags.push(`independent_read_disagrees_${key}`);
     }
     for (const key of ['batchNumber', 'expiryMonth', 'expiryYear', 'quantityPurchased', 'freeQuantity', 'mrp', 'purchaseRate']) {
       const equal = key === 'batchNumber'
         ? normalizedIdentity(item[key]) === normalizedIdentity(other?.[key])
         : Number(item[key] ?? 0) === Number(other?.[key]);
-      if (other?.[key] == null || !equal) itemFlags.push(`independent_read_disagrees_${key}`);
+      if (other?.[key] == null || String(other[key]).trim() === '' || !equal) itemFlags.push(`independent_read_disagrees_${key}`);
     }
     return { ...item, ocrFlags: [...new Set(itemFlags)] };
   });

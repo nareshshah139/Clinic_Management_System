@@ -44,9 +44,35 @@ describe('inventory automation outcome logging', () => {
   it('detects nested purchase-order failures even when the service resolves', async () => {
     replenishment.autoPo.mockResolvedValue({ outcomes: [{ status: 'CREATED' }, { status: 'FAILED', message: 'PRIVATE failure' }] });
     const run = await service.run(actor);
+    expect(run.outcomes[1].status).toBe('FAILED');
     expect(run.outcomes[1].results[1].status).toBe('FAILED');
     expect(events.find(e => e.operation === 'purchase_order_drafts')).toMatchObject({ outcome: 'failed', errorCode: 'partial_failure' });
     expect(events.at(-1).outcome).toBe('failed');
+  });
+
+  it('persists a nested target proposal failure without advancing the refresh schedule', async () => {
+    record.mockRestore();
+    const settings = { autoMinMaxEnabled: true, refreshDays: 1 };
+    workflow.settings.mockResolvedValue(settings);
+    const update = jest.fn();
+    workflow.transaction = (execute: (tx: any) => Promise<void>) => execute({
+      inventoryWorkflowSettings: {
+        findUnique: jest.fn().mockResolvedValue({ settings, version: 1 }),
+        update,
+      },
+    });
+    const results = [{ status: 'FAILED' }];
+    replenishment.proposeTargets.mockResolvedValue({ id: 'PRIVATE-target', outcomes: results });
+
+    const run = await service.run({ ...actor, role: 'ADMIN' });
+
+    expect(run.outcomes).toEqual([expect.objectContaining({
+      name: 'Target proposal', status: 'FAILED', documentId: 'PRIVATE-target', results,
+    })]);
+    const persisted = update.mock.calls[0][0].data.settings;
+    expect(persisted.lastOutcomes).toEqual(run.outcomes);
+    expect(persisted.automationRuns).toEqual([run]);
+    expect(persisted).not.toHaveProperty('lastTargetRun');
   });
 
   it('logs history failures and rethrows without claiming a successful completed run', async () => {

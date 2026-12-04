@@ -1,5 +1,6 @@
 import { PharmacyAgentService } from './pharmacy-agent.service';
 import { InventoryItemRequestService } from '../inventory/inventory-item-request.service';
+import { DrugService } from '../pharmacy/drug.service';
 
 describe('PharmacyAgentService safety helpers', () => {
   const service = new PharmacyAgentService(
@@ -65,6 +66,29 @@ describe('PharmacyAgentService safety helpers', () => {
         permissionRequired: 'inventory:adjustment:create',
       },
     ]);
+  });
+
+  it('passes the saved proposal revision and approving user to purchase invoice review', async () => {
+    const expectedVersion = new Date('2026-11-04T00:00:00.000Z');
+    const markReviewed = jest.fn().mockResolvedValue({ status: 'REVIEWED' });
+    const agent = new PharmacyAgentService(
+      {} as any, {} as any, {} as any, { markReviewed } as any,
+      {} as any, {} as any, {} as any, {} as any,
+    );
+
+    await agent['applyAction'](
+      {
+        actionType: 'review_purchase_invoice',
+        targetId: 'invoice-1',
+        expectedVersion,
+        input: { goodsReceivedDate: '2026-11-03' },
+      },
+      { id: 'user-1', branchId: 'branch-1', role: 'PHARMACIST' },
+    );
+    expect(markReviewed).toHaveBeenCalledWith('invoice-1', {
+      expectedUpdatedAt: expectedVersion.toISOString(),
+      goodsReceivedDate: '2026-11-03',
+    }, 'branch-1', 'user-1');
   });
 
   it('drops unsupported data requests before the second Codex pass', () => {
@@ -592,5 +616,35 @@ describe('PharmacyAgentService medicines it proposes to add', () => {
     expect(reply.message.structured).toMatchObject({ needsFollowUp: true, proposals: [] });
     expect(prisma.pharmacyAgentProposal.create).not.toHaveBeenCalled();
     expect(inventory.createInventoryItem).not.toHaveBeenCalled();
+  });
+});
+
+describe('PharmacyAgentService drug price proposals', () => {
+  function setup(role: string) {
+    const drug = { id: 'drug-1', branchId: 'branch-1', price: 100, isActive: true, composition1: 'Adapalene', category: 'Retinoid', dosageForm: 'Gel', strength: '0.1%' };
+    const action = { id: 'action-1', actionType: 'update_drug', targetType: 'drug', targetId: drug.id, input: { price: 250 } };
+    const proposal = { id: 'proposal-1', branchId: 'branch-1', sessionId: 'session-1', status: 'PENDING_REVIEW', actions: [action] };
+    const prisma = {
+      pharmacyAgentProposal: { findFirst: jest.fn().mockResolvedValue(proposal), updateMany: jest.fn(async ({ data }) => { Object.assign(proposal, data); return { count: 1 }; }), findUniqueOrThrow: jest.fn(async () => proposal) },
+      pharmacyAgentProposalAction: { update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      pharmacyAgentAuditEvent: { create: jest.fn().mockResolvedValue({}) },
+      drug: { findFirst: jest.fn().mockResolvedValue(drug), update: jest.fn(async ({ data }) => Object.assign(drug, data)) },
+      user: { findUnique: jest.fn().mockResolvedValue({ role, permissions: JSON.stringify(['pharmacy:drug:update']) }) },
+      role: { findFirst: jest.fn().mockResolvedValue({ permissions: '[]' }) },
+    };
+    const service = new PharmacyAgentService(prisma as any, {} as any, new DrugService(prisma as any), {} as any, {} as any, {} as any, {} as any, {} as any);
+    return { drug, proposal, apply: () => service.applyProposal(proposal.id, { id: 'operator', branchId: 'branch-1', role }) };
+  }
+
+  it('refuses a pharmacist price change applied through a proposal', async () => {
+    const { drug, proposal, apply } = setup('PHARMACIST');
+    await expect(apply()).rejects.toThrow('Pharmacist price edits must be submitted');
+    expect([drug.price, proposal.status]).toEqual([100, 'FAILED']);
+  });
+
+  it('applies the same price change for an admin', async () => {
+    const { drug, apply } = setup('ADMIN');
+    const result = await apply();
+    expect([drug.price, result.proposal.status]).toEqual([250, 'APPLIED']);
   });
 });

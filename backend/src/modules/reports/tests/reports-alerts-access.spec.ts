@@ -15,6 +15,10 @@ const allows = (handler: keyof ReportsController, role: string) =>
 const STORED: Record<string, { role: string; permissions: string }> = {
   doctor: { role: 'DOCTOR', permissions: '[]' },
   pharmacist: { role: 'PHARMACIST', permissions: '[]' },
+  pharmacistWithSavedGrants: {
+    role: 'PHARMACIST',
+    permissions: JSON.stringify(['appointments:read', 'billing:invoice:read', 'billing:payment:read']),
+  },
   reception: { role: 'RECEPTION', permissions: JSON.stringify(ROLE_PERMISSIONS.RECEPTION) },
   nurse: { role: 'NURSE', permissions: JSON.stringify(ROLE_PERMISSIONS.NURSE) },
   accountant: { role: 'ACCOUNTANT', permissions: JSON.stringify(ROLE_PERMISSIONS.ACCOUNTANT) },
@@ -56,6 +60,16 @@ describe('system alerts', () => {
       upcomingAppointments: [],
       lowStockAlerts: [{ itemId: 'gel', itemName: 'Adapalene Gel', currentStock: 0, reorderLevel: 6 }],
       expiryAlerts: [{ itemId: 'cream', itemName: 'Synthetic Cream', daysUntilExpiry: 5, currentStock: 4 }],
+    });
+  });
+
+  it('keeps saved non-stock grants out of pharmacist alerts', async () => {
+    const alerts = await alertsFor('pharmacistWithSavedGrants');
+    expect(alerts).toMatchObject({
+      counts: { overdueInvoices: 0, lowStockAlerts: 1, expiryAlerts: 1, pendingPayments: 0, upcomingAppointments: 0 },
+      overdueInvoices: [],
+      pendingPayments: [],
+      upcomingAppointments: [],
     });
   });
 

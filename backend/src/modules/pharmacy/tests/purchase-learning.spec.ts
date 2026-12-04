@@ -1,6 +1,6 @@
 import {
   applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, deriveLessons, drugIdentity, LearningDrug, LearningExample,
-  lessonLookupKeys, pairOcrLines, parseLessonKey, PurchaseOcrRead, summarizeLearningMetrics, trustedLessonsEnabled,
+  learnedProductFits, lessonLookupKeys, pairOcrLines, parseLessonKey, PurchaseOcrRead, summarizeLearningMetrics, trustedLessonsEnabled,
 } from '../purchase-learning';
 
 const GSTIN = '36AAACM1234F1Z5';
@@ -261,11 +261,23 @@ describe('Purchase OCR learning', () => {
       example({ invoiceId: 'd', provenance: 'LESSON_KEPT', origin: 'AUTOMATIC', committedAt: at(12) }),
     ];
     const summary = summarizeLearningMetrics(rows);
-    expect(summary.totals).toEqual({ lines: 5, reviewedLines: 4, reviewerTouches: 2, touchesPer100Lines: 40, rawCorrectionRate: 80,
+    expect(summary.totals).toEqual({ lines: 5, reviewedLines: 4, reviewerTouches: 2, touchesPer100Lines: 50, rawCorrectionRate: 80,
       invoices: 4, automaticInvoices: 1, autoCommitRate: 25, lessonsKept: 2, lessonsOverridden: 1, overrideRate: 33.3 });
     expect(summary.weeks.map(week => [week.weekStart, week.reviewedLines, week.touchesPer100Lines, week.autoCommitRate])).toEqual([
-      ['2026-01-05', 4, 50, 0], ['2026-01-12', 0, 0, 100],
+      ['2026-01-05', 4, 50, 0], ['2026-01-12', 0, null, 100],
     ]);
     expect(summary.bySupplier.map(row => [row.weekStart, row.supplierGstin, row.lines])).toEqual([['2026-01-05', GSTIN, 4], ['2026-01-12', GSTIN, 1]]);
+  });
+});
+
+describe('a learned product with a pack written in another script', () => {
+  const saved = { ...dolo, packSizeLabel: '१२ mL' };
+
+  it.each(['१२ ML', ' १२   mL '])('still fits when the invoice pack is %p, because only case and spacing differ', packSize => {
+    expect(learnedProductFits(line({ packSize, packUnitType: '' }), saved, 'branch-1')).toBe(true);
+  });
+
+  it('does not fit another quantity', () => {
+    expect(learnedProductFits(line({ packSize: '१३ mL', packUnitType: '' }), saved, 'branch-1')).toBe(false);
   });
 });

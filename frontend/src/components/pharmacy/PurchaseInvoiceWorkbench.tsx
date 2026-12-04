@@ -355,6 +355,15 @@ type LineAmounts = {
   total: number;
 };
 
+type ImportAttemptOutcome = { attemptId?: string; outcome?: string; invoiceId?: string | null };
+
+function liveImportAgreesWithAttempt(data: OcrExtractionResponse, attempt: ImportAttemptOutcome, attemptId: string) {
+  if (attempt.attemptId !== attemptId) return false;
+  if (data.automation?.status === "NOT_SAVED") return attempt.outcome === "NO_STOCK_WRITTEN" && attempt.invoiceId === null;
+  if (data.automation?.status === "DUPLICATE") return ["DRAFT_SAVED", "STOCK_COMMITTED"].includes(attempt.outcome || "") && !!data.invoice?.id && attempt.invoiceId === data.invoice.id;
+  return false;
+}
+
 const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 const currency = new Intl.NumberFormat("en-IN", {
@@ -1887,7 +1896,7 @@ function PurchaseInvoiceEditor({
     candidate?: MasterCandidate,
     catalog?: PurchaseProductCatalog,
     acknowledgement?: PurchaseAttempt,
-  ): Promise<string | undefined> => {
+  ): Promise<string | null | undefined> => {
     if (!access.create || (acknowledgement && !attemptCurrent(acknowledgement))) return;
     const attempt = acknowledgement || captureAttempt();
     const request = ++matchRequest.current;
@@ -1924,7 +1933,7 @@ function PurchaseInvoiceEditor({
         return;
 
       }
-      if (!attemptCurrent(attempt) || request !== matchRequest.current) return;
+      if (!attemptCurrent(attempt) || request !== matchRequest.current) return null;
       setPendingMismatch(null);
       applyLinePatch(match.lineIndex, response.linePatch);
       setMasterStatuses((current) => ({
@@ -1940,11 +1949,12 @@ function PurchaseInvoiceEditor({
           `${masterActionLabel(response.action)} ${response.drug.name} in the drug master.`,
       );
     } catch (err) {
+      if (!attemptCurrent(attempt) || request !== matchRequest.current) return null;
       const message = getErrorMessage(err);
       captureRecovery(err, attempt);
       return message;
     } finally {
-      setMasterConfirming(null);
+      if (attemptCurrent(attempt)) setMasterConfirming(null);
     }
   };
 
@@ -2183,7 +2193,7 @@ function PurchaseInvoiceEditor({
     if (unknownStockInvoiceId && importAttemptId !== id) {
       setError('Recover the current unknown purchase before opening a different import attempt.'); return;
     }
-    const attempt = captureAttempt();
+    let attempt = captureAttempt();
     const reference = { ...delegatedRecovery, attemptId: id, reason,
       originalActorId: delegatedRecovery.originalActorId.trim(),
       invoiceId: delegatedRecovery.invoiceId.trim(),
@@ -2196,6 +2206,8 @@ function PurchaseInvoiceEditor({
       const stored = JSON.parse(sessionStorage.getItem(recoveryKey) || '{}');
       sessionStorage.setItem(recoveryKey, JSON.stringify({ ...stored, version: 1, header, lines,
         unknownStockInvoiceId: unknownInvoice, importAttemptId: id, delegatedRecovery: reference }));
+      invalidatePending();
+      attempt = captureAttempt();
       setDelegatedRecovery(reference);
       setRejectedRecoveryReference(null);
       setImportAttemptId(id);
@@ -2351,8 +2363,11 @@ function PurchaseInvoiceEditor({
       const importOutcome = (data as any)?.importAttempt;
       if (automate && importOutcome && dispatchedAttemptId) {
         if ((data as any).sourceDocument) setSourceDocument((data as any).sourceDocument);
-        await acceptImportOutcome(importOutcome, dispatchedAttemptId);
-        return;
+        if (!liveImportAgreesWithAttempt(data, importOutcome, dispatchedAttemptId)) {
+          await acceptImportOutcome(importOutcome, dispatchedAttemptId);
+          return;
+        }
+        setImportAttemptId(null);
       }
       const draft = data?.draft;
       if (!draft) {

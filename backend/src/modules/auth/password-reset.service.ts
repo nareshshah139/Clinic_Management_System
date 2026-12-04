@@ -1,13 +1,14 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomInt } from 'crypto';
 import * as bcrypt from 'bcrypt';
-import { UserStatus } from '@prisma/client';
+import { Prisma, UserStatus } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
 
 export const RESET_CODE_TTL_MS = 24 * 60 * 60 * 1000;
 /** No 0/O, 1/I/L, so a code read aloud or handwritten is unambiguous. */
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const ROLE_RANK: Record<string, number> = { OWNER: 3, ADMIN: 2, DOCTOR: 1 };
+const INVALID_CODE_MESSAGE = 'This reset code is invalid or has expired. Ask an admin for a new one.';
 
 const USABLE = { status: UserStatus.ACTIVE, isActive: true } as const;
 
@@ -57,25 +58,50 @@ export class PasswordResetService {
   async resetPassword(code: string, password: string, confirmPassword: string) {
     if (password !== confirmPassword) throw new BadRequestException('Password and confirmation do not match');
     const hashed = await bcrypt.hash(password, 10);
-    // Matching on the unexpired code hash and clearing it in one write makes the code single-use.
-    const { count } = await this.prisma.user.updateMany({
-      where: { resetToken: hashCode(normalizeResetCode(code)), resetTokenExpiry: { gt: new Date() }, ...USABLE },
-      data: { password: hashed, resetToken: null, resetTokenExpiry: null },
-    });
-    if (count !== 1) throw new BadRequestException('This reset code is invalid or has expired. Ask an admin for a new one.');
+    const resetToken = hashCode(normalizeResetCode(code));
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const where = { resetToken, resetTokenExpiry: { gt: new Date() }, ...USABLE };
+        const matches = await tx.user.findMany({ where, select: { id: true }, take: 2 });
+        if (matches.length !== 1) throw new BadRequestException(INVALID_CODE_MESSAGE);
+        await tx.user.update({
+          where: { ...where, id: matches[0].id, resetTokenExpiry: { gt: new Date() } },
+          data: { password: hashed, resetToken: null, resetTokenExpiry: null },
+          select: { id: true },
+        });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new BadRequestException(INVALID_CODE_MESSAGE);
+      }
+      throw error;
+    }
     return { message: 'Password updated. You can now sign in.' };
   }
 
   private async storeCode(userId: string, audit: { issuedBy: string | null; branchId?: string; via?: string }) {
-    const code = Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
-    const expiresAt = new Date(Date.now() + RESET_CODE_TTL_MS);
-    await this.prisma.$transaction([
-      this.prisma.user.update({ where: { id: userId }, data: { resetToken: hashCode(code), resetTokenExpiry: expiresAt } }),
-      this.prisma.auditLog.create({ data: {
-        userId: audit.issuedBy, action: 'PASSWORD_RESET_CODE_ISSUED', entity: 'User', entityId: userId,
-        newValues: JSON.stringify({ branchId: audit.branchId, via: audit.via, expiresAt }),
-      } }),
-    ]);
-    return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expiresAt };
+    for (let attempt = 1; ; attempt++) {
+      const code = Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
+      const resetToken = hashCode(code);
+      const expiresAt = new Date(Date.now() + RESET_CODE_TTL_MS);
+      try {
+        await this.prisma.$transaction([
+          this.prisma.user.update({
+            where: { id: userId, OR: [{ resetToken: null }, { resetToken: { not: resetToken } }] },
+            data: { resetToken, resetTokenExpiry: expiresAt },
+          }),
+          this.prisma.auditLog.create({ data: {
+            userId: audit.issuedBy, action: 'PASSWORD_RESET_CODE_ISSUED', entity: 'User', entityId: userId,
+            newValues: JSON.stringify({ branchId: audit.branchId, via: audit.via, expiresAt }),
+          } }),
+        ]);
+        return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expiresAt };
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || attempt >= 5) throw error;
+        const target = error.meta?.target;
+        const duplicateHash = error.code === 'P2002' && Array.isArray(target) && target.includes('resetToken');
+        if (!duplicateHash && error.code !== 'P2025') throw error;
+      }
+    }
   }
 }

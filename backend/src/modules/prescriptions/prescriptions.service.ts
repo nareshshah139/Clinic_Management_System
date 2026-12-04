@@ -1325,8 +1325,6 @@ export class PrescriptionsService {
     body: { id?: string; name: string; paperPreset?: string; topMarginPx?: number; leftMarginPx?: number; rightMarginPx?: number; bottomMarginPx?: number; contentOffsetXPx?: number; contentOffsetYPx?: number; grayscale?: boolean; bleedSafeMm?: number; metadata?: any; isDefault?: boolean },
   ) {
     const data = {
-      branchId,
-      ownerId,
       name: body.name,
       paperPreset: body.paperPreset ?? 'A4',
       topMarginPx: body.topMarginPx ?? 150,
@@ -1339,14 +1337,28 @@ export class PrescriptionsService {
       bleedSafeMm: body.bleedSafeMm ?? 0,
       metadata: body.metadata ? JSON.stringify(body.metadata) : null,
       isDefault: !!body.isDefault,
-    } as any;
+    };
     if (body.id) {
-      const updated = await this.prisma.printerProfile.update({ where: { id: body.id }, data });
-      if (data.isDefault) await this.clearOtherDefaults(branchId, updated.ownerId, updated.id);
+      const updated = await this.prisma.printerProfile
+        .update({ where: { id: body.id, branchId, ownerId }, data })
+        .catch((error) => {
+          if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === 'P2025'
+          ) {
+            throw new NotFoundException('Printer profile not found');
+          }
+          throw error;
+        });
+      if (data.isDefault)
+        await this.clearOtherDefaults(branchId, ownerId, updated.id);
       return updated;
     }
-    const created = await this.prisma.printerProfile.create({ data });
-    if (data.isDefault) await this.clearOtherDefaults(branchId, created.ownerId, created.id);
+    const created = await this.prisma.printerProfile.create({
+      data: { ...data, branchId, ownerId },
+    });
+    if (data.isDefault)
+      await this.clearOtherDefaults(branchId, ownerId, created.id);
     return created;
   }
 

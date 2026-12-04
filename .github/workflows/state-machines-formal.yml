@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -27,7 +31,10 @@ jobs:
       - name: Check every model's declared verdicts, negative controls and replay links
         run: python3 verification/state-machines/verify.py --jar /tmp/tla2tools.jar
       - name: Check every committed statechart matches its model
+        shell: bash
         run: |
           for dir in verification/state-machines/*/; do
-            [ -f "$dir/model.py" ] && python3 verification/state-machines/chart.py --jar /tmp/tla2tools.jar --check "$dir"
-          done
+            if [[ -f "$dir/model.py" ]]; then
+              printf '%s\0' "$dir"
+            fi
+          done | xargs -0 -r -P 2 -I '{}' python3 verification/state-machines/chart.py --jar /tmp/tla2tools.jar --check '{}'

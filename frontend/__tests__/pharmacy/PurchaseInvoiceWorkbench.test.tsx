@@ -149,7 +149,10 @@ describe('PurchaseInvoiceWorkbench', () => {
   });
 
   it.each(['new', 'saved'])('saves and adds stock from one explicit action for a %s invoice', async (kind) => {
+    const saved = { ...draftInvoice, updatedAt: '2026-11-03T00:00:00Z' };
     const committed = { ...draftInvoice, status: 'STOCK_COMMITTED', stockCommittedAt: '2026-11-03T00:00:00Z', stockCommitReference: 'ONE-ACTION-STOCK' };
+    api.createPharmacyPurchaseInvoiceDraft.mockResolvedValue(saved);
+    api.updatePharmacyPurchaseInvoiceDraft.mockResolvedValue(saved);
     api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...draftInvoice, status: 'REVIEWED' });
     api.commitPharmacyPurchaseInvoiceStock.mockResolvedValue(committed);
     api.getPharmacyPurchaseInvoiceById.mockResolvedValue(committed);
@@ -162,7 +165,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     await reviewConfirmation();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' }));
     await waitFor(() => expect(screen.getByRole('status', { name: 'Stock status' })).toHaveTextContent('ONE-ACTION-STOCK'));
-    expect(api.reviewPharmacyPurchaseInvoice).toHaveBeenCalledWith('pinv-1', expect.any(Object));
+    expect(api.reviewPharmacyPurchaseInvoice).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ expectedUpdatedAt: saved.updatedAt }));
     expect(api.commitPharmacyPurchaseInvoiceStock).toHaveBeenCalledTimes(1);
     expect(api.processPharmacyPurchaseInvoice).not.toHaveBeenCalled();
     expect(kind === 'new' ? api.createPharmacyPurchaseInvoiceDraft : api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledTimes(1);
@@ -1158,6 +1161,46 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
+  it('ignores a late product match after delegated recovery locks the invoice', async () => {
+    const attemptId = 'ec73be65-0152-4bb1-8be6-399d78901a57';
+    const drug = { id: 'catalogue-1', name: 'Azithral 500mg Tablet', price: 120 };
+    const message = 'Matched the invoice product to the catalogue';
+    const confirmation = {
+      action: 'MATCH_EXISTING',
+      drug,
+      linePatch: { productName: drug.name },
+      message,
+    };
+    let resolveConfirmation!: (result: typeof confirmation) => void;
+    api.confirmPharmacyPurchaseMaster.mockReturnValue(new Promise<typeof confirmation>(resolve => {
+      resolveConfirmation = resolve;
+    }));
+    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({
+      matches: [{ lineIndex: 0, ocr: {}, candidates: [{ drug, score: 95, confidence: 'HIGH' }], recommendedAction: 'REVIEW_MATCHES' }],
+    });
+    api.post.mockRejectedValue(new Error('Recovery is temporarily unavailable'));
+    renderSavedInvoice();
+    await editSelectedInvoice();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recover interrupted import' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Import attempt ID' }), { target: { value: attemptId } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Recovery reason' }), { target: { value: 'Check the interrupted import' } });
+    expect(screen.getByLabelText('Product')).toHaveValue(draftInvoice.items[0].productName);
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm Match' }));
+    expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recover import outcome' }));
+    expect(api.post).toHaveBeenCalledWith('/pharmacy/purchase-invoices/ocr/recover-delegated', expect.objectContaining({ attemptId }));
+    expect(await screen.findByText('Recovery is temporarily unavailable')).toBeVisible();
+    expect(screen.getByText(/Stock status unknown. Check the saved purchase/)).toBeVisible();
+
+    await act(async () => { resolveConfirmation(confirmation); });
+
+    expect(screen.getByText(/Stock status unknown. Check the saved purchase/)).toBeVisible();
+    expect(screen.getByLabelText('Product')).toHaveValue(draftInvoice.items[0].productName);
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+  });
+
   it('recovers a colleague handoff through a durable matching no-stock result', async () => {
     const id = 'ec73be65-0152-4bb1-8be6-399d78901a57';
     const key = `purchase-intake:branch-1:user-1:${id}`;
@@ -1687,6 +1730,49 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(screen.getByRole('button',{name:'Copy handoff details'})).toBeVisible();
     expect(api.getPharmacyPurchaseInvoiceById).not.toHaveBeenCalled();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+  });
+
+  const respondWithAttempt = (body: (attemptId: string) => object) => (global.fetch as jest.Mock).mockImplementation(async (_url, options) => {
+    const attemptId = options.body.get('attemptId');
+    return { ok: true, json: async () => body(attemptId) };
+  });
+
+  it('offers the duplicate comparison when the server records the import against an existing invoice', async () => {
+    const existing = { ...draftInvoice, id: 'existing-1', status: 'REVIEWED' };
+    respondWithAttempt(attemptId => ({ draft: draftInvoice, invoice: existing, sourceDocument: { id: 'new-original', fileName: 'invoice.jpg', mimeType: 'image/jpeg', sizeBytes: 9 },
+      automation: { status: 'DUPLICATE', issues: ['This invoice is already saved. Compare it before applying corrections. The new original remains unlinked.'] },
+      importAttempt: { attemptId, outcome: 'DRAFT_SAVED', invoiceId: existing.id, message: null } }));
+    api.getPharmacyPurchaseInvoiceById.mockResolvedValue(existing);
+    render(<PurchaseInvoiceWorkbench />);
+    fireEvent.change(screen.getByLabelText('Upload invoice PDF or image'), { target: { files: [new File(['synthetic'], 'invoice.jpg', { type: 'image/jpeg' })] } });
+    importAutomatically();
+    const message = await screen.findByText(/This invoice is already saved. Compare it before applying corrections/);
+    expect(within(screen.getByRole('region', { name: 'Finish this purchase' })).getByText(message.textContent!)).toBeVisible();
+    expect(screen.queryByText(/Stock status unknown/)).not.toBeInTheDocument();
+    expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+  });
+
+  it('shows why the server did not save an automatic import', async () => {
+    const issue = 'Distributor GSTIN is unreadable.';
+    respondWithAttempt(attemptId => ({ draft: { ...draftInvoice, distributorGstin: '' }, invoice: null,
+      automation: { status: 'NOT_SAVED', issues: [issue] },
+      importAttempt: { attemptId, outcome: 'NO_STOCK_WRITTEN', invoiceId: null, message: issue } }));
+    render(<PurchaseInvoiceWorkbench />);
+    fireEvent.change(screen.getByLabelText('Upload invoice PDF or image'), { target: { files: [new File(['synthetic'], 'invoice.jpg', { type: 'image/jpeg' })] } });
+    importAutomatically();
+    expect(await screen.findByText(`Invoice was not saved. ${issue}`)).toBeVisible();
+    expect(screen.getByLabelText('Distributor')).toHaveValue('Apex Distributors');
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled();
+  });
+
+  it('keeps the durable outcome authoritative when it disagrees with the live result', async () => {
+    respondWithAttempt(attemptId => ({ draft: draftInvoice, invoice: null, automation: { status: 'NOT_SAVED', issues: ['Needs correction'] },
+      importAttempt: { attemptId: '00000000-0000-4000-8000-000000000000', outcome: 'NO_STOCK_WRITTEN', invoiceId: null } }));
+    render(<PurchaseInvoiceWorkbench />);
+    fireEvent.change(screen.getByLabelText('Upload invoice PDF or image'), { target: { files: [new File(['synthetic'], 'invoice.jpg', { type: 'image/jpeg' })] } });
+    importAutomatically();
+    expect(await screen.findByText(/Stock status unknown. Check the saved purchase/)).toBeVisible();
+    expect(screen.queryByText(/Invoice was not saved/)).not.toBeInTheDocument();
   });
 
   it('keeps unsaved OCR fields editable and clearly reports failure to save', async () => {
@@ -2829,13 +2915,18 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(actions).not.toHaveTextContent('requires create and review permissions');
   });
 
-  it('keeps saved review-only guidance free of create permission blockers', async () => {
+  it('lets a review-only operator review the saved revision without editing or posting', async () => {
     mockPurchaseAccess = { read: true, create: false, review: true, commit: false, automate: false };
+    api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...draftInvoice, status: 'REVIEWED' });
     renderSavedInvoice();
-    await screen.findByRole('button', { name: 'Mark Reviewed', exact: true });
+    const review = await screen.findByRole('button', { name: 'Mark Reviewed', exact: true });
     const actions = screen.getByRole('region', { name: 'Invoice actions' });
     expect(actions).toHaveTextContent('Saves review; stock stays unchanged.');
     expect(actions).not.toHaveTextContent('requires create and review permissions');
+    fireEvent.click(review);
+    await waitFor(() => expect(api.reviewPharmacyPurchaseInvoice).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ expectedUpdatedAt: draftInvoice.updatedAt })));
+    expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+    expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
   it('never assigns a saved line-index blocker to another row after removal', async () => {

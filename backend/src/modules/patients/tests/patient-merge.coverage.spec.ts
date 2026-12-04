@@ -8,11 +8,6 @@ const reviewedExclusions: Record<string, string> = {
     'branchId lives on the Patient row and every duplicate group shares one branch',
 };
 
-const knownGaps: Record<string, string> = {
-  PharmacyDispenseTask:
-    'patientId has no Prisma relation, so dispense tasks stay on the archived duplicate',
-};
-
 type Model = (typeof Prisma.dmmf.datamodel.models)[number];
 
 function patientLinkedModels(models: readonly Model[]): string[] {
@@ -50,6 +45,7 @@ async function modelsRepointedByMerge(): Promise<Set<string>> {
   const tx = new Proxy({} as Record<string, unknown>, {
     get(_, delegate: string) {
       if (delegate === '$queryRaw') return prisma.$queryRaw;
+      if (delegate === '$executeRaw') return async () => 0;
       if (delegate === 'patient')
         return {
           findMany: async () => [kept, duplicate],
@@ -75,7 +71,6 @@ async function modelsRepointedByMerge(): Promise<Set<string>> {
       .mockResolvedValueOnce([{ locked: true }])
       .mockResolvedValue([]),
     $transaction: async (fn: (client: unknown) => unknown) => fn(tx),
-    patient: { findMany: async () => [kept, duplicate] },
   };
   const summary = await new PatientDeduplicationService(
     prisma as any,
@@ -91,20 +86,19 @@ const unaccounted = (linked: string[], repointed: Set<string>) =>
   linked.filter(
     (name) =>
       !repointed.has(delegateFor(name)) &&
-      !(name in reviewedExclusions) &&
-      !(name in knownGaps),
+      !(name in reviewedExclusions),
   );
 
 describe('Patient merge covers every patient-linked model', () => {
   beforeAll(() => Logger.overrideLogger(false));
 
-  it('repoints, excludes after review, or lists as a known gap every model that references Patient', async () => {
+  it('repoints or excludes after review every model that references Patient', async () => {
     const linked = patientLinkedModels(Prisma.dmmf.datamodel.models);
     expect(linked.length).toBeGreaterThanOrEqual(11);
     expect(unaccounted(linked, await modelsRepointedByMerge())).toEqual([]);
   });
 
-  it('repoints all eleven foreign-key children of Patient', async () => {
+  it('repoints all eleven foreign-key children of Patient and the dispense tasks', async () => {
     expect([...(await modelsRepointedByMerge())].sort()).toEqual([
       'appointment',
       'consent',
@@ -114,19 +108,17 @@ describe('Patient merge covers every patient-linked model', () => {
       'invoice',
       'labOrder',
       'newInvoice',
+      'pharmacyDispenseTask',
       'pharmacyInvoice',
       'referral',
       'visit',
     ]);
   });
 
-  it('keeps the exclusion and known-gap lists honest', async () => {
+  it('keeps the exclusion list honest', async () => {
     const linked = patientLinkedModels(Prisma.dmmf.datamodel.models);
     const repointed = await modelsRepointedByMerge();
-    for (const name of [
-      ...Object.keys(reviewedExclusions),
-      ...Object.keys(knownGaps),
-    ]) {
+    for (const name of Object.keys(reviewedExclusions)) {
       expect({ name, linked: linked.includes(name) }).toEqual({
         name,
         linked: true,

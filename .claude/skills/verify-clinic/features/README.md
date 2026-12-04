@@ -1,6 +1,6 @@
-# Clinic verification map — inventory intake
+# Clinic verification map
 
-This directory is the maintained source for verifying how stock gets into the clinic pharmacy's inventory. Read this index before driving the app, then follow the matching feature file as the recipe. Other dashboard areas (appointments, visits, billing) are not mapped yet. Add a file here when you verify one.
+This directory is the maintained source for verifying how stock gets into the clinic pharmacy's inventory, and how visit documentation is saved. Read this index before driving the app, then follow the matching feature file as the recipe. Visit documentation has one recipe below. Other dashboard areas (appointments, billing) are not mapped yet. Add a file here when you verify one.
 
 ## Baseline preconditions
 
@@ -34,3 +34,4 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 - [Scan a bill (OCR)](./scan-bill.md): uploading a PDF or photos for extraction. Blocked in this stack, so only its failure UX can be verified here.
 - [Opening stock](./opening-stock.md): the Excel opening-stock import and the manual opening-stock document.
 - [Purchase bills and unfinished intake](./purchase-bills.md): the register where posted bills appear, and the "Recent invoices" list where saved drafts resume.
+- [Visit first save](./visit-first-save.md): typing into a new visit creates it on the server, survives the tab closing and resumes from another profile; opening a visit or a prefill creates nothing. Log in as `doctor`. **Scripted:** `drive-visit-first-save.cjs`.

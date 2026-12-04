@@ -13,6 +13,7 @@ function setup({ rows, limit = 1, staleStatus }: { rows: Row[]; limit?: number; 
   const store = new Map(rows.map((r) => [r.id, { ...r }]));
   const db: any = {
     $executeRaw: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'patient' }]),
     user: {
       findUnique: jest.fn(async () => ({ maxBookingsPerSlot: limit })),
       findFirst: jest.fn().mockResolvedValue({ id: 'doc-1', firstName: 'A', lastName: 'B', metadata: null }),

@@ -25,6 +25,7 @@ function setup({ limit, booked, roomBooked = false, moving = false }: { limit: u
     .map((r) => ({ ...r, patient: { name: r.id } })));
   const tx: any = {
     $executeRaw: jest.fn(async () => { events.push('lock'); }),
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'pat-1' }]),
     user: { findUnique: jest.fn(async () => { events.push('limit'); return { maxBookingsPerSlot: limit }; }) },
     room: { findFirst: jest.fn().mockResolvedValue({ id: 'room-1' }) },
     appointment: {

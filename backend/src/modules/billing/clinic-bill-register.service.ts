@@ -59,29 +59,35 @@ export class ClinicBillRegisterService {
       ...(query.status ? statusWhere(new Date())[query.status] : {}),
     };
     const live = { AND: [where, { status: { not: VOID } }] };
-    const [bills, total, sums, voided, actions] = await Promise.all([
-      this.prisma.newInvoice.findMany({
-        where,
-        include: {
-          ...BILL_ROW_INCLUDE,
-          payments: {
-            where: { reconStatus: 'COMPLETED', amount: { lt: 0 } },
-            select: { amount: true },
-          },
+    const [[bills, total, sums, voided], actions] = await Promise.all([
+      this.prisma.$transaction(
+        async (tx) => {
+          const bills = await tx.newInvoice.findMany({
+            where,
+            include: {
+              ...BILL_ROW_INCLUDE,
+              payments: {
+                where: { reconStatus: 'COMPLETED', amount: { lt: 0 } },
+                select: { amount: true },
+              },
+            },
+            orderBy: orderBy(query),
+            skip: (query.page - 1) * query.limit,
+            take: query.limit,
+          });
+          const total = await tx.newInvoice.count({ where });
+          const sums = await tx.newInvoice.aggregate({
+            where: live,
+            _sum: { total: true, received: true, balance: true },
+            _count: { _all: true },
+          });
+          const voided = await tx.newInvoice.count({
+            where: { AND: [where, { status: VOID }] },
+          });
+          return [bills, total, sums, voided] as const;
         },
-        orderBy: orderBy(query),
-        skip: (query.page - 1) * query.limit,
-        take: query.limit,
-      }),
-      this.prisma.newInvoice.count({ where }),
-      this.prisma.newInvoice.aggregate({
-        where: live,
-        _sum: { total: true, received: true, balance: true },
-        _count: { _all: true },
-      }),
-      this.prisma.newInvoice.count({
-        where: { AND: [where, { status: VOID }] },
-      }),
+        { isolationLevel: 'RepeatableRead' },
+      ),
       clinicBillActions(this.prisma, viewer),
     ]);
     return {

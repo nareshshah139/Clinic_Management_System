@@ -51,6 +51,24 @@ describe('AppointmentsCalendar patient search', () => {
     expect(getPatients).toHaveBeenCalledWith({ search: 'asha', limit: 10 });
   });
 
+  it('tells two patients with the same name and phone apart by their patient code', async () => {
+    getPatients.mockResolvedValue({
+      data: [
+        { ...patient('p2', 'Usha'), patientCode: 'K2M4Q' },
+        { ...patient('p1', 'Usha'), patientCode: 'S9LRF' },
+      ],
+    });
+    const { user, input } = await setup();
+
+    await user.type(input, 'usha');
+    await act(async () => { jest.advanceTimersByTime(400); });
+
+    expect(within(screen.getByRole('list', { name: 'Matching patients' })).getAllByRole('button').map((option) => option.textContent)).toEqual([
+      'Usha Test — 9000000000 · K2M4Q',
+      'Usha Test — 9000000000 · S9LRF',
+    ]);
+  });
+
   it('ignores an older slow response that resolves after a newer one', async () => {
     const slow = deferred<unknown>();
     const fast = deferred<unknown>();

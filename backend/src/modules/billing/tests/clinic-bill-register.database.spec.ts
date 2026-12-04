@@ -4,7 +4,9 @@ import { execFileSync } from 'child_process';
 import { resolve } from 'path';
 import { BillingService } from '../billing.service';
 import { ClinicBillRegisterService } from '../clinic-bill-register.service';
+import { InvoiceStatus } from '../dto/invoice.dto';
 import { InvoiceNumbersService } from '../../../shared/numbering/invoice-numbers.service';
+import { gate } from '../../../shared/testing/interleave';
 import { clinicDay } from '../../pharmacy/register-utils';
 
 const databaseTests = process.env.BILLING_TEST_DATABASE_URL
@@ -441,6 +443,172 @@ databaseTests('Clinic bill register on PostgreSQL', () => {
     ]);
     await expect(register.receipt(peel.id, 'other')).rejects.toMatchObject({
       status: 404,
+    });
+  });
+
+  it('persists partial and full invoice status only when payments complete', async () => {
+    const invoice = await bill('meera', 117.99);
+    const row = () =>
+      db.newInvoice.findUniqueOrThrow({ where: { id: invoice.id } });
+    const paidCount = () =>
+      db.newInvoice.count({
+        where: { id: invoice.id, status: InvoiceStatus.PAID },
+      });
+
+    expect((await row()).status).toBe(InvoiceStatus.DRAFT);
+    await pay(invoice.id, 100.5);
+    expect(await row()).toMatchObject({
+      status: InvoiceStatus.PARTIALLY_PAID,
+      received: 100.5,
+      balance: 17.49,
+    });
+
+    const pending = await billing.processPayment(
+      { invoiceId: invoice.id, amount: 17.49, method: 'CARD', gateway: 'test' },
+      'branch',
+    );
+    expect((await row()).status).toBe(InvoiceStatus.PARTIALLY_PAID);
+    expect(await paidCount()).toBe(0);
+
+    await billing.confirmPayment(pending.id, 'branch');
+    await billing.confirmPayment(pending.id, 'branch');
+    expect(await row()).toMatchObject({
+      status: InvoiceStatus.PAID,
+      received: 117.99,
+      balance: 0,
+    });
+    expect(await paidCount()).toBe(1);
+  });
+
+  it('keeps stored payment status in sync when a paid bill is edited or refunded', async () => {
+    const invoice = await bill('meera', 600);
+    const row = () =>
+      db.newInvoice.findUniqueOrThrow({ where: { id: invoice.id } });
+    const payment = await pay(invoice.id, 600);
+    expect((await row()).status).toBe(InvoiceStatus.PAID);
+
+    await billing.updateInvoice(
+      invoice.id,
+      {
+        items: [{ name: 'Consultation', quantity: 1, unitPrice: 700 }],
+      },
+      'branch',
+    );
+    expect(await row()).toMatchObject({
+      status: InvoiceStatus.PARTIALLY_PAID,
+      balance: 100,
+    });
+
+    await billing.processRefund(
+      { paymentId: payment.id, amount: 600 },
+      'branch',
+    );
+    expect(await row()).toMatchObject({
+      status: InvoiceStatus.REFUNDED,
+      received: 0,
+      balance: 700,
+    });
+
+    const setTotal = (unitPrice: number) =>
+      billing.updateInvoice(
+        invoice.id,
+        { items: [{ name: 'Consultation', quantity: 1, unitPrice }] },
+        'branch',
+      );
+    await setTotal(0);
+    expect((await register.receipt(invoice.id, 'branch')).bill.status).toBe(
+      InvoiceStatus.PAID,
+    );
+    expect(await row()).toMatchObject({
+      status: InvoiceStatus.PAID,
+      balance: 0,
+    });
+
+    await setTotal(700);
+    expect(await row()).toMatchObject({
+      status: InvoiceStatus.REFUNDED,
+      balance: 700,
+    });
+  });
+
+  it('reads rows, counts and totals from one snapshot when an invoice commits mid-read', async () => {
+    const before = await list();
+    const afterRows = gate(db, 'newInvoice.findMany', { when: 'after' });
+    const beforeTotals = gate(afterRows.client, 'newInvoice.aggregate', {
+      when: 'before',
+    });
+    const gatedRegister = new ClinicBillRegisterService(
+      beforeTotals.client as any,
+    );
+
+    const pending = gatedRegister.list(
+      {
+        from: today,
+        to: today,
+        sortBy: 'billedAt',
+        sortDir: 'asc',
+        page: 1,
+        limit: 50,
+      },
+      owner,
+      'branch',
+    );
+
+    let concurrent!: { id: string; invoiceNo: string };
+    try {
+      await afterRows.arrived;
+      afterRows.release();
+      await beforeTotals.arrived;
+      concurrent = await bill('ravi', 900);
+    } finally {
+      afterRows.release();
+      beforeTotals.release();
+    }
+
+    const page = await pending;
+    expect(page.rows.map((r) => r.billNo)).not.toContain(concurrent.invoiceNo);
+    expect(page.total).toBe(page.rows.length);
+    expect(page.totals).toEqual(before.totals);
+
+    const after = await list();
+    expect(after.rows.map((r) => r.billNo)).toContain(concurrent.invoiceNo);
+    expect(after.totals.billed).toBe(before.totals.billed + 900);
+  });
+
+  it('persists PAID and PARTIALLY_PAID status on paid sample invoices', async () => {
+    const generateWithRoll = async (roll: number) => {
+      const random = jest.spyOn(Math, 'random').mockReturnValue(roll);
+      try {
+        const result = await billing.generateSampleInvoices(
+          { maxPatients: 1, perPatient: 1 },
+          'branch',
+        );
+        expect(result.invoices).toHaveLength(1);
+        return db.newInvoice.findUniqueOrThrow({
+          where: { id: result.invoices[0].id },
+        });
+      } finally {
+        random.mockRestore();
+      }
+    };
+
+    const paid = await generateWithRoll(0.1);
+    expect(paid).toMatchObject({
+      status: InvoiceStatus.PAID,
+      received: paid.total,
+      balance: 0,
+    });
+
+    const partial = await generateWithRoll(0.6);
+    expect(partial.received).toBeGreaterThan(0);
+    expect(partial.balance).toBeGreaterThan(0);
+    expect(partial.status).toBe(InvoiceStatus.PARTIALLY_PAID);
+
+    const unpaid = await generateWithRoll(0.9);
+    expect(unpaid).toMatchObject({
+      status: InvoiceStatus.DRAFT,
+      received: 0,
+      balance: unpaid.total,
     });
   });
 });

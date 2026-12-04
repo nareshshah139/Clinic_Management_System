@@ -40,6 +40,7 @@ import {
   QueryPharmacyPurchaseAnalyticsDto,
   QueryPharmacyPurchaseInvoiceDto,
   ReviewPharmacyPurchaseInvoiceDto,
+  UpdatePharmacyPurchaseInvoiceDraftDto,
   ReopenPharmacyPurchaseInvoiceDto,
   SavePharmacyPurchaseSupplierDto,
   CorrectPharmacyPurchaseSupplierGstinDto,
@@ -152,7 +153,7 @@ export class PharmacyPurchaseInvoiceController {
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
   @Permissions(['pharmacy:purchase-invoice:create', 'inventory:po:create'])
   @ApiOperation({ summary: 'Correct an unreviewed purchase invoice draft' })
-  async updateDraft(@Param('id') id: string, @Body() dto: CreatePharmacyPurchaseInvoiceDto, @Request() req: any) {
+  async updateDraft(@Param('id') id: string, @Body() dto: UpdatePharmacyPurchaseInvoiceDraftDto, @Request() req: any) {
     return this.purchaseInvoiceService.updateDraft(id, dto, req.user.branchId, req.user.id, (await this.purchaseInvoiceService.capabilities(req.user)).read);
   }
 
@@ -164,7 +165,7 @@ export class PharmacyPurchaseInvoiceController {
 
   @Post('ocr/pages/import')
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
-  @Permissions(['pharmacy:purchase-invoice:create','inventory:po:create'],['pharmacy:purchase-invoice:review','inventory:po:update'],['pharmacy:purchase-invoice:commit','inventory:transaction:create'])
+  @Permissions(['pharmacy:purchase-invoice:create','inventory:po:create'],['pharmacy:purchase-invoice:review','inventory:po:update'],['pharmacy:purchase-invoice:commit-stock','inventory:transaction:create'])
   @UseInterceptors(FilesInterceptor('files',10,{storage:memoryStorage(),limits:{fileSize:PURCHASE_OCR_UPLOAD_LIMIT_BYTES},fileFilter:purchaseInvoiceDocumentFilter}))
   async importPages(@UploadedFiles() files:Express.Multer.File[],@Body() dto:ImportPharmacyPurchaseInvoiceDto,@Request() req:any){return this.purchaseInvoiceService.importWithRecovery(files,dto.attemptId,req.user.branchId,req.user.id,dto.goodsReceivedDate,(await this.purchaseInvoiceService.capabilities(req.user)).read);}
 

@@ -1,3 +1,6 @@
+import { ForbiddenException } from '@nestjs/common';
+import { UserRole } from '@prisma/client';
+import { WhatsAppTemplatesController } from './whatsapp-templates.controller';
 import { WhatsAppTemplatesService } from './whatsapp-templates.service';
 
 describe('WhatsAppTemplatesService', () => {
@@ -67,5 +70,79 @@ describe('WhatsAppTemplatesService', () => {
     expect(payload.template.components?.[0]?.parameters?.[0]?.text).toBe('Alice');
     expect(payload.template.components?.[0]?.parameters?.[1]?.text).toBe('2099-01-01');
   });
-});
 
+  describe('template access', () => {
+    const doctor = {
+      user: { id: 'doctor-1', branchId: 'branch-1', role: UserRole.DOCTOR },
+    };
+    const dto = { contentText: 'Updated text' };
+
+    function templateAccess(ownerId: string | null) {
+      const template = {
+        id: 'tpl-1',
+        branchId: 'branch-1',
+        ownerId,
+        name: 'appt_template',
+        contentText: 'Original text',
+        variables: null,
+      };
+      const whatsAppTemplate = {
+        findFirst: jest.fn().mockResolvedValue(template),
+        update: jest.fn().mockResolvedValue({ ...template, ...dto }),
+        delete: jest.fn().mockResolvedValue(template),
+      };
+      const service = new WhatsAppTemplatesService(
+        { whatsAppTemplate } as never,
+        mockNotifications as never,
+      );
+      const controller = new WhatsAppTemplatesController(service);
+      return { controller, whatsAppTemplate };
+    }
+
+    it('forbids a doctor from updating a branch template', async () => {
+      const { controller, whatsAppTemplate } = templateAccess(null);
+
+      await expect(controller.update('tpl-1', dto, doctor)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(whatsAppTemplate.update).not.toHaveBeenCalled();
+    });
+
+    it('forbids a doctor from deleting a branch template', async () => {
+      const { controller, whatsAppTemplate } = templateAccess(null);
+
+      await expect(controller.remove('tpl-1', doctor)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(whatsAppTemplate.delete).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { role: UserRole.DOCTOR, ownerId: doctor.user.id },
+      { role: UserRole.ADMIN, ownerId: null },
+      { role: UserRole.OWNER, ownerId: null },
+    ])(
+      'allows $role to update and delete a template it manages',
+      async ({ role, ownerId }) => {
+        const { controller } = templateAccess(ownerId);
+        const req = { user: { ...doctor.user, role } };
+
+        await expect(
+          controller.update('tpl-1', dto, req),
+        ).resolves.toMatchObject(dto);
+        await expect(controller.remove('tpl-1', req)).resolves.toEqual({
+          success: true,
+        });
+      },
+    );
+
+    it('allows a doctor to send a branch template', async () => {
+      const { controller } = templateAccess(null);
+
+      await expect(
+        controller.sendTest('tpl-1', { to: '+18005550199' }, doctor),
+      ).resolves.toEqual({ success: true });
+      expect(mockNotifications.sendWhatsApp).toHaveBeenCalledTimes(1);
+    });
+  });
+});

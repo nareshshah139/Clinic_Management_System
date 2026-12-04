@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Patient, Prisma } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
+import { abhaKey, patientIdentity } from './patient-identity';
 
 type DuplicatePatientCandidate = {
   id: string;
@@ -19,10 +20,8 @@ type MergeSummary = {
   visitsRenumbered: number;
 };
 
-/**
- * The lock lasts only as long as this transaction, so the timeout must outlast any real run;
- * Prisma's 5-second default would end the lock mid-run and let a second run overlap.
- */
+type MergeRunResult = MergeSummary | { failure: unknown };
+
 const MERGE_RUN_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
@@ -49,7 +48,7 @@ export class PatientDeduplicationService {
    * @cc [owner:nareshshah139,label:reliability] merge-lock-released-after-run
    * The merge lock MUST be held only by one transaction that spans the run, so Postgres releases it
    * when the run ends, fails or loses its connection, and the next run in any process can proceed.
-   * A run that outlives the 24-hour transaction timeout loses the lock; that MUST be logged.
+   * A run that outlives the 24-hour transaction timeout MUST stop merging and log the failure.
    */
   async runDuplicatePatientMergeJob(): Promise<MergeSummary> {
     return this.prisma.$transaction(
@@ -67,103 +66,122 @@ export class PatientDeduplicationService {
             visitsRenumbered: 0,
           };
         }
-        return this.mergeAllDuplicateGroups();
+        return this.mergeAllDuplicateGroups(lockTx);
       },
       { timeout: MERGE_RUN_TIMEOUT_MS },
-    ).catch((error: unknown) => {
-      if ((error as { code?: string })?.code === 'P2028') {
-        this.logger.error('Duplicate patient merge job outlived its lock transaction, so another run may have overlapped it.');
-      }
-      throw error;
-    });
+    )
+      .then((result) => {
+        if ('failure' in result) throw result.failure;
+        if (result.duplicateGroupsFound > 0) {
+          this.logger.log(
+            `Duplicate patient merge job completed. Groups found=${result.duplicateGroupsFound}, merged=${result.duplicateGroupsMerged}, archived=${result.patientsArchived}, visitsRenumbered=${result.visitsRenumbered}`,
+          );
+        }
+        return result;
+      })
+      .catch((error: unknown) => {
+        if ((error as { code?: string })?.code === 'P2028') {
+          this.logger.error('Duplicate patient merge job outlived its lock transaction; the merge stopped.');
+        } else {
+          this.logger.error('Automatic duplicate patient merge job failed.', error instanceof Error ? error.stack : undefined);
+        }
+        throw error;
+      });
   }
 
-  private async mergeAllDuplicateGroups(): Promise<MergeSummary> {
-    try {
-      const candidates = await this.prisma.patient.findMany({
-        where: { isArchived: false },
-        select: {
-          id: true,
-          branchId: true,
-          name: true,
-          phone: true,
-          createdAt: true,
-        },
-      });
+  private async mergeAllDuplicateGroups(tx: Prisma.TransactionClient): Promise<MergeRunResult> {
+    const candidates = await tx.patient.findMany({
+      where: { isArchived: false },
+      select: {
+        id: true,
+        branchId: true,
+        name: true,
+        phone: true,
+        createdAt: true,
+      },
+    });
 
-      const duplicateGroups = this.findDuplicateGroups(candidates);
-      if (duplicateGroups.length === 0) {
-        this.logger.debug('No duplicate patient groups found for automatic merge.');
-        return {
-          skipped: false,
-          duplicateGroupsFound: 0,
-          duplicateGroupsMerged: 0,
-          patientsArchived: 0,
-          visitsRenumbered: 0,
-        };
-      }
+    const duplicateGroups = this.findDuplicateGroups(candidates);
+    if (duplicateGroups.length === 0) {
+      this.logger.debug('No duplicate patient groups found for automatic merge.');
+      return {
+        skipped: false,
+        duplicateGroupsFound: 0,
+        duplicateGroupsMerged: 0,
+        patientsArchived: 0,
+        visitsRenumbered: 0,
+      };
+    }
 
-      let duplicateGroupsMerged = 0;
-      let patientsArchived = 0;
-      let visitsRenumbered = 0;
+    let duplicateGroupsMerged = 0;
+    let patientsArchived = 0;
+    let visitsRenumbered = 0;
 
-      for (const groupIds of duplicateGroups) {
-        const result = await this.mergeDuplicateGroup(groupIds);
+    let firstFailure: { failure: unknown } | undefined;
+    for (const groupIds of duplicateGroups) {
+      await tx.$executeRaw`SAVEPOINT patient_merge_group`;
+      try {
+        const result = await this.mergeDuplicateGroup(tx, groupIds);
         if (result.archivedPatients > 0) {
           duplicateGroupsMerged += 1;
           patientsArchived += result.archivedPatients;
           visitsRenumbered += result.visitsRenumbered;
         }
+      } catch (error) {
+        await tx.$executeRaw`ROLLBACK TO SAVEPOINT patient_merge_group`;
+        this.logger.error(`Merging duplicate patients ${groupIds.join(', ')} failed; going on with the next group.`, error instanceof Error ? error.stack : undefined);
+        firstFailure ??= { failure: error };
       }
-
-      this.logger.log(
-        `Duplicate patient merge job completed. Groups found=${duplicateGroups.length}, merged=${duplicateGroupsMerged}, archived=${patientsArchived}, visitsRenumbered=${visitsRenumbered}`,
-      );
-
-      return {
-        skipped: false,
-        duplicateGroupsFound: duplicateGroups.length,
-        duplicateGroupsMerged,
-        patientsArchived,
-        visitsRenumbered,
-      };
-    } catch (error) {
-      this.logger.error('Automatic duplicate patient merge job failed.', error instanceof Error ? error.stack : undefined);
-      throw error;
+      await tx.$executeRaw`RELEASE SAVEPOINT patient_merge_group`;
     }
+    return firstFailure ?? {
+      skipped: false,
+      duplicateGroupsFound: duplicateGroups.length,
+      duplicateGroupsMerged,
+      patientsArchived,
+      visitsRenumbered,
+    };
   }
 
   /**
    * @cc [owner:nareshshah139,label:atomicity] merge-group-all-or-nothing
-   * Each duplicate group MUST merge in one transaction: if any step fails, no linked row moves,
+   * Each duplicate group MUST merge atomically: if any step fails, no linked row moves,
    * no patient is archived or patched, no visit is renumbered, and the run rejects with that error.
    */
-  private async mergeDuplicateGroup(groupIds: string[]): Promise<{ archivedPatients: number; visitsRenumbered: number }> {
-    return this.prisma.$transaction(async (tx) => {
-      const patients = await tx.patient.findMany({
-        where: {
-          id: { in: groupIds },
-          isArchived: false,
-        },
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      });
-
-      if (patients.length < 2) {
-        return { archivedPatients: 0, visitsRenumbered: 0 };
-      }
-
-      let canonical = patients[0];
-      const duplicates = patients.slice(1);
-      let archivedPatients = 0;
-
-      for (const duplicate of duplicates) {
-        canonical = await this.mergePatientIntoCanonical(tx, canonical, duplicate);
-        archivedPatients += 1;
-      }
-
-      const visitsRenumbered = await this.renumberVisitsForPatient(tx, canonical.id);
-      return { archivedPatients, visitsRenumbered };
+  private async mergeDuplicateGroup(
+    tx: Prisma.TransactionClient,
+    groupIds: string[],
+  ): Promise<{ archivedPatients: number; visitsRenumbered: number }> {
+    const patients = await tx.patient.findMany({
+      where: {
+        id: { in: groupIds },
+        isArchived: false,
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
+
+    if (patients.length < 2) {
+      return { archivedPatients: 0, visitsRenumbered: 0 };
+    }
+
+    if (new Set(patients.map((patient) => abhaKey(patient.abhaId)).filter(Boolean)).size > 1) {
+      this.logger.warn(
+        `Skipping duplicate patients ${patients.map((patient) => patient.id).join(', ')}: they carry different ABHA IDs, so they may be different people.`,
+      );
+      return { archivedPatients: 0, visitsRenumbered: 0 };
+    }
+
+    let canonical = patients[0];
+    const duplicates = patients.slice(1);
+    let archivedPatients = 0;
+
+    for (const duplicate of duplicates) {
+      canonical = await this.mergePatientIntoCanonical(tx, canonical, duplicate);
+      archivedPatients += 1;
+    }
+
+    const visitsRenumbered = await this.renumberVisitsForPatient(tx, canonical.id);
+    return { archivedPatients, visitsRenumbered };
   }
 
   /**
@@ -173,15 +191,18 @@ export class PatientDeduplicationService {
    * repointed here or added to the reviewed exclusions in patient-merge.coverage.spec.ts.
    */
   /**
-   * @cc [owner:nareshshah139,label:integrity;target] merge-repoints-unlinked-patient-ids
+   * @cc [owner:nareshshah139,label:integrity] merge-repoints-unlinked-patient-ids
    * Rows that store a patientId without a Prisma relation (PharmacyDispenseTask) MUST also move to
-   * the kept patient. This is a target obligation, not a pass claim.
+   * the kept patient.
    */
   private async mergePatientIntoCanonical(
     tx: Prisma.TransactionClient,
     canonical: Patient,
     duplicate: Patient,
   ): Promise<Patient> {
+    await tx.$executeRaw`
+      SELECT id FROM patients WHERE id = ${duplicate.id} FOR NO KEY UPDATE
+    `;
     const canonicalPatch = this.buildCanonicalPatch(canonical, duplicate);
     const movePortalUserId = !canonical.portalUserId && duplicate.portalUserId ? duplicate.portalUserId : null;
 
@@ -202,6 +223,13 @@ export class PatientDeduplicationService {
       canonicalPatch.portalUser = { connect: { id: movePortalUserId } };
     }
 
+    const releasedIdentifiers: Prisma.PatientUpdateInput = {};
+    if (canonicalPatch.abhaId) releasedIdentifiers.abhaId = null;
+    if (canonicalPatch.patientCode) releasedIdentifiers.patientCode = null;
+    if (Object.keys(releasedIdentifiers).length > 0) {
+      await tx.patient.update({ where: { id: duplicate.id }, data: releasedIdentifiers });
+    }
+
     if (Object.keys(canonicalPatch).length > 0) {
       canonical = await tx.patient.update({
         where: { id: canonical.id },
@@ -209,19 +237,19 @@ export class PatientDeduplicationService {
       });
     }
 
-    await Promise.all([
-      tx.appointment.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
-      tx.visit.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
-      tx.consent.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
-      tx.deviceLog.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
-      tx.invoice.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
-      tx.labOrder.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
-      tx.newInvoice.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
-      tx.referral.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
-      tx.pharmacyInvoice.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
-      tx.draftAttachment.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
-      tx.experimentAssignment.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } }),
-    ]);
+    const move = { where: { patientId: duplicate.id }, data: { patientId: canonical.id } };
+    await tx.appointment.updateMany(move);
+    await tx.visit.updateMany(move);
+    await tx.consent.updateMany(move);
+    await tx.deviceLog.updateMany(move);
+    await tx.invoice.updateMany(move);
+    await tx.labOrder.updateMany(move);
+    await tx.newInvoice.updateMany(move);
+    await tx.referral.updateMany(move);
+    await tx.pharmacyInvoice.updateMany(move);
+    await tx.draftAttachment.updateMany(move);
+    await tx.experimentAssignment.updateMany(move);
+    await tx.pharmacyDispenseTask.updateMany(move);
 
     await tx.patient.update({
       where: { id: duplicate.id },
@@ -308,30 +336,15 @@ export class PatientDeduplicationService {
   }
 
   private buildDuplicateKey(candidate: DuplicatePatientCandidate): string | null {
-    const normalizedPhone = this.normalizePhone(candidate.phone);
-    const normalizedName = this.normalizeName(candidate.name);
-    if (!normalizedPhone || !normalizedName) return null;
-    if (normalizedPhone.length < 7) return null;
-    return `${candidate.branchId}:${normalizedPhone}:${normalizedName}`;
-  }
-
-  private normalizePhone(phone: string | null | undefined): string {
-    return String(phone || '').replace(/\D/g, '');
-  }
-
-  private normalizeName(name: string | null | undefined): string {
-    return String(name || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .replace(/\s+/g, ' ');
+    const identity = patientIdentity(candidate.name, candidate.phone);
+    return identity && `${candidate.branchId}:${identity.phone}:${identity.name}`;
   }
 
   private buildCanonicalPatch(canonical: Patient, duplicate: Patient): Prisma.PatientUpdateInput {
     const patch: Prisma.PatientUpdateInput = {};
 
     this.assignIfMissing(patch, 'patientCode', canonical.patientCode, duplicate.patientCode);
-    this.assignIfMissing(patch, 'abhaId', canonical.abhaId, duplicate.abhaId);
+    if (!abhaKey(canonical.abhaId) && abhaKey(duplicate.abhaId)) patch.abhaId = duplicate.abhaId;
     this.assignIfMissing(patch, 'email', canonical.email, duplicate.email);
     this.assignIfMissing(patch, 'address', canonical.address, duplicate.address);
     this.assignIfMissing(patch, 'city', canonical.city, duplicate.city);
