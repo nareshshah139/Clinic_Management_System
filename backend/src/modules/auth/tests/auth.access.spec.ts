@@ -3,6 +3,7 @@ import { INestApplication } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule, JwtService } from '@nestjs/jwt';
+import { Prisma } from '@prisma/client';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -49,6 +50,12 @@ describe('/auth access control', () => {
   let root: string;
   let users: Record<string, Row>;
   const future = () => new Date(Date.now() + 60_000);
+  const matchesReset = (user: Row, where: Prisma.UserWhereInput) =>
+    user.resetToken === where.resetToken &&
+    user.resetTokenExpiry !== null &&
+    user.resetTokenExpiry > (where.resetTokenExpiry as { gt: Date }).gt &&
+    user.isActive === where.isActive &&
+    user.status === where.status;
 
   const db: any = {
     user: {
@@ -60,18 +67,21 @@ describe('/auth access control', () => {
             where.email ? user.email === where.email.equals : false,
           ) ?? null,
       ),
-      updateMany: jest.fn(async ({ where, data }) => {
-        const hits = Object.values(users).filter(
-          (user) =>
-            user.resetToken === where.resetToken &&
-            user.resetTokenExpiry !== null &&
-            user.resetTokenExpiry > where.resetTokenExpiry.gt &&
-            user.isActive === where.isActive,
-        );
-        hits.forEach((user) => Object.assign(user, data));
-        return { count: hits.length };
+      findMany: jest.fn(async ({ where, take }) =>
+        Object.values(users).filter((user) => matchesReset(user, where)).slice(0, take),
+      ),
+      update: jest.fn(async ({ where, data }) => {
+        const user = users[where.id];
+        if (!user || !matchesReset(user, where)) {
+          throw new Prisma.PrismaClientKnownRequestError('No matching user', {
+            code: 'P2025',
+            clientVersion: Prisma.prismaVersion.client,
+          });
+        }
+        return Object.assign(user, data);
       }),
     },
+    $transaction: jest.fn(async (work) => work(db)),
   };
   const as = (id: string) => ({
     Authorization: `Bearer ${jwt.sign({ sub: id, role: users[id].role, branchId: 'branch', email: users[id].email, pwdStamp: passwordStamp(users[id].password) })}`,
@@ -280,12 +290,24 @@ describe('/auth access control', () => {
       expect(users.pharmacist.resetToken).toBe(hashCode('EXPIREDX'));
     });
 
+    it('rejects an ambiguous code without changing either account', async () => {
+      users.doctor.resetToken = users.reception.resetToken;
+      users.doctor.resetTokenExpiry = future();
+      const before = { doctor: { ...users.doctor }, reception: { ...users.reception } };
+
+      const res = await reset('ABCDEFGH').expect(400);
+      expect(res.body.message).toBe(
+        'This reset code is invalid or has expired. Ask an admin for a new one.',
+      );
+      expect({ doctor: users.doctor, reception: users.reception }).toEqual(before);
+    });
+
     it('rejects a malformed body before touching any user', async () => {
       await request(app.getHttpServer())
         .post('/auth/reset-password')
         .send({ code: 'ABC', password: 'short', confirmPassword: 'short' })
         .expect(400);
-      expect(db.user.updateMany).not.toHaveBeenCalled();
+      expect(db.user.update).not.toHaveBeenCalled();
     });
 
     it('allows five attempts a minute and then answers 429', async () => {
