@@ -1,4 +1,3 @@
-import { Authenticated } from '../../shared/decorators/roles.decorator';
 import {
   Controller,
   Get,
@@ -13,7 +12,7 @@ import { ApiTags, ApiBearerAuth, ApiOperation, ApiResponse } from '@nestjs/swagg
 import { AuditLogsService } from './audit-logs.service';
 import { QueryAuditLogsDto } from './dto/query-audit-logs.dto';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
-import { Roles } from '../../shared/decorators/roles.decorator';
+import { Authenticated, EnforceListedRoles, Roles } from '../../shared/decorators/roles.decorator';
 import { Permissions } from '../../shared/decorators/permissions.decorator';
 import { UserRole } from '@prisma/client';
 
@@ -28,14 +27,14 @@ interface AuthenticatedRequest extends Request {
 
 /**
  * @cc [owner:nareshshah139,label:security] audit-log-route-roles
- * Audit log routes are read-only. List, statistics, export, user and single-entry reads MUST list
- * ADMIN and OWNER, the entity history read also DOCTOR, and my-activity MUST admit any
- * authenticated user but only ever return that user's own entries. The role guard admits
- * DOCTOR to every route today, which this contract does not remove; other roles MUST be refused.
+ * Audit log routes are read-only. List, statistics, export, user and single-entry reads MUST
+ * admit only ADMIN and OWNER. Entity history MUST also admit DOCTOR. My-activity MUST admit
+ * any authenticated user but only ever return that user's own entries.
  */
 @ApiTags('Audit Logs')
 @Controller('audit-logs')
 @UseGuards(JwtAuthGuard)
+@EnforceListedRoles()
 @ApiBearerAuth()
 export class AuditLogsController {
   constructor(private readonly auditLogsService: AuditLogsService) {}
@@ -132,4 +131,3 @@ export class AuditLogsController {
     return this.auditLogsService.findOne(id, req.user.branchId);
   }
 }
-

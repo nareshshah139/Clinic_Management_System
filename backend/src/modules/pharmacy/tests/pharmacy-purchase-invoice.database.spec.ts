@@ -128,7 +128,7 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     } });
     const reopened = await service.findOne(saved.id, branchId);
     expect(reopened).toMatchObject({ status: 'DRAFT', unresolvedOcrFlags: 0, reconciliationIssues: [] });
-    await service.markReviewed(saved.id, { expectedUpdatedAt: reopened.updatedAt.toISOString() }, branchId);
+    await service.markReviewed(saved.id, { expectedUpdatedAt: reopened.updatedAt.toISOString() }, branchId, userId);
     expect(await prisma.stockTransaction.count({ where: { branchId } })).toBe(0);
     const committed = await service.commitStock(saved.id, branchId, userId);
     expect(committed.status).toBe('STOCK_COMMITTED');

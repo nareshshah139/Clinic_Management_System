@@ -1327,8 +1327,11 @@ export class PharmacyPurchaseInvoiceService {
     id: string,
     dto: ReviewPharmacyPurchaseInvoiceDto,
     branchId: string,
-    userId?: string,
+    userId: string,
   ) {
+    if (typeof userId !== 'string' || !userId.trim()) {
+      throw new BadRequestException('A reviewer is required to review a purchase invoice');
+    }
     const expectedUpdatedAt = this.parseDate(dto.expectedUpdatedAt ?? '', 'expectedUpdatedAt');
     return this.prisma.$transaction(async (prismaAny: any) => {
     const invoice = await prismaAny.pharmacyPurchaseInvoice.findFirst({
