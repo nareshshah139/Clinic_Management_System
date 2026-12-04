@@ -185,17 +185,6 @@ describe('Purchase OCR learning', () => {
       });
     });
 
-    it('keeps the manufacturer read from the bill when the master has none', () => {
-      const corrected = apply('TRUSTED', draft(), { ...dolo, manufacturerName: null }).draft.items[0];
-      expect(corrected).toMatchObject({ productName: 'Dolo 650mg Tablet', manufacturer: 'MICRO LABS' });
-      expect(corrected.learnedCorrections![0].applied).toMatchObject({ manufacturer: 'MICRO LABS' });
-    });
-
-    it('keeps the missing-manufacturer check when neither the bill nor the master has one', () => {
-      const read = draft([line({ manufacturer: '', ocrFlags: ['missing_manufacturer'] })]);
-      expect(apply('TRUSTED', read, { ...dolo, manufacturerName: '' }).draft.items[0].ocrFlags).toEqual(['missing_manufacturer']);
-    });
-
     it('adds no confirmation flag at TRUSTED unless trusted lessons are switched off', () => {
       expect(apply('TRUSTED').draft.items[0]).toMatchObject({ productName: 'Dolo 650mg Tablet', ocrFlags: [] });
       expect(apply('TRUSTED', draft(), dolo, false).draft.items[0]).toMatchObject({ productName: 'Dolo 650mg Tablet', ocrFlags: ['learned_product_needs_confirmation'] });

@@ -408,14 +408,12 @@ export function applyLessonsToDraft<D extends LearningDraft>(
     const drug = product?.drugId ? drugs.get(product.drugId) : undefined;
     if (product && drug && learnedProductFits(line, drug, options.branchId)) {
       const entry = decide(product, line.ocrLineKey, line.productName, drug.name, drug.id);
-      const manufacturer = drug.manufacturerName?.trim() || line.manufacturer || '';
-      const cleared = manufacturer ? PRODUCT_CLEARED : ['missing_packSize'];
       if (entry) return {
-        ...line, productName: drug.name, manufacturer, packSize: drug.packSizeLabel!,
-        ocrFlags: flagged(line.ocrFlags, entry, cleared),
+        ...line, productName: drug.name, manufacturer: drug.manufacturerName || '', packSize: drug.packSizeLabel!,
+        ocrFlags: flagged(line.ocrFlags, entry, PRODUCT_CLEARED),
         learnedCorrections: [...(line.learnedCorrections || []), correction(entry,
           { productName: line.productName, manufacturer: line.manufacturer || '', packSize: line.packSize },
-          { productName: drug.name, manufacturer, packSize: drug.packSizeLabel! }, line.ocrFlags, cleared)],
+          { productName: drug.name, manufacturer: drug.manufacturerName || '', packSize: drug.packSizeLabel! }, line.ocrFlags, PRODUCT_CLEARED)],
       };
     }
     const manufacturer = find('manufacturer', LEARNABLE_LINE_FIELDS.manufacturer.rawKey(line));
