@@ -61,6 +61,8 @@ type PurchaseValidationResult = {
   reconciliationIssues: string[];
 };
 
+type OcrPages = { imageDataUrls: string[]; pageCount: number; flags: string[] };
+type PreparedOcrUpload = Express.Multer.File & { ocrPages?: OcrPages };
 type PurchaseAutomationStatus = 'NOT_SAVED' | 'SAVED_FOR_REVIEW' | 'STOCK_COMMITTED' | 'DUPLICATE';
 type PurchaseAutomationResult = { invoice: any; automation: { status: PurchaseAutomationStatus; issues: string[] } };
 
@@ -489,14 +491,20 @@ export class PharmacyPurchaseInvoiceService {
    */
   async extractMany(files: Express.Multer.File[], branchId: string, userId: string, automate = false, receivedDate?: string, canReadExisting = false, fence?: PurchaseImportFence) {
     if (!files?.length || files.length > 10 || files.reduce((n,f)=>n+f.size,0)>100*1024*1024) throw new BadRequestException('Choose 1–10 files totalling at most 100 MB');
+    const maxPages = this.ocrMaxPages();
+    if (files.length > maxPages) throw this.pageLimitError(files.length, maxPages);
     if (files.length === 1) return automate ? this.importFromDocument(files[0],branchId,userId,receivedDate,[],canReadExisting,fence) : this.extractDraftFromDocument(files[0],branchId,userId);
     const originals=[] as any[];for(const file of files)originals.push(await this.archiveOriginal(file,branchId,userId));
     if(originals.some(d=>d.purchaseInvoiceId))throw new ConflictException('A selected original is already linked to an invoice. Open that invoice from the register.');
-    const PDFDocument=require('pdfkit');const pdf=new PDFDocument({autoFirstPage:false,info:{Title:'Assembled invoice pages'}}),chunks:Buffer[]=[];
-    const complete=new Promise<Buffer>((resolve,reject)=>{pdf.on('data',(c:Buffer)=>chunks.push(c));pdf.on('end',()=>resolve(Buffer.concat(chunks)));pdf.on('error',reject)});
-    for(const file of files){const pages=await this.buildOcrImageDataUrls(file);for(const dataUrl of pages.imageDataUrls){const data=Buffer.from(dataUrl.split(',')[1],'base64'),meta=await sharp(data).metadata();const width=meta.width||1200,height=meta.height||1600;pdf.addPage({size:[width,height],margin:0});pdf.image(data,0,0,{width,height});}}
-    pdf.end();const buffer=await complete;const combined={...files[0],originalname:'Combined invoice pages.pdf',mimetype:'application/pdf',buffer,size:buffer.length};
     try {
+      const rendered=[] as OcrPages[];for(const file of files)rendered.push(await this.buildOcrImageDataUrls(file));
+      const imageDataUrls=rendered.flatMap(pages=>pages.imageDataUrls);
+      const ocrPages={imageDataUrls,pageCount:imageDataUrls.length,flags:rendered.flatMap(pages=>pages.flags)};
+      if(ocrPages.pageCount>maxPages)throw this.pageLimitError(ocrPages.pageCount,maxPages);
+      const PDFDocument=require('pdfkit');const pdf=new PDFDocument({autoFirstPage:false,info:{Title:'Assembled invoice pages'}}),chunks:Buffer[]=[];
+      const complete=new Promise<Buffer>((resolve,reject)=>{pdf.on('data',(c:Buffer)=>chunks.push(c));pdf.on('end',()=>resolve(Buffer.concat(chunks)));pdf.on('error',reject)});
+      for(const dataUrl of ocrPages.imageDataUrls){const data=Buffer.from(dataUrl.split(',')[1],'base64'),meta=await sharp(data).metadata();const width=meta.width||1200,height=meta.height||1600;pdf.addPage({size:[width,height],margin:0});pdf.image(data,0,0,{width,height});}
+      pdf.end();const buffer=await complete;const combined:PreparedOcrUpload={...files[0],originalname:'Combined invoice pages.pdf',mimetype:'application/pdf',buffer,size:buffer.length,ocrPages};
       const result=automate?await this.importFromDocument(combined,branchId,userId,receivedDate,originals.map(d=>d.id),canReadExisting,fence):await this.extractDraftFromDocument(combined,branchId,userId);
       return {...result,draft:{...result.draft,sourceDocumentIds:originals.map(d=>d.id)},sourceDocuments:originals};
     } catch (error) {
@@ -2416,11 +2424,16 @@ export class PharmacyPurchaseInvoiceService {
    * OCR MUST receive every page or reject before extraction. Over-limit originals MUST remain
    * archived for complete manual transcription; a partial page set MUST NOT be posted as complete.
    */
-  private async buildOcrImageDataUrls(file: Express.Multer.File): Promise<{
-    imageDataUrls: string[];
-    pageCount: number;
-    flags: string[];
-  }> {
+  private ocrMaxPages() {
+    return this.toPositiveInt(Number(process.env.PHARMACY_PURCHASE_OCR_MAX_PAGES || 5), 5);
+  }
+
+  private pageLimitError(pageCount: number, maxPages: number) {
+    return new BadRequestException({ code: 'PURCHASE_OCR_PAGE_LIMIT', message: `This invoice has ${pageCount} pages; OCR supports at most ${maxPages}. The complete original is retained. Enter the entire invoice manually or provide a complete document within the limit.`, pageCount, maxPages });
+  }
+
+  private async buildOcrImageDataUrls(file: PreparedOcrUpload): Promise<OcrPages> {
+    if (file.ocrPages) return file.ocrPages;
     const flags: string[] = [];
     const isPdf =
       file.mimetype === 'application/pdf' ||
@@ -2428,11 +2441,9 @@ export class PharmacyPurchaseInvoiceService {
 
     if (isPdf) {
       const pages = await this.openOcrPdf(file.buffer);
-      const maxPages = this.toPositiveInt(Number(process.env.PHARMACY_PURCHASE_OCR_MAX_PAGES || 5), 5);
+      const maxPages = this.ocrMaxPages();
       if (pages.length === 0) throw new BadRequestException('PDF contains no pages');
-      if (pages.length > maxPages) {
-        throw new BadRequestException({ code: 'PURCHASE_OCR_PAGE_LIMIT', message: `This invoice has ${pages.length} pages; OCR supports at most ${maxPages}. The complete original is retained. Enter the entire invoice manually or provide a complete document within the limit.`, pageCount: pages.length, maxPages });
-      }
+      if (pages.length > maxPages) throw this.pageLimitError(pages.length, maxPages);
       const pageBuffers: Buffer[] = [];
       for await (const image of pages) pageBuffers.push(Buffer.from(image));
       if (pageBuffers.length !== pages.length) throw new BadRequestException('Some invoice pages could not be rendered. Provide a complete readable original.');
