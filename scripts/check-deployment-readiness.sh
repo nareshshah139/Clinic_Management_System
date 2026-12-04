@@ -108,13 +108,6 @@ else
     ERRORS=$((ERRORS+1))
 fi
 
-if [ -f "Dockerfile" ]; then
-    echo -e "${GREEN}✓ frontend/Dockerfile exists${NC}"
-else
-    echo -e "${RED}✗ frontend/Dockerfile missing${NC}"
-    ERRORS=$((ERRORS+1))
-fi
-
 if [ -f "railway.toml" ]; then
     echo -e "${GREEN}✓ frontend/railway.toml exists${NC}"
 else
@@ -125,12 +118,6 @@ fi
 # Check Next.js config
 if [ -f "next.config.ts" ]; then
     echo -e "${GREEN}✓ next.config.ts exists${NC}"
-    if grep -q "output.*standalone" next.config.ts; then
-        echo -e "${GREEN}✓ Next.js standalone mode enabled${NC}"
-    else
-        echo -e "${YELLOW}⚠ Next.js standalone mode not explicitly enabled${NC}"
-        WARNINGS=$((WARNINGS+1))
-    fi
 else
     echo -e "${RED}✗ next.config.ts missing${NC}"
     ERRORS=$((ERRORS+1))

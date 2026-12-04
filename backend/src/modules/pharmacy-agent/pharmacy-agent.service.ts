@@ -231,7 +231,7 @@ export class PharmacyAgentService implements OnModuleInit {
 
   @Cron(CronExpression.EVERY_5_MINUTES)
   async sweepAbandonedWork() {
-    const prisma = this.prisma as any;
+    const prisma = this.prisma;
     const cutoff = new Date(Date.now() - 2 * this.codexTimeoutMs() - 5 * 60_000);
     await prisma.pharmacyAgentRun.updateMany({
       where: { status: 'RUNNING', startedAt: { lt: cutoff } },
@@ -241,8 +241,25 @@ export class PharmacyAgentService implements OnModuleInit {
         error: 'The server stopped before this run finished.',
       },
     });
+    const abandonedClaim = {
+      status: 'PENDING_REVIEW' as const,
+      appliedAt: { lt: cutoff },
+    };
     await prisma.pharmacyAgentProposal.updateMany({
-      where: { status: 'PENDING_REVIEW', appliedAt: { lt: cutoff } },
+      where: {
+        ...abandonedClaim,
+        actions: { some: {}, every: { status: 'APPLIED' } },
+      },
+      data: { status: 'APPLIED' },
+    });
+    await prisma.pharmacyAgentProposal.updateMany({
+      where: {
+        ...abandonedClaim,
+        OR: [
+          { actions: { none: {} } },
+          { actions: { some: { status: { not: 'APPLIED' } } } },
+        ],
+      },
       data: { status: 'FAILED' },
     });
     await prisma.pharmacyAgentProposalAction.updateMany({
@@ -717,7 +734,11 @@ export class PharmacyAgentService implements OnModuleInit {
       data: { appliedBy: user.id, appliedAt: claimedAt },
     });
     if (claim.count === 0) throw new BadRequestException(PROPOSAL_REVIEWED_ELSEWHERE);
-    const claimed = { id: proposal.id, status: 'PENDING_REVIEW', appliedAt: claimedAt };
+    const claimed = {
+      id: proposalId,
+      status: 'PENDING_REVIEW' as const,
+      appliedAt: claimedAt,
+    };
 
     const results: any[] = [];
     for (const action of proposal.actions) {
@@ -752,10 +773,12 @@ export class PharmacyAgentService implements OnModuleInit {
       }
     }
 
-    await prisma.pharmacyAgentProposal.updateMany({
+    const finalized = await this.prisma.pharmacyAgentProposal.updateMany({
       where: claimed,
       data: { status: 'APPLIED', appliedAt: new Date() },
     });
+    if (finalized.count === 0)
+      throw new BadRequestException(PROPOSAL_REVIEWED_ELSEWHERE);
     const updated = await prisma.pharmacyAgentProposal.findUniqueOrThrow({
       where: { id: proposal.id },
       include: { actions: { orderBy: { createdAt: 'asc' } } },
@@ -1505,7 +1528,7 @@ export class PharmacyAgentService implements OnModuleInit {
       case 'update_drug':
         if (!action.targetId)
           throw new BadRequestException('targetId is required');
-        return this.drugService.update(action.targetId, input, user.branchId);
+        return this.drugService.update(action.targetId, input, user.branchId, user.role);
       case 'create_inventory_item': {
         const named = nameProposedItem(input);
         if ('question' in named) throw new BadRequestException(named.question);

@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { randomUUID } from 'crypto';
+import crypto = require('crypto');
 import { execFileSync } from 'child_process';
 import { resolve } from 'path';
 import * as bcrypt from 'bcrypt';
@@ -7,7 +7,7 @@ import { PasswordResetService, RESET_CODE_TTL_MS } from '../password-reset.servi
 
 const databaseTests = process.env.PASSWORD_RESET_TEST_DATABASE_URL ? describe : describe.skip;
 databaseTests('Admin-issued password reset codes on PostgreSQL', () => {
-  const schema = `password_reset_${randomUUID().replaceAll('-', '')}`;
+  const schema = `password_reset_${crypto.randomUUID().replaceAll('-', '')}`;
   let admin: PrismaClient;
   let db: PrismaClient;
   let service: PasswordResetService;
@@ -61,6 +61,32 @@ databaseTests('Admin-issued password reset codes on PostgreSQL', () => {
     const second = await service.issueResetCode(as('ADMIN'), 'reception');
     await expect(service.resetPassword(first.code, 'first-code-pass', 'first-code-pass')).rejects.toThrow('invalid or has expired');
     await service.resetPassword(second.code, 'second-code-pass', 'second-code-pass');
+  });
+
+  it('retries a generated code already assigned to the same or a different user', async () => {
+    const choices = [0, 0, 1, 0, 2].flatMap(index => Array<number>(8).fill(index));
+    const rng = jest.spyOn(crypto, 'randomInt').mockImplementation(() => choices.shift()!);
+    try {
+      const original = await service.issueResetCode(as('OWNER'), 'doctor');
+      const other = await service.issueResetCode(as('OWNER'), 'reception');
+      const replacement = await service.issueResetCode(as('OWNER'), 'doctor');
+      expect([original.code, other.code, replacement.code]).toEqual(['AAAA-AAAA', 'BBBB-BBBB', 'CCCC-CCCC']);
+      const audit = await db.auditLog.count({ where: { action: 'PASSWORD_RESET_CODE_ISSUED', entityId: 'doctor' } });
+      expect(audit).toBe(2);
+    } finally {
+      rng.mockRestore();
+    }
+  });
+
+  it('lets only one concurrent submission consume a code', async () => {
+    const { code } = await service.issueResetCode(as('OWNER'), 'reception');
+    const candidates = ['first-password', 'second-password'];
+    const results = await Promise.allSettled(candidates.map(password => service.resetPassword(code, password, password)));
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    const failed = results.find(result => result.status === 'rejected');
+    expect(failed?.reason.message).toContain('invalid or has expired');
+    const winner = candidates[results.findIndex(result => result.status === 'fulfilled')];
+    expect(await bcrypt.compare(winner, await passwordOf('reception'))).toBe(true);
   });
 
   it('rejects an expired code', async () => {

@@ -355,6 +355,15 @@ type LineAmounts = {
   total: number;
 };
 
+type ImportAttemptOutcome = { attemptId?: string; outcome?: string; invoiceId?: string | null };
+
+function liveImportAgreesWithAttempt(data: OcrExtractionResponse, attempt: ImportAttemptOutcome, attemptId: string) {
+  if (attempt.attemptId !== attemptId) return false;
+  if (data.automation?.status === "NOT_SAVED") return attempt.outcome === "NO_STOCK_WRITTEN" && attempt.invoiceId === null;
+  if (data.automation?.status === "DUPLICATE") return ["DRAFT_SAVED", "STOCK_COMMITTED"].includes(attempt.outcome || "") && !!data.invoice?.id && attempt.invoiceId === data.invoice.id;
+  return false;
+}
+
 const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 const currency = new Intl.NumberFormat("en-IN", {
@@ -2354,8 +2363,11 @@ function PurchaseInvoiceEditor({
       const importOutcome = (data as any)?.importAttempt;
       if (automate && importOutcome && dispatchedAttemptId) {
         if ((data as any).sourceDocument) setSourceDocument((data as any).sourceDocument);
-        await acceptImportOutcome(importOutcome, dispatchedAttemptId);
-        return;
+        if (!liveImportAgreesWithAttempt(data, importOutcome, dispatchedAttemptId)) {
+          await acceptImportOutcome(importOutcome, dispatchedAttemptId);
+          return;
+        }
+        setImportAttemptId(null);
       }
       const draft = data?.draft;
       if (!draft) {

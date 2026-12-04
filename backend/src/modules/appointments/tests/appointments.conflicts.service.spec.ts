@@ -23,6 +23,7 @@ describe('AppointmentsService - Conflicts', () => {
       count: jest.fn(),
     },
     $executeRaw: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'patient-1' }]),
     $transaction: jest.fn(async (cb: any) => cb(mockPrisma)),
   };
 

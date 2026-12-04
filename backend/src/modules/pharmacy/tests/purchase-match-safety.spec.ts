@@ -1,0 +1,92 @@
+import { purchaseMatchMismatches } from '../purchase-match-safety';
+
+describe('purchase match name rule', () => {
+  const line = { productName: 'MAXRICH YU CREAM', packSize: '100 G', packUnitType: 'Tube' };
+  const saved = (name: string) => ({ name, packSizeLabel: '100 g' });
+
+  it.each(['Max Rich Yu Cream', 'MAXRICH  YU CREAM ', 'maxrich yu cream'])('does not call the saved name %p different from the invoice name', name => {
+    expect(purchaseMatchMismatches(line, saved(name))).toEqual([]);
+  });
+
+  it.each(['Maxich Yu Cream', 'Max Rich Yu Lotion', 'Max Rich Yu Cream 2'])('still calls the saved name %p different', name => {
+    expect(purchaseMatchMismatches(line, saved(name))).toContain('Product names differ');
+  });
+
+  it.each([
+    ['Thyronorm 12 5 mcg', 'Thyronorm 125 mcg'],
+    ['Syringe 1/2 mL', 'Syringe 12 mL'],
+  ])('calls %p different from %p, because a space between digits or a slash is part of the name', (invoiceName, savedName) => {
+    expect(purchaseMatchMismatches({ productName: invoiceName }, { name: savedName })).toContain('Product names differ');
+  });
+
+  it.each([['Dolo 650 Tab', 'Dolo 650 Tablet'], ['Dolo-650 Tablet', 'Dolo 650 Tablet'], ['Thyronorm 12.5 mcg', 'THYRONORM 12.5 MCG']])('keeps treating %p and %p as the same name', (invoiceName, savedName) => {
+    expect(purchaseMatchMismatches({ productName: invoiceName }, { name: savedName })).toEqual([]);
+  });
+
+  it('lets Confirm Match through for MAXRICH YU CREAM 100 G against the saved Max Rich Yu Cream, Tube of 100 g', () => {
+    expect(purchaseMatchMismatches(line, { name: 'Max Rich Yu Cream', packSizeLabel: 'Tube of 100 g' })).toEqual([]);
+  });
+
+  it.each([['100 G', '50 g'], ['5 mL', '10 mL'], ['100 G', '100 mL']])('still warns that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
+    expect(purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack })).toContain('Pack sizes or types differ');
+  });
+
+  describe('a bare leading decimal point in the pack', () => {
+    const packWarning = (invoicePack: string, savedPack: string) => purchaseMatchMismatches({ ...line, packSize: invoicePack, packUnitType: '' }, { name: line.productName, packSizeLabel: savedPack }).includes('Pack sizes or types differ');
+
+    it.each([['.5 mL', '5 mL vial'], ['5 mL vial', '.5 mL'], ['.5 g', '5 g']])('warns that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
+      expect(packWarning(invoicePack, savedPack)).toBe(true);
+    });
+
+    it.each([['.5 mL', '0.5 mL vial'], ['0.5 mL', '.5 mL vial'], ['.5 mL', '.5 mL']])('does not warn that an invoice pack of %p is not the saved pack %p', (invoicePack, savedPack) => {
+      expect(packWarning(invoicePack, savedPack)).toBe(false);
+    });
+
+    it('warns that 10.5 is not 1.5, so a full-width digit before the point is not given a zero', () => {
+      expect(packWarning('１.5 mL vial', '10.5 mL vial')).toBe(true);
+    });
+
+    it('treats a full-width 1.5 as main does, the same as 1.5', () => {
+      expect(packWarning('１.5 mL vial', '1.5 mL vial')).toBe(false);
+    });
+
+    it.each([['१.5 mL', '5 mL'], ['١.5 mL', '5 mL'], ['٣.5 mL', '5 mL'], ['१.5 mL', '0.5 mL'], ['٣.5 mL', '0.5 mL'], ['१.5 mL', '1.5 mL'], ['१.5 mL', '१.50 mL']])('warns that a pack of %p is not %p, in either position, because a digit outside 0-9 makes the packs differ unless they are the same text', (a, b) => {
+      expect(packWarning(a, b)).toBe(true);
+      expect(packWarning(b, a)).toBe(true);
+    });
+
+    it('does not warn when both packs are the same text with a digit outside 0-9', () => {
+      expect(packWarning('१.5 mL', '१.5 mL')).toBe(false);
+      expect(packWarning('٣.5 mL vial', '٣.5 mL vial')).toBe(false);
+    });
+
+    it.each([['१२ ML', '१२ mL'], ['  १२   mL ', '१२ mL'], ['१.5 ML', '१.5 mL'], ['٣.5 ML VIAL', '٣.5 mL vial']])('does not warn that a pack of %p is not %p, because only spacing and case differ', (a, b) => {
+      expect(packWarning(a, b)).toBe(false);
+      expect(packWarning(b, a)).toBe(false);
+    });
+
+    it.each([['१२ mL', '१३ mL'], ['१२ mL', '१२ g'], ['१२ mL', '१.2 mL'], ['१.5 mL', '१.50 mL']])('still warns that a pack of %p is not %p, because digits and points are compared as they are', (a, b) => {
+      expect(packWarning(a, b)).toBe(true);
+    });
+
+    it.each([['', '१२ tablets'], ['  ', '१२ tablets'], ['१२ tablets', ''], ['१२ mL', '']])('does not warn that a pack of %p is not %p, because a blank pack has nothing to compare', (a, b) => {
+      expect(packWarning(a, b)).toBe(false);
+    });
+
+    it.each([['१.5 mL', '0.5 mL'], ['१.5 mL', '10.5 mL'], ['٣.5 mL', '0.5 mL']])('warns that an invoice pack of %p is not the saved pack %p, because a digit in any script is not given a zero before its point', (invoicePack, savedPack) => {
+      expect(packWarning(invoicePack, savedPack)).toBe(true);
+    });
+
+    it.each([['².5 mL', '20.5 mL'], ['².5 mL', '2.0 mL'], ['⁰.5 mL', '5 mL']])('warns that an invoice pack of %p is not the saved pack %p, because a superscript is a digit', (invoicePack, savedPack) => {
+      expect(packWarning(invoicePack, savedPack)).toBe(true);
+    });
+
+    it.each([['².5 mL', '2.5 mL'], ['．5 mL', '.5 mL'], ['．5 mL', '0.5 mL'], ['.5 mL', '．5 mL']])('does not warn that an invoice pack of %p is not the saved pack %p, because compatibility characters read as their plain forms', (invoicePack, savedPack) => {
+      expect(packWarning(invoicePack, savedPack)).toBe(false);
+    });
+
+    it('warns on Aquapure Gel .5 mL against Aqua Pure Gel 5 mL vial, although the names differ only in spacing', () => {
+      expect(purchaseMatchMismatches({ productName: 'Aquapure Gel', packSize: '.5 mL', packUnitType: '' }, { name: 'Aqua Pure Gel', packSizeLabel: '5 mL vial' })).toEqual(['Pack sizes or types differ']);
+    });
+  });
+});

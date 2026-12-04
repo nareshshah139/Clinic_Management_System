@@ -50,6 +50,7 @@ describe('Automatic purchase invoice intake', () => {
       inventoryItem: { findMany: jest.fn(async () => []), create: jest.fn(async () => ({ id: 'stock-1' })), update: jest.fn() },
       stockTransaction: { create: jest.fn() },
       $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn(async () => [{ id: 'drug-1' }]),
       $transaction: jest.fn(async (callback: any) => {
         const previous = structuredClone(stored);
         try { return await callback(prisma); } catch (error) { stored = previous; throw error; }
@@ -124,6 +125,13 @@ describe('Automatic purchase invoice intake', () => {
     const result = await importInvoice();
     expect(result.automation.status).toBe(status);
     expect(prisma.stockTransaction.create).toHaveBeenCalledTimes(status === 'STOCK_COMMITTED' ? 1 : 0);
+  });
+
+  it('keeps a printed Cash bill as Cash when it also prints a due date', async () => {
+    draft = (service as any).normalizeExtractedPurchaseDraft({ ...draft, billType: 'CASH', dueDate: '2026-02-01', ocrFlags: [] }, []);
+    const result = await importInvoice();
+    expect(result.automation.status).toBe('STOCK_COMMITTED');
+    expect(prisma.pharmacyPurchaseInvoice.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ billType: 'CASH' }) }));
   });
 
   it('does not require a doctor on a supplier purchase invoice', async () => {

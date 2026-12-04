@@ -154,6 +154,12 @@ export class VisitsService {
 
     // Create visit and update appointment status atomically
     const visit = await this.prisma.$transaction(async tx => {
+      const [activePatient] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM patients
+        WHERE id = ${patientId} AND "branchId" = ${branchId} AND NOT "isArchived"
+        FOR NO KEY UPDATE
+      `;
+      if (!activePatient) throw new NotFoundException('Patient not found in this branch');
       if (appointmentId) {
         await tx.$queryRaw`SELECT id FROM appointments WHERE id = ${appointmentId} FOR UPDATE`;
         const appointment = await tx.appointment.findFirst({ where: { id: appointmentId, branchId, patientId, doctorId } });

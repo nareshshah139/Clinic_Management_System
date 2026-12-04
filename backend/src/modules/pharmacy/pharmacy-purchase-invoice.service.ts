@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
 import { canonicalPurchasePack, normalizedIdentity, verifyPurchaseRead } from './purchase-invoice-identity';
+import { compactNameMatches } from './purchase-name-lookup';
 import { AppliedLesson, applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, CatalogueChange, CatalogueDrug, LearningExampleRow, lessonLookupKeys, Origin, pickOcrRead, productRawKey, PurchaseOcrRead, trustedLessonsEnabled } from './purchase-learning';
 import { forgetPurchaseLesson, LearnedBoosts, listPurchaseLessons, loadPurchaseLearnedAliases, loadPurchaseLessons, purchaseLearningMetrics, recordPurchaseOutcome } from './purchase-learning.repository';
 import { PURCHASE_INVOICE_EXTRACTION_PROMPT, PURCHASE_INVOICE_VERIFICATION_PROMPT, PURCHASE_INVOICE_SOURCE_PROMPT, PURCHASE_INVOICE_OCR_PROMPT_VERSION } from './purchase-invoice-ocr.prompts';
@@ -60,6 +61,9 @@ type PurchaseValidationResult = {
   reconciliationIssues: string[];
 };
 
+const SOURCE_BUDGET_UNDER_PROXY_TIMEOUT_MS = 240_000;
+type OcrPages = { imageDataUrls: string[]; pageCount: number; flags: string[] };
+type PreparedOcrUpload = Express.Multer.File & { ocrPages?: OcrPages };
 type PurchaseAutomationStatus = 'NOT_SAVED' | 'SAVED_FOR_REVIEW' | 'STOCK_COMMITTED' | 'DUPLICATE';
 type PurchaseAutomationResult = { invoice: any; automation: { status: PurchaseAutomationStatus; issues: string[] } };
 
@@ -240,8 +244,12 @@ export class PharmacyPurchaseInvoiceService {
     for (const item of draft.items) {
       const candidates = await this.prisma.drug.findMany({ where: { branchId, isActive: true, isDiscontinued: false,
         name: { equals: item.productName.trim(), mode: 'insensitive' } } });
-      const exact = candidates.filter(drug => canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType)
+      let exact = candidates.filter(drug => canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType)
         && (!item.manufacturer || normalizedIdentity(drug.manufacturerName) === normalizedIdentity(item.manufacturer)));
+      if (!exact.length) {
+        exact = await compactNameMatches(this.prisma, branchId, item, async ids => (await this.prisma.drug.findMany({ where: { branchId, isActive: true, isDiscontinued: false, id: { in: ids } } }))
+          .filter(drug => !item.manufacturer || normalizedIdentity(drug.manufacturerName) === normalizedIdentity(item.manufacturer)));
+      }
       if (exact.length !== 1 || !exact[0].packSizeLabel) continue;
       const drug = exact[0];
       item.manufacturer = drug.manufacturerName || '';
@@ -281,7 +289,7 @@ export class PharmacyPurchaseInvoiceService {
 
   async listUnlinkedDocuments(branchId: string) {
     return this.prisma.pharmacyPurchaseInvoiceDocument.findMany({
-      where: { branchId, purchaseInvoiceId: null }, orderBy: { createdAt: 'desc' },
+      where: { branchId, purchaseInvoiceId: null }, orderBy: { createdAt: 'desc' }, take: 20,
       select: this.documentMetadata,
     });
   }
@@ -312,7 +320,7 @@ export class PharmacyPurchaseInvoiceService {
       if (document.sourceMap) return document.sourceMap;
       // Locate older uploads without changing the saved invoice, review state or stock.
       const result = await this.extractDocumentDraft({ buffer: Buffer.from(document.data), size: document.sizeBytes,
-        mimetype: document.mimeType, originalname: document.fileName } as Express.Multer.File, branchId);
+        mimetype: document.mimeType, originalname: document.fileName } as Express.Multer.File, branchId, { verify: false });
       if (!result.sourceMap) throw new ServiceUnavailableException('Source locations could not be read. Retry or review the original without highlights.');
       const updated = await this.prisma.pharmacyPurchaseInvoiceDocument.updateMany({ where: { id, branchId, sourceMap: { equals: Prisma.DbNull } }, data: { sourceMap: result.sourceMap as any } });
       return updated.count === 1 ? result.sourceMap : (await this.getOriginalDocument(id,branchId)).sourceMap;
@@ -487,11 +495,15 @@ export class PharmacyPurchaseInvoiceService {
     if (files.length === 1) return automate ? this.importFromDocument(files[0],branchId,userId,receivedDate,[],canReadExisting,fence) : this.extractDraftFromDocument(files[0],branchId,userId);
     const originals=[] as any[];for(const file of files)originals.push(await this.archiveOriginal(file,branchId,userId));
     if(originals.some(d=>d.purchaseInvoiceId))throw new ConflictException('A selected original is already linked to an invoice. Open that invoice from the register.');
-    const PDFDocument=require('pdfkit');const pdf=new PDFDocument({autoFirstPage:false,info:{Title:'Assembled invoice pages'}}),chunks:Buffer[]=[];
-    const complete=new Promise<Buffer>((resolve,reject)=>{pdf.on('data',(c:Buffer)=>chunks.push(c));pdf.on('end',()=>resolve(Buffer.concat(chunks)));pdf.on('error',reject)});
-    for(const file of files){const pages=await this.buildOcrImageDataUrls(file);for(const dataUrl of pages.imageDataUrls){const data=Buffer.from(dataUrl.split(',')[1],'base64'),meta=await sharp(data).metadata();const width=meta.width||1200,height=meta.height||1600;pdf.addPage({size:[width,height],margin:0});pdf.image(data,0,0,{width,height});}}
-    pdf.end();const buffer=await complete;const combined={...files[0],originalname:'Combined invoice pages.pdf',mimetype:'application/pdf',buffer,size:buffer.length};
     try {
+      const rendered=[] as OcrPages[];for(const file of files)rendered.push(await this.buildOcrImageDataUrls(file));
+      const imageDataUrls=rendered.flatMap(pages=>pages.imageDataUrls);
+      const ocrPages={imageDataUrls,pageCount:imageDataUrls.length,flags:rendered.flatMap(pages=>pages.flags)};
+      const maxPages=this.ocrMaxPages();if(ocrPages.pageCount>maxPages)throw this.pageLimitError(ocrPages.pageCount,maxPages);
+      const PDFDocument=require('pdfkit');const pdf=new PDFDocument({autoFirstPage:false,info:{Title:'Assembled invoice pages'}}),chunks:Buffer[]=[];
+      const complete=new Promise<Buffer>((resolve,reject)=>{pdf.on('data',(c:Buffer)=>chunks.push(c));pdf.on('end',()=>resolve(Buffer.concat(chunks)));pdf.on('error',reject)});
+      for(const dataUrl of ocrPages.imageDataUrls){const data=Buffer.from(dataUrl.split(',')[1],'base64'),meta=await sharp(data).metadata();const width=meta.width||1200,height=meta.height||1600;pdf.addPage({size:[width,height],margin:0});pdf.image(data,0,0,{width,height});}
+      pdf.end();const buffer=await complete;const combined:PreparedOcrUpload={...files[0],originalname:'Combined invoice pages.pdf',mimetype:'application/pdf',buffer,size:buffer.length,ocrPages};
       const result=automate?await this.importFromDocument(combined,branchId,userId,receivedDate,originals.map(d=>d.id),canReadExisting,fence):await this.extractDraftFromDocument(combined,branchId,userId);
       return {...result,draft:{...result.draft,sourceDocumentIds:originals.map(d=>d.id)},sourceDocuments:originals};
     } catch (error) {
@@ -701,47 +713,51 @@ export class PharmacyPurchaseInvoiceService {
    * Acceptance: INV-11. Validation and open gaps:
    * docs/qa/inventory-workflow-contract-review.md. This is a target obligation, not a pass claim.
    */
-  async extractDocumentDraft(file: Express.Multer.File, branchId: string) {
+  async extractDocumentDraft(file: Express.Multer.File, branchId: string, { verify = true } = {}) {
     if (!file || !file.buffer || file.size <= 0) {
       throw new BadRequestException('No invoice file provided');
     }
+    const startedAt = Date.now();
     const document = await this.buildOcrImageDataUrls(file);
     const { model, reasoningEffort } = purchaseOcrCodexConfig();
-    const raw = await this.extractPurchaseInvoiceJson(document.imageDataUrls);
-    const sizes = await Promise.all(document.imageDataUrls.map(async url => {
+    const rawPromise = this.extractPurchaseInvoiceJson(document.imageDataUrls);
+    const sizes = Promise.all(document.imageDataUrls.map(async url => {
       const metadata = await sharp(Buffer.from(url.split(',')[1], 'base64')).metadata();
       return { width: metadata.width!, height: metadata.height! };
     }));
     // Geometry has no authority over invoice values, confidence or reconciliation.
     // All external passes receive only the original images, never saved invoice data.
-    const sourcePromise = readPurchaseSourcePages(document.imageDataUrls, async image => {
+    const locations = readPurchaseSourcePages(document.imageDataUrls, async image => {
       try { return this.parseJsonObject(await extractWithCodexOAuth(PURCHASE_INVOICE_SOURCE_PROMPT,[image])); }
       catch (error) {
         this.logger.warn(`Optional invoice source page unavailable: ${error instanceof HttpException ? error.message : 'invalid location response'}`);
         throw error;
       }
-    }).then(locations => {
-        const map = alignPurchaseSource(raw, locations, sizes);
+    });
+    const sourcePromise = Promise.all([rawPromise, locations, sizes]).then(([raw, located, pageSizes]) => {
+        const map = alignPurchaseSource(raw, located, pageSizes);
         return Object.keys(map.headers).length || map.rows.some(row => Object.keys(row.regions).length) ? map : undefined;
       })
       .catch(error => {
         this.logger.warn(`Optional invoice source locations unavailable: ${error instanceof HttpException ? error.message : 'invalid location response'}`);
         return undefined;
       });
+    const raw = await rawPromise;
     let draft = this.normalizeExtractedPurchaseDraft(raw, document.flags);
-    try {
+    if (verify) try {
       const verificationText = await extractWithCodexOAuth(
         PURCHASE_INVOICE_VERIFICATION_PROMPT,
         document.imageDataUrls,
       );
       draft = verifyPurchaseRead(draft, this.parseJsonObject(verificationText));
-    } catch {
+    } catch (error) {
+      this.logger.warn(`Purchase OCR independent read unavailable: ${error instanceof Error ? error.message : 'unknown error'}`);
       draft.ocrFlags = [...(draft.ocrFlags || []), 'independent_read_unavailable_review_critical_fields'];
     }
 
     return {
       draft,
-      sourceMap: await sourcePromise,
+      sourceMap: await this.withinSourceBudget(sourcePromise, startedAt),
       extraction: {
         source: PharmacyPurchaseInvoiceSourceDto.OCR,
         model,
@@ -1356,6 +1372,12 @@ export class PharmacyPurchaseInvoiceService {
       throw new BadRequestException({ code: 'PURCHASE_REVIEW_REQUIRED', message: `Resolve reconciliation issues before review: ${issues.join('; ')}`, issues: issues.map((message: string) => ({ message })) });
     }
 
+    const withoutMrp = current.items.filter((item: any) => !(Number(item.mrp) > 0));
+    if (withoutMrp.length > 0) {
+      const lineIssues: { message: string; lineNumber: number }[] = withoutMrp.map((item: any) => ({ message: `${this.lineLabel(item)}: mrp is required before review`, lineNumber: item.lineNumber }));
+      throw new BadRequestException({ code: 'PURCHASE_REVIEW_REQUIRED', message: lineIssues.map(issue => issue.message).join('; '), issues: lineIssues });
+    }
+
     for (const item of invoice.items) {
       await this.resolvePurchaseLineDrug(prismaAny, item, branchId);
     }
@@ -1707,6 +1729,9 @@ export class PharmacyPurchaseInvoiceService {
         );
       }
 
+      if (!(Number(item.mrp) > 0)) {
+        throw new BadRequestException(`${lineLabel}: mrp is required before stock commit`);
+      }
       this.getPurchaseStockQuantities(item);
       const expiryDate = this.getExpiryDate(item);
       if (this.isExpired(expiryDate)) {
@@ -1933,6 +1958,25 @@ export class PharmacyPurchaseInvoiceService {
     item: any,
     branchId: string,
   ) {
+    const sameManufacturer = item.manufacturer?.trim() ? { manufacturerName: {
+      equals: item.manufacturer.trim(),
+      mode: 'insensitive',
+    } } : {};
+    const select = {
+      id: true,
+      name: true,
+      price: true,
+      manufacturerName: true,
+      type: true,
+      requiresPrescription: true,
+      packSizeLabel: true,
+      composition1: true,
+      category: true,
+      dosageForm: true,
+      strength: true,
+      minStockLevel: true,
+      maxStockLevel: true,
+    };
     const rawCandidates = await tx.drug.findMany({
       where: {
         branchId,
@@ -1942,29 +1986,17 @@ export class PharmacyPurchaseInvoiceService {
           equals: item.productName.trim(),
           mode: 'insensitive',
         },
-        ...(item.manufacturer?.trim() ? { manufacturerName: {
-          equals: item.manufacturer.trim(),
-          mode: 'insensitive',
-        } } : {}),
+        ...sameManufacturer,
       },
-      select: {
-        id: true,
-        name: true,
-        price: true,
-        manufacturerName: true,
-        type: true,
-        requiresPrescription: true,
-        packSizeLabel: true,
-        composition1: true,
-        category: true,
-        dosageForm: true,
-        strength: true,
-        minStockLevel: true,
-        maxStockLevel: true,
-      },
+      select,
     });
 
-    const candidates = rawCandidates.filter((drug: any) => canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType));
+    let candidates = rawCandidates.filter((drug: any) => canonicalPurchasePack(drug.packSizeLabel || '') === canonicalPurchasePack(item.packSize, item.packUnitType));
+    if (candidates.length === 0) {
+      candidates = await compactNameMatches<any>(tx, branchId, item, ids => tx.drug.findMany({
+        where: { branchId, isActive: true, isDiscontinued: false, id: { in: ids }, ...sameManufacturer }, select,
+      }));
+    }
     if (candidates.length === 0) return { state: 'missing' as const };
     if (candidates.length > 1) return { state: 'ambiguous' as const };
     const drug = candidates[0];
@@ -2404,11 +2436,26 @@ export class PharmacyPurchaseInvoiceService {
    * OCR MUST receive every page or reject before extraction. Over-limit originals MUST remain
    * archived for complete manual transcription; a partial page set MUST NOT be posted as complete.
    */
-  private async buildOcrImageDataUrls(file: Express.Multer.File): Promise<{
-    imageDataUrls: string[];
-    pageCount: number;
-    flags: string[];
-  }> {
+  private async withinSourceBudget<T>(sourcePromise: Promise<T | undefined>, startedAt: number) {
+    const budget = this.toPositiveInt(Number(process.env.PHARMACY_PURCHASE_SOURCE_BUDGET_MS || SOURCE_BUDGET_UNDER_PROXY_TIMEOUT_MS), SOURCE_BUDGET_UNDER_PROXY_TIMEOUT_MS);
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<undefined>(resolve => { timer = setTimeout(() => {
+      this.logger.warn('Optional invoice source locations skipped: time budget exceeded');
+      resolve(undefined);
+    }, Math.max(0, budget - (Date.now() - startedAt))); });
+    try { return await Promise.race([sourcePromise, expired]); } finally { clearTimeout(timer); }
+  }
+
+  private ocrMaxPages() {
+    return this.toPositiveInt(Number(process.env.PHARMACY_PURCHASE_OCR_MAX_PAGES || 5), 5);
+  }
+
+  private pageLimitError(pageCount: number, maxPages: number) {
+    return new BadRequestException({ code: 'PURCHASE_OCR_PAGE_LIMIT', message: `This invoice has ${pageCount} pages; OCR supports at most ${maxPages}. The complete original is retained. Enter the entire invoice manually or provide a complete document within the limit.`, pageCount, maxPages });
+  }
+
+  private async buildOcrImageDataUrls(file: PreparedOcrUpload): Promise<OcrPages> {
+    if (file.ocrPages) return file.ocrPages;
     const flags: string[] = [];
     const isPdf =
       file.mimetype === 'application/pdf' ||
@@ -2416,11 +2463,9 @@ export class PharmacyPurchaseInvoiceService {
 
     if (isPdf) {
       const pages = await this.openOcrPdf(file.buffer);
-      const maxPages = this.toPositiveInt(Number(process.env.PHARMACY_PURCHASE_OCR_MAX_PAGES || 5), 5);
+      const maxPages = this.ocrMaxPages();
       if (pages.length === 0) throw new BadRequestException('PDF contains no pages');
-      if (pages.length > maxPages) {
-        throw new BadRequestException({ code: 'PURCHASE_OCR_PAGE_LIMIT', message: `This invoice has ${pages.length} pages; OCR supports at most ${maxPages}. The complete original is retained. Enter the entire invoice manually or provide a complete document within the limit.`, pageCount: pages.length, maxPages });
-      }
+      if (pages.length > maxPages) throw this.pageLimitError(pages.length, maxPages);
       const pageBuffers: Buffer[] = [];
       for await (const image of pages) pageBuffers.push(Buffer.from(image));
       if (pageBuffers.length !== pages.length) throw new BadRequestException('Some invoice pages could not be rendered. Provide a complete readable original.');
@@ -2516,7 +2561,7 @@ export class PharmacyPurchaseInvoiceService {
     const invoiceDate = this.normalizeDateString(raw?.invoiceDate);
     const goodsReceivedDate = this.normalizeDateString(raw?.goodsReceivedDate);
     const dueDate = this.normalizeDateString(raw?.dueDate);
-    const billType = this.normalizeBillType(raw?.billType, dueDate);
+    const billType = this.normalizeBillType(raw?.billType);
     const printedTerms = this.cleanString(raw?.billType).toUpperCase();
     if (printedTerms && !['CASH', 'CREDIT'].includes(printedTerms)) flags.push('uncertain_bill_type');
     const distributorGstin = this.cleanString(raw?.distributorGstin).toUpperCase();
@@ -2674,6 +2719,7 @@ export class PharmacyPurchaseInvoiceService {
       ['batchNumber', batchNumber],
       ['expiry', expiry.month && expiry.year],
       ['quantityPurchased', raw?.quantityPurchased ?? raw?.paidQuantity ?? raw?.quantity ?? raw?.qty],
+      ['mrp', raw?.mrp],
       ['purchaseRate', raw?.purchaseRate ?? raw?.rate ?? raw?.ptr],
       ['taxableAmount', raw?.taxableAmount ?? raw?.taxableValue],
     ]) {
@@ -2716,12 +2762,9 @@ export class PharmacyPurchaseInvoiceService {
     };
   }
 
-  private normalizeBillType(
-    value: unknown,
-    dueDate?: string,
-  ): PharmacyPurchaseBillTypeDto {
+  private normalizeBillType(value: unknown): PharmacyPurchaseBillTypeDto {
     const raw = this.cleanString(value).toUpperCase();
-    return raw.includes('CASH') && !raw.includes('CREDIT') && !dueDate
+    return raw.includes('CASH') && !raw.includes('CREDIT')
       ? PharmacyPurchaseBillTypeDto.CASH
       : PharmacyPurchaseBillTypeDto.CREDIT;
   }
@@ -2743,7 +2786,7 @@ export class PharmacyPurchaseInvoiceService {
       return this.datePartsToInput(year, Number(dmy[2]), Number(dmy[1]));
     }
     const parsed = new Date(raw);
-    return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString().slice(0, 10);
+    return Number.isNaN(parsed.getTime()) ? undefined : this.datePartsToInput(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
   }
 
   private datePartsToInput(
@@ -2978,6 +3021,7 @@ export class PharmacyPurchaseInvoiceService {
     for (const field of ['productName', 'packSize', 'packUnitType', 'hsnCode', 'batchNumber'] as const) {
       if (!item[field]?.trim()) issues.push(`${lineLabel}: ${field} is required before review`);
     }
+    if (!(Number(item.mrp) > 0)) issues.push(`${lineLabel}: mrp is required before review`);
     const quantityPurchased = Number(item.quantityPurchased);
     const freeQuantity = Number(item.freeQuantity ?? 0);
     if (quantityPurchased + freeQuantity <= 0) {

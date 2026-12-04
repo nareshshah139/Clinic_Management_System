@@ -37,10 +37,10 @@ describe('Automatic intake HTTP permissions', () => {
   });
   afterAll(async () => { await app?.close(); });
   beforeEach(() => { role = 'RECEPTION'; permissions = [...required]; jest.clearAllMocks(); service.capabilities.mockResolvedValue({read:true}); });
-  const upload = () => request(app.getHttpServer()).post('/pharmacy/purchase-invoices/ocr/import')
+  const upload = (route: 'ocr/import' | 'ocr/pages/import' = 'ocr/import') => request(app.getHttpServer()).post(`/pharmacy/purchase-invoices/${route}`)
     .field('attemptId', '12345678-1234-4234-8234-123456789abc')
     .field('goodsReceivedDate', '2026-09-12')
-    .attach('file', Buffer.from('synthetic'), { filename: 'test.jpg', contentType: 'image/jpeg' });
+    .attach(route === 'ocr/import' ? 'file' : 'files', Buffer.from('synthetic'), { filename: 'test.jpg', contentType: 'image/jpeg' });
 
   it('requires read/create/review permission and a reason for unlinked recovery', async () => {
     const dto = { recoveryId: '12345678-1234-4234-8234-123456789abc', legacy: true, reason: 'Lost legacy response' };
@@ -166,6 +166,17 @@ describe('Automatic intake HTTP permissions', () => {
     await upload().expect(201);
     expect(service.capabilities).toHaveBeenCalledWith({id:'user-1',branchId:'branch-1',role:'RECEPTION'});
     expect(service.importWithRecovery).toHaveBeenCalledWith([expect.objectContaining({originalname:'test.jpg'})],'12345678-1234-4234-8234-123456789abc','branch-1','user-1','2026-09-12',false);
+  });
+
+  it.each(['ocr/import', 'ocr/pages/import'] as const)('allows %s with create, review and commit-stock', async (route) => {
+    await upload(route).expect(201);
+    expect(service.importWithRecovery).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(required.map(missing => ['ocr/pages/import', missing] as const))('denies %s without %s', async (route, missing) => {
+    permissions = required.filter((permission) => permission !== missing);
+    await upload(route).expect(403);
+    expect(service.importWithRecovery).not.toHaveBeenCalled();
   });
 
   it.each(required)('requires %s in addition to the other permissions', async (missing) => {

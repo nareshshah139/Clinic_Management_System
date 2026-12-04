@@ -56,6 +56,7 @@ describe('PatientDeduplicationService', () => {
   });
 
   const createTxMock = () => ({
+    $executeRaw: jest.fn(),
     patient: {
       findMany: jest.fn(),
       update: jest.fn(),
@@ -123,7 +124,22 @@ describe('PatientDeduplicationService', () => {
     });
 
     const tx = createTxMock();
-    tx.patient.findMany.mockResolvedValue([canonical, duplicate]);
+    tx.patient.findMany.mockResolvedValueOnce([
+      {
+        id: canonical.id,
+        branchId: canonical.branchId,
+        name: canonical.name,
+        phone: canonical.phone,
+        createdAt: canonical.createdAt,
+      },
+      {
+        id: duplicate.id,
+        branchId: duplicate.branchId,
+        name: duplicate.name,
+        phone: duplicate.phone,
+        createdAt: duplicate.createdAt,
+      },
+    ]).mockResolvedValue([canonical, duplicate]);
     tx.patient.update.mockImplementation(async ({ where, data }: any) => ({
       ...(where.id === canonical.id ? canonical : duplicate),
       ...data,
@@ -147,24 +163,6 @@ describe('PatientDeduplicationService', () => {
     const prisma = {
       $queryRaw: jest.fn().mockResolvedValueOnce([{ locked: true }]),
       $transaction: jest.fn(async (fn: any) => fn({ ...tx, $queryRaw: prisma.$queryRaw })),
-      patient: {
-        findMany: jest.fn().mockResolvedValue([
-          {
-            id: canonical.id,
-            branchId: canonical.branchId,
-            name: canonical.name,
-            phone: canonical.phone,
-            createdAt: canonical.createdAt,
-          },
-          {
-            id: duplicate.id,
-            branchId: duplicate.branchId,
-            name: duplicate.name,
-            phone: duplicate.phone,
-            createdAt: duplicate.createdAt,
-          },
-        ]),
-      },
     } as any;
 
     const service = new PatientDeduplicationService(prisma);
@@ -226,15 +224,12 @@ describe('PatientDeduplicationService', () => {
   describe('which patients count as the same person', () => {
     const groupsFound = async (people: Array<{ name: string; phone: string }>) => {
       const tx = createTxMock();
-      tx.patient.findMany.mockResolvedValue([]);
+      tx.patient.findMany.mockResolvedValueOnce(
+        people.map((person, i) => ({ id: `p${i}`, branchId: 'branch-1', createdAt: new Date(2026, 0, 1 + i), ...person })),
+      ).mockResolvedValue([]);
       const prisma = {
         $queryRaw: jest.fn().mockResolvedValueOnce([{ locked: true }]),
         $transaction: jest.fn(async (fn: any) => fn({ ...tx, $queryRaw: prisma.$queryRaw })),
-        patient: {
-          findMany: jest.fn().mockResolvedValue(
-            people.map((person, i) => ({ id: `p${i}`, branchId: 'branch-1', createdAt: new Date(2026, 0, 1 + i), ...person })),
-          ),
-        },
       } as any;
       return (await new PatientDeduplicationService(prisma).runDuplicatePatientMergeJob()).duplicateGroupsFound;
     };

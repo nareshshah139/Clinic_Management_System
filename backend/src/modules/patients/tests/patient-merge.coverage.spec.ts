@@ -45,6 +45,7 @@ async function modelsRepointedByMerge(): Promise<Set<string>> {
   const tx = new Proxy({} as Record<string, unknown>, {
     get(_, delegate: string) {
       if (delegate === '$queryRaw') return prisma.$queryRaw;
+      if (delegate === '$executeRaw') return async () => 0;
       if (delegate === 'patient')
         return {
           findMany: async () => [kept, duplicate],
@@ -70,7 +71,6 @@ async function modelsRepointedByMerge(): Promise<Set<string>> {
       .mockResolvedValueOnce([{ locked: true }])
       .mockResolvedValue([]),
     $transaction: async (fn: (client: unknown) => unknown) => fn(tx),
-    patient: { findMany: async () => [kept, duplicate] },
   };
   const summary = await new PatientDeduplicationService(
     prisma as any,
