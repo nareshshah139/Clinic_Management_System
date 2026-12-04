@@ -62,13 +62,25 @@ describe('/audit-logs access control', () => {
     return role ? req.set('x-role', role) : req;
   };
 
-  describe.each(['OWNER', 'ADMIN', 'DOCTOR'])('%s', (role) => {
+  describe.each(['OWNER', 'ADMIN'])('%s', (role) => {
     it.each([...adminOwner, entityHistory, myActivity])(
       'may read %s',
       async (path) => {
         expect((await get(path, role)).status).toBe(200);
       },
     );
+  });
+
+  describe('DOCTOR', () => {
+    it.each([entityHistory, myActivity])('may read %s', async (path) => {
+      expect((await get(path, 'DOCTOR')).status).toBe(200);
+    });
+
+    it.each(adminOwner)('may not read %s', async (path) => {
+      service.findAll.mockClear();
+      expect((await get(path, 'DOCTOR')).status).toBe(403);
+      expect(service.findAll).not.toHaveBeenCalled();
+    });
   });
 
   describe.each(['RECEPTION', 'PHARMACIST', 'NURSE', 'PATIENT'])(

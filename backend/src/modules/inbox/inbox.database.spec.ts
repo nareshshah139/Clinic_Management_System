@@ -1340,7 +1340,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       await new UsersService(db as PrismaService, {} as any).deleteUser(
         gone.id,
         branchId,
-        actor.id,
+        actor,
       );
 
       expect(await canReply(reception, thread.id)).toBe(false);
@@ -1452,7 +1452,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       const thread = await start(reception, [doctor, recipient]);
 
       await expect(
-        users().deleteUser(recipient.id, branchId, actor.id),
+        users().deleteUser(recipient.id, branchId, actor),
       ).resolves.toEqual({ message: 'User deleted successfully' });
 
       expect(
@@ -1480,7 +1480,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         .expect(201);
 
       await expect(
-        users().deleteUser(sender.id, branchId, actor.id),
+        users().deleteUser(sender.id, branchId, actor),
       ).rejects.toThrow(
         new BadRequestException(
           'Cannot delete user with inbox messages; deactivate the account instead',
@@ -1505,7 +1505,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       await db.inboxMessage.deleteMany({ where: { threadId: thread.id } });
 
       await expect(
-        users().deleteUser(creator.id, branchId, actor.id),
+        users().deleteUser(creator.id, branchId, actor),
       ).rejects.toThrow(BadRequestException);
 
       expect(

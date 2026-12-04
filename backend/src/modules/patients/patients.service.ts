@@ -560,16 +560,14 @@ export class PatientsService {
       }
 
       // Create a new PATIENT user via UsersService to reuse hashing/validations
-      const created = await this.usersService.createUser(
+      const created = await this.usersService.createPatientPortalUser(
         {
           firstName: dto.firstName,
           lastName: dto.lastName,
           email: dto.email,
           password: dto.password,
           phone: dto.phone,
-          role: UserRole.PATIENT,
-          branchId,
-        } as any,
+        },
         branchId,
       );
       userIdToLink = created.id;

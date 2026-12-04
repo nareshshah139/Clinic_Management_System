@@ -92,24 +92,32 @@ describe('route access across every controller', () => {
     ).toEqual(PUBLIC_ROUTES);
   });
 
-  it.each(['OWNER', 'ADMIN', 'DOCTOR'])(
-    'never blocks %s at the role or permission guard',
+  const blockedFor = async (role: string) => {
+    const roles = new RolesGuard(reflector);
+    const permissions = new PermissionsGuard(reflector, {
+      user: { findUnique: async () => ({ role, permissions: null }) },
+      role: { findFirst: async () => null },
+    } as any);
+    const blocked: string[] = [];
+    for (const route of routes) {
+      const user = { id: 'manager', role, branchId: 'branch' };
+      if (
+        !roles.canActivate(context(route, user)) ||
+        !(await permissions.canActivate(context(route, user)))
+      )
+        blocked.push(route.key);
+    }
+    return blocked;
+  };
+
+  it('never blocks OWNER at the role or permission guard', async () => {
+    expect(await blockedFor('OWNER')).toEqual([]);
+  });
+
+  it.each(['ADMIN', 'DOCTOR'])(
+    'blocks %s only on the reviewed routes whose role list ranks above it',
     async (role) => {
-      const roles = new RolesGuard(reflector);
-      const permissions = new PermissionsGuard(reflector, {
-        user: { findUnique: async () => ({ role, permissions: null }) },
-        role: { findFirst: async () => null },
-      } as any);
-      const blocked: string[] = [];
-      for (const route of routes) {
-        const user = { id: 'manager', role, branchId: 'branch' };
-        if (
-          !roles.canActivate(context(route, user)) ||
-          !(await permissions.canActivate(context(route, user)))
-        )
-          blocked.push(route.key);
-      }
-      expect(blocked).toEqual([]);
+      expect((await blockedFor(role)).join('\n')).toMatchSnapshot();
     },
   );
 

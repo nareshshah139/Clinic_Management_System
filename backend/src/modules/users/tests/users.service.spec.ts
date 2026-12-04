@@ -128,7 +128,7 @@ describe('UsersService', () => {
       mockPrisma.user.findFirst.mockResolvedValue(null);
       mockPrisma.user.create.mockResolvedValue(mockUser);
 
-      const result = await service.createUser(createUserDto, 'branch-123');
+      const result = await service.createUser(createUserDto, 'branch-123', { role: UserRole.OWNER });
 
       expect(result).toEqual({
         ...mockUser,
@@ -144,7 +144,7 @@ describe('UsersService', () => {
     it('should throw ConflictException if email already exists', async () => {
       mockPrisma.user.findFirst.mockResolvedValue({ id: 'existing-user' });
 
-      await expect(service.createUser(createUserDto, 'branch-123')).rejects.toThrow(
+      await expect(service.createUser(createUserDto, 'branch-123', { role: UserRole.OWNER })).rejects.toThrow(
         ConflictException,
       );
     });
@@ -154,7 +154,7 @@ describe('UsersService', () => {
         .mockResolvedValueOnce(null) // Email check passes
         .mockResolvedValueOnce({ id: 'existing-employee' }); // Employee ID check fails
 
-      await expect(service.createUser(createUserDto, 'branch-123')).rejects.toThrow(
+      await expect(service.createUser(createUserDto, 'branch-123', { role: UserRole.OWNER })).rejects.toThrow(
         ConflictException,
       );
     });
@@ -270,7 +270,7 @@ describe('UsersService', () => {
       mockPrisma.user.findFirst.mockResolvedValue(existingUser);
       mockPrisma.user.update.mockResolvedValue(updatedUser);
 
-      const result = await service.updateUser('user-123', updateUserDto, 'branch-123', 'actor-1');
+      const result = await service.updateUser('user-123', updateUserDto, 'branch-123', { id: 'actor-1', role: UserRole.OWNER });
 
       expect(result).toEqual({
         ...updatedUser,
@@ -282,7 +282,7 @@ describe('UsersService', () => {
     it('should throw NotFoundException if user not found', async () => {
       mockPrisma.user.findFirst.mockResolvedValue(null);
 
-      await expect(service.updateUser('user-123', updateUserDto, 'branch-123', 'actor-1')).rejects.toThrow(
+      await expect(service.updateUser('user-123', updateUserDto, 'branch-123', { id: 'actor-1', role: UserRole.OWNER })).rejects.toThrow(
         NotFoundException,
       );
     });
@@ -301,7 +301,7 @@ describe('UsersService', () => {
       mockPrisma.visit.count.mockResolvedValue(0);
       mockPrisma.user.delete.mockResolvedValue(mockUser);
 
-      const result = await service.deleteUser('user-123', 'branch-123', 'actor-1');
+      const result = await service.deleteUser('user-123', 'branch-123', { id: 'actor-1', role: UserRole.OWNER });
 
       expect(result).toEqual({ message: 'User deleted successfully' });
     });
@@ -309,7 +309,7 @@ describe('UsersService', () => {
     it('should throw NotFoundException if user not found', async () => {
       mockPrisma.user.findFirst.mockResolvedValue(null);
 
-      await expect(service.deleteUser('user-123', 'branch-123', 'actor-1')).rejects.toThrow(
+      await expect(service.deleteUser('user-123', 'branch-123', { id: 'actor-1', role: UserRole.OWNER })).rejects.toThrow(
         NotFoundException,
       );
     });
@@ -318,7 +318,7 @@ describe('UsersService', () => {
       mockPrisma.user.findFirst.mockResolvedValue(mockUser);
       mockPrisma.appointment.count.mockResolvedValue(1);
 
-      await expect(service.deleteUser('user-123', 'branch-123', 'actor-1')).rejects.toThrow(
+      await expect(service.deleteUser('user-123', 'branch-123', { id: 'actor-1', role: UserRole.OWNER })).rejects.toThrow(
         BadRequestException,
       );
     });

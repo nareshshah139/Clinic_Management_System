@@ -150,8 +150,7 @@ export class AuthController {
   /**
    * @cc [owner:nareshshah139,label:security] backup-owner-admin-only
    * Queueing a backup and reading its status MUST be limited to OWNER and ADMIN; DOCTOR and every
-   * other role MUST get 403 with no job queued. A backup is a whole-database dump, so this is a
-   * deliberate exception to DOCTOR passing every Roles() gate.
+   * other role MUST get 403 with no job queued. A backup is a whole-database dump.
    */
   @ApiBearerAuth()
   @Post('backup')

@@ -40,3 +40,8 @@ export const can = (role: string | null | undefined, capability: Capability): bo
   (ROLES as readonly string[]).includes(role ?? '') && ROLE_CAPABILITIES[role as Role].includes(capability);
 
 export const rolesWith = (capability: Capability): Role[] => ROLES.filter((role) => can(role, capability));
+
+const MANAGER_RANK = new Map<string, number>([['OWNER', 3], ['ADMIN', 2], ['DOCTOR', 1]]);
+
+export const canManageRole = (actor: string | null | undefined, target: string): boolean =>
+  actor === 'OWNER' || (MANAGER_RANK.get(actor ?? '') ?? 0) > (MANAGER_RANK.get(target) ?? 0);

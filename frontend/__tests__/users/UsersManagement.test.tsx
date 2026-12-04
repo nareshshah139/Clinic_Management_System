@@ -50,6 +50,7 @@ async function openMenu(name: RegExp) {
 
 describe('role options', () => {
   it('shows an Owner their own role instead of a blank select, and offers every assignable role', async () => {
+    mockViewer = { id: 'ow', role: 'OWNER' };
     render(<UsersManagement />);
     const row = (await screen.findByText('Olga Test')).closest('tr')!;
     const user = userEvent.setup();
@@ -63,7 +64,9 @@ describe('role options', () => {
 });
 
 describe('self and last-admin protection', () => {
-  it('locks role and status and explains why when editing your own account', async () => {
+  it('locks role and status and explains why when an Owner edits their own account', async () => {
+    mockViewer = { id: 'me', role: 'OWNER' };
+    api.getUsers.mockResolvedValue({ users: [person('me', 'Mina', 'OWNER'), person('o1', 'Olga', 'OWNER')] } as any);
     render(<UsersManagement />);
     const row = (await screen.findByText('Mina Test')).closest('tr')!;
     await userEvent.setup().click(within(row).getByRole('button', { name: /Edit/ }));

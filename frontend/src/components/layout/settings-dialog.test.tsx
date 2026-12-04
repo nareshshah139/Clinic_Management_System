@@ -82,10 +82,17 @@ describe('My Settings sections', () => {
     expect(api.getDoctorAvailability).not.toHaveBeenCalled();
   });
 
-  it.each(['OWNER', 'ADMIN'])('gives %s a Clinic section after Appearance', async (role) => {
-    signInAs(role);
+  it('gives OWNER a Clinic section after Appearance', async () => {
+    signInAs('OWNER');
     await openSettings();
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Appearance', 'Clinic', 'Password']);
+  });
+
+  it('never offers ADMIN the clinic details only the owner can save', async () => {
+    signInAs('ADMIN');
+    await openSettings();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Appearance', 'Password']);
+    expect(api.getClinicDetails).not.toHaveBeenCalled();
   });
 
   it('never asks a receptionist for the clinic details', async () => {
@@ -294,14 +301,14 @@ describe('Password section', () => {
 
 describe('Clinic section', () => {
   async function openClinic() {
-    signInAs('ADMIN');
+    signInAs('OWNER');
     const opened = await openSettings();
     await opened.user.click(tab(/^Clinic/));
     const name = await screen.findByLabelText('Clinic name');
     return { ...opened, name };
   }
 
-  it('shows the clinic the admin belongs to', async () => {
+  it('shows the clinic the owner belongs to', async () => {
     const { name } = await openClinic();
     expect(api.getClinicDetails).toHaveBeenCalledWith('branch-1');
     expect(name).toHaveValue('Main Dermatology Clinic');
@@ -309,7 +316,7 @@ describe('Clinic section', () => {
     expect(screen.getByRole('button', { name: 'Save clinic details' })).toBeDisabled();
   });
 
-  it('saves only the changed field, trimmed, to the admin’s own branch', async () => {
+  it('saves only the changed field, trimmed, to the owner’s own branch', async () => {
     const { user, name } = await openClinic();
     await user.clear(name);
     await user.type(name, '  Linaé Skin, Hair and Aesthetic Clinic  ');

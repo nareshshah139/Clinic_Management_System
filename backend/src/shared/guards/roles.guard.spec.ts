@@ -3,7 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { UserRole } from '@prisma/client';
 import { Authenticated, Roles } from '../decorators/roles.decorator';
 import { Permissions } from '../decorators/permissions.decorator';
-import { RolesGuard } from './roles.guard';
+import { canManageRole, RolesGuard, roleMeetsRoles } from './roles.guard';
 
 class Routes {
   @Roles(UserRole.RECEPTION) receptionOnly() {}
@@ -73,6 +73,61 @@ describe('RolesGuard', () => {
       expect(allows(Routes, 'receptionOnly', user)).toBe(false);
     },
   );
+});
+
+describe('role ranking: OWNER > ADMIN > DOCTOR > every other role', () => {
+  const { OWNER, ADMIN, DOCTOR, NURSE, RECEPTION, MANAGER, PATIENT } = UserRole;
+  const admitted = (list: UserRole[]) => Object.values(UserRole).filter((role) => roleMeetsRoles(role, list));
+
+  class RankedRoutes {
+    @Roles(UserRole.OWNER) ownerOnly() {}
+    @Roles(UserRole.OWNER, UserRole.ADMIN) ownerOrAdmin() {}
+    @Roles(UserRole.ADMIN, UserRole.RECEPTION) adminOrReception() {}
+  }
+  const guard = new RolesGuard(new Reflector());
+  const reaches = (method: keyof RankedRoutes, role: UserRole) =>
+    guard.canActivate({
+      getHandler: () => RankedRoutes.prototype[method], getClass: () => RankedRoutes,
+      switchToHttp: () => ({ getRequest: () => ({ user: { role } }) }),
+    } as unknown as ExecutionContext);
+
+  it.each([
+    ['OWNER alone', [OWNER], [OWNER]],
+    ['ADMIN alone', [ADMIN], [OWNER, ADMIN]],
+    ['OWNER and ADMIN', [OWNER, ADMIN], [OWNER, ADMIN]],
+    ['DOCTOR alone', [DOCTOR], [OWNER, ADMIN, DOCTOR]],
+    ['ADMIN and DOCTOR', [ADMIN, DOCTOR], [OWNER, ADMIN, DOCTOR]],
+    ['OWNER and RECEPTION', [OWNER, RECEPTION], [OWNER, ADMIN, DOCTOR, RECEPTION]],
+    ['ADMIN and RECEPTION', [ADMIN, RECEPTION], [OWNER, ADMIN, DOCTOR, RECEPTION]],
+    ['ADMIN, DOCTOR and MANAGER', [ADMIN, DOCTOR, MANAGER], [OWNER, ADMIN, DOCTOR, MANAGER]],
+    ['NURSE alone', [NURSE], [OWNER, ADMIN, DOCTOR, NURSE]],
+    ['PATIENT alone', [PATIENT], [OWNER, ADMIN, DOCTOR, PATIENT]],
+  ])('admits the right roles for %s', (_name, list, expected) => {
+    expect(admitted(list)).toEqual(expected);
+  });
+
+  it('lets OWNER through every role list and nobody through an empty one', () => {
+    for (const role of Object.values(UserRole)) expect(roleMeetsRoles(UserRole.OWNER, [role])).toBe(true);
+    expect(admitted([])).toEqual([]);
+    expect(roleMeetsRoles(undefined, [NURSE])).toBe(false);
+  });
+
+  it.each([
+    ['ownerOnly', [OWNER]],
+    ['ownerOrAdmin', [OWNER, ADMIN]],
+    ['adminOrReception', [OWNER, ADMIN, DOCTOR, RECEPTION]],
+  ] as const)('applies the rank to the %s route', (method, expected) => {
+    expect(Object.values(UserRole).filter((role) => reaches(method, role))).toEqual(expected);
+  });
+
+  it.each([
+    [OWNER, OWNER, true], [OWNER, ADMIN, true], [OWNER, NURSE, true],
+    [ADMIN, OWNER, false], [ADMIN, ADMIN, false], [ADMIN, DOCTOR, true], [ADMIN, NURSE, true],
+    [DOCTOR, OWNER, false], [DOCTOR, ADMIN, false], [DOCTOR, DOCTOR, false], [DOCTOR, NURSE, true],
+    [NURSE, NURSE, false], [NURSE, PATIENT, false], [undefined, NURSE, false],
+  ])('%s managing %s is %s', (actor, target, expected) => {
+    expect(canManageRole(actor, target)).toBe(expected);
+  });
 });
 
 describe('RolesGuard route declarations', () => {

@@ -1,5 +1,47 @@
 // Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
 
+exports[`route access across every controller blocks ADMIN only on the reviewed routes whose role list ranks above it 1`] = `
+"DELETE /users/branches/:id
+DELETE /users/permissions/:id
+DELETE /users/roles/:id
+PATCH /users/branches/:id
+PATCH /users/permissions/:id
+PATCH /users/roles/:id
+POST /users/branches
+POST /users/permissions
+POST /users/roles"
+`;
+
+exports[`route access across every controller blocks DOCTOR only on the reviewed routes whose role list ranks above it 1`] = `
+"DELETE /billing/invoices/:id
+DELETE /users/branches/:id
+DELETE /users/permissions/:id
+DELETE /users/roles/:id
+GET /audit-logs
+GET /audit-logs/:id
+GET /audit-logs/export
+GET /audit-logs/export/json
+GET /audit-logs/statistics
+GET /audit-logs/user/:userId
+GET /billing/fees
+GET /billing/payments/summary
+GET /billing/reports/revenue
+GET /billing/statistics
+PATCH /billing/invoices/:id
+PATCH /users/branches/:id
+PATCH /users/permissions/:id
+PATCH /users/roles/:id
+POST /appointments/bulk-update
+POST /auth/users/:id/reset-code
+POST /billing/invoices/generate-samples
+POST /billing/payments/bulk
+POST /billing/refunds
+POST /users/branches
+POST /users/permissions
+POST /users/roles
+PUT /billing/fees/:billType"
+`;
+
 exports[`route access across every controller matches the reviewed access matrix 1`] = `
 "DELETE /appointments/:id | roles: ADMIN,RECEPTION | permissions: appointments:delete
 DELETE /appointments/rooms/:roomId | roles: ADMIN,DOCTOR | permissions: rooms:manage
@@ -18,12 +60,12 @@ DELETE /prescriptions/:id | roles: DOCTOR,ADMIN,OWNER | permissions: -
 DELETE /prescriptions/assets/:id | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 DELETE /prescriptions/printer-profiles/:id | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 DELETE /prescriptions/templates/:templateId | roles: DOCTOR,ADMIN,OWNER | permissions: -
-DELETE /users/:id | roles: OWNER,ADMIN | permissions: -
-DELETE /users/branches/:id | roles: OWNER,ADMIN | permissions: -
+DELETE /users/:id | roles: OWNER,ADMIN,DOCTOR | permissions: -
+DELETE /users/branches/:id | roles: OWNER | permissions: -
 DELETE /users/me/letterhead | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 DELETE /users/me/signature | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
-DELETE /users/permissions/:id | roles: OWNER,ADMIN | permissions: -
-DELETE /users/roles/:id | roles: OWNER,ADMIN | permissions: -
+DELETE /users/permissions/:id | roles: OWNER | permissions: -
+DELETE /users/roles/:id | roles: OWNER | permissions: -
 DELETE /visits/:id | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 DELETE /visits/:id/photos/:attachmentId | roles: DOCTOR,ADMIN,OWNER | permissions: -
 DELETE /visits/:id/photos/legacy/:filename | roles: DOCTOR,ADMIN,OWNER | permissions: -
@@ -249,7 +291,7 @@ GET /stock-prediction/trends | roles: OWNER,ADMIN,MANAGER | permissions: -
 GET /users | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /users/:id | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /users/:id/letterhead | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
-GET /users/:id/permissions | roles: OWNER,ADMIN | permissions: -
+GET /users/:id/permissions | roles: OWNER,ADMIN,DOCTOR | permissions: -
 GET /users/:id/signature | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /users/branches | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 GET /users/branches/:id | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
@@ -303,14 +345,14 @@ PATCH /pharmacy/purchase-invoices/master-records/:id | roles: ADMIN,PHARMACIST,R
 PATCH /pharmacy/purchase-invoices/suppliers/:id/gstin | roles: ADMIN,PHARMACIST,RECEPTION | permissions: inventory:supplier:update & pharmacy:purchase-invoice:create|inventory:po:create
 PATCH /prescriptions/:id | roles: DOCTOR,ADMIN,OWNER | permissions: -
 PATCH /procedures/:id | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
-PATCH /users/:id | roles: OWNER,ADMIN | permissions: -
-PATCH /users/:id/permissions | roles: OWNER,ADMIN | permissions: -
+PATCH /users/:id | roles: OWNER,ADMIN,DOCTOR | permissions: -
+PATCH /users/:id/permissions | roles: OWNER,ADMIN,DOCTOR | permissions: -
 PATCH /users/:id/profile | roles: any signed-in user | permissions: -
-PATCH /users/:id/role | roles: OWNER,ADMIN | permissions: -
-PATCH /users/:id/status | roles: OWNER,ADMIN | permissions: -
-PATCH /users/branches/:id | roles: OWNER,ADMIN | permissions: -
-PATCH /users/permissions/:id | roles: OWNER,ADMIN | permissions: -
-PATCH /users/roles/:id | roles: OWNER,ADMIN | permissions: -
+PATCH /users/:id/role | roles: OWNER,ADMIN,DOCTOR | permissions: -
+PATCH /users/:id/status | roles: OWNER,ADMIN,DOCTOR | permissions: -
+PATCH /users/branches/:id | roles: OWNER | permissions: -
+PATCH /users/permissions/:id | roles: OWNER | permissions: -
+PATCH /users/roles/:id | roles: OWNER | permissions: -
 PATCH /visits/:id | roles: DOCTOR,ADMIN,OWNER | permissions: -
 PATCH /whatsapp/templates/:id | roles: ADMIN,DOCTOR | permissions: -
 POST /appointments | roles: ADMIN,DOCTOR,NURSE,RECEPTION | permissions: appointments:create
@@ -462,13 +504,13 @@ POST /prescriptions/translations | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEP
 POST /procedures | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 POST /reports/export | roles: OWNER,ADMIN,MANAGER,DOCTOR | permissions: -
 POST /stock-prediction/predictions | roles: OWNER,ADMIN,MANAGER,PHARMACIST | permissions: -
-POST /users | roles: OWNER,ADMIN | permissions: -
+POST /users | roles: OWNER,ADMIN,DOCTOR | permissions: -
 POST /users/:id/change-password | roles: any signed-in user | permissions: -
-POST /users/branches | roles: OWNER,ADMIN | permissions: -
+POST /users/branches | roles: OWNER | permissions: -
 POST /users/me/letterhead | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
 POST /users/me/signature | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
-POST /users/permissions | roles: OWNER,ADMIN | permissions: -
-POST /users/roles | roles: OWNER,ADMIN | permissions: -
+POST /users/permissions | roles: OWNER | permissions: -
+POST /users/roles | roles: OWNER | permissions: -
 POST /visits | roles: DOCTOR,ADMIN,OWNER | permissions: -
 POST /visits/:id/complete | roles: DOCTOR,ADMIN,OWNER | permissions: -
 POST /visits/:id/photos | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -
