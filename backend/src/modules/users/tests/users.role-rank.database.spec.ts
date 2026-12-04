@@ -101,6 +101,11 @@ databaseTests('user role rank on PostgreSQL', () => {
       await send('patch', `/users/${id}/status`, caller, { status: 'INACTIVE' }).expect(403);
       await send('patch', `/users/${id}/permissions`, caller, { permissions: ['reports:read'] }).expect(403);
       await send('delete', `/users/${id}`, caller).expect(403);
+      if (id !== caller) {
+        await send('patch', `/users/${id}/profile`, caller, { firstName: 'Hijacked', metadata: { whatsappPhoneNumberId: 'attacker' } }).expect(403);
+        await send('post', `/users/${id}/change-password`, caller,
+          { currentPassword: 'NO_LOGIN', newPassword: 'Password1!x', confirmPassword: 'Password1!x' }).expect(403);
+      }
       expect(await snapshot()).toEqual(before);
     });
 
@@ -117,6 +122,13 @@ databaseTests('user role rank on PostgreSQL', () => {
       await send('delete', '/users/permissions/perm', caller).expect(403);
       expect(await snapshot()).toEqual(before);
     });
+  });
+
+  it('lets a manager edit their own profile and a lower-ranked user profile', async () => {
+    await send('patch', '/users/doctor/profile', 'doctor', { firstName: 'Self' }).expect(200);
+    await send('patch', '/users/doctor2/profile', 'admin', { firstName: 'Managed' }).expect(200);
+    expect(await db.user.findMany({ where: { id: { in: ['doctor', 'doctor2'] } }, select: { id: true, firstName: true }, orderBy: { id: 'asc' } }))
+      .toEqual([{ id: 'doctor', firstName: 'Self' }, { id: 'doctor2', firstName: 'Managed' }]);
   });
 
   it('lets an admin create and assign a doctor, and a doctor create and assign a nurse', async () => {

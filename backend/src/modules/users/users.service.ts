@@ -95,7 +95,9 @@ export class UsersService {
    * @cc [owner:nareshshah139,label:security] user-writes-below-caller-role
    * Unless the caller is OWNER, creating, editing, re-roling, re-permissioning, re-statusing or
    * deleting a user MUST fail with 403 and no write when the user's current role or the requested
-   * role is the caller's own role or higher, including the caller's own record.
+   * role is the caller's own role or higher, including the caller's own record. Changing another
+   * user's profile, metadata or password follows the same rule; a caller's own profile and
+   * password stay editable.
    */
   private assertCanManage(actor: Pick<Actor, 'role'>, ...roles: Array<string | undefined>) {
     if (roles.some((role) => role !== undefined && !canManageRole(actor.role, role))) {
@@ -366,6 +368,7 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
+    if (actor.id !== id) this.assertCanManage(actor, user.role);
 
     if (!user.password) {
       throw new BadRequestException('User does not have a password set');
@@ -405,6 +408,7 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
+    if (actor.id !== id) this.assertCanManage(actor, user.role);
 
     return this.formatUser(await this.saveUser(id, { ...updateProfileDto }));
   }
