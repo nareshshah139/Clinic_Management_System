@@ -4,12 +4,6 @@ ENV NODE_ENV=production
 # ffmpeg/ffprobe: speech transcription converts browser audio and splits long recordings.
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates ffmpeg && rm -rf /var/lib/apt/lists/*
 
-FROM base AS deps
-# Install build dependencies for native modules
-RUN apt-get update && apt-get install -y python3 build-essential && rm -rf /var/lib/apt/lists/*
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
-
 FROM node:20-slim AS builder
 WORKDIR /app
 RUN apt-get update && apt-get install -y openssl python3 build-essential && rm -rf /var/lib/apt/lists/*
