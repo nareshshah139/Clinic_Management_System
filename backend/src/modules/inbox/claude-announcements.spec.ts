@@ -155,6 +155,10 @@ describe('Claude announcements endpoint', () => {
       ['a misspelt audience field', { audience: { role: [UserRole.DOCTOR] } }],
       ['a misspelt dryRun', { dry_run: true }],
       ['dryRun as text', { dryRun: 'yes' }],
+      ['a null role list', { audience: { roles: null } }],
+      ['a null branch list', { audience: { branchIds: null } }],
+      ['a null user list', { audience: { userIds: null } }],
+      ['a null dryRun', { dryRun: null }],
       ['a field the route does not know', { recipients: ['u1'] }],
     ])('answers 400 and does nothing for %s', async (_name, change) => {
       await post({ ...valid, ...change }).expect(400);
