@@ -99,7 +99,7 @@ export function parseLearningWeeks(response: unknown): LearningWeek[] {
     if (typeof week.weekStart !== 'string') return [];
     const lines = finite(week.lines) ?? 0;
     const touches = finite(week.reviewerTouches) ?? 0;
-    const per100 = finite(week.touchesPer100Lines) ?? (lines > 0 ? (touches / lines) * 100 : null);
+    const per100 = week.touchesPer100Lines === null ? null : finite(week.touchesPer100Lines) ?? (lines > 0 ? (touches / lines) * 100 : null);
     return [{ weekStart: week.weekStart, lines, touches, per100 }];
   });
 }
