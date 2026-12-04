@@ -2778,7 +2778,7 @@ export class PharmacyPurchaseInvoiceService {
       return this.datePartsToInput(year, Number(dmy[2]), Number(dmy[1]));
     }
     const parsed = new Date(raw);
-    return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString().slice(0, 10);
+    return Number.isNaN(parsed.getTime()) ? undefined : this.datePartsToInput(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
   }
 
   private datePartsToInput(
