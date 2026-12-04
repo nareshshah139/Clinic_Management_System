@@ -1,6 +1,7 @@
 import { PrismaClient, InventoryItemType, UnitType, InventoryStatus, StockStatus } from '@prisma/client';
-import * as XLSX from 'xlsx';
+import * as fs from 'fs';
 import * as path from 'path';
+import { readXlsxRows } from '../src/shared/spreadsheet/read-spreadsheet';
 
 const prisma = new PrismaClient();
 
@@ -78,10 +79,7 @@ async function main() {
   const excelPath = path.join(__dirname, '../../linae_pharmacy_prices_india.xlsx');
   console.log(`📄 Reading Excel file: ${excelPath}`);
   
-  const workbook = XLSX.readFile(excelPath);
-  const sheetName = workbook.SheetNames[0];
-  const sheet = workbook.Sheets[sheetName];
-  const data: LinaeDrugData[] = XLSX.utils.sheet_to_json(sheet);
+  const data = (await readXlsxRows(fs.readFileSync(excelPath))).rows as unknown as LinaeDrugData[];
 
   console.log(`📊 Found ${data.length} drugs to import`);
 

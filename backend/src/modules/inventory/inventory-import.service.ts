@@ -6,10 +6,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import * as XLSX from 'xlsx';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { readPackMultiplier } from '../../shared/pack-size';
+import {
+  excelSerialToDate,
+  readXlsxRows,
+  rejectLegacyXls,
+} from '../../shared/spreadsheet/read-spreadsheet';
 import {
   InventoryItemType,
   InventoryStatus,
@@ -83,9 +87,10 @@ export class InventoryImportService {
    * stock or writing an import. Preview and import use the same field parser.
    */
   async previewStarterExcel(file: Express.Multer.File | undefined) {
-    if (!file?.buffer?.length || !/\.(xlsx|xls)$/i.test(file.originalname))
+    rejectLegacyXls(file?.originalname);
+    if (!file?.buffer?.length || !/\.xlsx$/i.test(file.originalname))
       throw new BadRequestException('Choose an Excel inventory file');
-    const rows = this.readWorkbookRows(file.buffer).filter((r) =>
+    const rows = (await this.readWorkbookRows(file.buffer)).filter((r) =>
       Object.values(r).some((v) => String(v ?? '').trim()),
     );
     if (rows.length > 1000)
@@ -124,9 +129,10 @@ export class InventoryImportService {
   ) {
     if (!file?.buffer?.length)
       throw new BadRequestException('Please upload a non-empty Excel file');
-    if (!/\.(xlsx|xls)$/i.test(file.originalname || ''))
-      throw new BadRequestException('Only .xlsx and .xls files are supported');
-    const rows = this.importRows(file.buffer);
+    rejectLegacyXls(file.originalname);
+    if (!/\.xlsx$/i.test(file.originalname || ''))
+      throw new BadRequestException('Only .xlsx files are supported');
+    const rows = await this.importRows(file.buffer);
     const sha256 = createHash('sha256').update(file.buffer).digest('hex');
     const migration = await this.prisma.inventoryMigration.upsert({
       where: { branchId_sha256: { branchId, sha256 } },
@@ -150,7 +156,7 @@ export class InventoryImportService {
    */
   async importOutcome(id: string, branchId: string) {
     const migration = await this.originalImport(id, branchId);
-    const rows = this.importRows(Buffer.from(migration.data));
+    const rows = await this.importRows(Buffer.from(migration.data));
     const outcomes =
       migration.rowTrackingVersion === 1
         ? await this.prisma.inventoryMigrationRow.findMany({
@@ -168,13 +174,13 @@ export class InventoryImportService {
    */
   async retryFailedRows(id: string, branchId: string, userId: string) {
     const migration = await this.originalImport(id, branchId);
-    const rows = this.importRows(Buffer.from(migration.data));
+    const rows = await this.importRows(Buffer.from(migration.data));
     await this.ensureRowOutcomes(migration, rows);
     return this.processImport(id, branchId, userId, rows, true);
   }
 
-  private importRows(buffer: Buffer) {
-    const rows = this.readWorkbookRows(buffer).filter((row) =>
+  private async importRows(buffer: Buffer) {
+    const rows = (await this.readWorkbookRows(buffer)).filter((row) =>
       Object.values(row).some((value) => String(value ?? '').trim() !== ''),
     );
     if (!rows.length)
@@ -437,70 +443,47 @@ export class InventoryImportService {
     return result;
   }
 
-  private readWorkbookRows(buffer: Buffer): Record<string, unknown>[] {
-    try {
-      const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true });
-      const firstSheetName = workbook.SheetNames[0];
-      if (!firstSheetName) {
-        throw new Error('Workbook does not contain any sheets');
-      }
-
-      const sheet = workbook.Sheets[firstSheetName];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
-        defval: '',
-        raw: false,
-      });
-      // This stock export leaves the first (medicine name) header empty.
-      // Recognize its specific layout rather than guessing for arbitrary files.
-      const headers =
-        XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-          header: 1,
-          range: sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']).s.r : 0,
-          defval: '',
-          raw: false,
-        })[0] || [];
-      const normalizedHeaders = headers.map((header) =>
-        this.normalizeImportKey(String(header)),
+  private async readWorkbookRows(
+    buffer: Buffer,
+  ): Promise<Record<string, unknown>[]> {
+    const { headers, rows } = await readXlsxRows(buffer);
+    // This stock export leaves the first (medicine name) header empty.
+    // Recognize its specific layout rather than guessing for arbitrary files.
+    const normalizedHeaders = headers.map((header) =>
+      this.normalizeImportKey(header),
+    );
+    const isLooseStockExport =
+      normalizedHeaders[0] === '' &&
+      ['manufacturername', 'currentstockloose', 'averagemrp'].every((header) =>
+        normalizedHeaders.includes(header),
+      ) &&
+      !['drugname', 'medicinename', 'itemname', 'productname', 'name'].some(
+        (header) => normalizedHeaders.includes(header),
       );
-      const isLooseStockExport =
-        normalizedHeaders[0] === '' &&
-        ['manufacturername', 'currentstockloose', 'averagemrp'].every(
-          (header) => normalizedHeaders.includes(header),
-        ) &&
-        !['drugname', 'medicinename', 'itemname', 'productname', 'name'].some(
-          (header) => normalizedHeaders.includes(header),
+    if (!isLooseStockExport) return rows;
+    for (const row of rows) row['Drug name'] = row.__EMPTY;
+    const combined: Record<string, unknown>[] = [];
+    let previous: Record<string, unknown> | undefined;
+    for (const row of rows) {
+      const populated = Object.entries(row).filter(([, value]) =>
+        String(value ?? '').trim(),
+      );
+      const compositionOnly =
+        populated.length > 0 &&
+        populated.every(
+          ([key]) => this.normalizeImportKey(key) === 'composition',
         );
-      if (isLooseStockExport) {
-        for (const row of rows) row['Drug name'] = row[''] ?? row.__EMPTY;
-        const combined: Record<string, unknown>[] = [];
-        let previous: Record<string, unknown> | undefined;
-        for (const row of rows) {
-          const populated = Object.entries(row).filter(([, value]) =>
-            String(value ?? '').trim(),
-          );
-          const compositionOnly =
-            populated.length > 0 &&
-            populated.every(
-              ([key]) => this.normalizeImportKey(key) === 'composition',
-            );
-          if (compositionOnly && previous) {
-            for (const [key, value] of populated) {
-              previous[key] = [previous[key], value].filter(Boolean).join('\n');
-            }
-          } else {
-            combined.push(row);
-            if (String(row['Drug name'] ?? '').trim()) previous = row;
-            else if (populated.length > 0) previous = undefined;
-          }
+      if (compositionOnly && previous) {
+        for (const [key, value] of populated) {
+          previous[key] = [previous[key], value].filter(Boolean).join('\n');
         }
-        return combined;
+      } else {
+        combined.push(row);
+        if (String(row['Drug name'] ?? '').trim()) previous = row;
+        else if (populated.length > 0) previous = undefined;
       }
-      return rows;
-    } catch (error) {
-      throw new BadRequestException(
-        `Could not read Excel file: ${error.message}`,
-      );
     }
+    return combined;
   }
 
   private findDuplicateImportRows(rows: Record<string, unknown>[]) {
@@ -1129,12 +1112,8 @@ export class InventoryImportService {
       }
       const numeric = typeof value === 'number' ? value : Number(value);
       if (Number.isFinite(numeric) && numeric > 25000) {
-        const parsed = XLSX.SSF.parse_date_code(numeric);
-        if (parsed) {
-          return new Date(
-            Date.UTC(parsed.y, parsed.m - 1, parsed.d),
-          ).toISOString();
-        }
+        const parsed = excelSerialToDate(numeric);
+        if (parsed) return parsed.toISOString();
       }
       const parsedDate = new Date(String(value));
       if (!Number.isNaN(parsedDate.getTime())) {

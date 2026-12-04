@@ -4,6 +4,7 @@ import { join } from 'path';
 import sharp from 'sharp';
 import { PharmacyAgentService } from './pharmacy-agent.service';
 import { InventoryItemRequestService } from '../inventory/inventory-item-request.service';
+import { xlsxBuffer } from '../../shared/testing/xlsx';
 
 describe('PharmacyAgentService safety helpers', () => {
   const service = new PharmacyAgentService(
@@ -652,5 +653,96 @@ describe('PharmacyAgentService attachment storage', () => {
       jest.restoreAllMocks();
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('PharmacyAgentService spreadsheet attachments', () => {
+  let root: string;
+  let create: jest.Mock;
+  let agent: any;
+  const user = { id: 'user-1', branchId: 'branch-1' };
+  const sessionDir = () => join(root, 'uploads', 'pharmacy-agent', 'session-1');
+  const attach = (buffer: Buffer, originalname: string, mimetype = 'application/octet-stream') =>
+    agent.attachFile('session-1', { buffer, originalname, mimetype, size: buffer.length }, user);
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'pharmacy-agent-'));
+    jest.spyOn(process, 'cwd').mockReturnValue(root);
+    create = jest.fn(async ({ data }: any) => ({ id: 'attachment-1', status: 'READY', createdAt: new Date(), ...data }));
+    agent = new PharmacyAgentService(
+      { pharmacyAgentAttachment: { create } } as any,
+      {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+    );
+    agent.assertSession = async () => ({ id: 'session-1', status: 'ACTIVE' });
+    agent.assertSessionWritable = () => undefined;
+    agent.audit = async () => undefined;
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('summarizes the first sheet of an .xlsx upload', async () => {
+    const book = await xlsxBuffer([
+      ['Drug', 'Qty'],
+      ['Acne gel', 4],
+      ['Sunscreen', 7],
+    ], 'Stock');
+
+    await attach(book, 'stock.xlsx');
+
+    expect(create.mock.calls[0][0].data).toMatchObject({
+      kind: 'spreadsheet',
+      summary: {
+        sheetNames: ['Stock'],
+        firstSheet: 'Stock',
+        rowCount: 2,
+        columns: ['Drug', 'Qty'],
+        sampleRows: [{ Drug: 'Acne gel', Qty: 4 }, { Drug: 'Sunscreen', Qty: 7 }],
+        truncated: false,
+      },
+    });
+  });
+
+  it('keeps quoted commas inside one CSV cell and caps the sample at 20 rows', async () => {
+    const lines = Array.from({ length: 25 }, (_, i) => `"Cream, ${i}",${i}`);
+    await attach(Buffer.from(['name,qty', ...lines].join('\n')), 'stock.csv', 'text/csv');
+
+    const { summary } = create.mock.calls[0][0].data;
+    expect(summary).toMatchObject({ rowCount: 25, columns: ['name', 'qty'], truncated: true });
+    expect(summary.sampleRows).toHaveLength(20);
+    expect(summary.sampleRows[0]).toEqual({ name: 'Cream, 0', qty: '0' });
+  });
+
+  it('rejects a legacy .xls with a 400 before writing anything to disk', async () => {
+    const legacy = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+
+    await expect(attach(legacy, 'stock.xls', 'application/vnd.ms-excel')).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringMatching(/save it as \.xlsx or CSV/),
+    });
+    expect(readdirSync(root)).toEqual([]);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('rejects an oversize workbook with a 400 and removes the stored file', async () => {
+    const oversize = Buffer.concat([Buffer.from([0x50, 0x4b]), Buffer.alloc(5 * 1024 * 1024)]);
+
+    await expect(attach(oversize, 'stock.xlsx')).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringMatching(/larger than 5 MB/),
+    });
+    expect(readdirSync(sessionDir())).toEqual([]);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('does not let a __proto__ column reach Object.prototype', async () => {
+    await attach(Buffer.from('name,__proto__\nAcne gel,polluted'), 'stock.csv', 'text/csv');
+
+    expect(({} as any).polluted).toBeUndefined();
+    const { summary } = create.mock.calls[0][0].data;
+    expect(summary.columns).toEqual(['name', '__proto__']);
+    expect(Object.getPrototypeOf(summary.sampleRows[0])).toBe(Object.prototype);
   });
 });

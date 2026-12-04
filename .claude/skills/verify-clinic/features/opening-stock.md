@@ -19,7 +19,7 @@ A clinic going live records the stock already on its shelves. Two ways exist: up
 Preconditions:
 
 - `doctor.cjs` OK; logged in as `pharmacist`.
-- An `.xlsx` in the starter-import format. Build it with the `xlsx` package from `frontend/node_modules`. Read `frontend/src/components/pharmacy/PharmacyInventoryStarterImport.tsx` for the expected columns before writing one.
+- An `.xlsx` in the starter-import format. Build it with `xlsxFromArrays` from `scripts/xlsx-files.cjs`. Read `frontend/src/components/pharmacy/PharmacyInventoryStarterImport.tsx` for the expected columns before writing one.
 
 - **Preview.** On the opening route, set the file on the input behind `Choose Excel`, then click `getByRole('button', { name: 'Preview import' })`. A preview appears and the button becomes `Confirm opening import`. Prove that `inventory_items` is unchanged.
 - **Confirm.** Click `Confirm opening import`. Prove that `inventory_items` gains the rows with `currentStock` equal to the sheet quantities, then read back through Stock → Stock list.

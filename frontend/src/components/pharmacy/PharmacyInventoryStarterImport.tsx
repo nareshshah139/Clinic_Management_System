@@ -131,12 +131,14 @@ export function PharmacyInventoryStarterImport({
       });
       return;
     }
-    const isExcel = /\.(xlsx|xls)$/i.test(file.name);
+    const isExcel = /\.xlsx$/i.test(file.name);
     if (!isExcel) {
       toast({
         variant: "destructive",
         title: "Unsupported file",
-        description: "Upload an .xlsx or .xls Excel file.",
+        description: /\.xls$/i.test(file.name)
+          ? "Legacy .xls files are not supported. Open the file in Excel, save it as .xlsx, and upload that file."
+          : "Upload an .xlsx Excel file.",
       });
       return;
     }
@@ -323,7 +325,7 @@ export function PharmacyInventoryStarterImport({
           <input
             ref={inputRef}
             type="file"
-            accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             className="hidden"
             onChange={(event) => selectFile(event.target.files?.[0])}
           />
@@ -363,7 +365,7 @@ export function PharmacyInventoryStarterImport({
                   Drop an Excel file here
                 </p>
                 <p className="text-sm text-muted-foreground">
-                  .xlsx or .xls, up to 5 MB and 1,000 rows
+                  .xlsx, up to 5 MB and 1,000 rows
                 </p>
               </div>
             )}
@@ -491,7 +493,7 @@ export function PharmacyInventoryStarterImport({
         <input
           ref={inputRef}
           type="file"
-          accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           className="hidden"
           onChange={(event) => selectFile(event.target.files?.[0])}
         />
@@ -539,7 +541,7 @@ export function PharmacyInventoryStarterImport({
                 Drop an Excel file here
               </p>
               <p className="text-sm text-muted-foreground">
-                Supports .xlsx and .xls files up to 5 MB and 1,000 rows
+                Supports .xlsx files up to 5 MB and 1,000 rows
               </p>
             </div>
           )}

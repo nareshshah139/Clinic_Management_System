@@ -5,10 +5,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
-import * as XLSX from 'xlsx';
 import { PharmacyComplianceService } from '../pharmacy-compliance.service';
 import { PharmacyReportsService } from '../pharmacy-reports.service';
 import type { PharmacyReportQueryDto } from '../dto/pharmacy-reports.dto';
+import { sheetArrays } from '../../../shared/testing/xlsx';
 
 const databaseTests = process.env.PHARMACY_REPORTS_TEST_DATABASE_URL
   ? describe
@@ -827,14 +827,9 @@ databaseTests('Pharmacy Report on PostgreSQL', () => {
     expect(csv.split('\r\n')[1]).toBe(
       'Total,,,,300.00,0.00,300.00,0.00,18.00,18.00,0.00,336.00',
     );
-    const book = XLSX.read(
+    const rows = await sheetArrays(
       (await reports.file('sales-register', q('2026-11-05'), actor, 'xlsx'))
         .data,
-      { type: 'buffer' },
-    );
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(
-      book.Sheets[book.SheetNames[0]],
-      { header: 1, blankrows: false },
     );
     expect((rows[3] as unknown[]).at(-1)).toBe(screen.headline!.value);
     const pdf = await reports.file('gstr-1', q('2026-11-05'), actor, 'pdf');

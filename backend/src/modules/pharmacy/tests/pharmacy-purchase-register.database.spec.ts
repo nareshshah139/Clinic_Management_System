@@ -1,6 +1,5 @@
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import * as XLSX from 'xlsx';
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
 import { InventoryWorkspaceService } from '../../inventory/inventory-workspace.service';
@@ -11,6 +10,7 @@ import { PharmacyPurchaseRegisterService } from '../pharmacy-purchase-register.s
 import { PharmacyPurchasePaymentModeDto } from '../dto/pharmacy-purchase-ledger.dto';
 import type { PurchaseRegisterQuery } from '../pharmacy-purchase-register';
 import { permissionGrants } from '../../../shared/access/permission-grants';
+import { sheetObjects } from '../../../shared/testing/xlsx';
 
 const databaseTests = process.env.PURCHASE_REGISTER_TEST_DATABASE_URL
   ? describe
@@ -290,9 +290,8 @@ databaseTests('Purchase register on PostgreSQL', () => {
     expect(purchases.data.map((bill: any) => bill.invoiceNumber)).toEqual(['ZEN-2']);
 
     const file = await register.export(query({ distributorGstin: linae, paymentState: 'OUTSTANDING', sortBy: 'billNo', sortDir: 'desc' }), actor());
-    const sheet = XLSX.read(file.data, { type: 'buffer' }).Sheets['Purchase bills'];
     expect(
-      XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet).map((row) => [row['Sr No'], row['Bill No'], row['Outstanding']]),
+      (await sheetObjects(file.data, 'Purchase bills')).map((row) => [row['Sr No'], row['Bill No'], row['Outstanding']]),
     ).toEqual([
       [2, 'LIN-3', 150],
       [1, 'LIN-1', 1000],

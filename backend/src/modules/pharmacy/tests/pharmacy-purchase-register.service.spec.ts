@@ -1,6 +1,6 @@
-import * as XLSX from 'xlsx';
 import { PharmacyPurchaseRegisterService } from '../pharmacy-purchase-register.service';
 import type { PurchaseRegisterQuery } from '../pharmacy-purchase-register';
+import { loadXlsx, sheetObjects } from '../../../shared/testing/xlsx';
 
 describe('PharmacyPurchaseRegisterService', () => {
   const now = new Date('2026-11-06T06:00:00.000Z');
@@ -123,9 +123,8 @@ describe('PharmacyPurchaseRegisterService', () => {
     );
     expect(file.fileName).toBe('purchase-bills-2026-04-01-2027-03-31.xlsx');
     expect(file.mimeType).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    const book = XLSX.read(file.data, { type: 'buffer' });
-    expect(book.SheetNames).toEqual(['Purchase bills']);
-    expect(XLSX.utils.sheet_to_json(book.Sheets['Purchase bills'])).toEqual([
+    expect((await loadXlsx(file.data)).worksheets.map((sheet) => sheet.name)).toEqual(['Purchase bills']);
+    expect(await sheetObjects(file.data, 'Purchase bills')).toEqual([
       {
         'Sr No': 1, 'Bill No': 'LIN-1', 'Entry Date': '2026-10-01 10:30', 'Bill Date': '2026-10-01',
         'Entry By': 'Asha Rao', Distributor: 'Linae Distributors', GSTIN: '36ABCDE1234F1Z5',

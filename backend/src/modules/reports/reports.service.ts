@@ -8,6 +8,7 @@ import { viewerGrants } from '../../shared/access/viewer-grants';
 import { isLowStock, readLowStock } from '../inventory/inventory-stock-query';
 import { readUpcomingAppointments } from '../appointments/upcoming-appointments';
 import { statusWhere } from '../billing/clinic-bill-register';
+import { xlsxFromRecords } from '../../shared/spreadsheet/write-spreadsheet';
 import {
   RevenueReportResponseDto,
   PaymentBreakdownDto,
@@ -1023,16 +1024,12 @@ export class ReportsService {
       fileSize = pdfBuffer.length;
     } else if (exportFormat === 'EXCEL') {
       // Build a workbook with a single sheet from rows
-      const XLSX = require('xlsx');
       const rows = this.prepareRowsForCsv(reportType, data);
-      const ws = XLSX.utils.json_to_sheet(rows);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Report');
-      const excelBuffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
-      const base64 = Buffer.from(excelBuffer).toString('base64');
+      const excelBuffer = await xlsxFromRecords([['Report', rows]]);
+      const base64 = excelBuffer.toString('base64');
       fileUrl = `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${base64}`;
       fileName = `${fileBase}.xlsx`;
-      fileSize = (excelBuffer as Buffer).length;
+      fileSize = excelBuffer.length;
     } else {
       throw new BadRequestException('Unsupported report export format');
     }

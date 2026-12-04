@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const { createRequire } = require("node:module");
+const { sheetNames, sheetObjects } = require("../../xlsx-files.cjs");
 const { chromium } = require("playwright");
 const { bootStack } = require("../boot.cjs");
 const { seed, derive, istDay, daysBetween } = require("./cr26-seed.cjs");
@@ -1205,7 +1205,6 @@ function makeCheck(t) {
   });
 
   await scenario("17", "export-xlsx", async (s) => {
-    const XLSX = createRequire(path.join(root, "backend/package.json"))("xlsx");
     const { page, context } = s.track(await open("pharmacist", { width: 1440, height: 900 }, { stubOpen: false }));
     await goto(page);
     const outstandingStates = ["DUE", "OVERDUE", "PARTIAL"];
@@ -1239,9 +1238,8 @@ function makeCheck(t) {
     const url = new URL(download.url(), stack.base);
     s.check("export is served by the register endpoint", url.pathname, "/api/pharmacy/purchase-register");
     s.check("export carries the active filters", [url.searchParams.get("format"), url.searchParams.get("from"), url.searchParams.get("to"), url.searchParams.get("paymentState"), url.searchParams.get("distributorGstin")], ["xlsx", FY.from, FY.to, "OUTSTANDING", gstin]);
-    const book = XLSX.readFile(file);
-    const sheet = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
-    s.check("sheet name", book.SheetNames, ["Purchase bills"]);
+    const sheet = await sheetObjects(file);
+    s.check("sheet name", await sheetNames(file), ["Purchase bills"]);
     const istTime = (ms) => new Date(ms + 19800000).toISOString().slice(11, 16);
     const label = (b) => {
       const x = st(b);

@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { chromium } = require("playwright");
-const XLSX = require(require.resolve("xlsx", { paths: [path.resolve(__dirname, "../../../backend")] }));
+const { sheetArrays } = require("../../xlsx-files.cjs");
 const { bootStack } = require("../boot.cjs");
 const { seed } = require("./cr33-seed.cjs");
 
@@ -146,8 +146,7 @@ async function tableData(page, name) {
       };
       const xlsx = await download("Excel (.xlsx)");
       assert.match(path.basename(xlsx), new RegExp(`^sales-register-${month.from}-to-${month.to}\\.xlsx$`));
-      const sheet = XLSX.readFile(xlsx).Sheets["Sales Register"];
-      const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, blankrows: false });
+      const rows = await sheetArrays(xlsx, "Sales Register");
       assert.deepEqual(rows[2], salesScreen.labels);
       near(rows[3][11], num(salesScreen.totals[11]), "xlsx total");
       assert.equal(rows.length - 4, salesScreen.rows.length);
@@ -306,7 +305,7 @@ async function tableData(page, name) {
       const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", { name: "Excel (.xlsx)" }).click()]);
       const target = path.join(out, `show-columns-${file.suggestedFilename()}`);
       await file.saveAs(target);
-      const rows = XLSX.utils.sheet_to_json(XLSX.readFile(target).Sheets["Purchase Bills"], { header: 1, blankrows: false });
+      const rows = await sheetArrays(target, "Purchase Bills");
       const header = rows.find((r) => r.includes("Bill No."));
       assert.equal(header.length, full.labels.length, "the file has every column the full screen had");
       assert.ok(rows.some((r) => r.includes("28%") || r.some((c) => String(c).includes("28%"))), "the 28% band is in the file");
