@@ -11,6 +11,7 @@ describe('stock units', () => {
     ['Strip', 'STRIPS'], ['strips', 'STRIPS'], [' BOTTLE ', 'BOTTLES'], ['Bottles', 'BOTTLES'], ['tube', 'TUBES'], ['Vial', 'VIALS'],
     ['amp', 'AMPOULES'], ['Ampule', 'AMPOULES'], ['Syringes', 'SYRINGES'], ['Box', 'BOXES'], ['boxes', 'BOXES'], ['Pack', 'PACKS'],
     ['Kit', 'KITS'], ['Piece', 'PIECES'], ['Tablet', 'PIECES'], ['capsules', 'PIECES'], ['Unit', 'PIECES'],
+    ['syrup', 'BOTTLES'], ['Syrups', 'BOTTLES'], ['SYP', 'BOTTLES'], ['btl', 'BOTTLES'], ['Btls', 'BOTTLES'], ['Bottle(s)', 'BOTTLES'],
   ])('reads %p as %p', (text, stored) => {
     expect(stockUnitFor(text)).toBe(stored);
   });

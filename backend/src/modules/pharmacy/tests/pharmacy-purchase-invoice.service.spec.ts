@@ -186,7 +186,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
   });
 
-  it.each(['Strip', 'STRIPS', ' bottles ', 'Tube', 'Vial', 'Ampoule', 'Syringe', 'Box', 'Pack', 'Kit', 'Piece', 'Tablet', 'ML', 'GM'])('accepts stock unit %p without a unit issue', async (unit) => {
+  it.each(['Strip', 'STRIPS', ' bottles ', 'Tube', 'Vial', 'Ampoule', 'Syringe', 'Box', 'Pack', 'Kit', 'Piece', 'Tablet', 'ML', 'GM', 'syrup', 'Syrup', 'SYP', 'btl', 'Bottle(s)'])('accepts stock unit %p without a unit issue', async (unit) => {
     const dto = validDto();
     dto.items[0].packUnitType = unit;
     prisma.pharmacyPurchaseInvoice.create.mockImplementation(({ data }: any) => ({ id: 'purchase-1', ...data, items: [] }));
@@ -1263,6 +1263,22 @@ describe('PharmacyPurchaseInvoiceService', () => {
 
     const { data } = prisma.inventoryItem.create.mock.calls[0][0];
     expect({ unit: data.unit, packSize: data.packSize }).toEqual({ unit, packSize: units });
+  });
+
+  it.each(['syrup', 'Syrup', 'SYP', 'btl', 'Bottle(s)'])('stores a line declared as %p in Bottles', async (packUnitType) => {
+    const invoice = reviewedInvoice();
+    Object.assign(invoice.items[0], { packUnitType, packSize: '60' });
+    prisma.pharmacyPurchaseInvoice.findFirst
+      .mockResolvedValueOnce(invoice)
+      .mockResolvedValueOnce({ ...invoice, status: 'STOCK_COMMITTED' });
+    prisma.pharmacyPurchaseInvoice.updateMany.mockResolvedValue({ count: 1 });
+    prisma.drug.findMany.mockResolvedValue([{ ...completeDrug(), packSizeLabel: '60' }]);
+    prisma.inventoryItem.findMany.mockResolvedValue([]);
+    prisma.inventoryItem.create.mockResolvedValue({ id: 'inventory-new' });
+
+    await service.commitStock('purchase-1', branchId, userId);
+
+    expect(prisma.inventoryItem.create.mock.calls[0][0].data.unit).toBe('BOTTLES');
   });
 
   it('rejects a historical batch with a different declared unit instead of relabelling or adding stock', async () => {

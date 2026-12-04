@@ -519,6 +519,37 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(document.getElementById(unit.getAttribute('aria-describedby') || 'none')).toHaveTextContent('Needs correction');
   });
 
+  it('lets staff go back to no unit after choosing one, and a blank unit reads Needs correction', async () => {
+    const user = userEvent.setup();
+    renderSavedInvoice({ ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
+      items: [{ ...draftInvoice.items[0], packUnitType: 'Strip', ocrFlags: ['uncertain_packUnitType'] }] });
+    const unit = await screen.findByRole('combobox', { name: 'Stock unit' });
+    const status = () => document.getElementById(unit.getAttribute('aria-describedby') || 'none');
+    await user.selectOptions(unit, 'Tube');
+    expect(status()).toHaveTextContent('Verified');
+    await user.selectOptions(unit, 'Choose a unit');
+    expect(unit).toHaveValue('');
+    expect(unit).toBeInvalid();
+    expect(status()).toHaveTextContent('Needs correction');
+  });
+
+  it.each([['ML', 'ML'], ['b', 'b'], ['syrup', 'Bottle'], ['STRIPS', 'Strip']])('shows the stored unit %p of a stock-added bill read-only as %p', async (stored, shown) => {
+    renderSavedInvoice({ ...draftInvoice, status: 'STOCK_COMMITTED', stockCommittedAt: '2026-11-03T00:00:00Z', items: [{ ...draftInvoice.items[0], packUnitType: stored }] });
+    await screen.findByRole('status', { name: 'Stock status' });
+    const unit = screen.getByLabelText('Stock unit');
+    expect(unit).toBeDisabled();
+    expect(unit).toHaveValue(shown);
+    expect(unit.tagName === 'SELECT' ? (unit as HTMLSelectElement).selectedOptions[0].textContent : (unit as HTMLInputElement).value).toBe(shown);
+  });
+
+  it('offers the stock unit correction once when a saved bill has an unusable unit', async () => {
+    renderSavedInvoice({ ...draftInvoice, status: 'RECONCILIATION_FAILED',
+      reconciliationIssues: ['Line 1: packUnitType must be a stock unit: Strip, Bottle, Tube, Vial, Ampoule, Syringe, Box, Pack, Kit, Piece'],
+      items: [{ ...draftInvoice.items[0], packUnitType: 'Jar' }] });
+    await editSelectedInvoice();
+    expect(screen.getAllByRole('button', { name: 'Correct line 1 stock unit' })).toHaveLength(1);
+  });
+
   it('ignores a stale product save after switching invoices without changing notice or focus', async () => {
     mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true, editProduct: true } as typeof mockPurchaseAccess;
     let finishSave!: (product: unknown) => void;
