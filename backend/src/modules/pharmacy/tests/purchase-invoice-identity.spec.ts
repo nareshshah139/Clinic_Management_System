@@ -52,6 +52,13 @@ describe('Purchase identity and access', () => {
     expect(checked.items[19][field]).toBe((first.items[19] as any)[field]);
   });
 
+  it.each([[undefined], [null], ['']])('flags a scanned line whose MRP %j was not read', mrp => {
+    const scanned = (new PharmacyPurchaseInvoiceService({} as any) as any).normalizeExtractedPurchaseDraft(
+      invoice(twentyRows().map((row, index) => index === 0 ? { ...row, mrp } : row)), []);
+    expect(scanned.items[0].ocrFlags).toContain('missing_mrp');
+    expect(scanned.items[1].ocrFlags).not.toContain('missing_mrp');
+  });
+
   describe('bill type of a scanned bill', () => {
     const scan = (extra: Record<string, unknown>, flags: string[] = []) =>
       (new PharmacyPurchaseInvoiceService({} as any) as any).normalizeExtractedPurchaseDraft({ ...invoice(twentyRows()), ...extra }, flags);

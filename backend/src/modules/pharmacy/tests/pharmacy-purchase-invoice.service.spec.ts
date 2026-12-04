@@ -156,6 +156,17 @@ describe('PharmacyPurchaseInvoiceService', () => {
     await expect(service.markReviewed(saved.id, { expectedUpdatedAt }, branchId)).rejects.toThrow();
   });
 
+  it('saves a line without an MRP for correction and blocks review', async () => {
+    const dto = validDto();
+    dto.items[0].mrp = 0;
+    prisma.pharmacyPurchaseInvoice.create.mockImplementation(({ data }: any) => ({ id: 'purchase-1', ...data, items: [] }));
+    const saved = await service.createDraft(dto, branchId, userId);
+    expect(saved.reconciliationIssues).toContain('Line 1: mrp is required before review');
+    prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue({ ...saved, updatedAt });
+    await expect(service.markReviewed(saved.id, { expectedUpdatedAt }, branchId)).rejects.toThrow();
+    expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
+  });
+
   it.each(['', undefined, null])('saves and reviews an invoice with manufacturer %p', async (manufacturer) => {
     const dto = validDto();
     dto.items[0].manufacturer = manufacturer;
