@@ -492,8 +492,6 @@ export class PharmacyPurchaseInvoiceService {
    */
   async extractMany(files: Express.Multer.File[], branchId: string, userId: string, automate = false, receivedDate?: string, canReadExisting = false, fence?: PurchaseImportFence) {
     if (!files?.length || files.length > 10 || files.reduce((n,f)=>n+f.size,0)>100*1024*1024) throw new BadRequestException('Choose 1–10 files totalling at most 100 MB');
-    const maxPages = this.ocrMaxPages();
-    if (files.length > maxPages) throw this.pageLimitError(files.length, maxPages);
     if (files.length === 1) return automate ? this.importFromDocument(files[0],branchId,userId,receivedDate,[],canReadExisting,fence) : this.extractDraftFromDocument(files[0],branchId,userId);
     const originals=[] as any[];for(const file of files)originals.push(await this.archiveOriginal(file,branchId,userId));
     if(originals.some(d=>d.purchaseInvoiceId))throw new ConflictException('A selected original is already linked to an invoice. Open that invoice from the register.');
@@ -501,7 +499,7 @@ export class PharmacyPurchaseInvoiceService {
       const rendered=[] as OcrPages[];for(const file of files)rendered.push(await this.buildOcrImageDataUrls(file));
       const imageDataUrls=rendered.flatMap(pages=>pages.imageDataUrls);
       const ocrPages={imageDataUrls,pageCount:imageDataUrls.length,flags:rendered.flatMap(pages=>pages.flags)};
-      if(ocrPages.pageCount>maxPages)throw this.pageLimitError(ocrPages.pageCount,maxPages);
+      const maxPages=this.ocrMaxPages();if(ocrPages.pageCount>maxPages)throw this.pageLimitError(ocrPages.pageCount,maxPages);
       const PDFDocument=require('pdfkit');const pdf=new PDFDocument({autoFirstPage:false,info:{Title:'Assembled invoice pages'}}),chunks:Buffer[]=[];
       const complete=new Promise<Buffer>((resolve,reject)=>{pdf.on('data',(c:Buffer)=>chunks.push(c));pdf.on('end',()=>resolve(Buffer.concat(chunks)));pdf.on('error',reject)});
       for(const dataUrl of ocrPages.imageDataUrls){const data=Buffer.from(dataUrl.split(',')[1],'base64'),meta=await sharp(data).metadata();const width=meta.width||1200,height=meta.height||1600;pdf.addPage({size:[width,height],margin:0});pdf.image(data,0,0,{width,height});}

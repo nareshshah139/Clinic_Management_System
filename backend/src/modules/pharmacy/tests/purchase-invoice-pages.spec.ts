@@ -55,14 +55,15 @@ describe('Multi-page purchase invoice intake', () => {
     expect(extractionImages()).toEqual([alone]);
   });
 
-  it('rejects more files than OCR can read before archiving any of them', async () => {
+  it('keeps every original when there are more files than OCR can read', async () => {
     process.env.PHARMACY_PURCHASE_OCR_MAX_PAGES = '2';
     const files = [await photo('white'), await photo('white'), await photo('white')];
     const failure = await service.extractMany(files, 'branch-1', 'user-1').catch(error => error);
     expect(failure).toBeInstanceOf(HttpException);
     expect(failure.getStatus()).toBe(400);
-    expect(failure.getResponse()).toMatchObject({ code: 'PURCHASE_OCR_PAGE_LIMIT', pageCount: 3, maxPages: 2 });
-    expect(archived).toEqual([]);
+    expect(failure.getResponse()).toMatchObject({ code: 'PURCHASE_OCR_PAGE_LIMIT', pageCount: 3, maxPages: 2,
+      sourceDocuments: [{ id: 'doc-1' }, { id: 'doc-2' }, { id: 'doc-3' }] });
+    expect(archived).toEqual(files);
     expect(extractWithCodexOAuth).not.toHaveBeenCalled();
   });
 
