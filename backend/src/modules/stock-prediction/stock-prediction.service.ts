@@ -213,7 +213,7 @@ export class StockPredictionService {
       const inventoryItem = await this.prisma.inventoryItem.findFirst({
         where: {
           branchId,
-          name: drug.name,
+          drugs: { some: { id: drug.id } },
         },
         select: {
           currentStock: true,
