@@ -20,7 +20,6 @@ import { Cursor, encodeCursor } from './inbox.cursor';
 import {
   PREVIEW_LENGTH,
   STAFF_SELECT,
-  StaffView,
   WITH_SENDER,
   toMessage,
   toPreview,
@@ -310,7 +309,13 @@ export class InboxService {
     const now = new Date();
     const [message, thread] = await this.prisma.$transaction([
       this.prisma.inboxMessage.create({
-        data: { threadId, senderId: actor.id, body, createdAt: now },
+        data: {
+          threadId,
+          senderId: actor.id,
+          body,
+          createdAt: now,
+          forwardedToGithub: githubIssueNumber === null ? null : false,
+        },
         include: WITH_SENDER,
       }),
       this.prisma.inboxThread.update({
@@ -340,15 +345,24 @@ export class InboxService {
     ) {
       return message;
     }
-    return {
-      ...message,
-      forwardedToGithub: await this.forwardToGithub(
+    try {
+      await this.github.createComment(
         githubIssueRepo,
         githubIssueNumber,
-        message.author,
-        message.body,
-      ),
-    };
+        inboxReplyComment(message.author, message.body),
+      );
+      await this.prisma.inboxMessage.update({
+        where: { id: message.id },
+        data: { forwardedToGithub: true },
+        select: { id: true },
+      });
+      return { ...message, forwardedToGithub: true };
+    } catch (error) {
+      this.logger.error(
+        `Could not confirm delivery of inbox reply ${message.id} to GitHub issue ${githubIssueRepo}#${githubIssueNumber}: ${(error as Error).message}`,
+      );
+      return message;
+    }
   }
 
   async markRead(threadId: string, actor: Actor) {
@@ -456,27 +470,6 @@ export class InboxService {
           include: WITH_SENDER,
         }),
       );
-    }
-  }
-
-  private async forwardToGithub(
-    issueRepo: string,
-    issueNumber: number,
-    author: StaffView,
-    body: string,
-  ) {
-    try {
-      await this.github.createComment(
-        issueRepo,
-        issueNumber,
-        inboxReplyComment(author, body),
-      );
-      return true;
-    } catch (error) {
-      this.logger.error(
-        `Could not forward an inbox reply to GitHub issue ${issueRepo}#${issueNumber}: ${(error as Error).message}`,
-      );
-      return false;
     }
   }
 

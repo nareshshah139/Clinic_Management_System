@@ -34,6 +34,13 @@ describe('inbox paging merges', () => {
     const merged = mergeMessages([message('m3', '2026-01-01T10:03:00.000Z')], [message('m1', '2026-01-01T10:01:00.000Z'), message('m2', '2026-01-01T10:02:00.000Z')]);
     expect(ids(merged)).toEqual(['m1', 'm2', 'm3']);
   });
+
+  it('keeps the GitHub confirmation when a stale poll arrives after it', () => {
+    const unconfirmed = { ...message('mine', '2026-01-01T10:05:00.000Z'), forwardedToGithub: false };
+    const confirmed = { ...unconfirmed, forwardedToGithub: true };
+    expect(mergeMessages([unconfirmed], [confirmed])).toEqual([confirmed]);
+    expect(mergeMessages([confirmed], [unconfirmed])).toEqual([confirmed]);
+  });
 });
 
 describe('inbox tabs', () => {
