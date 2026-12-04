@@ -101,6 +101,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm, usePrompt } from "@/components/ui/confirm-dialog";
 import { NativeSelect } from '@/components/ui/native-select';
+import { STOCK_UNITS, stockUnitFor, stockUnitLabel } from '@/lib/stock-unit';
 
 type BillType = "CASH" | "CREDIT" | "";
 type SourceType = "MANUAL" | "OCR" | "CSV" | "GMAIL";
@@ -3336,7 +3337,7 @@ function PurchaseInvoiceEditor({
               "batchNumber",
             ] as const
           )
-            .filter((field) => !line[field].trim())
+            .filter((field) => field === "packUnitType" ? !stockUnitFor(line.packUnitType) : !line[field].trim())
             .map(
               (field) =>
                 `Line ${index + 1}: ${field} is required before review`,
@@ -5272,7 +5273,7 @@ function PurchaseInvoiceEditor({
                                 <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
 <Field id={`${line.localId}-product`} label="Product" value={line.productName} className="col-span-2" onChange={event => updateLine(line.localId, "productName", event.target.value)} />
 <Field id={`${line.localId}-pack-size`} label="Pack Size" value={line.packSize} onChange={event => updateLine(line.localId, "packSize", event.target.value)} />
-<Field id={`${line.localId}-unit`} label="Stock unit" value={line.packUnitType} onChange={event => updateLine(line.localId, "packUnitType", event.target.value)} />
+<StockUnitField id={`${line.localId}-unit`} value={line.packUnitType} onChange={unit => updateLine(line.localId, "packUnitType", unit)} />
 <Field id={`${line.localId}-batch`} label="Batch" value={line.batchNumber} onChange={event => updateLine(line.localId, "batchNumber", event.target.value)} />
 <Field id={`${line.localId}-expiry-month`} label="Exp. Month" value={line.expiryMonth} type="number" min="1" max="12" onChange={event => updateLine(line.localId, "expiryMonth", event.target.value)} />
 <Field id={`${line.localId}-expiry-year`} label="Exp. Year" value={line.expiryYear} type="number" min="2020" max="2100" onChange={event => updateLine(line.localId, "expiryYear", event.target.value)} />
@@ -5783,6 +5784,31 @@ function Field({ id, label, className, ...props }: FieldProps) {
         aria-describedby={tone ? `${id}-review-state` : undefined}
         className={`${tone ? reviewColors[tone] : ""} ${source.enabled && source.selectedId === id ? "outline-2 outline-info" : ""}`}
       />
+    </div>
+  );
+}
+
+function StockUnitField({ id, value, onChange }: { id: string; value: string; onChange: (unit: string) => void }) {
+  const source = useContext(PurchaseSourceContext);
+  const tone = usePurchaseFieldTone(id);
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Label htmlFor={id}>Stock unit</Label>
+        <PurchaseFieldStatus id={id} />
+        <SourceFieldLink id={id} label="Stock unit" />
+      </div>
+      <NativeSelect
+        id={id}
+        value={stockUnitLabel(value) ?? ""}
+        onChange={event => onChange(event.target.value)}
+        aria-invalid={tone === "error" || undefined}
+        aria-describedby={tone ? `${id}-review-state` : undefined}
+        className={`w-full rounded-md ${tone ? reviewColors[tone] : ""} ${source.enabled && source.selectedId === id ? "outline-2 outline-info" : ""}`}
+      >
+        <option value="" disabled>Choose a unit</option>
+        {STOCK_UNITS.map(unit => <option key={unit.stored} value={unit.label}>{unit.label}</option>)}
+      </NativeSelect>
     </div>
   );
 }

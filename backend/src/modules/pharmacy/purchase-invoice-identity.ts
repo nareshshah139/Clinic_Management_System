@@ -9,10 +9,12 @@ const normalizedProductName = (value: string) => value.toUpperCase().replace(/\s
  */
 export const purchaseNameKey = (value: string) => value.trim().toUpperCase().replace(/\s+/g, ' ').replace(/(?<=\p{L}) | (?=\p{L})/gu, '');
 
+export const isPackContentUnit = (unit: string) => /^(ML|G|GM|GMS)$/i.test(unit);
+
 // Preserve pack dimensions: 30 ML is distinct from 30 tablets or 30 G.
 export function canonicalPurchasePack(size: string, unit = ''): string {
   let value = size.toUpperCase().replace(/\s+/g, '').replace(/GRAMS?|GMS?/g, 'G').replace(/MILLILIT(?:RE|ER)S?/g, 'ML');
-  if (/^\d+(\.\d+)?$/.test(value) && /^(ML|G|GM|GMS)$/i.test(unit)) value += unit.toUpperCase().replace(/GMS?/, 'G');
+  if (/^\d+(\.\d+)?$/.test(value) && isPackContentUnit(unit)) value += unit.toUpperCase().replace(/GMS?/, 'G');
   return value.replace(/^(STRIPOF|PACKOF)/, '').replace(/^1X/, '').replace(/('S|S|TABLETS?|CAPSULES?)$/, '');
 }
 

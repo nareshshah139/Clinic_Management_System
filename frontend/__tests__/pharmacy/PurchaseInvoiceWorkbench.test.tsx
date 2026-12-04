@@ -515,8 +515,8 @@ describe('PurchaseInvoiceWorkbench', () => {
       items: [{ ...draftInvoice.items[0], packUnitType: 'b', ocrFlags: ['uncertain_packUnitType'] }] });
     const unit = await screen.findByRole('combobox', { name: 'Stock unit' });
     expect(unit).toHaveValue('');
-    expect(await screen.findByText('Line 1: Stock unit is missing.')).toBeInTheDocument();
-    expect(document.getElementById(unit.getAttribute('aria-describedby') || 'none')?.textContent).not.toBe('Verified');
+    expect(unit).toBeInvalid();
+    expect(document.getElementById(unit.getAttribute('aria-describedby') || 'none')).toHaveTextContent('Needs correction');
   });
 
   it('ignores a stale product save after switching invoices without changing notice or focus', async () => {

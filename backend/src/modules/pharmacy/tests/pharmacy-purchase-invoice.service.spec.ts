@@ -174,7 +174,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
   });
 
-  it.each(['b', 'ML', 'Jar'])('saves a line whose stock unit %p is not a stock unit for correction and blocks review', async (unit) => {
+  it.each(['b', 'Bot', 'Jar'])('saves a line whose stock unit %p is not a stock unit for correction and blocks review', async (unit) => {
     const dto = validDto();
     dto.items[0].packUnitType = unit;
     prisma.pharmacyPurchaseInvoice.create.mockImplementation(({ data }: any) => ({ id: 'purchase-1', ...data, items: [] }));
@@ -186,7 +186,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
   });
 
-  it.each(['Strip', 'STRIPS', ' bottles ', 'Tube', 'Vial', 'Ampoule', 'Syringe', 'Box', 'Pack', 'Kit', 'Piece', 'Tablet'])('accepts stock unit %p without a unit issue', async (unit) => {
+  it.each(['Strip', 'STRIPS', ' bottles ', 'Tube', 'Vial', 'Ampoule', 'Syringe', 'Box', 'Pack', 'Kit', 'Piece', 'Tablet', 'ML', 'GM'])('accepts stock unit %p without a unit issue', async (unit) => {
     const dto = validDto();
     dto.items[0].packUnitType = unit;
     prisma.pharmacyPurchaseInvoice.create.mockImplementation(({ data }: any) => ({ id: 'purchase-1', ...data, items: [] }));

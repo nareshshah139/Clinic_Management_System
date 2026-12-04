@@ -5,7 +5,7 @@ import { hasPurchaseNameEvidence, purchaseFormsConflict, purchaseFormsShared, pu
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
-import { canonicalPurchasePack, normalizedIdentity, verifyPurchaseRead } from './purchase-invoice-identity';
+import { canonicalPurchasePack, isPackContentUnit, normalizedIdentity, verifyPurchaseRead } from './purchase-invoice-identity';
 import { compactNameMatches } from './purchase-name-lookup';
 import { AppliedLesson, applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, CatalogueChange, CatalogueDrug, LearningExampleRow, lessonLookupKeys, Origin, pickOcrRead, productRawKey, PurchaseOcrRead, trustedLessonsEnabled } from './purchase-learning';
 import { forgetPurchaseLesson, LearnedBoosts, listPurchaseLessons, loadPurchaseLearnedAliases, loadPurchaseLessons, purchaseLearningMetrics, recordPurchaseOutcome } from './purchase-learning.repository';
@@ -29,6 +29,7 @@ import type { Express } from 'express';
 import { permissionGrants, userGrants } from '../../shared/access/permission-grants';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { readPackMultiplier } from '../../shared/pack-size';
+import { STOCK_UNITS, stockUnitFor } from '../../common/stock-unit';
 import { clinicDayOf, clinicDayRange, clinicDayStart } from './register-utils';
 import {
   ConfirmPharmacyPurchaseMasterDto,
@@ -2290,17 +2291,8 @@ export class PharmacyPurchaseInvoiceService {
    * historical batches; incompatible existing batch units remain blocking errors.
    */
   private mapUnitType(packUnitType?: string, packSize?: string): string {
-    const declared = String(packUnitType ?? '').trim().toLowerCase();
-    const units: Record<string, string> = {
-      strip: 'STRIPS', strips: 'STRIPS', bottle: 'BOTTLES', bottles: 'BOTTLES',
-      tube: 'TUBES', tubes: 'TUBES', vial: 'VIALS', vials: 'VIALS',
-      amp: 'AMPOULES', ampoule: 'AMPOULES', ampoules: 'AMPOULES',
-      ampule: 'AMPOULES', ampules: 'AMPOULES', syringe: 'SYRINGES', syringes: 'SYRINGES',
-      kit: 'KITS', kits: 'KITS', box: 'BOXES', boxes: 'BOXES', pack: 'PACKS', packs: 'PACKS',
-      piece: 'PIECES', pieces: 'PIECES', tablet: 'PIECES', tablets: 'PIECES',
-      capsule: 'PIECES', capsules: 'PIECES', unit: 'PIECES', units: 'PIECES',
-    };
-    if (Object.hasOwn(units, declared)) return units[declared];
+    const declared = stockUnitFor(packUnitType);
+    if (declared) return declared;
 
     // Preserve legacy inference only when no recognized stock unit was declared.
     const normalized = `${packUnitType ?? ''} ${packSize ?? ''}`.toLowerCase();
@@ -3023,6 +3015,9 @@ export class PharmacyPurchaseInvoiceService {
     const issues: string[] = [];
     for (const field of ['productName', 'packSize', 'packUnitType', 'hsnCode', 'batchNumber'] as const) {
       if (!item[field]?.trim()) issues.push(`${lineLabel}: ${field} is required before review`);
+    }
+    if (item.packUnitType?.trim() && !stockUnitFor(item.packUnitType) && !isPackContentUnit(item.packUnitType.trim())) {
+      issues.push(`${lineLabel}: packUnitType must be a stock unit: ${STOCK_UNITS.map(unit => unit.label).join(', ')}`);
     }
     if (!(Number(item.mrp) > 0)) issues.push(`${lineLabel}: mrp is required before review`);
     const quantityPurchased = Number(item.quantityPurchased);
