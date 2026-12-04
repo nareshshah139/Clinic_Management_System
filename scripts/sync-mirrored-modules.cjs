@@ -5,6 +5,7 @@ const root = path.resolve(__dirname, '..');
 const pairs = [
   ['frontend/src/lib/date-display.ts', 'backend/src/common/date-display.ts'],
   ['frontend/src/lib/pdf-file-name.ts', 'backend/src/common/pdf-file-name.ts'],
+  ['frontend/src/lib/template-html-tags.ts', 'backend/src/common/template-html-tags.ts'],
 ];
 
 if (process.argv.includes('--check')) {

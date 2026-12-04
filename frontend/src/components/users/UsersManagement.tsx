@@ -21,6 +21,7 @@ import { QuickGuide } from '@/components/common/QuickGuide';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { enumLabel, humanizeEnum } from '@/lib/labels';
 import { getErrorMessage } from '@/lib/utils';
+import { sanitizeTemplateHtml, templateHtmlToText } from '@/lib/sanitize-template-html';
 import { Switch } from '@/components/ui/switch';
 import React, { useRef } from 'react';
 import { useToast } from '@/hooks/use-toast';
@@ -224,16 +225,6 @@ export default function UsersManagement() {
     setWaOpen(true);
   };
 
-  const stripHtml = (html: string) => {
-    try {
-      const tmp = document.createElement('div');
-      tmp.innerHTML = html;
-      return (tmp.textContent || tmp.innerText || '').trim();
-    } catch {
-      return html;
-    }
-  };
-
   const extractPlaceholders = (text: string) => {
     const set = new Set<string>();
     const regex = /{{\s*([a-zA-Z0-9_]+)\s*}}/g;
@@ -265,10 +256,11 @@ export default function UsersManagement() {
   };
 
   const loadEditorContent = (html: string) => {
-    editorHtmlRef.current = html;
+    const clean = sanitizeTemplateHtml(html);
+    editorHtmlRef.current = clean;
     editorRange.current = null;
-    if (editorRef.current) editorRef.current.innerHTML = html;
-    setTplHtml(html);
+    if (editorRef.current) editorRef.current.innerHTML = clean;
+    setTplHtml(clean);
   };
 
   const bindEditor = useCallback((el: HTMLDivElement | null) => {
@@ -402,7 +394,7 @@ export default function UsersManagement() {
     const html = editorRef.current?.innerHTML || '';
     editorHtmlRef.current = html;
     setTplHtml(html);
-    setTplText(stripHtml(html));
+    setTplText(templateHtmlToText(html));
     return html;
   };
 
@@ -435,7 +427,7 @@ export default function UsersManagement() {
       selection?.addRange(target);
       editorRange.current = target.cloneRange();
       const html = syncEditor();
-      syncVarsWithContent(html, stripHtml(html));
+      syncVarsWithContent(html, templateHtmlToText(html));
     } catch {}
   };
 
