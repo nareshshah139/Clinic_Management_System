@@ -165,7 +165,7 @@ export class PharmacyPurchaseInvoiceController {
 
   @Post('ocr/pages/import')
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
-  @Permissions(['pharmacy:purchase-invoice:create','inventory:po:create'],['pharmacy:purchase-invoice:review','inventory:po:update'],['pharmacy:purchase-invoice:commit','inventory:transaction:create'])
+  @Permissions(['pharmacy:purchase-invoice:create','inventory:po:create'],['pharmacy:purchase-invoice:review','inventory:po:update'],['pharmacy:purchase-invoice:commit-stock','inventory:transaction:create'])
   @UseInterceptors(FilesInterceptor('files',10,{storage:memoryStorage(),limits:{fileSize:PURCHASE_OCR_UPLOAD_LIMIT_BYTES},fileFilter:purchaseInvoiceDocumentFilter}))
   async importPages(@UploadedFiles() files:Express.Multer.File[],@Body() dto:ImportPharmacyPurchaseInvoiceDto,@Request() req:any){return this.purchaseInvoiceService.importWithRecovery(files,dto.attemptId,req.user.branchId,req.user.id,dto.goodsReceivedDate,(await this.purchaseInvoiceService.capabilities(req.user)).read);}
 

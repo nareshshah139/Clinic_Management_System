@@ -144,7 +144,7 @@ export class AppointmentsService {
   }
 
   /**
-   * Callers validate the patient, doctor, room and time off first. A taken slot throws ConflictException and leaves
+   * Callers validate the doctor and time off first. A taken slot throws ConflictException and leaves
    * the transaction usable, so a caller can try the next slot.
    */
   async bookInTransaction(
@@ -153,6 +153,12 @@ export class AppointmentsService {
     branchId: string,
   ) {
     const { patientId, doctorId, roomId, date, slot, visitType, notes, source, reviewOfVisitId, reviewRequestedFor, reviewRequestedProcedure, calendar = 'SCHEDULED', allowOverbook = false } = dto;
+    const [patient] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM patients
+      WHERE id = ${patientId} AND "branchId" = ${branchId} AND NOT "isArchived"
+      FOR SHARE
+    `;
+    if (!patient) throw new NotFoundException('Patient not found in this branch');
     await this.assertRoomInBranch(tx, roomId, branchId);
     await this.lockSchedule(tx, branchId, doctorId, roomId ?? null, date);
     await this.assertSlotBookable(tx, 'Scheduling conflict detected', doctorId, roomId ?? null, date, slot, branchId, { allowOverbook, calendar });

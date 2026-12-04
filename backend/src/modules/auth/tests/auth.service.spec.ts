@@ -85,20 +85,26 @@ describe('AuthService sign-in', () => {
     },
   );
 
-  it('answers 404 for an unknown account, 401 for a wrong password and 403 for a suspended account before checking its password', async () => {
-    expect(await failure('nobody@example.test')).toEqual({
-      status: 404,
-      message: 'Account not found',
-    });
-    expect(await failure('active@example.test', 'wrong-password')).toEqual({
-      status: 401,
-      message: 'Invalid password',
-    });
-    expect(await failure('suspended@example.test', 'wrong-password')).toEqual({
-      status: 403,
-      message: 'Account suspended',
-    });
-  });
+  it.each([
+    ['an unknown email', 'nobody@example.test'],
+    ['an unknown phone', '+91 90000-00000'],
+    ['an active account with a wrong password', 'active@example.test'],
+    ['a suspended account with a wrong password', 'suspended@example.test'],
+    ['an inactive account with a wrong password', 'inactive@example.test'],
+    ['a pending account with a wrong password', 'pending@example.test'],
+    [
+      'a switched-off account with a wrong password',
+      'switched-off@example.test',
+    ],
+  ])(
+    'gives %s the same 401 so a caller without the password cannot tell which accounts exist',
+    async (_case, identifier) => {
+      expect(await failure(identifier, 'wrong-password')).toEqual({
+        status: 401,
+        message: 'Invalid phone number, email or password',
+      });
+    },
+  );
 
   it.each([['not-an-email@'], ['12345'], ['0123456789'], ['   ']])(
     'answers 400 for the malformed identifier %j without a lookup',

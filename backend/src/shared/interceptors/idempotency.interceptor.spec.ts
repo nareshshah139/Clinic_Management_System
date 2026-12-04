@@ -415,8 +415,7 @@ describe('IdempotencyInterceptor over HTTP', () => {
     expect(calls.create).toBe(1);
   });
 
-  // Target idempotency-anonymous-keys-unscoped: requests without a user all share the empty user id.
-  it.failing(
+  it(
     'never replays one anonymous caller response to another anonymous caller',
     async () => {
       await http()
@@ -429,6 +428,8 @@ describe('IdempotencyInterceptor over HTTP', () => {
         .send({ note: 'second caller' });
       expect(second.body).toEqual({ id: 'visit-2', note: 'second caller' });
       expect(calls.create).toBe(2);
+      expect(store.idempotencyRecord.findFirst).not.toHaveBeenCalled();
+      expect(store.idempotencyRecord.create).not.toHaveBeenCalled();
     },
   );
 });

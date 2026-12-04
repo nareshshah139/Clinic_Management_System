@@ -437,6 +437,62 @@ describe('resuming a saved draft', () => {
   });
 });
 
+describe('reopening while the receipt for the close save is still pending', () => {
+  const savedComplaints = [{ complaint: 'Acne on cheeks for 3 months' }];
+  const closeAfterCarrying = async () => {
+    const view = await carryLastVisit();
+    (apiClient.updateVisit as jest.Mock).mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    expect(apiClient.updateVisit).toHaveBeenCalledWith('v', expect.anything(), expect.objectContaining({ keepalive: true }));
+    view.unmount();
+    visit = { ...openVisit, version: 2, history: lastVisit.history, complaints: savedComplaints, diagnosis: [{ diagnosis: 'Acne vulgaris' }] };
+    (apiClient.updateVisit as jest.Mock).mockClear();
+  };
+  const reopenWithDeferredReceipt = () => {
+    let answer: (value: unknown) => void = () => {};
+    (apiClient.updateVisit as jest.Mock).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v" userRole="ADMIN" />);
+    return () => act(async () => { answer({ id: 'v', version: 2, status: 'IN_PROGRESS' }); });
+  };
+
+  it('offers no editor, export, print or share until the receipt answers', async () => {
+    await closeAfterCarrying();
+    const resolveReceipt = reopenWithDeferredReceipt();
+    await screen.findByText('Restoring your last changes…');
+    expect(apiClient.updateVisit).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /print|pdf|share|whatsapp|email/i })).toBeNull();
+    await resolveReceipt();
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Consultation' }), { button: 0, ctrlKey: false });
+    await screen.findByRole('textbox', { name: 'Diagnosis' });
+    expect(screen.getByRole('button', { name: 'Print Preview' })).toBeInTheDocument();
+  });
+
+  it('still asks about the carried items when Complete is pressed after the receipt answers', async () => {
+    await closeAfterCarrying();
+    const resolveReceipt = reopenWithDeferredReceipt();
+    await screen.findByText('Restoring your last changes…');
+    await resolveReceipt();
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Consultation' }), { button: 0, ctrlKey: false });
+    await screen.findByRole('textbox', { name: 'Diagnosis' });
+    await waitFor(() => expect(completeButton()).toBeEnabled());
+    await pressComplete();
+    const confirm = await dialog();
+    expect(within(confirm).getAllByRole('listitem').map((item) => item.textContent)).toContain('2 medicines');
+    expect(apiClient.completeVisit).not.toHaveBeenCalled();
+  });
+  it('still asks about the carried items when the receipt never answers and the form is given back', async () => {
+    await closeAfterCarrying();
+    reopenWithDeferredReceipt();
+    await screen.findByText('Restoring your last changes…');
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Consultation' }, { timeout: 12_000 }), { button: 0, ctrlKey: false });
+    await screen.findByRole('textbox', { name: 'Diagnosis' });
+    await waitFor(() => expect(completeButton()).toBeEnabled());
+    await pressComplete();
+    expect(within(await dialog()).getAllByRole('listitem').map((item) => item.textContent)).toContain('2 medicines');
+  });
+});
+
 describe('a learned plan never fills a completed visit', () => {
   const acneNoMedicines = { ...lastVisit, prescriptionItems: [] };
   const olderAcneWithMedicines = {

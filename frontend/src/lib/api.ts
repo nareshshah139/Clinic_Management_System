@@ -346,7 +346,7 @@ export class ApiClient {
     return this.request<T>(url);
   }
 
-  async post<T>(endpoint: string, data?: unknown, opts?: { idempotencyKey?: string; timeoutMs?: number }): Promise<T> {
+  async post<T>(endpoint: string, data?: unknown, opts?: { idempotencyKey?: string; timeoutMs?: number; keepalive?: boolean }): Promise<T> {
     const headers: Record<string, string> = {};
     if (opts?.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
     return this.request<T>(
@@ -355,18 +355,20 @@ export class ApiClient {
         method: 'POST',
         body: data ? JSON.stringify(data) : undefined,
         headers,
+        ...(opts?.keepalive && { keepalive: true }),
       },
       { timeoutMs: opts?.timeoutMs, retryUnsafe: Boolean(opts?.idempotencyKey) }
     );
   }
 
-  async patch<T>(endpoint: string, data: unknown, opts?: { idempotencyKey?: string }): Promise<T> {
+  async patch<T>(endpoint: string, data: unknown, opts?: { idempotencyKey?: string; keepalive?: boolean }): Promise<T> {
     const headers: Record<string, string> = {};
     if (opts?.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
     return this.request<T>(endpoint, {
       method: 'PATCH',
       body: JSON.stringify(data),
       headers,
+      ...(opts?.keepalive && { keepalive: true }),
     }, { retryUnsafe: Boolean(opts?.idempotencyKey) });
   }
 
@@ -553,11 +555,11 @@ export class ApiClient {
     return this.get<{ visit: import('./types').OpenVisitSummary | null }>('/visits/open', { patientId, doctorId });
   }
 
-  async createVisit(data: Record<string, unknown>, opts?: { idempotencyKey?: string }) {
+  async createVisit(data: Record<string, unknown>, opts?: { idempotencyKey?: string; keepalive?: boolean }) {
     return this.post('/visits', data, opts);
   }
 
-  async updateVisit(id: string, data: Record<string, unknown>, opts?: { idempotencyKey?: string }) {
+  async updateVisit(id: string, data: Record<string, unknown>, opts?: { idempotencyKey?: string; keepalive?: boolean }) {
     return this.patch(`/visits/${id}`, data, opts);
   }
 

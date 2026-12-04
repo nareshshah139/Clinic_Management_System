@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { AppointmentsService } from '../../appointments/appointments.service';
+import { VisitsService } from '../../visits/visits.service';
 import { localDatabase } from '../../../shared/testing/local-database';
 import { PatientDeduplicationService } from '../patient-deduplication.service';
 
@@ -220,6 +222,22 @@ databaseTests('Patient merge with PostgreSQL', () => {
     return { kept, duplicate, keptVisit, duplicateVisit };
   }
 
+  async function waitsForLock(pid: number, settled: () => boolean) {
+    const deadline = Date.now() + 4000;
+    while (!settled() && Date.now() < deadline) {
+      const [{ blocked }] = await prisma.$queryRaw<{ blocked: boolean }[]>`
+        SELECT EXISTS (
+          SELECT 1 FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND ${pid} = ANY(pg_blocking_pids(pg_stat_activity.pid))
+        ) AS blocked
+      `;
+      if (blocked) return true;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return false;
+  }
+
   it('moves every linked row of the duplicate to the kept patient and archives the duplicate', async () => {
     const { kept, duplicate } = await seedDuplicatePair();
     const bystander = await createPatient({
@@ -369,6 +387,175 @@ databaseTests('Patient merge with PostgreSQL', () => {
     expect(await linkedCounts(duplicate.id)).toEqual(allOnes);
     expect(await linkedCounts(kept.id)).toEqual(allOnes);
   });
+
+  it('stops the merge when PostgreSQL drops the advisory lock connection', async () => {
+    const { kept, duplicate } = await seedDuplicatePair();
+    const other = new PrismaClient({
+      datasourceUrl: process.env.PATIENT_MERGE_TEST_DATABASE_URL,
+    });
+    let pauseArchive!: () => void;
+    let resumeArchive!: () => void;
+    const atArchive = new Promise<void>((resolve) => { pauseArchive = resolve; });
+    const resume = new Promise<void>((resolve) => { resumeArchive = resolve; });
+    let lockPid: number | undefined;
+    const transaction = prisma.$transaction.bind(prisma);
+    jest.spyOn(prisma, '$transaction').mockImplementation(((fn, options) =>
+      transaction(async (tx) => {
+        if (lockPid === undefined) {
+          const [connection] = await tx.$queryRaw<{ pid: number }[]>`
+            SELECT pg_backend_pid() AS pid
+          `;
+          lockPid = connection.pid;
+        }
+        return fn(new Proxy(tx, {
+          get(target, prop) {
+            if (prop !== 'patient') return Reflect.get(target, prop);
+            return new Proxy(target.patient, {
+              get(patient, operation) {
+                if (operation !== 'update') return Reflect.get(patient, operation);
+                return async (args: Parameters<typeof patient.update>[0]) => {
+                  if (args.data.isArchived === true) {
+                    pauseArchive();
+                    await resume;
+                  }
+                  return patient.update(args);
+                };
+              },
+            });
+          },
+        }));
+      }, options)) as typeof prisma.$transaction);
+
+    const run = new PatientDeduplicationService(prisma as any).runDuplicatePatientMergeJob();
+    try {
+      await Promise.race([atArchive, run]);
+      const [{ locked }] = await other.$queryRaw<{ locked: boolean }[]>`
+        SELECT pg_try_advisory_xact_lock(8042601) AS locked
+      `;
+      expect(locked).toBe(false);
+
+      const [{ terminated }] = await other.$queryRaw<{ terminated: boolean }[]>`
+        SELECT pg_terminate_backend(${lockPid}::int, 5000) AS terminated
+      `;
+      expect(terminated).toBe(true);
+
+      resumeArchive();
+      await expect(run).rejects.toThrow();
+      expect(await prisma.patient.findUniqueOrThrow({ where: { id: duplicate.id } }))
+        .toMatchObject({ isArchived: false });
+      expect(await linkedCounts(duplicate.id)).toEqual(allOnes);
+      expect(await linkedCounts(kept.id)).toEqual(allOnes);
+    } finally {
+      resumeArchive();
+      await run.catch(() => undefined);
+      await other.$disconnect();
+    }
+  });
+
+  it('does not strand a booking on a duplicate while the merge is waiting to commit', async () => {
+    const { duplicate } = await seedDuplicatePair();
+    let readyToCommit!: (pid: number) => void;
+    let allowCommit!: () => void;
+    const beforeCommit = new Promise<number>((resolve) => { readyToCommit = resolve; });
+    const resume = new Promise<void>((resolve) => { allowCommit = resolve; });
+    const transaction = prisma.$transaction.bind(prisma);
+    jest.spyOn(prisma, '$transaction').mockImplementationOnce(((fn, options) =>
+      transaction(async (tx) => {
+        const result = await fn(tx);
+        const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        readyToCommit(pid);
+        await resume;
+        return result;
+      }, options)) as typeof prisma.$transaction);
+
+    const merge = new PatientDeduplicationService(prisma as any).runDuplicatePatientMergeJob();
+    try {
+      const pid = await Promise.race([beforeCommit, merge.then(() => {
+        throw new Error('Merge committed before the test could start the booking');
+      })]);
+      const date = '2099-03-09';
+      let settled = false;
+      const booking = new AppointmentsService(prisma as any).create({
+        patientId: duplicate.id,
+        doctorId,
+        date,
+        slot: '10:00-10:10',
+      }, branchId).then(
+        () => { settled = true; return { booked: true }; },
+        (error: unknown) => { settled = true; return { booked: false, error }; },
+      );
+      const blocked = await waitsForLock(pid, () => settled);
+      allowCommit();
+      expect((await merge).patientsArchived).toBe(1);
+      const outcome = await booking;
+      expect(await prisma.appointment.count({ where: { patientId: duplicate.id, date: new Date(date) } })).toBe(0);
+      expect(outcome).toMatchObject({ booked: false, error: { status: 404 } });
+      expect(blocked).toBe(true);
+    } finally {
+      allowCommit();
+      await merge.catch(() => undefined);
+    }
+  }, 15000);
+
+  it('does not deadlock when starting a visit during a merge', async () => {
+    const { kept, duplicate } = await seedDuplicatePair();
+    const appointment = await prisma.appointment.create({
+      data: {
+        patientId: duplicate.id,
+        doctorId,
+        branchId,
+        date: new Date('2099-03-09'),
+        slot: '10:00-10:10',
+      },
+    });
+    let pauseMerge!: (pid: number) => void;
+    let resumeMerge!: () => void;
+    const beforeRepoint = new Promise<number>((resolve) => { pauseMerge = resolve; });
+    const resume = new Promise<void>((resolve) => { resumeMerge = resolve; });
+    const transaction = prisma.$transaction.bind(prisma);
+    jest.spyOn(prisma, '$transaction').mockImplementationOnce(((fn, options) =>
+      transaction((tx) => fn(new Proxy(tx, {
+        get(target, prop) {
+          if (prop !== 'appointment') return Reflect.get(target, prop);
+          return {
+            updateMany: async (args: Parameters<typeof target.appointment.updateMany>[0]) => {
+              const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+              pauseMerge(pid);
+              await resume;
+              return target.appointment.updateMany(args);
+            },
+          };
+        },
+      })), options)) as typeof prisma.$transaction);
+
+    const merge = new PatientDeduplicationService(prisma as any).runDuplicatePatientMergeJob();
+    try {
+      const pid = await Promise.race([beforeRepoint, merge.then(() => {
+        throw new Error('Merge completed before the test could start the visit');
+      })]);
+      let settled = false;
+      const start = new VisitsService(prisma as any).create({
+        patientId: duplicate.id,
+        doctorId,
+        appointmentId: appointment.id,
+        complaints: [],
+      }, branchId).then(
+        () => { settled = true; return { started: true }; },
+        (error: unknown) => { settled = true; return { started: false, error }; },
+      );
+      const blocked = await waitsForLock(pid, () => settled);
+      resumeMerge();
+      const outcome = await start;
+      expect((await merge).patientsArchived).toBe(1);
+      expect(outcome).toMatchObject({ started: false, error: { status: 404 } });
+      expect(blocked).toBe(true);
+      expect(await prisma.appointment.findUniqueOrThrow({ where: { id: appointment.id } }))
+        .toMatchObject({ patientId: kept.id, status: 'SCHEDULED' });
+    } finally {
+      resumeMerge();
+      await merge.catch(() => undefined);
+    }
+  }, 15000);
 
   // merge-repoints-unlinked-patient-ids: dispense tasks have no Patient relation to follow.
   it('moves pharmacy dispense tasks of the duplicate to the kept patient', async () => {

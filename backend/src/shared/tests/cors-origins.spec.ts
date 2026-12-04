@@ -1,6 +1,7 @@
 import { Controller, Get, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as fs from 'fs';
+import type { Server } from 'node:http';
 import * as path from 'path';
 import request from 'supertest';
 import { ALLOWED_ORIGINS, CORS_OPTIONS } from '../cors-origins';
@@ -14,7 +15,7 @@ class ProbeController {
 }
 
 describe('CORS origins', () => {
-  let app: INestApplication;
+  let app: INestApplication<Server>;
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
@@ -27,10 +28,11 @@ describe('CORS origins', () => {
   afterAll(() => app.close());
 
   it('pins the reviewed origin list', () => {
-    expect(ALLOWED_ORIGINS.map((origin) => origin.source)).toEqual([
-      '^http:\\/\\/localhost:(3000|3001|3002)$',
-      '^https:\\/\\/.*\\.railway\\.app$',
-      '^https:\\/\\/.*\\.up\\.railway\\.app$',
+    expect(ALLOWED_ORIGINS).toEqual([
+      'http://localhost:3000',
+      'http://localhost:3001',
+      'http://localhost:3002',
+      'https://frontend-production-703e.up.railway.app',
     ]);
   });
 
@@ -45,13 +47,29 @@ describe('CORS origins', () => {
     ]);
   });
 
+  it('rejects credentialed CORS for an untrusted Railway tenant', async () => {
+    const origin = 'https://evil-tenant.up.railway.app';
+    const preflight = await request(app.getHttpServer())
+      .options('/probe')
+      .set('Origin', origin)
+      .set('Access-Control-Request-Method', 'PATCH');
+    const simple = await request(app.getHttpServer())
+      .get('/probe')
+      .set('Origin', origin)
+      .expect(200);
+
+    expect(preflight.headers['access-control-allow-origin']).toBeUndefined();
+    expect(simple.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
   it.each([
     ['http://localhost:3000', true],
     ['http://localhost:3001', true],
     ['http://localhost:3002', true],
-    ['https://clinic.up.railway.app', true],
-    ['https://evil.up.railway.app', true],
-    ['https://anyone.railway.app', true],
+    ['https://frontend-production-703e.up.railway.app', true],
+    ['https://clinic.up.railway.app', false],
+    ['https://evil.up.railway.app', false],
+    ['https://anyone.railway.app', false],
     ['http://localhost:4000', false],
     ['https://localhost:3000', false],
     ['http://evil.up.railway.app', false],

@@ -202,8 +202,12 @@ export class NotificationsService {
         this.logger.error(`WhatsApp media upload failed: status=${uploadRes.status} body=${errText}`);
         throw new Error(`Media upload failed: ${uploadRes.status}`);
       }
-      const uploadData = await uploadRes.json() as { id: string };
-      mediaId = uploadData.id;
+      const uploadData = (await uploadRes.json()) as { id?: unknown } | null;
+      const id = uploadData?.id;
+      if (typeof id !== 'string' || !id.trim()) {
+        throw new Error('Media upload response missing a valid id');
+      }
+      mediaId = id;
     } catch (err: any) {
       this.logger.error(`WhatsApp media upload error: ${err?.message ?? err}`);
       throw err;

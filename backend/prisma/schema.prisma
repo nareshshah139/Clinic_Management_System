@@ -46,7 +46,7 @@ model User {
   emergencyPhone             String?
   permissions                String?
   revokedPermissions         String?
-  resetToken                 String?
+  resetToken                 String?            @unique
   resetTokenExpiry           DateTime?
   statusReason               String?
   isActive                   Boolean            @default(true)

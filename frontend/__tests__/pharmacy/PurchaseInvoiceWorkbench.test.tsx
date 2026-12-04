@@ -1732,6 +1732,49 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
+  const respondWithAttempt = (body: (attemptId: string) => object) => (global.fetch as jest.Mock).mockImplementation(async (_url, options) => {
+    const attemptId = options.body.get('attemptId');
+    return { ok: true, json: async () => body(attemptId) };
+  });
+
+  it('offers the duplicate comparison when the server records the import against an existing invoice', async () => {
+    const existing = { ...draftInvoice, id: 'existing-1', status: 'REVIEWED' };
+    respondWithAttempt(attemptId => ({ draft: draftInvoice, invoice: existing, sourceDocument: { id: 'new-original', fileName: 'invoice.jpg', mimeType: 'image/jpeg', sizeBytes: 9 },
+      automation: { status: 'DUPLICATE', issues: ['This invoice is already saved. Compare it before applying corrections. The new original remains unlinked.'] },
+      importAttempt: { attemptId, outcome: 'DRAFT_SAVED', invoiceId: existing.id, message: null } }));
+    api.getPharmacyPurchaseInvoiceById.mockResolvedValue(existing);
+    render(<PurchaseInvoiceWorkbench />);
+    fireEvent.change(screen.getByLabelText('Upload invoice PDF or image'), { target: { files: [new File(['synthetic'], 'invoice.jpg', { type: 'image/jpeg' })] } });
+    importAutomatically();
+    const message = await screen.findByText(/This invoice is already saved. Compare it before applying corrections/);
+    expect(within(screen.getByRole('region', { name: 'Finish this purchase' })).getByText(message.textContent!)).toBeVisible();
+    expect(screen.queryByText(/Stock status unknown/)).not.toBeInTheDocument();
+    expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+  });
+
+  it('shows why the server did not save an automatic import', async () => {
+    const issue = 'Distributor GSTIN is unreadable.';
+    respondWithAttempt(attemptId => ({ draft: { ...draftInvoice, distributorGstin: '' }, invoice: null,
+      automation: { status: 'NOT_SAVED', issues: [issue] },
+      importAttempt: { attemptId, outcome: 'NO_STOCK_WRITTEN', invoiceId: null, message: issue } }));
+    render(<PurchaseInvoiceWorkbench />);
+    fireEvent.change(screen.getByLabelText('Upload invoice PDF or image'), { target: { files: [new File(['synthetic'], 'invoice.jpg', { type: 'image/jpeg' })] } });
+    importAutomatically();
+    expect(await screen.findByText(`Invoice was not saved. ${issue}`)).toBeVisible();
+    expect(screen.getByLabelText('Distributor')).toHaveValue('Apex Distributors');
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled();
+  });
+
+  it('keeps the durable outcome authoritative when it disagrees with the live result', async () => {
+    respondWithAttempt(attemptId => ({ draft: draftInvoice, invoice: null, automation: { status: 'NOT_SAVED', issues: ['Needs correction'] },
+      importAttempt: { attemptId: '00000000-0000-4000-8000-000000000000', outcome: 'NO_STOCK_WRITTEN', invoiceId: null } }));
+    render(<PurchaseInvoiceWorkbench />);
+    fireEvent.change(screen.getByLabelText('Upload invoice PDF or image'), { target: { files: [new File(['synthetic'], 'invoice.jpg', { type: 'image/jpeg' })] } });
+    importAutomatically();
+    expect(await screen.findByText(/Stock status unknown. Check the saved purchase/)).toBeVisible();
+    expect(screen.queryByText(/Invoice was not saved/)).not.toBeInTheDocument();
+  });
+
   it('keeps unsaved OCR fields editable and clearly reports failure to save', async () => {
     (global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({
       draft: { ...draftInvoice, distributorGstin: '' }, invoice: null,
