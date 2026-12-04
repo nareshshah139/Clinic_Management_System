@@ -174,6 +174,27 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
   });
 
+  it.each(['b', 'ML', 'Jar'])('saves a line whose stock unit %p is not a stock unit for correction and blocks review', async (unit) => {
+    const dto = validDto();
+    dto.items[0].packUnitType = unit;
+    prisma.pharmacyPurchaseInvoice.create.mockImplementation(({ data }: any) => ({ id: 'purchase-1', ...data, items: [] }));
+    const saved = await service.createDraft(dto, branchId, userId);
+    expect(saved.status).toBe('RECONCILIATION_FAILED');
+    expect(saved.reconciliationIssues).toEqual([expect.stringMatching(/^Line 1: packUnitType must be a stock unit: Strip, Bottle, Tube/)]);
+    prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue({ ...saved, updatedAt });
+    await expect(service.markReviewed(saved.id, { expectedUpdatedAt }, branchId, userId)).rejects.toThrow();
+    expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['Strip', 'STRIPS', ' bottles ', 'Tube', 'Vial', 'Ampoule', 'Syringe', 'Box', 'Pack', 'Kit', 'Piece', 'Tablet'])('accepts stock unit %p without a unit issue', async (unit) => {
+    const dto = validDto();
+    dto.items[0].packUnitType = unit;
+    prisma.pharmacyPurchaseInvoice.create.mockImplementation(({ data }: any) => ({ id: 'purchase-1', ...data, items: [] }));
+    const saved = await service.createDraft(dto, branchId, userId);
+    expect(saved.status).toBe('DRAFT');
+    expect(saved.reconciliationIssues).toEqual([]);
+  });
+
   it.each(['', undefined, null])('saves and reviews an invoice with manufacturer %p', async (manufacturer) => {
     const dto = validDto();
     dto.items[0].manufacturer = manufacturer;
