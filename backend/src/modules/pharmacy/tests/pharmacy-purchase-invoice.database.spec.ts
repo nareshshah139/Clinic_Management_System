@@ -9,6 +9,7 @@ import { readFileSync } from 'fs';
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { ReviewPharmacyPurchaseInvoiceDto } from '../dto/pharmacy-purchase-invoice.dto';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
+import { resolvePrescriptionInventory } from '../pharmacy-stock-identity';
 import { PrismaService } from '../../../shared/database/prisma.service';
 
 // Opt-in real PostgreSQL tests. Only OCR is replaced with synthetic extraction.
@@ -346,6 +347,47 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     const batches = await prisma.inventoryItem.findMany({ where: { batchNumber: draft.items[0].batchNumber } });
     expect(batches).toHaveLength(1);
     expect(batches[0].currentStock).toBe(24);
+  });
+
+  describe('a product received under different spellings of one stock unit', () => {
+    const post = async (productName: string, packUnitType: string, batchNumber: string) => {
+      const invoice = await service.createDraft({ ...draft, invoiceNumber: randomUUID(), items: [{
+        ...draft.items[0], productName, manufacturer: 'Synthetic Pharma', packSize: '60 ML', packUnitType, batchNumber,
+      }] }, branchId, userId);
+      const result = await service.processInvoice(invoice.id, branchId, userId);
+      expect([result.automation.status, result.automation.issues]).toEqual(['STOCK_COMMITTED', []]);
+      return invoice.id;
+    };
+    const newSyrup = (name: string) => prisma.drug.create({ data: { branchId, name, manufacturerName: 'Synthetic Pharma',
+      packSizeLabel: '60 ML', price: 150, composition1: 'Synthetic', category: 'Syrup', dosageForm: 'Syrup', strength: '1%',
+    } });
+    const batch = (batchNumber: string) => prisma.inventoryItem.findFirstOrThrow({ where: { batchNumber } });
+
+    it.each(['SYP', 'syrup', 'Bottles', 'bottle'])('lets a Bottle-anchored prescription see a batch received as %s', async (spelling) => {
+      const name = `Synthetic Syrup ${randomUUID()}`;
+      await newSyrup(name);
+      const [first, second] = [randomUUID(), randomUUID()];
+      await post(name, 'Bottle', first);
+      const invoiceId = await post(name, spelling, second);
+
+      const resolved = await resolvePrescriptionInventory(prisma, { drugName: name, inventoryItemId: (await batch(first)).id }, branchId);
+      expect(resolved!.batches.map((row: any) => [row.batchNumber, row.currentStock]).sort()).toEqual([[first, 12], [second, 12]].sort());
+      expect([(await batch(first)).packUnit, (await batch(second)).packUnit]).toEqual(['Bottle', 'Bottle']);
+      expect((await prisma.pharmacyPurchaseInvoiceItem.findFirstOrThrow({ where: { purchaseInvoiceId: invoiceId } })).packUnitType).toBe(spelling);
+    });
+
+    it('keeps the label of an existing batch that a later delivery spells differently', async () => {
+      const name = `Synthetic Syrup ${randomUUID()}`;
+      await newSyrup(name);
+      const shared = randomUUID();
+      await post(name, 'Bottle', shared);
+      await post(name, 'syrup', shared);
+      expect(await batch(shared)).toMatchObject({ unit: 'BOTTLES', packUnit: 'Bottle', currentStock: 24 });
+
+      await prisma.inventoryItem.update({ where: { id: (await batch(shared)).id }, data: { packUnit: 'SYP' } });
+      await post(name, 'Bottle', shared);
+      expect(await batch(shared)).toMatchObject({ unit: 'BOTTLES', packUnit: 'SYP', currentStock: 36 });
+    });
   });
 
   it('rolls back review and inventory writes if the stock transaction fails', async () => {
