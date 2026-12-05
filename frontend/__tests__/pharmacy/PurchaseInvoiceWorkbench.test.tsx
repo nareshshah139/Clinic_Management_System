@@ -988,6 +988,89 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
+  describe('a saved product with the bill line\'s name that is not its exact match (#316, #318)', () => {
+    const regaInvoice = { ...draftInvoice, items: [{ ...draftInvoice.items[0], productName: 'REGA-NP SERUM', manufacturer: '', packSize: '30ML', packUnitType: 'Bottle' }] };
+    const rega = (overrides: any = {}) => ({ id: 'rega', name: 'REGA-NP SERUM', manufacturerName: 'Rega Pharma', packSizeLabel: '60 ml', productKind: 'COSMETIC', type: 'cosmetic', price: 559, ...overrides });
+    const missingWith = (candidates: any[]) => ({ matches: [{ lineIndex: 0, ocr: {}, candidates, recommendedAction: candidates.length ? 'REVIEW_MATCHES' : 'CREATE_NEW', catalogueResolution: { state: 'missing' } }] });
+    const sameName = (differences: string[], drug = rega()) => ({ drug, score: 64, confidence: 'LOW', sameName: true, differences, mismatches: [] });
+    const productChecks = () => screen.findByRole('region', { name: 'Invoice product checks' });
+
+    it('shows the product and what differs instead of saying none exists, and uses it in one click', async () => {
+      const blank = rega({ packSizeLabel: '' });
+      api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(missingWith([sameName(['Pack: saved product has none recorded, bill says 30ML'], blank)]));
+      api.confirmPharmacyPurchaseMaster.mockResolvedValue({ action: 'MATCH_EXISTING', drug: rega({ packSizeLabel: '30ML' }), linePatch: { productName: 'REGA-NP SERUM', manufacturer: 'Rega Pharma', packSize: '30ML' } });
+      renderSavedInvoice(regaInvoice); await editSelectedInvoice();
+      const panel = await productChecks();
+      expect(within(panel).queryByText(/No exact active product matches/)).not.toBeInTheDocument();
+      expect(within(panel).getByText(/A saved product with this name exists/)).toBeVisible();
+      expect(within(panel).getByText('Pack: saved product has none recorded, bill says 30ML')).toBeVisible();
+      fireEvent.click(within(panel).getByRole('button', { name: 'Use this product' }));
+      await waitFor(() => expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledTimes(1));
+      expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledWith(expect.objectContaining({ action: 'MATCH_EXISTING', drugId: 'rega', item: expect.objectContaining({ productName: 'REGA-NP SERUM', packSize: '30ML' }) }));
+      expect(api.confirmPharmacyPurchaseMaster.mock.calls[0][0]).not.toHaveProperty('mismatchAcknowledged');
+      expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+    });
+
+    describe('with no pack recorded on it', () => {
+      const blank = rega({ packSizeLabel: '' });
+      const chosenPatch = { productName: 'REGA-NP SERUM', manufacturer: 'Rega Pharma', packSize: '30ML', recordPackOnProduct: 'rega' };
+      const arrange = () => {
+        api.suggestPharmacyPurchaseMasterMatches.mockImplementation(async ({ items }: any) => items[0].recordPackOnProduct
+          ? { matches: [{ lineIndex: 0, ocr: {}, candidates: [], recommendedAction: 'REVIEW_MATCHES', catalogueResolution: { state: 'ready', product: blank } }] }
+          : missingWith([sameName(['Pack: saved product has none recorded, bill says 30ML'], blank)]));
+        api.confirmPharmacyPurchaseMaster.mockResolvedValue({ action: 'MATCH_EXISTING', drug: blank, linePatch: chosenPatch, message: 'Matched REGA-NP SERUM to REGA-NP SERUM. Saving the bill records pack 30ML on this product.' });
+      };
+      const choose = async () => {
+        renderSavedInvoice(regaInvoice); await editSelectedInvoice();
+        fireEvent.click(within(await productChecks()).getByRole('button', { name: 'Use this product' }));
+        await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenLastCalledWith(expect.objectContaining({ items: [expect.objectContaining({ recordPackOnProduct: 'rega' })] })));
+        await waitFor(() => expect(screen.queryByRole('region', { name: 'Invoice product checks' })).not.toBeInTheDocument());
+      };
+
+      it('sends the choice with the product check and with the bill save, and only then', async () => {
+        arrange();
+        await choose();
+        expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+        fireEvent.click(await screen.findByRole('button', { name: 'Save draft' }));
+        await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ items: [expect.objectContaining({ productName: 'REGA-NP SERUM', packSize: '30ML', recordPackOnProduct: 'rega' })] })));
+      });
+
+      it('drops the choice when the line\'s name, maker or pack is edited afterwards', async () => {
+        arrange();
+        await choose();
+        fireEvent.change(screen.getByLabelText('Pack Size'), { target: { value: '60ML' } });
+        await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenLastCalledWith(expect.objectContaining({ items: [expect.objectContaining({ packSize: '60ML', recordPackOnProduct: undefined })] })));
+        fireEvent.click(await screen.findByRole('button', { name: 'Save draft' }));
+        await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledTimes(1));
+        expect((api.updatePharmacyPurchaseInvoiceDraft.mock.calls[0] as any[])[1].items[0].recordPackOnProduct).toBeUndefined();
+      });
+    });
+
+    it('does not accept a different pack silently: staff compare both products and confirm', async () => {
+      api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(missingWith([sameName(['Pack: bill 30ML, saved 60 ml'])]));
+      const mismatch = Object.assign(new Error('These look like different products. Confirm anyway?'), { status: 409, body: { code: 'PURCHASE_PRODUCT_MISMATCH', mismatches: ['Pack sizes or types differ'] } });
+      api.confirmPharmacyPurchaseMaster.mockRejectedValueOnce(mismatch).mockResolvedValueOnce({ action: 'MATCH_EXISTING', drug: rega(), linePatch: { productName: 'REGA-NP SERUM', packSize: '60 ml' } });
+      renderSavedInvoice(regaInvoice); await editSelectedInvoice();
+      const panel = await productChecks();
+      expect(within(panel).getByText('Pack: bill 30ML, saved 60 ml')).toBeVisible();
+      fireEvent.click(within(panel).getByRole('button', { name: 'Use this product' }));
+      const comparison = await screen.findByRole('region', { name: 'Compare products' });
+      expect(within(comparison).getByText('Pack sizes or types differ')).toBeVisible();
+      expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledTimes(1);
+      fireEvent.click(within(comparison).getByRole('button', { name: 'Confirm this match' }));
+      await waitFor(() => expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledTimes(2));
+      expect(api.confirmPharmacyPurchaseMaster).toHaveBeenLastCalledWith(expect.objectContaining({ drugId: 'rega', mismatchAcknowledged: true }));
+    });
+
+    it('keeps the no-match message when no saved product has the name', async () => {
+      api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(missingWith([{ drug: rega({ name: 'REGA-NP SERUM PLUS' }), score: 40, confidence: 'LOW', sameName: false, differences: [], mismatches: ['Product names differ'] }]));
+      renderSavedInvoice(regaInvoice); await editSelectedInvoice();
+      const panel = await productChecks();
+      expect(within(panel).getByText(/No exact active product matches this name and pack/)).toBeVisible();
+      expect(within(panel).queryByRole('button', { name: 'Use this product' })).not.toBeInTheDocument();
+    });
+  });
+
   it('offers inline catalogue recovery after a review rejection without committing stock', async () => {
     mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true } as typeof mockPurchaseAccess;
     api.reviewPharmacyPurchaseInvoice.mockRejectedValue(Object.assign(new Error('Line 1 needs a catalogue product.'), {

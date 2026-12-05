@@ -14,22 +14,22 @@ export const purchaseNameKey = (value: string) => value.trim().toUpperCase().rep
 export const isPackContentUnit = (unit: string) => /^(ML|G|GM|GMS)$/i.test(unit);
 
 /**
- * The pack label a purchase line stores on its batch. Prescriptions find a product's batches by this label, so every
+ * The stock-unit label a purchase line stores as its batch's packUnit. Prescriptions find a product's batches by this label, so every
  * spelling of one stock unit (SYP, syrup, Bottles) is stored as the table's label (Bottle). A batch that already
- * carries an equivalent label keeps it, and a new batch takes the label of a sibling (siblingPackLabel); text outside
+ * carries an equivalent label keeps it, and a new batch takes the label of a sibling (siblingUnitLabel); text outside
  * the table (ML, G) is stored as typed.
  */
-export function purchasePackLabel(declared: string, existing?: string | null): string {
+export function batchUnitLabel(declared: string, existing?: string | null): string {
   const label = stockUnitLabel(declared);
   if (!label) return declared.trim();
   return existing && stockUnitFor(existing) === stockUnitFor(declared) ? existing : label;
 }
 
-type PackLabelSource = { id: string; packUnit: string | null; status: string; createdAt: Date };
+type UnitLabelSource = { id: string; packUnit: string | null; status: string; createdAt: Date };
 
-export function siblingPackLabel(declared: string, batches: PackLabelSource[]): string | undefined {
+export function siblingUnitLabel(declared: string, batches: UnitLabelSource[]): string | undefined {
   const stored = stockUnitFor(declared);
-  const active = (batch: PackLabelSource) => Number(batch.status === 'ACTIVE');
+  const active = (batch: UnitLabelSource) => Number(batch.status === 'ACTIVE');
   const [newest] = batches
     .filter((batch) => stored && batch.packUnit && stockUnitFor(batch.packUnit) === stored)
     .sort((a, b) => active(b) - active(a) || b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
@@ -41,6 +41,11 @@ export function canonicalPurchasePack(size: string, unit = ''): string {
   let value = size.toUpperCase().replace(/\s+/g, '').replace(/GRAMS?|GMS?/g, 'G').replace(/MILLILIT(?:RE|ER)S?/g, 'ML');
   if (/^\d+(\.\d+)?$/.test(value) && isPackContentUnit(unit)) value += unit.toUpperCase().replace(/GMS?/, 'G');
   return value.replace(/^(STRIPOF|PACKOF)/, '').replace(/^1X/, '').replace(/('S|S|TABLETS?|CAPSULES?)$/, '');
+}
+
+export function purchasePackLabel(size: string, unit = ''): string {
+  const label = size.trim();
+  return canonicalPurchasePack(label) === canonicalPurchasePack(size, unit) ? label : `${label} ${unit.trim()}`;
 }
 
 export function verifyPurchaseRead(draft: any, verification: any) {
