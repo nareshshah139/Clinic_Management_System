@@ -16,12 +16,24 @@ export const isPackContentUnit = (unit: string) => /^(ML|G|GM|GMS)$/i.test(unit)
 /**
  * The pack label a purchase line stores on its batch. Prescriptions find a product's batches by this label, so every
  * spelling of one stock unit (SYP, syrup, Bottles) is stored as the table's label (Bottle). A batch that already
- * carries an equivalent label keeps it; text outside the table (ML, G) is stored as typed.
+ * carries an equivalent label keeps it, and a new batch takes the label of a sibling (siblingPackLabel); text outside
+ * the table (ML, G) is stored as typed.
  */
 export function purchasePackLabel(declared: string, existing?: string | null): string {
   const label = stockUnitLabel(declared);
   if (!label) return declared.trim();
   return existing && stockUnitFor(existing) === stockUnitFor(declared) ? existing : label;
+}
+
+type PackLabelSource = { id: string; packUnit: string | null; status: string; createdAt: Date };
+
+export function siblingPackLabel(declared: string, batches: PackLabelSource[]): string | undefined {
+  const stored = stockUnitFor(declared);
+  const active = (batch: PackLabelSource) => Number(batch.status === 'ACTIVE');
+  const [newest] = batches
+    .filter((batch) => stored && batch.packUnit && stockUnitFor(batch.packUnit) === stored)
+    .sort((a, b) => active(b) - active(a) || b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
+  return newest?.packUnit ?? undefined;
 }
 
 // Preserve pack dimensions: 30 ML is distinct from 30 tablets or 30 G.

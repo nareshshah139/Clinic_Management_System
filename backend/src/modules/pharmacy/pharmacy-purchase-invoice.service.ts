@@ -5,7 +5,7 @@ import { hasPurchaseNameEvidence, purchaseFormsConflict, purchaseFormsShared, pu
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
-import { canonicalPurchasePack, isPackContentUnit, normalizedIdentity, purchasePackLabel, verifyPurchaseRead } from './purchase-invoice-identity';
+import { canonicalPurchasePack, isPackContentUnit, normalizedIdentity, purchasePackLabel, siblingPackLabel, verifyPurchaseRead } from './purchase-invoice-identity';
 import { compactNameMatches } from './purchase-name-lookup';
 import { AppliedLesson, applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, CatalogueChange, CatalogueDrug, LearningExampleRow, lessonLookupKeys, Origin, pickOcrRead, productRawKey, PurchaseOcrRead, trustedLessonsEnabled } from './purchase-learning';
 import { forgetPurchaseLesson, LearnedBoosts, listPurchaseLessons, loadPurchaseLearnedAliases, loadPurchaseLessons, purchaseLearningMetrics, recordPurchaseOutcome } from './purchase-learning.repository';
@@ -2122,6 +2122,10 @@ export class PharmacyPurchaseInvoiceService {
     const minStockLevel = this.toPositiveInt(drug.minStockLevel, 10);
     const currentStock = quantities.totalQuantity;
     const unit = this.mapUnitType(item.packUnitType, item.packSize);
+    const siblings = await tx.inventoryItem.findMany({
+      where: { branchId, unit, drugs: { some: { id: drug.id } } },
+      select: { id: true, packUnit: true, status: true, createdAt: true },
+    });
     return tx.inventoryItem.create({
       data: {
         branchId,
@@ -2138,7 +2142,7 @@ export class PharmacyPurchaseInvoiceService {
         mrp: this.money(item.mrp),
         unit,
         packSize: this.extractPackSize(item.packSize, unit),
-        packUnit: purchasePackLabel(item.packUnitType),
+        packUnit: purchasePackLabel(item.packUnitType, siblingPackLabel(item.packUnitType, siblings)),
         currentStock,
         minStockLevel,
         maxStockLevel:
