@@ -20,12 +20,14 @@ export function inboxUrl(tab: InboxKind, threadId: string | null) {
 export const inboxEntryUrl = ({ unread, messages }: InboxUnread) => inboxUrl(unread > 0 && messages === 0 ? 'reports' : 'messages', null);
 
 export type InboxStaff = { id: string; firstName: string; lastName: string; role: string };
-export type InboxAuthor = ({ kind: 'staff' } & InboxStaff) | { kind: 'claude' } | { kind: 'developer'; login: string };
+export type ClaudeNotice = 'fix-deployed' | 'announcement';
+export type InboxAuthor = ({ kind: 'staff' } & InboxStaff) | { kind: 'claude'; notice: ClaudeNotice } | { kind: 'developer'; login: string };
 export type InboxMessage = { id: string; body: string; createdAt: string; author: InboxAuthor; forwardedToGithub?: boolean };
 export type InboxThreadSummary = {
   id: string;
   subject: string | null;
   githubIssueNumber: number | null;
+  announcement: boolean;
   createdAt: string;
   lastMessageAt: string;
   participants: InboxStaff[];
@@ -49,19 +51,26 @@ const ROLE_ORDER: string[] = [
 
 export const staffName = (staff: Pick<InboxStaff, 'firstName' | 'lastName'>) => `${staff.firstName} ${staff.lastName}`.trim();
 
-const CLAUDE_NOTICE_LABEL = 'Claude · fix deployed';
+const CLAUDE_NOTICE_LABEL: Record<ClaudeNotice, string> = {
+  'fix-deployed': 'Claude · fix deployed',
+  announcement: 'Claude · announcement',
+};
 
 export function authorName(author: InboxAuthor) {
   if (author.kind === 'staff') return staffName(author);
-  return author.kind === 'claude' ? CLAUDE_NOTICE_LABEL : `Developer (@${author.login})`;
+  return author.kind === 'claude' ? CLAUDE_NOTICE_LABEL[author.notice] : `Developer (@${author.login})`;
 }
 
 export const issueLabel = (issueNumber: number) => `GitHub issue #${issueNumber}`;
 
-export function participantsLabel(thread: Pick<InboxThreadSummary, 'participants' | 'githubIssueNumber'>, meId: string | undefined) {
+export function participantsLabel(
+  thread: Pick<InboxThreadSummary, 'participants' | 'githubIssueNumber' | 'announcement'>,
+  meId: string | undefined,
+) {
   const others = thread.participants.filter((participant) => participant.id !== meId).map(staffName);
   if (others.length) return others.join(', ');
-  return thread.githubIssueNumber ? issueLabel(thread.githubIssueNumber) : 'Only you';
+  if (thread.githubIssueNumber) return issueLabel(thread.githubIssueNumber);
+  return thread.announcement ? 'From Claude' : 'Only you';
 }
 
 export function relativeTime(iso: string, now = new Date()) {

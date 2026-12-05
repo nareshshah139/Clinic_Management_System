@@ -1106,6 +1106,40 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
+  it('starts the new product form from the invoice product kind so staff choose it once', async () => {
+    mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true } as typeof mockPurchaseAccess;
+    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [draftInvoice] });
+    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({ matches: [{ lineIndex: 0, ocr: {}, candidates: [], recommendedAction: 'CREATE_NEW' }] });
+    api.confirmPharmacyPurchaseMaster.mockResolvedValue({ action: 'CREATE_NEW', drug: { id: 'cosmetic', name: 'Example cosmetic', productKind: 'COSMETIC', requiresPrescription: false, catalogIssues: [] }, linePatch: {} });
+    renderSavedInvoice(draftInvoice); await editSelectedInvoice();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Matches' }));
+    expect(await screen.findByLabelText('Product kind')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Create new item' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Invoice product kind'), { target: { value: 'COSMETIC' } });
+    expect(screen.getByLabelText('Product kind')).toHaveValue('COSMETIC');
+    expect(screen.getByLabelText('Category (required)')).toHaveValue('Cosmetic');
+    fireEvent.click(screen.getByRole('button', { name: 'Create new item' }));
+    await waitFor(() => expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledWith(expect.objectContaining({ action: 'CREATE_NEW', catalog: { productKind: 'COSMETIC', category: 'Cosmetic', composition1: '', dosageForm: '', strength: '', requiresPrescription: false } })));
+    expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the new product kind editable and blank until staff confirm one', async () => {
+    mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true } as typeof mockPurchaseAccess;
+    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [draftInvoice] });
+    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({ matches: [{ lineIndex: 0, ocr: {}, candidates: [], recommendedAction: 'CREATE_NEW' }] });
+    renderSavedInvoice(draftInvoice); await editSelectedInvoice();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Matches' }));
+    fireEvent.change(await screen.findByLabelText('Invoice product kind'), { target: { value: 'COSMETIC' } });
+    expect(screen.getByRole('button', { name: 'Create new item' })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Product kind'), { target: { value: 'CONSUMABLE' } });
+    expect(screen.getByLabelText('Invoice product kind')).toHaveValue('CONSUMABLE');
+    expect(screen.getByLabelText('Product kind')).toHaveValue('CONSUMABLE');
+    fireEvent.change(screen.getByLabelText('Invoice product kind'), { target: { value: '' } });
+    expect(screen.getByLabelText('Product kind')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Create new item' })).toBeDisabled();
+    expect(api.confirmPharmacyPurchaseMaster).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])('enforces saved product edit capability (%s) on the invoice screen', async editProduct => {
     mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true, editProduct } as typeof mockPurchaseAccess;
     api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [draftInvoice] });
