@@ -16,6 +16,11 @@ export function canonicalPurchasePack(size: string, unit = ''): string {
   return value.replace(/^(STRIPOF|PACKOF)/, '').replace(/^1X/, '').replace(/('S|S|TABLETS?|CAPSULES?)$/, '');
 }
 
+export function purchasePackLabel(size: string, unit = ''): string {
+  const label = size.trim();
+  return canonicalPurchasePack(label) === canonicalPurchasePack(size, unit) ? label : `${label} ${unit.trim()}`;
+}
+
 export function verifyPurchaseRead(draft: any, verification: any) {
   const flags: string[] = [];
   for (const field of ['distributorGstin', 'invoiceNumber', 'invoiceDate']) {

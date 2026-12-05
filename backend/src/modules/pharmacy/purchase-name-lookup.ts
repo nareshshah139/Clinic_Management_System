@@ -46,3 +46,19 @@ export async function compactNameMatches<T extends SavedProduct>(
   const ids = await drugIdsNamedLike(tx, branchId, line.productName);
   return ids.length ? compactNameCandidates(await load(ids), line) : [];
 }
+
+const shown = (value?: string | null) => value?.trim() || 'none recorded';
+
+/**
+ * What keeps a saved product with the invoice line's name from being the exact product for it, in words for staff: its pack
+ * (compared as canonicalPurchasePack does) and, when the invoice names a maker, its maker (compared as the exact lookup does).
+ */
+export function sameNameDifferences(line: InvoiceLine, drug: SavedProduct): string[] {
+  const differences: string[] = [];
+  if (canonicalPurchasePack(drug.packSizeLabel || '') !== canonicalPurchasePack(line.packSize, line.packUnitType)) {
+    differences.push(drug.packSizeLabel?.trim() ? `Pack: bill ${shown(line.packSize)}, saved ${drug.packSizeLabel.trim()}` : `Pack: saved product has none recorded, bill says ${shown(line.packSize)}`);
+  }
+  const maker = line.manufacturer?.trim();
+  if (maker && maker.toLowerCase() !== (drug.manufacturerName || '').trim().toLowerCase()) differences.push(`Maker: bill ${maker}, saved ${shown(drug.manufacturerName)}`);
+  return differences;
+}

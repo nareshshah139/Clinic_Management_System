@@ -262,6 +262,60 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     }
   });
 
+  it('offers a same-name product that differs only in pack wording, blank pack, maker or kind, and lets staff use it without a duplicate (#316, #318)', async () => {
+    const make = (name: string, data: Record<string, unknown>) => prisma.drug.create({ data: { branchId, name, manufacturerName: 'Rega Pharma', packSizeLabel: '30 ml', price: 559, type: 'cosmetic', category: 'Skin care', ...data } });
+    const saved = { blank: await make('Rega Np Serum', { packSizeLabel: '' }), other: await make('Anaboom Pro Serum', { packSizeLabel: '60 ml' }), kind: await make('Kind Serum', { type: 'allopathy', composition1: 'Niacinamide', dosageForm: 'Serum', strength: '5%' }), maker: await make('Maker Serum', {}) };
+    try {
+      const line = (productName: string, overrides: Record<string, unknown> = {}) => ({ ...draft.items[0], productName, manufacturer: '', packSize: '30ML', packUnitType: 'Bottle', hsnCode: '33049930', mrp: 559, ...overrides });
+      const lines = [line('REGA NP SERUM'), line('ANABOOM PRO SERUM', { packSize: '30ML' }), line('ANABOOM PRO SERUM', { packSize: '60 Ml', productKind: 'MEDICINE' }), line('KIND SERUM', { productKind: 'COSMETIC' }), line('MAKER SERUM', { manufacturer: 'Rega Labs' })];
+      const { matches } = await service.suggestMasterMatches(lines, branchId);
+      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['missing', 'missing', 'ready', 'ready', 'missing']);
+      expect(matches[0].candidates[0]).toMatchObject({ drug: { id: saved.blank.id }, sameName: true, differences: ['Pack: saved product has none recorded, bill says 30ML'] });
+      expect(matches[1].candidates[0]).toMatchObject({ drug: { id: saved.other.id }, sameName: true, differences: ['Pack: bill 30ML, saved 60 ml'], mismatches: ['Pack sizes or types differ'] });
+      expect(matches[4].candidates[0]).toMatchObject({ drug: { id: saved.maker.id }, sameName: true, differences: ['Maker: bill Rega Labs, saved Rega Pharma'] });
+      const confirmed = await service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: saved.blank.id, item: lines[0] }, branchId, userId, true);
+      expect(confirmed.linePatch).toMatchObject({ productName: 'Rega Np Serum', packSize: '30ML', recordPackOnProduct: saved.blank.id });
+      expect((await prisma.drug.findUniqueOrThrow({ where: { id: saved.blank.id } })).packSizeLabel).toBe('');
+      await expect(service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: saved.other.id, item: lines[1] }, branchId)).rejects.toMatchObject({ response: { code: 'PURCHASE_PRODUCT_MISMATCH' } });
+      await expect(service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: saved.kind.id, item: lines[3] }, branchId)).resolves.toMatchObject({ drug: { id: saved.kind.id } });
+      expect(await prisma.drug.count({ where: { branchId, name: { in: ['Rega Np Serum', 'Anaboom Pro Serum', 'Kind Serum', 'Maker Serum'] } } })).toBe(4);
+    } finally {
+      await prisma.drug.deleteMany({ where: { id: { in: Object.values(saved).map(drug => drug.id) } } });
+    }
+  });
+
+  it('records the bill pack on a saved product with none only when the bill is saved, as a pack that reads like the bill pack (#316, #318)', async () => {
+    const product = await prisma.drug.create({ data: { branchId, name: 'Gm Cream Np', manufacturerName: 'Rega Pharma', packSizeLabel: '', price: 120, type: 'cosmetic', category: 'Skin care' } });
+    const packOnProduct = async () => (await prisma.drug.findUniqueOrThrow({ where: { id: product.id } })).packSizeLabel;
+    const state = async (line: any) => (await service.suggestMasterMatches([line], branchId)).matches[0].catalogueResolution.state;
+    try {
+      const bill = { ...draft.items[0], productName: 'GM CREAM NP', manufacturer: '', packSize: '20', packUnitType: 'GM', mrp: 120 };
+      expect(await state(bill)).toBe('missing');
+      const confirmed = await service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: product.id, item: bill }, branchId, userId, true);
+      const line = { ...bill, ...confirmed.linePatch };
+      expect(line).toMatchObject({ productName: 'Gm Cream Np', manufacturer: 'Rega Pharma', packSize: '20', recordPackOnProduct: product.id });
+      expect(await packOnProduct()).toBe('');
+      expect(await state(line)).toBe('ready');
+      expect(await state({ ...line, recordPackOnProduct: undefined })).toBe('missing');
+
+      const saved = { ...draft, items: [line] };
+      await expect(service.createDraft(saved, branchId, userId, false, undefined, false)).rejects.toMatchObject({ status: 403 });
+      expect(await packOnProduct()).toBe('');
+      await service.createDraft({ ...draft, invoiceNumber: 'taken', items: [{ ...draft.items[0], batchNumber: 'other' }] }, branchId, userId);
+      await expect(service.createDraft({ ...saved, invoiceNumber: 'taken' }, branchId, userId, false, undefined, true)).rejects.toBeDefined();
+      expect(await packOnProduct()).toBe('');
+
+      const created = await service.createDraft(saved, branchId, userId, false, undefined, true);
+      expect(created.items).toHaveLength(1);
+      expect(await packOnProduct()).toBe('20 GM');
+      expect(await state({ ...line, recordPackOnProduct: undefined })).toBe('ready');
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...created.items[0], lineNumber: 1 }, branchId)).resolves.toMatchObject({ id: product.id });
+      expect(await prisma.auditLog.count({ where: { entity: 'PurchaseProductMatch', entityId: product.id, action: 'PACK_RECORDED' } })).toBe(1);
+    } finally {
+      await prisma.drug.deleteMany({ where: { id: product.id } });
+    }
+  });
+
   it('still matches a saved name with a micro sign, a sharp s or a no-break space when the invoice prints the same text, as before', async () => {
     const make = (name: string) => prisma.drug.create({ data: { branchId, name, manufacturerName: 'Sidac Pharma', packSizeLabel: '100 g', price: 120,
       composition1: 'Urea', category: 'Skin care', dosageForm: 'Cream', strength: '10%' } });

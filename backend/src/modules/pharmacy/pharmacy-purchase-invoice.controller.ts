@@ -141,11 +141,14 @@ export class PharmacyPurchaseInvoiceController {
     @Body() dto: CreatePharmacyPurchaseInvoiceDto,
     @Request() req: any,
   ) {
+    const access = await this.purchaseInvoiceService.capabilities(req.user);
     return this.purchaseInvoiceService.createDraft(
       dto,
       req.user.branchId,
       req.user.id,
-      (await this.purchaseInvoiceService.capabilities(req.user)).read,
+      access.read,
+      undefined,
+      access.editProduct,
     );
   }
 
@@ -154,7 +157,8 @@ export class PharmacyPurchaseInvoiceController {
   @Permissions(['pharmacy:purchase-invoice:create', 'inventory:po:create'])
   @ApiOperation({ summary: 'Correct an unreviewed purchase invoice draft' })
   async updateDraft(@Param('id') id: string, @Body() dto: UpdatePharmacyPurchaseInvoiceDraftDto, @Request() req: any) {
-    return this.purchaseInvoiceService.updateDraft(id, dto, req.user.branchId, req.user.id, (await this.purchaseInvoiceService.capabilities(req.user)).read);
+    const access = await this.purchaseInvoiceService.capabilities(req.user);
+    return this.purchaseInvoiceService.updateDraft(id, dto, req.user.branchId, req.user.id, access.read, access.editProduct);
   }
 
   @Post('ocr/pages/extract')
@@ -345,7 +349,7 @@ export class PharmacyPurchaseInvoiceController {
     summary:
       'Confirm an OCR purchase line against the drug master or create a reviewed drug master record',
   })
-  confirmMaster(
+  async confirmMaster(
     @Body() dto: ConfirmPharmacyPurchaseMasterDto,
     @Request() req: any,
   ) {
@@ -353,6 +357,7 @@ export class PharmacyPurchaseInvoiceController {
       dto,
       req.user.branchId,
       req.user.id || req.user.sub,
+      (await this.purchaseInvoiceService.capabilities(req.user)).editProduct,
     );
   }
 
