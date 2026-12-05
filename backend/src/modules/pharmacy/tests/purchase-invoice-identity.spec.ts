@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process';
-import { canonicalPurchasePack, verifyPurchaseRead } from '../purchase-invoice-identity';
+import { canonicalPurchasePack, siblingPackLabel, verifyPurchaseRead } from '../purchase-invoice-identity';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
 
 describe('Purchase identity and access', () => {
@@ -147,5 +147,34 @@ describe('Purchase identity and access', () => {
     expect(await service.capabilities({id:'test',role:'RECEPTION'})).toEqual({read:true,create:true,review:true,commit:true,automate:true,saveSupplier:false,catalogDetails:true,sourceHighlights:true,reopenReview:true,editProduct:false,editSupplier:false});
     prisma.user.findUnique = async()=>({role:'RECEPTION',permissions:'[]'});
     expect(await service.capabilities({id:'test',role:'RECEPTION'})).toMatchObject({create:true,commit:false,automate:false});
+  });
+});
+
+describe('the pack label a new batch copies from its product', () => {
+  const batch = (packUnit: string | null, id: string, day: number, status = 'ACTIVE') => ({ id, packUnit, status, createdAt: new Date(2026, 0, day) });
+
+  it('is the label of the newest batch that spells the same stock unit', () => {
+    const batches = [batch('Tablet', 'a', 1), batch('Piece', 'b', 3), batch('Tablets', 'c', 2), batch('Bottle', 'd', 9)];
+    expect(siblingPackLabel('Capsule', batches)).toBe('Piece');
+  });
+
+  it('prefers an active batch to a newer inactive one, and falls back to the inactive one', () => {
+    expect(siblingPackLabel('Tablet', [batch('Piece', 'a', 1), batch('Tablet', 'b', 5, 'INACTIVE')])).toBe('Piece');
+    expect(siblingPackLabel('Tablet', [batch('Tablet', 'b', 5, 'INACTIVE')])).toBe('Tablet');
+  });
+
+  it('breaks a tie on creation time by id so the choice never depends on row order', () => {
+    const same = [batch('Tablet', 'a', 1), batch('Piece', 'b', 1)];
+    expect(siblingPackLabel('Tablet', same)).toBe('Piece');
+    expect(siblingPackLabel('Tablet', [...same].reverse())).toBe('Piece');
+  });
+
+  it.each([
+    ['no batches', 'Tablet', []],
+    ['only unlabelled batches', 'Tablet', [batch(null, 'a', 1), batch('', 'b', 2)]],
+    ['only another stock unit', 'Tablet', [batch('Bottle', 'a', 1)]],
+    ['text outside the stock-unit table', 'ML', [batch('ML', 'a', 1)]],
+  ])('is nothing for %s', (_case, declared, batches) => {
+    expect(siblingPackLabel(declared, batches)).toBeUndefined();
   });
 });

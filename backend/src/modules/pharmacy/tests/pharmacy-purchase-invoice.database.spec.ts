@@ -350,17 +350,18 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
   });
 
   describe('a product received under different spellings of one stock unit', () => {
-    const post = async (productName: string, packUnitType: string, batchNumber: string) => {
+    const post = async (productName: string, packUnitType: string, batchNumber: string, packSize = '60 ML') => {
       const invoice = await service.createDraft({ ...draft, invoiceNumber: randomUUID(), items: [{
-        ...draft.items[0], productName, manufacturer: 'Synthetic Pharma', packSize: '60 ML', packUnitType, batchNumber,
+        ...draft.items[0], productName, manufacturer: 'Synthetic Pharma', packSize, packUnitType, batchNumber,
       }] }, branchId, userId);
       const result = await service.processInvoice(invoice.id, branchId, userId);
       expect([result.automation.status, result.automation.issues]).toEqual(['STOCK_COMMITTED', []]);
       return invoice.id;
     };
-    const newSyrup = (name: string) => prisma.drug.create({ data: { branchId, name, manufacturerName: 'Synthetic Pharma',
-      packSizeLabel: '60 ML', price: 150, composition1: 'Synthetic', category: 'Syrup', dosageForm: 'Syrup', strength: '1%',
+    const newDrug = (name: string, packSizeLabel: string, dosageForm: string) => prisma.drug.create({ data: { branchId, name,
+      manufacturerName: 'Synthetic Pharma', packSizeLabel, price: 150, composition1: 'Synthetic', category: dosageForm, dosageForm, strength: '1%',
     } });
+    const newSyrup = (name: string) => newDrug(name, '60 ML', 'Syrup');
     const batch = (batchNumber: string) => prisma.inventoryItem.findFirstOrThrow({ where: { batchNumber } });
 
     it.each(['SYP', 'syrup', 'Bottles', 'bottle'])('lets a Bottle-anchored prescription see a batch received as %s', async (spelling) => {
@@ -387,6 +388,58 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
       await prisma.inventoryItem.update({ where: { id: (await batch(shared)).id }, data: { packUnit: 'SYP' } });
       await post(name, 'Bottle', shared);
       expect(await batch(shared)).toMatchObject({ unit: 'BOTTLES', packUnit: 'SYP', currentStock: 36 });
+    });
+
+    const legacyBatch = async (name: string, packUnitType: string, packUnit: string, packSize?: string) => {
+      const batchNumber = randomUUID();
+      await post(name, packUnitType, batchNumber, packSize);
+      await prisma.inventoryItem.update({ where: { id: (await batch(batchNumber)).id }, data: { packUnit } });
+      return batchNumber;
+    };
+    const seenFrom = async (name: string, anchor: string) => (await resolvePrescriptionInventory(prisma,
+      { drugName: name, inventoryItemId: (await batch(anchor)).id }, branchId))!.batches.map((row: any) => row.batchNumber).sort();
+
+    it.each(['Tablet', 'Tablets'])('keeps a delivery received as %s in the same pack group as a legacy Tablet batch', async (spelling) => {
+      const name = `Synthetic Tablet ${randomUUID()}`;
+      await newDrug(name, '10', 'Tablet');
+      const legacy = await legacyBatch(name, 'Tablet', 'Tablet', '10');
+      const delivered = randomUUID();
+      await post(name, spelling, delivered, '10');
+
+      expect([(await batch(legacy)).unit, (await batch(delivered)).unit]).toEqual(['PIECES', 'PIECES']);
+      expect((await batch(delivered)).packUnit).toBe('Tablet');
+      expect(await seenFrom(name, legacy)).toEqual([legacy, delivered].sort());
+    });
+
+    it('keeps a Bottle delivery in the same pack group as a legacy SYP batch', async () => {
+      const name = `Synthetic Syrup ${randomUUID()}`;
+      await newSyrup(name);
+      const legacy = await legacyBatch(name, 'Bottle', 'SYP');
+      const delivered = randomUUID();
+      await post(name, 'Bottle', delivered);
+
+      expect((await batch(delivered)).packUnit).toBe('SYP');
+      expect(await seenFrom(name, legacy)).toEqual([legacy, delivered].sort());
+    });
+
+    it('labels the first batch of a product with the table label', async () => {
+      const name = `Synthetic Syrup ${randomUUID()}`;
+      await newSyrup(name);
+      const first = randomUUID();
+      await post(name, 'SYP', first);
+      expect(await batch(first)).toMatchObject({ unit: 'BOTTLES', packUnit: 'Bottle' });
+    });
+
+    it('keeps a delivery visible to a prescription saved against a legacy batch that has since been archived', async () => {
+      const name = `Synthetic Tablet ${randomUUID()}`;
+      await newDrug(name, '10', 'Tablet');
+      const legacy = await legacyBatch(name, 'Tablet', 'Tablet', '10');
+      await prisma.inventoryItem.update({ where: { id: (await batch(legacy)).id }, data: { status: 'INACTIVE' } });
+      const delivered = randomUUID();
+      await post(name, 'Tablet', delivered, '10');
+
+      expect((await batch(delivered)).packUnit).toBe('Tablet');
+      expect(await seenFrom(name, legacy)).toEqual([delivered]);
     });
   });
 
