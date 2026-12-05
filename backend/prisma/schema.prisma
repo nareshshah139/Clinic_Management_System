@@ -222,13 +222,13 @@ model InboxThread {
   id                String             @id @default(cuid())
   branchId          String
   subject           String?
-  createdById       String
+  createdById       String?
   githubIssueRepo   String?
   githubIssueNumber Int?
   createdAt         DateTime           @default(now())
   lastMessageAt     DateTime           @default(now())
   branch            Branch             @relation(fields: [branchId], references: [id])
-  createdBy         User               @relation("InboxThreadCreatedBy", fields: [createdById], references: [id])
+  createdBy         User?              @relation("InboxThreadCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   participants      InboxParticipant[]
   messages          InboxMessage[]
 
