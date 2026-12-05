@@ -17,7 +17,6 @@ This module handles all billing and invoicing functionality for the Clinic Manag
 - **GST Calculations**: Automatic GST calculation with configurable rates
 - **Discount Management**: Item-level and invoice-level discounts
 - **Due Date Tracking**: Automatic overdue detection and status updates
-- **Recurring Invoices**: Support for recurring billing cycles
 - **Invoice Numbering**: Automatic sequential invoice number generation
 
 ### Payment Processing
@@ -81,8 +80,8 @@ GET    /billing/statistics                         # Get billing statistics
   discountReason?: string;     // Reason for discount
   notes?: string;              // Additional notes
   dueDate?: string;            // Due date for payment
-  isRecurring?: boolean;       // Whether invoice is recurring
-  recurringFrequency?: string; // Recurring frequency (MONTHLY, QUARTERLY, YEARLY)
+  isRecurring?: boolean;       // Not supported: true is refused with a 400
+  recurringFrequency?: string; // Not supported: any value is refused with a 400
   metadata?: object;           // Additional metadata
 }
 ```
@@ -155,7 +154,7 @@ GET    /billing/statistics                         # Get billing statistics
 5. **Invoice Numbering**: Sequential invoice numbers generated per day per branch
 
 ### Invoice Updates
-1. **Status Restrictions**: Cannot update paid or cancelled invoices
+1. **Status Restrictions**: A cancelled (void) invoice cannot be changed. A paid invoice can be edited, but its total cannot go below what it has received
 2. **Recalculation**: Totals are recalculated when items are updated
 3. **Audit Trail**: All changes are tracked with timestamps
 
@@ -191,12 +190,12 @@ Payment Completed → Process Refund → Update Invoice Status → Track Refund
 
 ### Visits Module
 - **Invoice Linking**: Invoices can be linked to visits for service billing
-- **Service Items**: Visit services automatically added to invoice items
+- **Service Items**: The caller supplies every invoice item; linking a visit adds none
 - **Doctor Attribution**: Revenue attribution to treating doctors
 
 ### Appointments Module
 - **Appointment Linking**: Invoices can be linked to appointments
-- **Consultation Fees**: Appointment fees automatically added to invoices
+- **Consultation Fees**: The appointment list shows the fee list's fee for its bill type and the bill dialog sends it as an invoice item; linking an appointment adds no fee
 
 ### Patients Module
 - **Patient Information**: Patient details included in invoices
@@ -387,7 +386,7 @@ export class BillingModule {}
 ### Planned Features
 1. **Payment Gateway Integration**: Razorpay, Cashfree integration
 2. **Invoice Templates**: Customizable invoice templates
-3. **Automated Billing**: Recurring invoice automation
+3. **Recurring Invoices**: Recurring billing cycles and their automation
 4. **Multi-currency Support**: Support for multiple currencies
 5. **Tax Management**: Advanced tax calculation and reporting
 6. **Financial Analytics**: Advanced financial analytics and insights

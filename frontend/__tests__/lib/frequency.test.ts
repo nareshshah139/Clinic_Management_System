@@ -32,7 +32,11 @@ describe('dose-pattern-presets-infer-daily-count', () => {
   it('counts non-zero slots, not dose size', () => {
     expect(inferFrequencyFromDosePattern('2-0-2')).toBe('TWICE_DAILY');
     expect(inferFrequencyFromDosePattern('1-1-1-1')).toBe('FOUR_TIMES_DAILY');
-    expect(inferFrequencyFromDosePattern('1-1-1-1-1')).toBe('FOUR_TIMES_DAILY');
+  });
+
+  it('gives no frequency for more than four doses a day', () => {
+    expect(inferFrequencyFromDosePattern('1-1-1-1-1')).toBeNull();
+    expect(inferFrequencyFromDosePattern('1-1-1-1-1-1')).toBeNull();
   });
 });
 
@@ -86,12 +90,21 @@ describe('unknown-dose-text-never-becomes-a-frequency', () => {
     },
   );
 
-  it.failing.each(['q3h', 'every 5 hours', 'q2h', '1.5-0-1', 'twice a day 2 weeks'])(
-    'target: unknown text with digits (%s) returns null',
+  it.each(['q3h', 'every 5 hours', 'q2h', '1.5-0-1', '1/2-0-1/2', 'twice a day 2 weeks', '1-0-1 after food', '5'])(
+    'unknown text with digits (%s) returns null',
     (input) => {
       expect(inferFrequencyFromDosePattern(input)).toBeNull();
     },
   );
+
+  it.each([
+    ['1-0-1', 'TWICE_DAILY'],
+    [' 1 - 0 - 1 ', 'TWICE_DAILY'],
+    ['1-0', 'ONCE_DAILY'],
+    ['10-0-10', 'TWICE_DAILY'],
+  ])('slot pattern %j still infers %s', (input, freq) => {
+    expect(inferFrequencyFromDosePattern(input)).toBe(freq);
+  });
 });
 
 describe('timing-inferred-only-from-single-slot-patterns', () => {
@@ -109,6 +122,14 @@ describe('timing-inferred-only-from-single-slot-patterns', () => {
     'multi-dose, empty or unrecognised %j returns null',
     (pattern) => {
       expect(inferTimingFromDosePattern(pattern as string)).toBeNull();
+    },
+  );
+
+  it.each(['text 1 x 0 x 0', 'take 1 then 0 then 0', '1-0-0 after food', '1.5-0-0', '1/2-0-0'])(
+    'text that is not an N-N-N slot pattern %j returns null',
+    (pattern) => {
+      expect(inferFrequencyFromDosePattern(pattern)).toBeNull();
+      expect(inferTimingFromDosePattern(pattern)).toBeNull();
     },
   );
 });
