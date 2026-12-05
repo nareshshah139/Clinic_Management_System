@@ -105,7 +105,7 @@ export class StockPredictionController {
     // Filter for critical items (stock out in < 7 days or below reorder level)
     const criticalItems = predictions.predictions.filter((pred) => {
       return (
-        (pred.daysUntilStockout && pred.daysUntilStockout < 7) ||
+        (pred.daysUntilStockout != null && pred.daysUntilStockout < 7) ||
         (pred.reorderLevel && pred.currentStock <= pred.reorderLevel)
       );
     });
