@@ -5156,6 +5156,7 @@ function PurchaseInvoiceEditor({
                                           <PurchaseProductDetails
                                             id={`product-${match.lineIndex}-new`}
                                             createLabel="Create new item"
+                                            invoiceKind={line?.productKind || ""}
                                             onKindChange={kind => { if (line) updateLine(line.localId, "productKind", kind); }}
                                             disabled={
                                               busy || masterConfirming !== null
@@ -5175,6 +5176,7 @@ function PurchaseInvoiceEditor({
                                           <PurchaseProductDetails
                                             id={`product-${match.lineIndex}-new`}
                                             createLabel="Create new item"
+                                            invoiceKind={line?.productKind || ""}
                                             onKindChange={kind => { if (line) updateLine(line.localId, "productKind", kind); }}
                                             disabled={
                                               busy || masterConfirming !== null
