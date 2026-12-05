@@ -1,3 +1,5 @@
+import { stockUnitFor, stockUnitLabel } from '../../common/stock-unit';
+
 export const normalizedIdentity = (value: unknown) => String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 // Decimal points and + signs can change a product's strength or formulation.
 const normalizedProductName = (value: string) => value.toUpperCase().replace(/\s+/g, '');
@@ -9,10 +11,35 @@ const normalizedProductName = (value: string) => value.toUpperCase().replace(/\s
  */
 export const purchaseNameKey = (value: string) => value.trim().toUpperCase().replace(/\s+/g, ' ').replace(/(?<=\p{L}) | (?=\p{L})/gu, '');
 
+export const isPackContentUnit = (unit: string) => /^(ML|G|GM|GMS)$/i.test(unit);
+
+/**
+ * The stock-unit label a purchase line stores as its batch's packUnit. Prescriptions find a product's batches by this label, so every
+ * spelling of one stock unit (SYP, syrup, Bottles) is stored as the table's label (Bottle). A batch that already
+ * carries an equivalent label keeps it, and a new batch takes the label of a sibling (siblingUnitLabel); text outside
+ * the table (ML, G) is stored as typed.
+ */
+export function batchUnitLabel(declared: string, existing?: string | null): string {
+  const label = stockUnitLabel(declared);
+  if (!label) return declared.trim();
+  return existing && stockUnitFor(existing) === stockUnitFor(declared) ? existing : label;
+}
+
+type UnitLabelSource = { id: string; packUnit: string | null; status: string; createdAt: Date };
+
+export function siblingUnitLabel(declared: string, batches: UnitLabelSource[]): string | undefined {
+  const stored = stockUnitFor(declared);
+  const active = (batch: UnitLabelSource) => Number(batch.status === 'ACTIVE');
+  const [newest] = batches
+    .filter((batch) => stored && batch.packUnit && stockUnitFor(batch.packUnit) === stored)
+    .sort((a, b) => active(b) - active(a) || b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
+  return newest?.packUnit ?? undefined;
+}
+
 // Preserve pack dimensions: 30 ML is distinct from 30 tablets or 30 G.
 export function canonicalPurchasePack(size: string, unit = ''): string {
   let value = size.toUpperCase().replace(/\s+/g, '').replace(/GRAMS?|GMS?/g, 'G').replace(/MILLILIT(?:RE|ER)S?/g, 'ML');
-  if (/^\d+(\.\d+)?$/.test(value) && /^(ML|G|GM|GMS)$/i.test(unit)) value += unit.toUpperCase().replace(/GMS?/, 'G');
+  if (/^\d+(\.\d+)?$/.test(value) && isPackContentUnit(unit)) value += unit.toUpperCase().replace(/GMS?/, 'G');
   return value.replace(/^(STRIPOF|PACKOF)/, '').replace(/^1X/, '').replace(/('S|S|TABLETS?|CAPSULES?)$/, '');
 }
 
