@@ -13,11 +13,19 @@ describe('inbox display helpers', () => {
     expect(relativeTime('not a date', now)).toBe('');
   });
 
-  it('names the other people in a conversation, or its GitHub issue when the reader is alone', () => {
+  it('names the other people in a conversation, its GitHub issue or Claude when the reader is alone', () => {
     const me = person('me', 'RECEPTION', 'Sunita');
-    expect(participantsLabel({ participants: [me, person('a', 'DOCTOR', 'Asha'), person('b', 'NURSE', 'Meera')], githubIssueNumber: null }, 'me')).toBe('Asha Rao, Meera Rao');
-    expect(participantsLabel({ participants: [me], githubIssueNumber: 412 }, 'me')).toBe('GitHub issue #412');
-    expect(participantsLabel({ participants: [me], githubIssueNumber: null }, 'me')).toBe('Only you');
+    const label = (thread: { participants: ReturnType<typeof person>[]; githubIssueNumber?: number | null; announcement?: boolean }) =>
+      participantsLabel({ githubIssueNumber: null, announcement: false, ...thread }, 'me');
+    expect(label({ participants: [me, person('a', 'DOCTOR', 'Asha'), person('b', 'NURSE', 'Meera')] })).toBe('Asha Rao, Meera Rao');
+    expect(label({ participants: [me], githubIssueNumber: 412 })).toBe('GitHub issue #412');
+    expect(label({ participants: [me], announcement: true })).toBe('From Claude');
+    expect(label({ participants: [me] })).toBe('Only you');
+  });
+
+  it('labels each kind of Claude message by what it is', () => {
+    expect(authorName({ kind: 'claude', notice: 'fix-deployed' })).toBe('Claude · fix deployed');
+    expect(authorName({ kind: 'claude', notice: 'announcement' })).toBe('Claude · announcement');
   });
 
   it('labels a developer by GitHub login and a colleague by name', () => {
