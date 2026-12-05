@@ -5,7 +5,7 @@ import { hasPurchaseNameEvidence, purchaseFormsConflict, purchaseFormsShared, pu
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
-import { canonicalPurchasePack, isPackContentUnit, normalizedIdentity, verifyPurchaseRead } from './purchase-invoice-identity';
+import { canonicalPurchasePack, isPackContentUnit, normalizedIdentity, purchasePackLabel, verifyPurchaseRead } from './purchase-invoice-identity';
 import { compactNameMatches } from './purchase-name-lookup';
 import { AppliedLesson, applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, CatalogueChange, CatalogueDrug, LearningExampleRow, lessonLookupKeys, Origin, pickOcrRead, productRawKey, PurchaseOcrRead, trustedLessonsEnabled } from './purchase-learning';
 import { forgetPurchaseLesson, LearnedBoosts, listPurchaseLessons, loadPurchaseLearnedAliases, loadPurchaseLessons, purchaseLearningMetrics, recordPurchaseOutcome } from './purchase-learning.repository';
@@ -2072,6 +2072,7 @@ export class PharmacyPurchaseInvoiceService {
         status: true,
         metadata: true,
         unit: true,
+        packUnit: true,
       },
     });
 
@@ -2107,7 +2108,7 @@ export class PharmacyPurchaseInvoiceService {
           supplier: invoice.distributorName,
           hsnCode: item.hsnCode.trim(),
           gstRate,
-          packUnit: item.packUnitType.trim(),
+          packUnit: purchasePackLabel(item.packUnitType, existingBatch.packUnit),
           stockStatus: this.deriveIncomingStockStatus({
             currentStock: newStock,
             minStockLevel: existingBatch.minStockLevel,
@@ -2137,7 +2138,7 @@ export class PharmacyPurchaseInvoiceService {
         mrp: this.money(item.mrp),
         unit,
         packSize: this.extractPackSize(item.packSize, unit),
-        packUnit: item.packUnitType.trim(),
+        packUnit: purchasePackLabel(item.packUnitType),
         currentStock,
         minStockLevel,
         maxStockLevel:

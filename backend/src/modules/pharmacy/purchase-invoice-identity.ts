@@ -1,3 +1,5 @@
+import { stockUnitFor, stockUnitLabel } from '../../common/stock-unit';
+
 export const normalizedIdentity = (value: unknown) => String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 // Decimal points and + signs can change a product's strength or formulation.
 const normalizedProductName = (value: string) => value.toUpperCase().replace(/\s+/g, '');
@@ -10,6 +12,17 @@ const normalizedProductName = (value: string) => value.toUpperCase().replace(/\s
 export const purchaseNameKey = (value: string) => value.trim().toUpperCase().replace(/\s+/g, ' ').replace(/(?<=\p{L}) | (?=\p{L})/gu, '');
 
 export const isPackContentUnit = (unit: string) => /^(ML|G|GM|GMS)$/i.test(unit);
+
+/**
+ * The pack label a purchase line stores on its batch. Prescriptions find a product's batches by this label, so every
+ * spelling of one stock unit (SYP, syrup, Bottles) is stored as the table's label (Bottle). A batch that already
+ * carries an equivalent label keeps it; text outside the table (ML, G) is stored as typed.
+ */
+export function purchasePackLabel(declared: string, existing?: string | null): string {
+  const label = stockUnitLabel(declared);
+  if (!label) return declared.trim();
+  return existing && stockUnitFor(existing) === stockUnitFor(declared) ? existing : label;
+}
 
 // Preserve pack dimensions: 30 ML is distinct from 30 tablets or 30 G.
 export function canonicalPurchasePack(size: string, unit = ''): string {
