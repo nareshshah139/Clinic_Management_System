@@ -7,6 +7,7 @@ const pairs = [
   ['frontend/src/lib/pdf-file-name.ts', 'backend/src/common/pdf-file-name.ts'],
   ['frontend/src/lib/template-html-tags.ts', 'backend/src/common/template-html-tags.ts'],
   ['frontend/src/lib/csv-cell.ts', 'backend/src/common/csv-cell.ts'],
+  ['frontend/src/lib/stock-unit.ts', 'backend/src/common/stock-unit.ts'],
 ];
 
 if (process.argv.includes('--check')) {

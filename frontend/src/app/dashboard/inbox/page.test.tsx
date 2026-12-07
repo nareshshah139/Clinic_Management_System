@@ -49,12 +49,12 @@ const CANNOT_REPLY = 'No one else in this conversation can read new messages.';
 const PUBLIC_NOTE = 'Replies here are posted on GitHub, where anyone can read them. Your role is shown, not your name. Leave out patient names and details.';
 
 const summary = (overrides: object = {}) => ({
-  id: 't1', subject: 'Clinic rota', githubIssueNumber: null, createdAt: iso(60), lastMessageAt: iso(5),
+  id: 't1', subject: 'Clinic rota', githubIssueNumber: null, announcement: false, createdAt: iso(60), lastMessageAt: iso(5),
   participants: [me, asha], lastMessage: { body: 'Can you cover Friday?', createdAt: iso(5), author: { kind: 'staff', ...asha } }, unreadCount: 2,
   ...overrides,
 });
 const detail = (overrides: object = {}) => ({
-  id: 't1', subject: 'Clinic rota', githubIssueNumber: null, createdAt: iso(60), lastMessageAt: iso(5), participants: [me, asha],
+  id: 't1', subject: 'Clinic rota', githubIssueNumber: null, announcement: false, createdAt: iso(60), lastMessageAt: iso(5), participants: [me, asha],
   messages: [
     { id: 'm1', body: 'Please share the rota', createdAt: iso(30), author: { kind: 'staff', ...me } },
     { id: 'm2', body: 'Can you cover Friday?', createdAt: iso(5), author: { kind: 'staff', ...asha } },
@@ -119,14 +119,14 @@ describe('Inbox page', () => {
     query = 'thread=t1';
     const fixed = 'The fix for your report is now live. Reload the app to get it.';
     api.getInboxThreads.mockResolvedValue({
-      threads: [summary({ githubIssueNumber: 412, lastMessage: { body: fixed, createdAt: iso(1), author: { kind: 'claude' } } })],
+      threads: [summary({ githubIssueNumber: 412, lastMessage: { body: fixed, createdAt: iso(1), author: { kind: 'claude', notice: 'fix-deployed' } } })],
       nextCursor: null,
     });
     api.getInboxThread.mockResolvedValue(detail({
       githubIssueNumber: 412,
       messages: [
         { id: 'm1', body: 'The printer jams', createdAt: iso(30), author: { kind: 'staff', ...me } },
-        { id: 'm2', body: fixed, createdAt: iso(1), author: { kind: 'claude' } },
+        { id: 'm2', body: fixed, createdAt: iso(1), author: { kind: 'claude', notice: 'fix-deployed' } },
       ],
     }));
     render(<InboxPage />);
@@ -138,6 +138,56 @@ describe('Inbox page', () => {
     expect(notice).not.toHaveTextContent('Developer');
     const [row] = within(screen.getByRole('list', { name: 'Conversations' })).getAllByRole('button');
     expect(row).toHaveTextContent(`Claude · fix deployed: ${fixed}`);
+  });
+
+  describe('an announcement from Claude', () => {
+    const ANNOUNCEMENT_NOTE = 'Announcement from Claude. Replies are off for announcements.';
+    const text = 'You now have an Inbox. Open it from the bell in the top bar.';
+    const claude = { kind: 'claude', notice: 'announcement' };
+    const announcement = { subject: 'Your new Inbox', participants: [me], announcement: true };
+
+    it('lists as From Claude with its subject, and previews the text under the Claude announcement label', async () => {
+      api.getInboxThreads.mockResolvedValue({
+        threads: [summary({ ...announcement, lastMessage: { body: text, createdAt: iso(1), author: claude } })],
+        nextCursor: null,
+      });
+      render(<InboxPage />);
+      const [row] = within(await screen.findByRole('list', { name: 'Conversations' })).getAllByRole('button');
+      expect(row).toHaveTextContent('From Claude');
+      expect(row).toHaveTextContent('Your new Inbox');
+      expect(row).toHaveTextContent(`Claude · announcement: ${text}`);
+      expect(row).not.toHaveTextContent('Only you');
+    });
+
+    it('shows the message as from Claude, titles the conversation by its subject and says replies are off instead of the no-reader line', async () => {
+      query = 'thread=t1';
+      api.getInboxThread.mockResolvedValue(
+        detail({ ...announcement, canReply: false, messages: [{ id: 'm1', body: text, createdAt: iso(1), author: claude }] }),
+      );
+      render(<InboxPage />);
+      const conversation = await screen.findByRole('region', { name: 'Conversation' });
+      const [message] = within(within(conversation).getByRole('list', { name: 'Messages' })).getAllByRole('listitem');
+      expect(message).toHaveClass('items-start');
+      expect(message).toHaveTextContent('Claude · announcement');
+      expect(message).toHaveTextContent(text);
+      expect(message).not.toHaveTextContent('Developer');
+      expect(within(conversation).getByRole('heading', { level: 2 })).toHaveTextContent('Your new Inbox');
+      expect(within(conversation).getByText('From Claude', { selector: 'p' })).toBeInTheDocument();
+      expect(within(conversation).getByText(ANNOUNCEMENT_NOTE)).toBeInTheDocument();
+      expect(screen.queryByText(CANNOT_REPLY)).toBeNull();
+      expect(screen.queryByRole('textbox', { name: 'Reply' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    });
+
+    it('falls back to From Claude as the title when the announcement has no subject', async () => {
+      query = 'thread=t1';
+      api.getInboxThread.mockResolvedValue(
+        detail({ ...announcement, subject: null, canReply: false, messages: [{ id: 'm1', body: text, createdAt: iso(1), author: claude }] }),
+      );
+      render(<InboxPage />);
+      const conversation = await screen.findByRole('region', { name: 'Conversation' });
+      expect(within(conversation).getByRole('heading', { level: 2 })).toHaveTextContent('From Claude');
+    });
   });
 
   describe('the conversation header', () => {
@@ -185,7 +235,7 @@ describe('Inbox page', () => {
   });
 
   describe('a reply on a GitHub issue conversation', () => {
-    const NOT_DELIVERED = 'Saved here, but not delivered to the developer on GitHub.';
+    const UNCONFIRMED_DELIVERY = 'Saved here. Delivery to GitHub is not confirmed.';
     const issueDetail = (messages: object[] = []) =>
       detail({
         githubIssueNumber: 412,
@@ -220,16 +270,27 @@ describe('Inbox page', () => {
       expect(screen.getByText(PUBLIC_NOTE)).toBeInTheDocument();
     });
 
-    it('warns under the reply when GitHub did not get it', async () => {
+    it('warns under the reply when delivery to GitHub is not confirmed', async () => {
       const sent = await sendThanks(false);
       expect(sent).toHaveTextContent('Thanks');
-      expect(within(sent).getByRole('alert')).toHaveTextContent(NOT_DELIVERED);
+      expect(within(sent).getByRole('alert')).toHaveTextContent(UNCONFIRMED_DELIVERY);
+    });
+
+    it('shows the delivery warning from a reopened thread without sending again', async () => {
+      query = 'thread=t1';
+      api.getInboxThread.mockResolvedValue(issueDetail([{ ...reply, forwardedToGithub: false }]));
+      render(<InboxPage />);
+
+      const warning = await screen.findByRole('alert');
+      expect(warning).toHaveTextContent(UNCONFIRMED_DELIVERY);
+      expect(warning.closest('li')).toHaveTextContent('Thanks');
+      expect(api.sendInboxMessage).not.toHaveBeenCalled();
     });
 
     it.each([[true], [undefined]])('shows no warning when forwarding reports %s', async (forwarded) => {
       const sent = await sendThanks(forwarded);
       expect(sent).toHaveTextContent('Thanks');
-      expect(screen.queryByText(NOT_DELIVERED)).toBeNull();
+      expect(screen.queryByText(UNCONFIRMED_DELIVERY)).toBeNull();
     });
   });
 

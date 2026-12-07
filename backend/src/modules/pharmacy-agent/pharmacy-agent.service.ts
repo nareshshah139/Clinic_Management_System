@@ -212,6 +212,7 @@ const PROPOSAL_REVIEWED_ELSEWHERE =
 const MAX_ACTIVE_AGENT_THREADS = 12;
 const MAX_HISTORY_AGENT_THREADS = 30;
 const DEFAULT_CODEX_STATUS_CACHE_MS = 60_000;
+const CODEX_RUN_FAILED = 'The embedded Codex run could not complete.';
 
 @Injectable()
 export class PharmacyAgentService implements OnModuleInit {
@@ -633,14 +634,14 @@ export class PharmacyAgentService implements OnModuleInit {
         runId: run.id,
       };
       proposalCount = proposals.length;
-    } catch (error: any) {
-      this.logger.error(`Agent run failed: ${error?.message || error}`);
+    } catch (error) {
+      this.logger.error(`Agent run ${run.id} failed.`);
       const failed = await prisma.pharmacyAgentRun.updateMany({
         where: { id: run.id, status: 'RUNNING' },
         data: {
           status: 'FAILED',
           completedAt: new Date(),
-          error: String(error?.message || error).slice(0, 2000),
+          error: CODEX_RUN_FAILED,
         },
       });
       if (failed.count === 0) throw error;
@@ -649,9 +650,8 @@ export class PharmacyAgentService implements OnModuleInit {
           sessionId: session.id,
           branchId: user.branchId,
           role: 'ASSISTANT',
-          content:
-            'The embedded Codex run could not complete. Check the server Codex login/status and try again. No database changes were made.',
-          structured: { error: String(error?.message || error).slice(0, 500) },
+          content: `${CODEX_RUN_FAILED} Check the server Codex login/status and try again. No database changes were made.`,
+          structured: { error: CODEX_RUN_FAILED },
         },
       });
       return {
@@ -1264,7 +1264,7 @@ export class PharmacyAgentService implements OnModuleInit {
       '-',
     ];
 
-    const { stdout, stderr, exitCode } = await this.spawnWithInput(
+    const { stdout, exitCode } = await this.spawnWithInput(
       codex,
       args,
       prompt,
@@ -1272,9 +1272,7 @@ export class PharmacyAgentService implements OnModuleInit {
     );
 
     if (exitCode !== 0) {
-      throw new ServiceUnavailableException(
-        `Codex exited with ${exitCode}: ${stderr || stdout}`.slice(0, 1000),
-      );
+      throw new ServiceUnavailableException(`Codex exited with ${exitCode}.`);
     }
 
     const outputText =
@@ -1535,7 +1533,7 @@ export class PharmacyAgentService implements OnModuleInit {
       case 'update_drug':
         if (!action.targetId)
           throw new BadRequestException('targetId is required');
-        return this.drugService.update(action.targetId, input, user.branchId);
+        return this.drugService.update(action.targetId, input, user.branchId, user.role);
       case 'create_inventory_item': {
         const named = nameProposedItem(input);
         if ('question' in named) throw new BadRequestException(named.question);
@@ -1578,6 +1576,7 @@ export class PharmacyAgentService implements OnModuleInit {
               : input.expectedUpdatedAt,
           },
           user.branchId,
+          user.id,
         );
       case 'commit_purchase_invoice_stock':
         if (!action.targetId)
@@ -1887,24 +1886,20 @@ export class PharmacyAgentService implements OnModuleInit {
   }
 
   private async ensureAgentPermissions() {
-    const prisma = this.prisma as any;
     const permissions = [
       {
-        id: 'perm_pharmacy_agent_use',
         name: 'pharmacy:agent:use',
         description: 'Use the pharmacy AI assistant',
         resource: 'pharmacy_agent',
         action: 'use',
       },
       {
-        id: 'perm_pharmacy_agent_proposal_apply',
         name: 'pharmacy:agent:proposal:apply',
         description: 'Apply reviewed suggestions to pharmacy records',
         resource: 'pharmacy_agent',
         action: 'proposal:apply',
       },
       {
-        id: 'perm_pharmacy_drug_create',
         name: 'pharmacy:drug:create',
         description: 'Create pharmacy drug master records',
         resource: 'pharmacy_drug',
@@ -1914,17 +1909,11 @@ export class PharmacyAgentService implements OnModuleInit {
 
     try {
       await Promise.all(
-        permissions.map((permission) =>
-          prisma.permission.upsert({
-            where: { id: permission.id },
-            create: { ...permission, isActive: true },
-            update: {
-              name: permission.name,
-              description: permission.description,
-              resource: permission.resource,
-              action: permission.action,
-              isActive: true,
-            },
+        permissions.map(({ name, ...metadata }) =>
+          this.prisma.permission.upsert({
+            where: { name },
+            create: { name, ...metadata, isActive: true },
+            update: { ...metadata, isActive: true },
           }),
         ),
       );

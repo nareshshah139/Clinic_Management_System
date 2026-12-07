@@ -23,10 +23,20 @@ Send nothing until the owner chooses who gets it. If they say no, drop it and do
 
 The in-app inbox (`/dashboard/inbox`) carries an update in two ways:
 
-- **All users** and **Particular users** go out as a group message. A staff member opens **New message** and picks recipients from the active staff of their own branch, by name, by search, or with the "Select all <role>s" buttons. Patients and lab techs can't be picked. One message takes up to 50 recipients, a subject of up to 120 characters and a body of up to 4,000. Everyone on it shares one conversation and sees every reply.
-- The staff member who filed a report that the merge fixes gets an automatic note from the merged PR's body. See the next section.
+- **All users** and **Particular users** go out as an announcement that Claude sends itself. See "Sending an announcement" below.
+- The staff member who filed a report that the merge fixes gets an automatic note from the merged PR's body. See "How to post a staff update in a report thread".
 
-Claude has no inbox account, so it can't send a group message itself. Once the owner chooses who gets the update, give them the final text and say whom to pick. Recipients come only from the sender's branch, so each branch needs its own message, sent by someone signed in to that branch. More than 50 people takes more than one message, for example one per role. If the owner wants the update sent outside the app, `backend/src/modules/notifications` sends email and WhatsApp.
+If the announcement route can't be used, a staff member can send the update as a group message instead: **New message**, then pick recipients from the active staff of their own branch, by name, by search, or with the "Select all <role>s" buttons. One message takes up to 50 recipients, so each branch sends its own and a large audience takes more than one message. In that case give the owner the final text and say whom to pick. `backend/src/modules/notifications` sends email and WhatsApp if the owner wants it sent outside the app.
+
+## Sending an announcement
+
+Send through `POST /integrations/claude/announcements` on the production backend. The request and response are described under "Announcements from Claude" in `backend/README.md`. Each person gets their own conversation, from "Claude · announcement", with replies turned off.
+
+1. Use the key `pr-<number>`, so a repeat send delivers nothing twice.
+2. Map the owner's choice to `audience`: all users is `{}`, and particular users is `roles`, `branchIds` or `userIds`.
+3. Send with `"dryRun": true` first and show the owner who will get it.
+4. After the owner confirms, send to exactly the people the dry run listed: set `audience` to `{ "userIds": [...] }` with the ids from the dry run. Staff can change between the preview and the send, and a filter would pick up the change. Above 200 recipients, which is the most `userIds` takes, send with the same filter and check that `recipientCount` matches the dry run.
+5. The token is `CLAUDE_INBOX_TOKEN`. In a cloud session, ask for it with `request_credential` for the backend host, never in chat. If the endpoint answers 503, the token is not set on the server yet. Tell the owner.
 
 ## How to post a staff update in a report thread
 

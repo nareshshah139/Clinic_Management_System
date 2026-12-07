@@ -20,9 +20,9 @@ export type CatalogueAssessment =
   | { state: 'failed'; request: CatalogueRequest; productSaved: boolean }
   | { state: 'assessed'; request: CatalogueRequest; rows: CatalogueRow[] };
 
-type CatalogueLine = { localId: string; productName: string; manufacturer: string; packSize: string; packUnitType: string; productKind?: string };
+type CatalogueLine = { localId: string; productName: string; manufacturer: string; packSize: string; packUnitType: string; productKind?: string; recordPackOnProduct?: string };
 export function catalogueFingerprint(lines: readonly CatalogueLine[]) {
-  return JSON.stringify(lines.map(({ localId, productName, manufacturer, packSize, packUnitType, productKind }) => [localId, productName, manufacturer, packSize, packUnitType, productKind]));
+  return JSON.stringify(lines.map(({ localId, productName, manufacturer, packSize, packUnitType, productKind, recordPackOnProduct }) => [localId, productName, manufacturer, packSize, packUnitType, productKind, recordPackOnProduct]));
 }
 export function sameCatalogueRequest(a: CatalogueRequest, b: CatalogueRequest) {
   return a.generation === b.generation && a.scope === b.scope && a.invoiceId === b.invoiceId && a.fingerprint === b.fingerprint && a.sequence === b.sequence;

@@ -1,7 +1,7 @@
 import { ExecutionContext, SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { UserRole } from '@prisma/client';
-import { Authenticated, Roles } from '../decorators/roles.decorator';
+import { Authenticated, EnforceListedRoles, Roles } from '../decorators/roles.decorator';
 import { Permissions } from '../decorators/permissions.decorator';
 import { canManageRole, RolesGuard, roleMeetsRoles } from './roles.guard';
 
@@ -127,6 +127,36 @@ describe('role ranking: OWNER > ADMIN > DOCTOR > every other role', () => {
     [NURSE, NURSE, false], [NURSE, PATIENT, false], [undefined, NURSE, false],
   ])('%s managing %s is %s', (actor, target, expected) => {
     expect(canManageRole(actor, target)).toBe(expected);
+  });
+});
+
+describe('EnforceListedRoles on top of the role ranking', () => {
+  class ListedRoutes {
+    @EnforceListedRoles() @Roles(UserRole.ADMIN, UserRole.OWNER) adminOrOwner() {}
+    @EnforceListedRoles() @Roles(UserRole.ADMIN, UserRole.OWNER, UserRole.DOCTOR) withDoctor() {}
+    @EnforceListedRoles() @Roles(UserRole.RECEPTION) receptionOnly() {}
+    @Roles(UserRole.RECEPTION) rankedReception() {}
+  }
+  const guard = new RolesGuard(new Reflector());
+  const reaches = (method: keyof ListedRoutes, role?: UserRole) =>
+    guard.canActivate({
+      getHandler: () => ListedRoutes.prototype[method], getClass: () => ListedRoutes,
+      switchToHttp: () => ({ getRequest: () => ({ user: role ? { role } : undefined }) }),
+    } as unknown as ExecutionContext);
+  const admitted = (method: keyof ListedRoutes) => Object.values(UserRole).filter((role) => reaches(method, role));
+
+  it('admits exactly the listed roles, so a lower manager rank never reaches an admin-only list', () => {
+    expect(admitted('adminOrOwner')).toEqual([UserRole.OWNER, UserRole.ADMIN]);
+    expect(admitted('withDoctor')).toEqual([UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR]);
+  });
+
+  it('does not let OWNER, ADMIN or DOCTOR through a list that omits them', () => {
+    expect(admitted('receptionOnly')).toEqual([UserRole.RECEPTION]);
+    expect(admitted('rankedReception')).toEqual([UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR, UserRole.RECEPTION]);
+  });
+
+  it('denies a request with no user role on a listed route', () => {
+    expect(reaches('adminOrOwner')).toBe(false);
   });
 });
 

@@ -12,6 +12,7 @@ import { useWhenVisible } from './use-when-visible';
 
 const NEAR_BOTTOM_PX = 80;
 const NO_READER_NOTE = 'No one else in this conversation can read new messages.';
+const ANNOUNCEMENT_NOTE = 'Announcement from Claude. Replies are off for announcements.';
 
 const OTHERS_BUBBLE: Record<InboxAuthor['kind'], string> = {
   staff: 'bg-muted text-foreground',
@@ -19,7 +20,7 @@ const OTHERS_BUBBLE: Record<InboxAuthor['kind'], string> = {
   claude: 'border border-success-border bg-success-soft text-success-text',
 };
 
-function MessageBubble({ message, meId, undelivered }: { message: InboxMessage; meId: string | undefined; undelivered: boolean }) {
+function MessageBubble({ message, meId }: { message: InboxMessage; meId: string | undefined }) {
   const own = message.author.kind === 'staff' && message.author.id === meId;
   return (
     <li className={cn('flex min-w-0 flex-col gap-1', own ? 'items-end' : 'items-start')}>
@@ -34,9 +35,9 @@ function MessageBubble({ message, meId, undelivered }: { message: InboxMessage; 
       >
         {message.body}
       </p>
-      {undelivered && (
+      {message.forwardedToGithub === false && (
         <span role="alert" className="max-w-[85%] text-xs text-warning-text">
-          Saved here, but not delivered to the developer on GitHub.
+          Saved here. Delivery to GitHub is not confirmed.
         </span>
       )}
     </li>
@@ -47,14 +48,13 @@ type ThreadViewProps = {
   thread: InboxThreadDetail;
   meId: string | undefined;
   sending: boolean;
-  undeliveredIds: ReadonlySet<string>;
   loadingOlder: boolean;
   onBack: () => void;
   onSend: (body: string) => Promise<boolean>;
   onLoadOlder: () => Promise<boolean>;
 };
 
-export function ThreadView({ thread, meId, sending, undeliveredIds, loadingOlder, onBack, onSend, onLoadOlder }: ThreadViewProps) {
+export function ThreadView({ thread, meId, sending, loadingOlder, onBack, onSend, onLoadOlder }: ThreadViewProps) {
   const [draft, setDraft] = useState('');
   const [unseen, setUnseen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
@@ -149,7 +149,7 @@ export function ThreadView({ thread, meId, sending, undeliveredIds, loadingOlder
           )}
           <ul aria-label="Messages" className="space-y-4">
             {thread.messages.map((message) => (
-              <MessageBubble key={message.id} message={message} meId={meId} undelivered={undeliveredIds.has(message.id)} />
+              <MessageBubble key={message.id} message={message} meId={meId} />
             ))}
           </ul>
         </div>
@@ -161,7 +161,7 @@ export function ThreadView({ thread, meId, sending, undeliveredIds, loadingOlder
         )}
       </div>
       {!thread.canReply ? (
-        <p className="border-t border-border p-3 text-sm text-muted-foreground">{NO_READER_NOTE}</p>
+        <p className="border-t border-border p-3 text-sm text-muted-foreground">{thread.announcement ? ANNOUNCEMENT_NOTE : NO_READER_NOTE}</p>
       ) : (
         <div className="border-t border-border">
           {thread.githubIssueNumber && (

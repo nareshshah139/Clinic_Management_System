@@ -123,6 +123,12 @@ export class CreatePharmacyPurchaseInvoiceItemDto {
   @Min(1)
   serialNumber?: number;
 
+  @ApiPropertyOptional({ description: 'A saved product with no pack that staff chose for this line; saving the bill records the line pack on it' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  recordPackOnProduct?: string;
+
   @ApiProperty({ example: 'Azithral 500 Tablet' })
   @IsString()
   productName: string;

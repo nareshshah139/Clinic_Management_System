@@ -491,6 +491,65 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
   });
 
+  it('lets staff pick the stock unit from a list and marks it Verified only once a real unit is chosen', async () => {
+    const flagged = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
+      items: [{ ...draftInvoice.items[0], packUnitType: '', ocrFlags: ['missing_packUnitType'] }] };
+    renderSavedInvoice(flagged);
+    const unit = await screen.findByRole('combobox', { name: 'Stock unit' });
+    expect(within(unit).getAllByRole('option').map(option => option.textContent)).toEqual(expect.arrayContaining(['Strip', 'Bottle', 'Tube']));
+    expect(unit).toHaveValue('');
+    const status = () => document.getElementById(unit.getAttribute('aria-describedby') || 'none');
+    expect(status()?.textContent).not.toBe('Verified');
+    fireEvent.change(unit, { target: { value: 'Bottle' } });
+    expect(unit).toHaveValue('Bottle');
+    expect(status()).toHaveTextContent('Verified');
+  });
+
+  it.each([['STRIPS', 'Strip'], ['bottles', 'Bottle'], ['Tablet', 'Piece']])('shows the unit read from the invoice as %p already selected as %p', async (read, shown) => {
+    renderSavedInvoice({ ...draftInvoice, items: [{ ...draftInvoice.items[0], packUnitType: read }] });
+    expect(await screen.findByRole('combobox', { name: 'Stock unit' })).toHaveValue(shown);
+  });
+
+  it('shows a unit read from the invoice that is not a stock unit as a missing choice, never as Verified', async () => {
+    renderSavedInvoice({ ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
+      items: [{ ...draftInvoice.items[0], packUnitType: 'b', ocrFlags: ['uncertain_packUnitType'] }] });
+    const unit = await screen.findByRole('combobox', { name: 'Stock unit' });
+    expect(unit).toHaveValue('');
+    expect(unit).toBeInvalid();
+    expect(document.getElementById(unit.getAttribute('aria-describedby') || 'none')).toHaveTextContent('Needs correction');
+  });
+
+  it('lets staff go back to no unit after choosing one, and a blank unit reads Needs correction', async () => {
+    const user = userEvent.setup();
+    renderSavedInvoice({ ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
+      items: [{ ...draftInvoice.items[0], packUnitType: 'Strip', ocrFlags: ['uncertain_packUnitType'] }] });
+    const unit = await screen.findByRole('combobox', { name: 'Stock unit' });
+    const status = () => document.getElementById(unit.getAttribute('aria-describedby') || 'none');
+    await user.selectOptions(unit, 'Tube');
+    expect(status()).toHaveTextContent('Verified');
+    await user.selectOptions(unit, 'Choose a unit');
+    expect(unit).toHaveValue('');
+    expect(unit).toBeInvalid();
+    expect(status()).toHaveTextContent('Needs correction');
+  });
+
+  it.each([['ML', 'ML'], ['b', 'b'], ['syrup', 'Bottle'], ['STRIPS', 'Strip']])('shows the stored unit %p of a stock-added bill read-only as %p', async (stored, shown) => {
+    renderSavedInvoice({ ...draftInvoice, status: 'STOCK_COMMITTED', stockCommittedAt: '2026-11-03T00:00:00Z', items: [{ ...draftInvoice.items[0], packUnitType: stored }] });
+    await screen.findByRole('status', { name: 'Stock status' });
+    const unit = screen.getByLabelText('Stock unit');
+    expect(unit).toBeDisabled();
+    expect(unit).toHaveValue(shown);
+    expect(unit.tagName === 'SELECT' ? (unit as HTMLSelectElement).selectedOptions[0].textContent : (unit as HTMLInputElement).value).toBe(shown);
+  });
+
+  it('offers the stock unit correction once when a saved bill has an unusable unit', async () => {
+    renderSavedInvoice({ ...draftInvoice, status: 'RECONCILIATION_FAILED',
+      reconciliationIssues: ['Line 1: packUnitType must be a stock unit: Strip, Bottle, Tube, Vial, Ampoule, Syringe, Box, Pack, Kit, Piece'],
+      items: [{ ...draftInvoice.items[0], packUnitType: 'Jar' }] });
+    await editSelectedInvoice();
+    expect(screen.getAllByRole('button', { name: 'Correct line 1 stock unit' })).toHaveLength(1);
+  });
+
   it('ignores a stale product save after switching invoices without changing notice or focus', async () => {
     mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true, editProduct: true } as typeof mockPurchaseAccess;
     let finishSave!: (product: unknown) => void;
@@ -929,6 +988,89 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
+  describe('a saved product with the bill line\'s name that is not its exact match (#316, #318)', () => {
+    const regaInvoice = { ...draftInvoice, items: [{ ...draftInvoice.items[0], productName: 'REGA-NP SERUM', manufacturer: '', packSize: '30ML', packUnitType: 'Bottle' }] };
+    const rega = (overrides: any = {}) => ({ id: 'rega', name: 'REGA-NP SERUM', manufacturerName: 'Rega Pharma', packSizeLabel: '60 ml', productKind: 'COSMETIC', type: 'cosmetic', price: 559, ...overrides });
+    const missingWith = (candidates: any[]) => ({ matches: [{ lineIndex: 0, ocr: {}, candidates, recommendedAction: candidates.length ? 'REVIEW_MATCHES' : 'CREATE_NEW', catalogueResolution: { state: 'missing' } }] });
+    const sameName = (differences: string[], drug = rega()) => ({ drug, score: 64, confidence: 'LOW', sameName: true, differences, mismatches: [] });
+    const productChecks = () => screen.findByRole('region', { name: 'Invoice product checks' });
+
+    it('shows the product and what differs instead of saying none exists, and uses it in one click', async () => {
+      const blank = rega({ packSizeLabel: '' });
+      api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(missingWith([sameName(['Pack: saved product has none recorded, bill says 30ML'], blank)]));
+      api.confirmPharmacyPurchaseMaster.mockResolvedValue({ action: 'MATCH_EXISTING', drug: rega({ packSizeLabel: '30ML' }), linePatch: { productName: 'REGA-NP SERUM', manufacturer: 'Rega Pharma', packSize: '30ML' } });
+      renderSavedInvoice(regaInvoice); await editSelectedInvoice();
+      const panel = await productChecks();
+      expect(within(panel).queryByText(/No exact active product matches/)).not.toBeInTheDocument();
+      expect(within(panel).getByText(/A saved product with this name exists/)).toBeVisible();
+      expect(within(panel).getByText('Pack: saved product has none recorded, bill says 30ML')).toBeVisible();
+      fireEvent.click(within(panel).getByRole('button', { name: 'Use this product' }));
+      await waitFor(() => expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledTimes(1));
+      expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledWith(expect.objectContaining({ action: 'MATCH_EXISTING', drugId: 'rega', item: expect.objectContaining({ productName: 'REGA-NP SERUM', packSize: '30ML' }) }));
+      expect(api.confirmPharmacyPurchaseMaster.mock.calls[0][0]).not.toHaveProperty('mismatchAcknowledged');
+      expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+    });
+
+    describe('with no pack recorded on it', () => {
+      const blank = rega({ packSizeLabel: '' });
+      const chosenPatch = { productName: 'REGA-NP SERUM', manufacturer: 'Rega Pharma', packSize: '30ML', recordPackOnProduct: 'rega' };
+      const arrange = () => {
+        api.suggestPharmacyPurchaseMasterMatches.mockImplementation(async ({ items }: any) => items[0].recordPackOnProduct
+          ? { matches: [{ lineIndex: 0, ocr: {}, candidates: [], recommendedAction: 'REVIEW_MATCHES', catalogueResolution: { state: 'ready', product: blank } }] }
+          : missingWith([sameName(['Pack: saved product has none recorded, bill says 30ML'], blank)]));
+        api.confirmPharmacyPurchaseMaster.mockResolvedValue({ action: 'MATCH_EXISTING', drug: blank, linePatch: chosenPatch, message: 'Matched REGA-NP SERUM to REGA-NP SERUM. Saving the bill records pack 30ML on this product.' });
+      };
+      const choose = async () => {
+        renderSavedInvoice(regaInvoice); await editSelectedInvoice();
+        fireEvent.click(within(await productChecks()).getByRole('button', { name: 'Use this product' }));
+        await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenLastCalledWith(expect.objectContaining({ items: [expect.objectContaining({ recordPackOnProduct: 'rega' })] })));
+        await waitFor(() => expect(screen.queryByRole('region', { name: 'Invoice product checks' })).not.toBeInTheDocument());
+      };
+
+      it('sends the choice with the product check and with the bill save, and only then', async () => {
+        arrange();
+        await choose();
+        expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+        fireEvent.click(await screen.findByRole('button', { name: 'Save draft' }));
+        await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ items: [expect.objectContaining({ productName: 'REGA-NP SERUM', packSize: '30ML', recordPackOnProduct: 'rega' })] })));
+      });
+
+      it('drops the choice when the line\'s name, maker or pack is edited afterwards', async () => {
+        arrange();
+        await choose();
+        fireEvent.change(screen.getByLabelText('Pack Size'), { target: { value: '60ML' } });
+        await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenLastCalledWith(expect.objectContaining({ items: [expect.objectContaining({ packSize: '60ML', recordPackOnProduct: undefined })] })));
+        fireEvent.click(await screen.findByRole('button', { name: 'Save draft' }));
+        await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledTimes(1));
+        expect((api.updatePharmacyPurchaseInvoiceDraft.mock.calls[0] as any[])[1].items[0].recordPackOnProduct).toBeUndefined();
+      });
+    });
+
+    it('does not accept a different pack silently: staff compare both products and confirm', async () => {
+      api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(missingWith([sameName(['Pack: bill 30ML, saved 60 ml'])]));
+      const mismatch = Object.assign(new Error('These look like different products. Confirm anyway?'), { status: 409, body: { code: 'PURCHASE_PRODUCT_MISMATCH', mismatches: ['Pack sizes or types differ'] } });
+      api.confirmPharmacyPurchaseMaster.mockRejectedValueOnce(mismatch).mockResolvedValueOnce({ action: 'MATCH_EXISTING', drug: rega(), linePatch: { productName: 'REGA-NP SERUM', packSize: '60 ml' } });
+      renderSavedInvoice(regaInvoice); await editSelectedInvoice();
+      const panel = await productChecks();
+      expect(within(panel).getByText('Pack: bill 30ML, saved 60 ml')).toBeVisible();
+      fireEvent.click(within(panel).getByRole('button', { name: 'Use this product' }));
+      const comparison = await screen.findByRole('region', { name: 'Compare products' });
+      expect(within(comparison).getByText('Pack sizes or types differ')).toBeVisible();
+      expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledTimes(1);
+      fireEvent.click(within(comparison).getByRole('button', { name: 'Confirm this match' }));
+      await waitFor(() => expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledTimes(2));
+      expect(api.confirmPharmacyPurchaseMaster).toHaveBeenLastCalledWith(expect.objectContaining({ drugId: 'rega', mismatchAcknowledged: true }));
+    });
+
+    it('keeps the no-match message when no saved product has the name', async () => {
+      api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(missingWith([{ drug: rega({ name: 'REGA-NP SERUM PLUS' }), score: 40, confidence: 'LOW', sameName: false, differences: [], mismatches: ['Product names differ'] }]));
+      renderSavedInvoice(regaInvoice); await editSelectedInvoice();
+      const panel = await productChecks();
+      expect(within(panel).getByText(/No exact active product matches this name and pack/)).toBeVisible();
+      expect(within(panel).queryByRole('button', { name: 'Use this product' })).not.toBeInTheDocument();
+    });
+  });
+
   it('offers inline catalogue recovery after a review rejection without committing stock', async () => {
     mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true } as typeof mockPurchaseAccess;
     api.reviewPharmacyPurchaseInvoice.mockRejectedValue(Object.assign(new Error('Line 1 needs a catalogue product.'), {
@@ -1021,6 +1163,40 @@ describe('PurchaseInvoiceWorkbench', () => {
     await waitFor(() => expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledWith(expect.objectContaining({ action: 'CREATE_NEW', catalog: { productKind: 'COSMETIC', category: 'Cosmetic', composition1: '', dosageForm: '', strength: '', requiresPrescription: false } })));
     expect(await screen.findByText('COSMETIC')).toBeInTheDocument();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+  });
+
+  it('starts the new product form from the invoice product kind so staff choose it once', async () => {
+    mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true } as typeof mockPurchaseAccess;
+    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [draftInvoice] });
+    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({ matches: [{ lineIndex: 0, ocr: {}, candidates: [], recommendedAction: 'CREATE_NEW' }] });
+    api.confirmPharmacyPurchaseMaster.mockResolvedValue({ action: 'CREATE_NEW', drug: { id: 'cosmetic', name: 'Example cosmetic', productKind: 'COSMETIC', requiresPrescription: false, catalogIssues: [] }, linePatch: {} });
+    renderSavedInvoice(draftInvoice); await editSelectedInvoice();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Matches' }));
+    expect(await screen.findByLabelText('Product kind')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Create new item' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Invoice product kind'), { target: { value: 'COSMETIC' } });
+    expect(screen.getByLabelText('Product kind')).toHaveValue('COSMETIC');
+    expect(screen.getByLabelText('Category (required)')).toHaveValue('Cosmetic');
+    fireEvent.click(screen.getByRole('button', { name: 'Create new item' }));
+    await waitFor(() => expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledWith(expect.objectContaining({ action: 'CREATE_NEW', catalog: { productKind: 'COSMETIC', category: 'Cosmetic', composition1: '', dosageForm: '', strength: '', requiresPrescription: false } })));
+    expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the new product kind editable and blank until staff confirm one', async () => {
+    mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true } as typeof mockPurchaseAccess;
+    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [draftInvoice] });
+    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({ matches: [{ lineIndex: 0, ocr: {}, candidates: [], recommendedAction: 'CREATE_NEW' }] });
+    renderSavedInvoice(draftInvoice); await editSelectedInvoice();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Matches' }));
+    fireEvent.change(await screen.findByLabelText('Invoice product kind'), { target: { value: 'COSMETIC' } });
+    expect(screen.getByRole('button', { name: 'Create new item' })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Product kind'), { target: { value: 'CONSUMABLE' } });
+    expect(screen.getByLabelText('Invoice product kind')).toHaveValue('CONSUMABLE');
+    expect(screen.getByLabelText('Product kind')).toHaveValue('CONSUMABLE');
+    fireEvent.change(screen.getByLabelText('Invoice product kind'), { target: { value: '' } });
+    expect(screen.getByLabelText('Product kind')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Create new item' })).toBeDisabled();
+    expect(api.confirmPharmacyPurchaseMaster).not.toHaveBeenCalled();
   });
 
   it.each([true, false])('enforces saved product edit capability (%s) on the invoice screen', async editProduct => {

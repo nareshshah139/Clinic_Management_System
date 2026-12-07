@@ -19,6 +19,7 @@ import { RolesGuard } from '../../shared/guards/roles.guard';
 import { PermissionsGuard } from '../../shared/guards/permissions.guard';
 import { GithubIssuesClient } from '../../shared/github/github-issues.client';
 import { UsersService } from '../users/users.service';
+import { ClaudeAnnouncementsController } from './claude-announcements.controller';
 import { InboxController } from './inbox.controller';
 import { encodeCursor } from './inbox.cursor';
 import { InboxService, LATE_COMMIT_WINDOW_MS } from './inbox.service';
@@ -45,7 +46,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
   let otherBranchDoctor: User;
   const REPO_A = 'acme/clinic-issues';
   const REPO_B = 'acme/clinic-issues-2';
-  const githubEnv: Record<string, string> = {
+  const appEnv: Record<string, string> = {
     GITHUB_ISSUES_TOKEN: 'ghp_test',
     GITHUB_ISSUES_REPO: REPO_A,
   };
@@ -166,14 +167,14 @@ databaseTests('Staff inbox against PostgreSQL', () => {
     otherBranchDoctor = await user('DOCTOR', { branchId: otherBranchId });
 
     const module = await Test.createTestingModule({
-      controllers: [InboxController],
+      controllers: [InboxController, ClaudeAnnouncementsController],
       providers: [
         InboxService,
         GithubIssuesClient,
         { provide: PrismaService, useValue: db },
         {
           provide: ConfigService,
-          useValue: { get: (key: string) => githubEnv[key] },
+          useValue: { get: (key: string) => appEnv[key] },
         },
       ],
     })
@@ -212,7 +213,8 @@ databaseTests('Staff inbox against PostgreSQL', () => {
   });
 
   afterEach(async () => {
-    githubEnv.GITHUB_ISSUES_REPO = REPO_A;
+    appEnv.GITHUB_ISSUES_REPO = REPO_A;
+    delete appEnv.CLAUDE_INBOX_TOKEN;
     await db.inboxThread.deleteMany({});
   });
 
@@ -626,6 +628,11 @@ databaseTests('Staff inbox against PostgreSQL', () => {
           author: { kind: 'staff', id: nurse.id },
           forwardedToGithub: true,
         });
+        const reopened = await http(nurse)
+          .get(`/inbox/threads/${id}`)
+          .expect(200);
+        expect(reopened.body.messages[0]).not.toHaveProperty('forwardedToGithub');
+        expect(reopened.body.messages).toContainEqual(res.body);
         expect(githubCalls).toEqual([
           {
             url: 'https://api.github.com/repos/acme/clinic-issues/issues/4105/comments',
@@ -639,7 +646,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
 
       it('goes to the repository of its own thread, not the one configured now', async () => {
         const old = await issueThread(12);
-        githubEnv.GITHUB_ISSUES_REPO = REPO_B;
+        appEnv.GITHUB_ISSUES_REPO = REPO_B;
         const current = await issueThread(12, REPO_B);
 
         await reply(old.id, 'About the old one').expect(201);
@@ -651,7 +658,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
         ]);
       });
 
-      it('stays saved and says it was not delivered when GitHub refuses it', async () => {
+      it('still reports unconfirmed delivery when a reply is reopened after GitHub refuses it', async () => {
         const { id } = await issueThread(4106);
         githubStatus = 500;
         const res = await reply(id, 'Thanks').expect(201);
@@ -660,9 +667,14 @@ databaseTests('Staff inbox against PostgreSQL', () => {
           body: 'Thanks',
           forwardedToGithub: false,
         });
+        expect(githubCalls).toHaveLength(1);
         expect(await db.inboxMessage.count({ where: { threadId: id } })).toBe(
           2,
         );
+        const reopened = await http(nurse)
+          .get(`/inbox/threads/${id}`)
+          .expect(200);
+        expect(reopened.body.messages).toContainEqual(res.body);
       });
 
       it('is not sent anywhere when the conversation is not tied to an issue', async () => {
@@ -698,7 +710,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
 
       it('opens a new thread for a repeated issue number, and still answers the same thread to the same issue', async () => {
         const old = await issueIn(REPO_A, nurse.id);
-        githubEnv.GITHUB_ISSUES_REPO = REPO_B;
+        appEnv.GITHUB_ISSUES_REPO = REPO_B;
         const current = await issueIn(REPO_B, doctor.id);
 
         expect(current.id).not.toBe(old.id);
@@ -1245,7 +1257,7 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       });
       expect(preview(withClaude.id)).toMatchObject({
         body: 'The fix is live',
-        author: { kind: 'claude' },
+        author: { kind: 'claude', notice: 'fix-deployed' },
       });
       expect(preview(colleagues.id)).toMatchObject({
         body: `${'x'.repeat(160)}…`,
@@ -1429,6 +1441,390 @@ databaseTests('Staff inbox against PostgreSQL', () => {
       } finally {
         global.fetch = realFetch;
       }
+    });
+  });
+
+  describe('announcements from Claude', () => {
+    const TOKEN = 'claude-inbox-test-token-0123456789';
+    const post = (body: object) =>
+      requestHttp(app.getHttpServer())
+        .post('/integrations/claude/announcements')
+        .set('authorization', `Bearer ${TOKEN}`)
+        .send(body);
+    const announcement = (audience: object, extra: object = {}) => ({
+      key: 'pr-247',
+      subject: 'You now have an Inbox',
+      body: 'Open Inbox from the top bar to read messages from your colleagues.',
+      audience,
+      ...extra,
+    });
+    const idsOf = (people: { id: string }[]) => people.map((p) => p.id).sort();
+    const threadsOf = async (user: User, kind = 'messages') =>
+      (await http(user).get('/inbox/threads').query({ kind }).expect(200)).body
+        .threads;
+
+    beforeEach(() => {
+      appEnv.CLAUDE_INBOX_TOKEN = TOKEN;
+    });
+
+    describe('who receives it', () => {
+      it('lists every active clinic staff user across branches for an empty audience, and sends nothing on a dry run', async () => {
+        const res = await post(announcement({}, { dryRun: true })).expect(200);
+        const ids = res.body.recipients.map((r: { id: string }) => r.id);
+        expect(res.body).toMatchObject({
+          dryRun: true,
+          recipientCount: ids.length,
+        });
+        expect(ids).toEqual(
+          expect.arrayContaining([
+            reception.id,
+            doctor.id,
+            nurse.id,
+            outsider.id,
+            otherBranchDoctor.id,
+          ]),
+        );
+        for (const excluded of [inactive, patientUser, labTech]) {
+          expect(ids).not.toContain(excluded.id);
+        }
+        const reported = res.body.recipients.find(
+          (r: { id: string }) => r.id === otherBranchDoctor.id,
+        );
+        expect(reported).toEqual({
+          id: otherBranchDoctor.id,
+          name: 'Synthetic DOCTOR',
+          role: 'DOCTOR',
+          branch: {
+            id: otherBranchDoctor.branchId,
+            name: 'SYNTHETIC Other',
+          },
+        });
+        expect(await db.inboxThread.count()).toBe(0);
+        expect(await db.inboxMessage.count()).toBe(0);
+        expect(await unread(doctor)).toBe(0);
+      });
+
+      it('narrows by role, by branch and by person, and combines the filters', async () => {
+        type Listed = { id: string; role: string; branch: { id: string } };
+        const dry = async (audience: object): Promise<Listed[]> =>
+          (await post(announcement(audience, { dryRun: true })).expect(200))
+            .body.recipients;
+        const nurses = await dry({ roles: ['NURSE'] });
+        expect(nurses.map((r) => r.id)).toContain(nurse.id);
+        expect(nurses.map((r) => r.id)).not.toContain(doctor.id);
+        expect(new Set(nurses.map((r) => r.role))).toEqual(new Set(['NURSE']));
+
+        const doctorsAndNurses = await dry({ roles: ['DOCTOR', 'NURSE'] });
+        expect(doctorsAndNurses.map((r) => r.id)).toEqual(
+          expect.arrayContaining([doctor.id, nurse.id, otherBranchDoctor.id]),
+        );
+        expect(doctorsAndNurses.map((r) => r.id)).not.toContain(reception.id);
+
+        const elsewhere = await dry({
+          branchIds: [otherBranchDoctor.branchId],
+        });
+        expect(elsewhere.map((r) => r.id)).toEqual([otherBranchDoctor.id]);
+        const here = await dry({ branchIds: [branchId] });
+        expect(here.map((r) => r.id)).not.toContain(otherBranchDoctor.id);
+        expect(new Set(here.map((r) => r.branch.id))).toEqual(
+          new Set([branchId]),
+        );
+
+        expect(idsOf(await dry({ userIds: [reception.id, nurse.id] }))).toEqual(
+          idsOf([reception, nurse]),
+        );
+        expect(
+          (
+            await dry({
+              roles: ['DOCTOR'],
+              branchIds: [otherBranchDoctor.branchId],
+            })
+          ).map((r) => r.id),
+        ).toEqual([otherBranchDoctor.id]);
+        expect(
+          idsOf(
+            await dry({
+              roles: ['DOCTOR', 'NURSE'],
+              userIds: [doctor.id, nurse.id, reception.id],
+            }),
+          ),
+        ).toEqual(idsOf([doctor, nurse]));
+      });
+
+      it.each([
+        ['a staff user who is inactive', () => ({ userIds: [inactive.id] })],
+        ['a patient', () => ({ userIds: [patientUser.id] })],
+        ['a lab technician', () => ({ userIds: [labTech.id] })],
+        ['an id nobody has', () => ({ userIds: ['no-such-user'] })],
+        [
+          'filters that exclude each other',
+          () => ({
+            roles: ['NURSE'],
+            userIds: [doctor.id],
+          }),
+        ],
+        ['a branch nobody works in', () => ({ branchIds: ['no-such-branch'] })],
+      ])(
+        'answers 400 and sends nothing when the audience is %s',
+        async (_name, audience) => {
+          for (const dryRun of [true, false]) {
+            const res = await post(announcement(audience(), { dryRun })).expect(
+              400,
+            );
+            expect(res.body.message).toBe(
+              'The audience matches no active staff',
+            );
+          }
+          expect(await db.inboxThread.count()).toBe(0);
+        },
+      );
+    });
+
+    describe('what a recipient sees', () => {
+      const people = () => [reception, doctor, otherBranchDoctor];
+      const send = (extra: object = {}) =>
+        post(announcement({ userIds: idsOf(people()) }, extra));
+
+      it('gives each recipient a conversation of their own in Messages, from Claude, unread and closed to replies', async () => {
+        const res = await send().expect(200);
+        expect(res.body).toMatchObject({
+          dryRun: false,
+          recipientCount: 3,
+          delivered: 3,
+          alreadyDelivered: 0,
+        });
+        expect(idsOf(res.body.recipients)).toEqual(idsOf(people()));
+
+        const seen: string[] = [];
+        for (const user of people()) {
+          const [thread, ...rest] = await threadsOf(user);
+          expect(rest).toEqual([]);
+          seen.push(thread.id);
+          expect(thread).toMatchObject({
+            subject: 'You now have an Inbox',
+            announcement: true,
+            githubIssueNumber: null,
+            unreadCount: 1,
+            participants: [{ id: user.id }],
+            lastMessage: {
+              body: 'Open Inbox from the top bar to read messages from your colleagues.',
+              author: { kind: 'claude', notice: 'announcement' },
+            },
+          });
+          expect(thread.participants).toHaveLength(1);
+          expect(await threadsOf(user, 'reports')).toEqual([]);
+          expect(await unread(user)).toBe(1);
+          expect(
+            (await http(user).get('/inbox/unread-count').expect(200)).body,
+          ).toEqual({ unread: 1, messages: 1, reports: 0 });
+
+          const detail = (
+            await http(user).get(`/inbox/threads/${thread.id}`).expect(200)
+          ).body;
+          expect(detail).toMatchObject({
+            announcement: true,
+            canReply: false,
+            subject: 'You now have an Inbox',
+          });
+          expect(detail.messages).toHaveLength(1);
+          expect(detail.messages[0].author).toEqual({
+            kind: 'claude',
+            notice: 'announcement',
+          });
+          expect(JSON.stringify(detail)).not.toContain('Claude (announcement)');
+        }
+        expect(new Set(seen).size).toBe(3);
+        const stored = await db.inboxThread.findMany({
+          where: { id: { in: seen } },
+        });
+        expect(stored.map((t) => t.branchId).sort()).toEqual(
+          [branchId, branchId, otherBranchDoctor.branchId].sort(),
+        );
+      });
+
+      it('hides it from everyone else, by list, by count and by id', async () => {
+        await send().expect(200);
+        const [{ id }] = await threadsOf(doctor);
+        for (const other of [nurse, outsider]) {
+          expect(await threadsOf(other)).toEqual([]);
+          expect(await unread(other)).toBe(0);
+          await http(other).get(`/inbox/threads/${id}`).expect(404);
+          await http(other)
+            .get(`/inbox/threads/${id}/messages`)
+            .query({ after: encodeCursor({ at: new Date(0), id: 'c0' }) })
+            .expect(404);
+        }
+        await http(reception).get(`/inbox/threads/${id}`).expect(404);
+      });
+
+      it('refuses a reply, whoever sends it, and keeps the one message', async () => {
+        await send().expect(200);
+        const [{ id }] = await threadsOf(doctor);
+        await http(doctor)
+          .post(`/inbox/threads/${id}/messages`)
+          .send({ body: 'Thanks!' })
+          .expect(409);
+        await http(nurse)
+          .post(`/inbox/threads/${id}/messages`)
+          .send({ body: 'Thanks!' })
+          .expect(404);
+        expect(await db.inboxMessage.count({ where: { threadId: id } })).toBe(
+          1,
+        );
+      });
+
+      it('stops counting as unread once its recipient opens it', async () => {
+        await send().expect(200);
+        const [{ id }] = await threadsOf(doctor);
+        await http(doctor).post(`/inbox/threads/${id}/read`).expect(200);
+        expect(await unread(doctor)).toBe(0);
+        expect(await threadUnread(doctor, id)).toBe(0);
+        expect(await unread(reception)).toBe(1);
+      });
+
+      it('answers a second identical request with nothing new, and leaves a read conversation read', async () => {
+        await send().expect(200);
+        const [{ id }] = await threadsOf(doctor);
+        await http(doctor).post(`/inbox/threads/${id}/read`).expect(200);
+        const before = await db.inboxMessage.count();
+
+        const again = await send().expect(200);
+        expect(again.body).toMatchObject({
+          recipientCount: 3,
+          delivered: 0,
+          alreadyDelivered: 3,
+        });
+        expect(await db.inboxMessage.count()).toBe(before);
+        expect(await db.inboxThread.count()).toBe(3);
+        expect(await db.inboxParticipant.count()).toBe(3);
+        expect(await unread(doctor)).toBe(0);
+        expect(await threadsOf(doctor)).toHaveLength(1);
+      });
+
+      it('delivers to a late addition only, when the same key goes to a wider audience', async () => {
+        await send().expect(200);
+        const wider = await post(
+          announcement({ userIds: idsOf([...people(), nurse]) }),
+        ).expect(200);
+        expect(wider.body).toMatchObject({
+          recipientCount: 4,
+          delivered: 1,
+          alreadyDelivered: 3,
+        });
+        expect(await threadsOf(nurse)).toHaveLength(1);
+        expect(await threadsOf(doctor)).toHaveLength(1);
+      });
+
+      it('treats another key as another announcement, and a dry run of the same key as nothing', async () => {
+        await send().expect(200);
+        await send({ dryRun: true }).expect(200);
+        expect(await db.inboxThread.count()).toBe(3);
+        const second = await post(
+          announcement({ userIds: idsOf(people()) }, { key: 'pr-248' }),
+        ).expect(200);
+        expect(second.body).toMatchObject({
+          delivered: 3,
+          alreadyDelivered: 0,
+        });
+        expect(await threadsOf(doctor)).toHaveLength(2);
+      });
+
+      it('delivers exactly once to each recipient when the same request arrives twice at once', async () => {
+        const [first, second] = await Promise.all([send(), send()]);
+        expect(first.status).toBe(200);
+        expect(second.status).toBe(200);
+        expect(first.body.delivered + second.body.delivered).toBe(3);
+        expect(first.body.alreadyDelivered + second.body.alreadyDelivered).toBe(
+          3,
+        );
+        expect(await db.inboxThread.count()).toBe(3);
+        expect(await db.inboxMessage.count()).toBe(3);
+        expect(await db.inboxParticipant.count()).toBe(3);
+      });
+
+      it('trims the subject and body it stores', async () => {
+        await post(
+          announcement(
+            { userIds: [doctor.id] },
+            { subject: '  Padded  ', body: '\n Hello \n' },
+          ),
+        ).expect(200);
+        const [thread] = await threadsOf(doctor);
+        expect(thread.subject).toBe('Padded');
+        expect(thread.lastMessage.body).toBe('Hello');
+      });
+
+      it('leaves colleague conversations and report threads unflagged', async () => {
+        const colleagues = await start(reception, [doctor]);
+        const report = await service.createIssueThread({
+          branchId,
+          reporterId: doctor.id,
+          issueRepo: REPO_A,
+          issueNumber: 5001,
+          subject: 'Printer',
+          body: 'It jams',
+        });
+        await send().expect(200);
+        const flags = async (user: User, kind: string) =>
+          Object.fromEntries(
+            (await threadsOf(user, kind)).map(
+              (t: { id: string; announcement: boolean }) => [
+                t.id,
+                t.announcement,
+              ],
+            ),
+          );
+        expect(await flags(doctor, 'reports')).toEqual({ [report.id]: false });
+        const messages = await flags(doctor, 'messages');
+        expect(Object.values(messages).sort()).toEqual([false, true]);
+        expect(messages[colleagues.id]).toBe(false);
+        expect(
+          (
+            await http(doctor)
+              .get(`/inbox/threads/${colleagues.id}`)
+              .expect(200)
+          ).body.announcement,
+        ).toBe(false);
+        expect(
+          (await http(doctor).get(`/inbox/threads/${report.id}`).expect(200))
+            .body.announcement,
+        ).toBe(false);
+      });
+    });
+
+    it('lets a recipient be deleted, because they never wrote and created nothing', async () => {
+      const actor = await db.user.create({
+        data: {
+          branchId,
+          firstName: 'Synthetic',
+          lastName: 'ADMIN',
+          email: `${randomUUID()}@example.invalid`,
+          password: 'NO_LOGIN',
+          role: 'ADMIN',
+        },
+      });
+      const recipient = await db.user.create({
+        data: {
+          branchId,
+          firstName: 'Synthetic',
+          lastName: 'NURSE',
+          email: `${randomUUID()}@example.invalid`,
+          password: 'NO_LOGIN',
+          role: 'NURSE',
+        },
+      });
+      await post(announcement({ userIds: [recipient.id] })).expect(200);
+
+      await expect(
+        new UsersService(db as PrismaService, {} as any).deleteUser(
+          recipient.id,
+          branchId,
+          actor,
+        ),
+      ).resolves.toEqual({ message: 'User deleted successfully' });
+      expect(
+        await db.user.findUnique({ where: { id: recipient.id } }),
+      ).toBeNull();
     });
   });
 

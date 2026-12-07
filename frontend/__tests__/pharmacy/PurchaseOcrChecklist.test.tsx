@@ -34,6 +34,13 @@ describe('Purchase OCR review controls', () => {
     expect(confirmPurchaseChecks(['missing_packUnitType'], values).flags).toEqual(['missing_packUnitType']);
   });
 
+  it.each(['b', 'ML', 'x1'])('does not confirm a stock unit check for %p, which is not a stock unit', value => {
+    const confirm = (packUnitType: string) => confirmPurchaseChecks(['missing_packUnitType'], { packUnitType }, {}, 0, 'packUnitType');
+    expect(confirm(value).flags).toEqual(['missing_packUnitType']);
+    expect(confirm(value).checked).toEqual({});
+    for (const unit of ['Bottle', 'STRIPS', 'tube', 'Tablet']) expect(confirm(unit).flags).toEqual([]);
+  });
+
   it('retires missing manufacturer checks while preserving a disagreement for final review', () => {
     render(<PurchaseOcrChecklist flags={['missing_manufacturer', 'manufacturer is required before review', 'independent_read_disagrees_manufacturer']} values={{ manufacturer: '' }} />);
     expect(screen.queryByText('Manufacturer is missing.')).not.toBeInTheDocument();

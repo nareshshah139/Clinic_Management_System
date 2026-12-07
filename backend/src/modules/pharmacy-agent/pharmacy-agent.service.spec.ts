@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { PharmacyAgentService } from './pharmacy-agent.service';
 import { InventoryItemRequestService } from '../inventory/inventory-item-request.service';
 import { xlsxBuffer } from '../../shared/testing/xlsx';
+import { DrugService } from '../pharmacy/drug.service';
 
 describe('PharmacyAgentService safety helpers', () => {
   const service = new PharmacyAgentService(
@@ -42,6 +43,35 @@ describe('PharmacyAgentService safety helpers', () => {
     });
   });
 
+  it('records and returns a generic failure when Codex throws', async () => {
+    const createMessage = jest.fn(({ data }) => Promise.resolve(data));
+    const updateRun = jest.fn().mockResolvedValue({ count: 1 });
+    const prisma = {
+      pharmacyAgentSession: { findFirst: jest.fn().mockResolvedValue({ id: 'session-1', status: 'ACTIVE' }) },
+      pharmacyAgentMessage: { create: createMessage },
+      pharmacyAgentRun: { create: jest.fn().mockResolvedValue({ id: 'run-1' }), updateMany: updateRun },
+    };
+    const agent = new PharmacyAgentService(
+      prisma as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+    ) as any;
+    jest.spyOn(agent, 'buildBaseContext').mockResolvedValue({});
+    const runCodex = jest.spyOn(agent, 'runCodexAgent').mockRejectedValue(new Error('internal Codex output'));
+    const logger = jest.spyOn(agent.logger, 'error').mockImplementation(() => undefined);
+
+    const response = await agent.sendMessage('session-1', { message: 'Check inventory' }, { id: 'user-1', branchId: 'branch-1' });
+
+    const publicError = 'The embedded Codex run could not complete.';
+    expect(runCodex).toHaveBeenCalledTimes(1);
+    expect(updateRun).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'FAILED', error: publicError }),
+    }));
+    expect(createMessage).toHaveBeenNthCalledWith(2, { data: expect.objectContaining({
+      role: 'ASSISTANT', structured: { error: publicError },
+    }) });
+    expect(response.message.structured).toEqual({ error: publicError });
+    expect(logger.mock.calls).toEqual([['Agent run run-1 failed.']]);
+  });
+
   it('normalizes proposal actions with required permissions', () => {
     const actions = service.normalizeProposalActions([
       {
@@ -72,7 +102,7 @@ describe('PharmacyAgentService safety helpers', () => {
     ]);
   });
 
-  it('passes the saved proposal revision to purchase invoice review', async () => {
+  it('passes the saved proposal revision and approving user to purchase invoice review', async () => {
     const expectedVersion = new Date('2026-11-04T00:00:00.000Z');
     const markReviewed = jest.fn().mockResolvedValue({ status: 'REVIEWED' });
     const agent = new PharmacyAgentService(
@@ -92,7 +122,7 @@ describe('PharmacyAgentService safety helpers', () => {
     expect(markReviewed).toHaveBeenCalledWith('invoice-1', {
       expectedUpdatedAt: expectedVersion.toISOString(),
       goodsReceivedDate: '2026-11-03',
-    }, 'branch-1');
+    }, 'branch-1', 'user-1');
   });
 
   it('drops unsupported data requests before the second Codex pass', () => {
@@ -744,5 +774,35 @@ describe('PharmacyAgentService spreadsheet attachments', () => {
     const { summary } = create.mock.calls[0][0].data;
     expect(summary.columns).toEqual(['name', '__proto__']);
     expect(Object.getPrototypeOf(summary.sampleRows[0])).toBe(Object.prototype);
+    });
+  });
+
+describe('PharmacyAgentService drug price proposals', () => {
+  function setup(role: string) {
+    const drug = { id: 'drug-1', branchId: 'branch-1', price: 100, isActive: true, composition1: 'Adapalene', category: 'Retinoid', dosageForm: 'Gel', strength: '0.1%' };
+    const action = { id: 'action-1', actionType: 'update_drug', targetType: 'drug', targetId: drug.id, input: { price: 250 } };
+    const proposal = { id: 'proposal-1', branchId: 'branch-1', sessionId: 'session-1', status: 'PENDING_REVIEW', actions: [action] };
+    const prisma = {
+      pharmacyAgentProposal: { findFirst: jest.fn().mockResolvedValue(proposal), updateMany: jest.fn(async ({ data }) => { Object.assign(proposal, data); return { count: 1 }; }), findUniqueOrThrow: jest.fn(async () => proposal) },
+      pharmacyAgentProposalAction: { update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      pharmacyAgentAuditEvent: { create: jest.fn().mockResolvedValue({}) },
+      drug: { findFirst: jest.fn().mockResolvedValue(drug), update: jest.fn(async ({ data }) => Object.assign(drug, data)) },
+      user: { findUnique: jest.fn().mockResolvedValue({ role, permissions: JSON.stringify(['pharmacy:drug:update']) }) },
+      role: { findFirst: jest.fn().mockResolvedValue({ permissions: '[]' }) },
+    };
+    const service = new PharmacyAgentService(prisma as any, {} as any, new DrugService(prisma as any), {} as any, {} as any, {} as any, {} as any, {} as any);
+    return { drug, proposal, apply: () => service.applyProposal(proposal.id, { id: 'operator', branchId: 'branch-1', role }) };
+  }
+
+  it('refuses a pharmacist price change applied through a proposal', async () => {
+    const { drug, proposal, apply } = setup('PHARMACIST');
+    await expect(apply()).rejects.toThrow('Pharmacist price edits must be submitted');
+    expect([drug.price, proposal.status]).toEqual([100, 'FAILED']);
+  });
+
+  it('applies the same price change for an admin', async () => {
+    const { drug, apply } = setup('ADMIN');
+    const result = await apply();
+    expect([drug.price, result.proposal.status]).toEqual([250, 'APPLIED']);
   });
 });

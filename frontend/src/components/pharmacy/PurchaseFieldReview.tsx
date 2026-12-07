@@ -3,6 +3,7 @@
 import { createContext, useContext } from 'react';
 import { ReviewStatus, reviewColors, type ReviewTone } from '@/components/ui/ReviewStatus';
 import { purchaseReviewIssue, type PurchaseReviewIssue } from '@/lib/purchase-invoice-review';
+import { stockUnitFor } from '@/lib/stock-unit';
 
 export const PurchaseFieldReviewContext = createContext<Record<string, ReviewTone>>({});
 export const usePurchaseFieldTone = (id: string) => useContext(PurchaseFieldReviewContext)[id];
@@ -32,6 +33,7 @@ export function purchaseCheckInvalid(issue: PurchaseReviewIssue, values: Record<
   const value = issue.field ? values[issue.field]?.trim() : undefined;
   return !!issue.requiresUpload || (!!issue.field && issue.field !== 'manufacturer' && !value)
     || (issue.field === 'expiryMonth' && purchaseExpiryInvalid(values.expiryMonth, values.expiryYear))
+    || (issue.field === 'packUnitType' && !stockUnitFor(value))
     || (issue.field === 'distributorGstin' && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(value || ''))
     || (issue.field === 'billType' && values.billType === 'CREDIT' && !values.dueDate)
     || (!!issue.field && ['quantityPurchased', 'freeQuantity', 'purchaseRate', 'mrp'].includes(issue.field) && (!Number.isFinite(Number(value)) || Number(value) < 0))
