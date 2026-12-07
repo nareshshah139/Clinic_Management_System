@@ -5,6 +5,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
+import { EXPORT_THROTTLE } from '../../shared/http/throttling';
 import { QueryPharmacyPurchaseInvoiceDto } from '../pharmacy/dto/pharmacy-purchase-invoice.dto';
 import { InventoryPurchaseActionsService } from './inventory-purchase-actions.service';
 
@@ -15,6 +16,7 @@ export class InventoryPurchaseActionsController {
   constructor(private readonly actions: InventoryPurchaseActionsService) {}
 
   @Get('export')
+  @EXPORT_THROTTLE
   async registerExport(@Request() req: any, @Query('format') format: string, @Query() query: QueryPharmacyPurchaseInvoiceDto, @Res() response: Response) {
     const file = await this.actions.export(req.user, format || 'csv', undefined, query);
     response.setHeader('Content-Type', file.mimeType);

@@ -16,7 +16,6 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import sharp from 'sharp';
-import * as XLSX from 'xlsx';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { UserRole } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
@@ -29,6 +28,11 @@ import { InventoryItemRequestService } from '../inventory/inventory-item-request
 import { ITEM_NAMING_INSTRUCTIONS, ITEM_NAMING_SCHEMA, nameProposedItem, ProposedItemNaming } from './proposed-item-naming';
 import { ReportsService } from '../reports/reports.service';
 import { userGrants } from '../../shared/access/permission-grants';
+import {
+  readCsvRows,
+  readXlsxRows,
+  rejectLegacyXls,
+} from '../../shared/spreadsheet/read-spreadsheet';
 import {
   CreatePharmacyAgentSessionDto,
   RejectPharmacyAgentProposalDto,
@@ -208,6 +212,7 @@ const PROPOSAL_REVIEWED_ELSEWHERE =
 const MAX_ACTIVE_AGENT_THREADS = 12;
 const MAX_HISTORY_AGENT_THREADS = 30;
 const DEFAULT_CODEX_STATUS_CACHE_MS = 60_000;
+const CODEX_RUN_FAILED = 'The embedded Codex run could not complete.';
 
 @Injectable()
 export class PharmacyAgentService implements OnModuleInit {
@@ -458,7 +463,7 @@ export class PharmacyAgentService implements OnModuleInit {
     const safeName = this.safeFileName(
       file.originalname || `attachment-${Date.now()}`,
     );
-    const diskName = `${Date.now()}-${randomUUID()}-${safeName}`;
+    const diskName = `${Date.now()}-${randomUUID()}.${kind}`;
     const storagePath = path.join(storageDir, diskName);
     await fs.writeFile(storagePath, file.buffer);
 
@@ -467,7 +472,10 @@ export class PharmacyAgentService implements OnModuleInit {
       storagePath,
       kind,
       storageDir,
-    );
+    ).catch(async (error) => {
+      await fs.rm(storagePath, { force: true });
+      throw error;
+    });
     const prisma = this.prisma as any;
     const attachment = await prisma.pharmacyAgentAttachment.create({
       data: {
@@ -626,14 +634,14 @@ export class PharmacyAgentService implements OnModuleInit {
         runId: run.id,
       };
       proposalCount = proposals.length;
-    } catch (error: any) {
-      this.logger.error(`Agent run failed: ${error?.message || error}`);
+    } catch (error) {
+      this.logger.error(`Agent run ${run.id} failed.`);
       const failed = await prisma.pharmacyAgentRun.updateMany({
         where: { id: run.id, status: 'RUNNING' },
         data: {
           status: 'FAILED',
           completedAt: new Date(),
-          error: String(error?.message || error).slice(0, 2000),
+          error: CODEX_RUN_FAILED,
         },
       });
       if (failed.count === 0) throw error;
@@ -642,9 +650,8 @@ export class PharmacyAgentService implements OnModuleInit {
           sessionId: session.id,
           branchId: user.branchId,
           role: 'ASSISTANT',
-          content:
-            'The embedded Codex run could not complete. Check the server Codex login/status and try again. No database changes were made.',
-          structured: { error: String(error?.message || error).slice(0, 500) },
+          content: `${CODEX_RUN_FAILED} Check the server Codex login/status and try again. No database changes were made.`,
+          structured: { error: CODEX_RUN_FAILED },
         },
       });
       return {
@@ -1257,7 +1264,7 @@ export class PharmacyAgentService implements OnModuleInit {
       '-',
     ];
 
-    const { stdout, stderr, exitCode } = await this.spawnWithInput(
+    const { stdout, exitCode } = await this.spawnWithInput(
       codex,
       args,
       prompt,
@@ -1265,9 +1272,7 @@ export class PharmacyAgentService implements OnModuleInit {
     );
 
     if (exitCode !== 0) {
-      throw new ServiceUnavailableException(
-        `Codex exited with ${exitCode}: ${stderr || stdout}`.slice(0, 1000),
-      );
+      throw new ServiceUnavailableException(`Codex exited with ${exitCode}.`);
     }
 
     const outputText =
@@ -1571,6 +1576,7 @@ export class PharmacyAgentService implements OnModuleInit {
               : input.expectedUpdatedAt,
           },
           user.branchId,
+          user.id,
         );
       case 'commit_purchase_invoice_stock':
         if (!action.targetId)
@@ -1652,8 +1658,8 @@ export class PharmacyAgentService implements OnModuleInit {
   private detectAttachmentKind(file: Express.Multer.File) {
     const name = file.originalname || '';
     const mime = file.mimetype || '';
-    if (/\.(xlsx|xls)$/i.test(name)) return 'spreadsheet';
-    if (/\.csv$/i.test(name) || mime === 'text/csv') return 'spreadsheet';
+    rejectLegacyXls(name, '.xlsx or CSV');
+    if (/\.(xlsx|csv)$/i.test(name) || mime === 'text/csv') return 'spreadsheet';
     if (mime === 'application/pdf' || /\.pdf$/i.test(name)) return 'pdf';
     if (/^image\//i.test(mime)) return 'image';
     throw new BadRequestException(
@@ -1668,25 +1674,16 @@ export class PharmacyAgentService implements OnModuleInit {
     storageDir: string,
   ): Promise<{ summary: Record<string, unknown>; extractedText?: string }> {
     if (kind === 'spreadsheet') {
-      const workbook = XLSX.read(file.buffer, {
-        type: 'buffer',
-        cellDates: true,
-      });
-      const sheetName = workbook.SheetNames[0];
-      const rows = sheetName
-        ? XLSX.utils.sheet_to_json<Record<string, unknown>>(
-            workbook.Sheets[sheetName],
-            { defval: '', raw: false },
-          )
-        : [];
-      const columns = rows[0] ? Object.keys(rows[0]) : [];
+      const { sheetNames, rows } = await (/\.xlsx$/i.test(file.originalname || '')
+        ? readXlsxRows(file.buffer)
+        : readCsvRows(file.buffer));
       return {
         summary: {
-          sheetNames: workbook.SheetNames,
-          firstSheet: sheetName || null,
+          sheetNames,
+          firstSheet: sheetNames[0] || null,
           rowCount: rows.length,
-          columns,
-          sampleRows: rows.slice(0, 20),
+          columns: rows[0] ? Object.keys(rows[0]) : [],
+          sampleRows: rows.slice(0, 20).map((row) => ({ ...row })),
           truncated: rows.length > 20,
         },
       };
@@ -1889,24 +1886,20 @@ export class PharmacyAgentService implements OnModuleInit {
   }
 
   private async ensureAgentPermissions() {
-    const prisma = this.prisma as any;
     const permissions = [
       {
-        id: 'perm_pharmacy_agent_use',
         name: 'pharmacy:agent:use',
         description: 'Use the pharmacy AI assistant',
         resource: 'pharmacy_agent',
         action: 'use',
       },
       {
-        id: 'perm_pharmacy_agent_proposal_apply',
         name: 'pharmacy:agent:proposal:apply',
         description: 'Apply reviewed suggestions to pharmacy records',
         resource: 'pharmacy_agent',
         action: 'proposal:apply',
       },
       {
-        id: 'perm_pharmacy_drug_create',
         name: 'pharmacy:drug:create',
         description: 'Create pharmacy drug master records',
         resource: 'pharmacy_drug',
@@ -1916,17 +1909,11 @@ export class PharmacyAgentService implements OnModuleInit {
 
     try {
       await Promise.all(
-        permissions.map((permission) =>
-          prisma.permission.upsert({
-            where: { id: permission.id },
-            create: { ...permission, isActive: true },
-            update: {
-              name: permission.name,
-              description: permission.description,
-              resource: permission.resource,
-              action: permission.action,
-              isActive: true,
-            },
+        permissions.map(({ name, ...metadata }) =>
+          this.prisma.permission.upsert({
+            where: { name },
+            create: { name, ...metadata, isActive: true },
+            update: { ...metadata, isActive: true },
           }),
         ),
       );

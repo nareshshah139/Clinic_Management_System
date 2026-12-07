@@ -92,12 +92,12 @@ databaseTests('Standard medicine names backfill with PostgreSQL', () => {
     const changes = files['changes.csv'].trim().split('\n');
     expect(changes[0]).toBe('id,recordedName,newName,form,strength,strengthSource');
     expect(changes).toHaveLength(13);
-    expect(changes).toContain(`"${ids.thyronorm}","Thyronorm 50 Tab","Tab. Thyronorm 50","TABLET","","none: number without a unit (needs-unit.csv)"`);
-    expect(changes).toContain(`"${ids.sucralfate}","Sucralfate 1g Tab","Tab. Sucralfate 1 g","TABLET","1 g","unit stated in recorded name"`);
-    expect(changes).toContain(`"${ids.omega}","Cap. Omega 3","Cap. Omega 3","CAPSULE","","none in recorded name"`);
-    expect(changes).toContain(`"${ids.antoxid}","1 Antoxid-Hc Capsules 30S (loose capsules)","Cap. Antoxid-HC","CAPSULE","","combination: none printed"`);
+    expect(changes).toContain(`${ids.thyronorm},Thyronorm 50 Tab,Tab. Thyronorm 50,TABLET,,none: number without a unit (needs-unit.csv)`);
+    expect(changes).toContain(`${ids.sucralfate},Sucralfate 1g Tab,Tab. Sucralfate 1 g,TABLET,1 g,unit stated in recorded name`);
+    expect(changes).toContain(`${ids.omega},Cap. Omega 3,Cap. Omega 3,CAPSULE,,none in recorded name`);
+    expect(changes).toContain(`${ids.antoxid},1 Antoxid-Hc Capsules 30S (loose capsules),Cap. Antoxid-HC,CAPSULE,,combination: none printed`);
     expect(files['needs-unit.csv'].trim().split('\n').slice(1).sort()).toEqual(
-      [`"${ids.thyronorm}","Tab. Thyronorm 50","Thyronorm 50 Tab"`, `"${ids.uprise}","Cap. Uprise D3 60000","Uprise D3 60000 Cap"`].sort(),
+      [`${ids.thyronorm},Tab. Thyronorm 50,Thyronorm 50 Tab`, `${ids.uprise},Cap. Uprise D3 60000,Uprise D3 60000 Cap`].sort(),
     );
   });
 

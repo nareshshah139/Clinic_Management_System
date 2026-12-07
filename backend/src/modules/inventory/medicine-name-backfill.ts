@@ -3,6 +3,7 @@ import { retainPreviousInventoryName } from './inventory-names';
 import { jsonObject } from './inventory-stock';
 import { nameNeedsUnit, parseRecordedName } from './medicine-name-parser';
 import { strengthMissing } from './medicine-names';
+import { csvCell } from '../../common/csv-cell';
 
 export type BackfillItem = {
   id: string;
@@ -108,7 +109,7 @@ export function planMedicineNames(items: BackfillItem[], branchId: string, actor
 }
 
 const csv = (rows: Record<string, unknown>[], columns: string[]) =>
-  [columns.join(','), ...rows.map((row) => columns.map((c) => `"${String(row[c] ?? '').replace(/"/g, '""')}"`).join(','))].join('\n') + '\n';
+  [columns, ...rows.map((row) => columns.map((c) => row[c]))].map((line: unknown[]) => line.map(csvCell).join(',')).join('\n') + '\n';
 
 /** The files a reviewer reads before a plan is applied: every rename, and every list the clinic must act on. */
 export function planReviewFiles(plan: MedicineNamePlan): Record<string, string> {

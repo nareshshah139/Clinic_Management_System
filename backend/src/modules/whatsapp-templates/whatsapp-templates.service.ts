@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { sanitizeTemplateHtml } from './template-html';
 
 interface CreateTemplateDto {
   name: string;
@@ -30,7 +31,8 @@ export class WhatsAppTemplatesService {
   ) {}
 
   async create(branchId: string, ownerId: string | null, dto: CreateTemplateDto) {
-    this.validateVariables(dto.variables, dto.contentText, dto.contentHtml);
+    const contentHtml = typeof dto.contentHtml === 'string' ? sanitizeTemplateHtml(dto.contentHtml) : undefined;
+    this.validateVariables(dto.variables, dto.contentText, contentHtml);
     const tpl = await this.prisma.whatsAppTemplate.create({
       data: {
         branchId,
@@ -38,7 +40,7 @@ export class WhatsAppTemplatesService {
         name: dto.name,
         touchpoint: dto.touchpoint,
         language: dto.language || null,
-        contentHtml: dto.contentHtml || null,
+        contentHtml: contentHtml || null,
         contentText: dto.contentText,
         variables: dto.variables ? JSON.stringify(dto.variables) : null,
       },
@@ -64,17 +66,15 @@ export class WhatsAppTemplatesService {
   }
 
   async update(branchId: string, id: string, requesterId: string, isAdminOrOwner: boolean, dto: UpdateTemplateDto) {
-    // Enforce ownership unless admin
     const existing = await this.prisma.whatsAppTemplate.findFirst({ where: { id, branchId } });
     if (!existing) throw new NotFoundException('Template not found');
-    if (!isAdminOrOwner && existing.ownerId !== requesterId) {
-      throw new ForbiddenException('Not allowed to edit this template');
-    }
+    this.assertCanWrite(existing, requesterId, isAdminOrOwner, 'edit');
 
     const hydrated = this.hydrate(existing);
+    const contentHtml = typeof dto.contentHtml === 'string' ? sanitizeTemplateHtml(dto.contentHtml) : undefined;
     const nextVariables = dto.variables ?? hydrated.variables;
     const nextContentText = dto.contentText ?? hydrated.contentText;
-    const nextContentHtml = dto.contentHtml ?? hydrated.contentHtml;
+    const nextContentHtml = contentHtml ?? hydrated.contentHtml;
     this.validateVariables(nextVariables, nextContentText, nextContentHtml);
 
     const updated = await this.prisma.whatsAppTemplate.update({
@@ -83,7 +83,7 @@ export class WhatsAppTemplatesService {
         name: dto.name ?? undefined,
         touchpoint: dto.touchpoint ?? undefined,
         language: dto.language ?? undefined,
-        contentHtml: dto.contentHtml ?? undefined,
+        contentHtml,
         contentText: dto.contentText ?? undefined,
         variables: dto.variables ? JSON.stringify(dto.variables) : undefined,
         isActive: dto.isActive ?? undefined,
@@ -95,9 +95,7 @@ export class WhatsAppTemplatesService {
   async remove(branchId: string, id: string, requesterId: string, isAdminOrOwner: boolean) {
     const existing = await this.prisma.whatsAppTemplate.findFirst({ where: { id, branchId } });
     if (!existing) throw new NotFoundException('Template not found');
-    if (!isAdminOrOwner && existing.ownerId !== requesterId) {
-      throw new ForbiddenException('Not allowed to delete this template');
-    }
+    this.assertCanWrite(existing, requesterId, isAdminOrOwner, 'delete');
     await this.prisma.whatsAppTemplate.delete({ where: { id } });
     return { success: true };
   }
@@ -206,7 +204,7 @@ export class WhatsAppTemplatesService {
       throw new Error('Failed to parse generation response');
     }
 
-    const contentHtml = typeof parsed?.contentHtml === 'string' ? parsed.contentHtml : '';
+    const contentHtml = typeof parsed?.contentHtml === 'string' ? sanitizeTemplateHtml(parsed.contentHtml) : '';
     const contentText = typeof parsed?.contentText === 'string' ? parsed.contentText : '';
     const outVars = Array.isArray(parsed?.variables) ? parsed.variables.filter((v: any) => typeof v === 'string') : variables;
 
@@ -290,6 +288,25 @@ export class WhatsAppTemplatesService {
       templates[0];
 
     return chosen ? this.hydrate(chosen) : null;
+  }
+
+  /**
+   * @cc [owner:nareshshah139,label:security] whatsapp-template-write-ownership
+   * Only an ADMIN or OWNER, or the user whose id equals the template's ownerId, MUST be able to edit
+   * or delete it. A branch-level template (no ownerId) is therefore writable by administrators only.
+   * Test-sending MUST follow the same rule except that any caller may test-send a branch-level
+   * template. Listing and reading templates are unaffected.
+   */
+  private assertCanWrite(
+    template: { ownerId: string | null },
+    requesterId: string,
+    isAdminOrOwner: boolean,
+    action: 'edit' | 'delete',
+  ) {
+    if (isAdminOrOwner) return;
+    if (!template.ownerId || template.ownerId !== requesterId) {
+      throw new ForbiddenException(`Not allowed to ${action} this template`);
+    }
   }
 
   private buildTemplateComponents(variableKeys: string[], values: Record<string, string>) {

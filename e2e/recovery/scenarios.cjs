@@ -420,11 +420,11 @@ exports.supplier = async (f, s) => {
   await f.capture(s, "reversed");
 };
 exports.opening = async (f, s) => {
-  const XLSX = f.req("xlsx");
-  const workbook = (rows, name) => {
-    const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), "Stock");
-    const data = XLSX.write(book, { type: "buffer", bookType: "xlsx" });
+  const ExcelJS = f.req("exceljs");
+  const workbook = async (rows, name) => {
+    const book = new ExcelJS.Workbook();
+    book.addWorksheet("Stock").addRows(rows);
+    const data = Buffer.from(await book.xlsx.writeBuffer());
     const file = path.join(f.output, name);
     fs.writeFileSync(file, data);
     return { file, data };
@@ -435,7 +435,7 @@ exports.opening = async (f, s) => {
     await click(f.page, "Preview import");
     await click(f.page, "Confirm opening import");
   };
-  const book = workbook(
+  const book = await workbook(
     [
       ["Drug name", "Current stock", "Batch number"],
       ["Opening successful row", 10, "OPEN-A"],
@@ -573,7 +573,7 @@ exports.opening = async (f, s) => {
     },
   );
   await f.capture(s, "recovered");
-  const legacy = workbook(
+  const legacy = await workbook(
     [
       ["Drug name", "Current stock"],
       ["Legacy uncertain row", 30],

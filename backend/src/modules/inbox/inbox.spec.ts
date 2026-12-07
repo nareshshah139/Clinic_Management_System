@@ -3,8 +3,10 @@ import { validate } from 'class-validator';
 import { CreateThreadDto, MAX_BODY_LENGTH } from './dto/inbox.dto';
 import { decodeCursor, encodeCursor } from './inbox.cursor';
 import {
+  CLAUDE_ANNOUNCEMENT_AUTHOR,
   CLAUDE_AUTHOR,
   PREVIEW_LENGTH,
+  isAnnouncement,
   toAuthor,
   toPreview,
 } from './inbox.view';
@@ -47,18 +49,59 @@ describe('inbox message author', () => {
       toAuthor(
         row({ senderId: null, sender: null, externalAuthor: CLAUDE_AUTHOR }),
       ),
-    ).toEqual({ kind: 'claude' });
+    ).toEqual({ kind: 'claude', notice: 'fix-deployed' });
   });
 
-  it('cannot be mistaken for a developer, because no GitHub login looks like it', () => {
-    const githubLogin = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i;
-    expect(CLAUDE_AUTHOR).not.toMatch(githubLogin);
+  it('names an announcement as Claude, apart from a deploy notice', () => {
+    expect(
+      toAuthor(
+        row({
+          senderId: null,
+          sender: null,
+          externalAuthor: CLAUDE_ANNOUNCEMENT_AUTHOR,
+        }),
+      ),
+    ).toEqual({ kind: 'claude', notice: 'announcement' });
   });
+
+  it.each([CLAUDE_AUTHOR, CLAUDE_ANNOUNCEMENT_AUTHOR])(
+    'cannot mistake a developer for Claude, because no GitHub login looks like %s',
+    (author) => {
+      const githubLogin = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i;
+      expect(author).not.toMatch(githubLogin);
+    },
+  );
+
+  it.each(['constructor', 'toString'])(
+    'keeps a developer whose login is %s a developer',
+    (login) => {
+      expect(
+        toAuthor(row({ senderId: null, sender: null, externalAuthor: login })),
+      ).toEqual({ kind: 'developer', login });
+    },
+  );
 
   it('cuts a long preview and leaves a short one whole', () => {
     expect(toPreview(row()).body).toBe('hello');
     const long = toPreview(row({ body: 'x'.repeat(PREVIEW_LENGTH + 40) })).body;
     expect(long).toBe(`${'x'.repeat(PREVIEW_LENGTH)}…`);
+  });
+});
+
+describe('announcement threads', () => {
+  it('is an announcement only with no staff creator and no GitHub issue', () => {
+    expect(isAnnouncement({ createdById: null, githubIssueNumber: null })).toBe(
+      true,
+    );
+    expect(isAnnouncement({ createdById: 'u1', githubIssueNumber: null })).toBe(
+      false,
+    );
+    expect(isAnnouncement({ createdById: null, githubIssueNumber: 12 })).toBe(
+      false,
+    );
+    expect(isAnnouncement({ createdById: 'u1', githubIssueNumber: 12 })).toBe(
+      false,
+    );
   });
 });
 

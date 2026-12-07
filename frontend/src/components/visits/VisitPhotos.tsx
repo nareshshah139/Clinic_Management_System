@@ -94,14 +94,7 @@ export default function VisitPhotos({ visitId, apiBase, onVisitNeeded, patientId
   const toAbsolute = (path: string) => {
     if (!path) return path;
     if (/^https?:\/\//i.test(path)) return path;
-    // Normalize any accidental api prefix and ensure /uploads/* is served from app root
     const cleaned = path.replace(/^\/?api\/+/, '/');
-    if (/^\/?uploads\//i.test(cleaned) || /\/uploads\//i.test(cleaned)) {
-      const startIdx = cleaned.toLowerCase().indexOf('/uploads/');
-      const suffix = startIdx >= 0 ? cleaned.slice(startIdx) : `/${cleaned.replace(/^\/?/, '')}`;
-      return suffix.startsWith('/uploads/') ? suffix : `/uploads/${suffix.replace(/^\/?uploads\//i, '')}`;
-    }
-    // Fall back to calling API endpoints via /api
     return `${baseUrl}${cleaned.startsWith('/') ? cleaned : `/${cleaned}`}`;
   };
 
@@ -598,24 +591,9 @@ export default function VisitPhotos({ visitId, apiBase, onVisitNeeded, patientId
         try { const data = await resp.json(); acknowledgeVersion(data); applyResponseList(data); }
         catch { await load(); }
       } else {
-        // If the image URL points to API route, delete that resource; else treat as legacy
-        if (/\/visits\//i.test(photo.url) && !/\/uploads\//i.test(photo.url)) {
+        if (/\/visits\//i.test(photo.url)) {
           const target = toAbsolute(photo.url);
           const resp = await fetch(target, { method: 'DELETE', credentials: 'include' });
-          if (resp.status === 401) handleUnauthorizedRedirect(resp);
-          if (!resp.ok) {
-            if (resp.status === 409) onClinicalConflict?.();
-            throw new Error(`Delete failed: ${resp.status}`);
-          }
-          try { const data = await resp.json(); acknowledgeVersion(data); applyResponseList(data); }
-          catch { await load(); }
-        } else if (/\/uploads\//i.test(photo.url)) {
-          const resp = await fetch(`${baseUrl}/visits/${visitId}/photos/legacy`, {
-            method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: photo.url }),
-            credentials: 'include',
-          });
           if (resp.status === 401) handleUnauthorizedRedirect(resp);
           if (!resp.ok) {
             if (resp.status === 409) onClinicalConflict?.();

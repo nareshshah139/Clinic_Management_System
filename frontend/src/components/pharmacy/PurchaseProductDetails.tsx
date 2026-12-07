@@ -20,6 +20,11 @@ type CatalogProduct = {
   requiresPrescription?: boolean | null;
 };
 
+type ProductKind = PurchaseProductCatalog['productKind'] | '';
+// Changing kind discards inherited clinical defaults, including legacy
+// Tablet / Review strength values from cosmetic invoice records.
+const kindDefaults = (kind: ProductKind) => ({ category: kind === 'COSMETIC' ? 'Cosmetic' : kind === 'CONSUMABLE' ? 'Consumable' : '', composition1: '', dosageForm: '', strength: '' });
+
 /**
  * @cc [owner:nareshshah139,label:product] purchase-product-kind-explanation
  * Medicine-only requirements MUST be explained beside the product kind. Classification changes
@@ -30,9 +35,10 @@ type CatalogProduct = {
  * Failed saves MUST retain entered values. A null save outcome denotes an obsolete editor request
  * and MUST NOT display success or error feedback. The form MUST never submit an invoice or stock action.
  */
-export function PurchaseProductDetails({ id, product, disabled, onSave, createLabel = 'Save new product', onKindChange, missingFields = [], saveLabel, savedMessage = 'Product details saved.' }: {
+export function PurchaseProductDetails({ id, product, invoiceKind, disabled, onSave, createLabel = 'Save new product', onKindChange, missingFields = [], saveLabel, savedMessage = 'Product details saved.' }: {
   id: string;
   product?: CatalogProduct;
+  invoiceKind?: ProductKind;
   disabled: boolean;
   createLabel?: string;
   saveLabel?: string;
@@ -41,12 +47,15 @@ export function PurchaseProductDetails({ id, product, disabled, onSave, createLa
   onKindChange?: (kind: PurchaseProductCatalog['productKind'] | '') => void;
   onSave: (catalog: PurchaseProductCatalog) => Promise<string | null | undefined>;
 }) {
-  const [kind, setKind] = useState<PurchaseProductCatalog['productKind'] | ''>(product?.productKind || (product ? product.type === 'cosmetic' ? 'COSMETIC' : product.type === 'consumable' ? 'CONSUMABLE' : 'MEDICINE' : ''));
-  const [fields, setFields] = useState({ category: product?.category || '', composition1: product?.composition1 || '', dosageForm: product?.dosageForm || '', strength: product?.strength || '' });
+  const [kind, setKind] = useState<ProductKind>(product?.productKind || (product ? product.type === 'cosmetic' ? 'COSMETIC' : product.type === 'consumable' ? 'CONSUMABLE' : 'MEDICINE' : invoiceKind || ''));
+  const [fields, setFields] = useState(product ? { category: product.category || '', composition1: product.composition1 || '', dosageForm: product.dosageForm || '', strength: product.strength || '' } : kindDefaults(kind));
   const [prescription, setPrescription] = useState(product?.requiresPrescription == null ? '' : String(product.requiresPrescription));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const chooseKind = (next: ProductKind) => { setKind(next); setSaved(false); setError(''); setFields(kindDefaults(next)); setPrescription(''); };
+  const [seenInvoiceKind, setSeenInvoiceKind] = useState(invoiceKind);
+  if (invoiceKind !== seenInvoiceKind) { setSeenInvoiceKind(invoiceKind); if (invoiceKind !== undefined && invoiceKind !== kind) chooseKind(invoiceKind); }
   const lock = useRef(false);
   const medicine = kind === 'MEDICINE';
   const validValue = (value: string) => !!value.trim() && !/^(?:review\b.*|unknown|unspecified|uncategorized|not specified|not available|n\/?a|none|[-?]+)$/i.test(value.trim());
@@ -68,11 +77,7 @@ export function PurchaseProductDetails({ id, product, disabled, onSave, createLa
       <div>
         <Label htmlFor={`${id}-kind`}>Product kind</Label>
         <NativeSelect id={`${id}-kind`} value={kind} className="mt-1 block w-full" onChange={event => {
-          const next = event.target.value as typeof kind; setKind(next); onKindChange?.(next); setSaved(false); setError('');
-          // Changing kind discards inherited clinical defaults, including legacy
-          // Tablet / Review strength values from cosmetic invoice records.
-          setFields({ category: next === 'COSMETIC' ? 'Cosmetic' : next === 'CONSUMABLE' ? 'Consumable' : '', composition1: '', dosageForm: '', strength: '' });
-          setPrescription('');
+          const next = event.target.value as ProductKind; chooseKind(next); onKindChange?.(next);
         }}>
           <option value="">Choose product kind</option>
           <option value="MEDICINE">Medicine</option>

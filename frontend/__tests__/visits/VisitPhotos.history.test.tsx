@@ -7,7 +7,7 @@ const originalFetch = global.fetch;
 beforeEach(() => {
   jest.clearAllMocks();
   global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ items: [] }) });
-  (apiClient.getAllPatientVisitHistory as jest.Mock).mockResolvedValue([{ id: 'old', entryType: 'visit', createdAt: '2025-01-01T12:00:00Z', photoPreviewUrls: ['/visits/old/photos/image'] }]);
+  (apiClient.getAllPatientVisitHistory as jest.Mock).mockResolvedValue([{ id: 'old', entryType: 'visit', createdAt: '2025-01-01T12:00:00Z', photoPreviewUrls: ['/visits/old/photos/image', '/visits/old/photos/legacy/scan.jpg'] }]);
   (apiClient.get as jest.Mock).mockResolvedValue({ items: [{ url: '/visits/photos/draft/p/20250102/draft', dateStr: '20250102' }] });
 });
 afterEach(() => { global.fetch = originalFetch; });
@@ -15,6 +15,7 @@ it('shows previous visit and older unattached photos even when the current visit
   render(<VisitPhotos patientId="p" visitId="current" />);
   expect(await screen.findByText('No photos attached to this visit')).toBeInTheDocument();
   expect(await screen.findByRole('link', { name: 'Open visit photo 1 from 01 Jan 2025' })).toHaveAttribute('href', '/api/visits/old/photos/image');
+  expect(await screen.findByRole('link', { name: 'Open visit photo 2 from 01 Jan 2025' })).toHaveAttribute('href', '/api/visits/old/photos/legacy/scan.jpg');
   expect(await screen.findByRole('link', { name: 'Open unattached photo 1 from 02 Jan 2025' })).toHaveAttribute('href', '/api/visits/photos/draft/p/20250102/draft');
   expect(apiClient.getAllPatientVisitHistory).toHaveBeenCalledWith('p', false);
   expect(apiClient.get).toHaveBeenCalledWith('/visits/photos/draft/p?allDates=true');
@@ -50,7 +51,7 @@ it('advances the editor version only from a successful photo mutation', async ()
 });
 
 
-it.each(['/visits/current/photos/photo', '/uploads/legacy.jpg', '/visits/photos/draft/p/20250102/photo'])('reports deletion conflicts for %s without acknowledging a version', async url => {
+it.each(['/visits/current/photos/photo', '/visits/current/photos/legacy/legacy.jpg', '/visits/photos/draft/p/20250102/photo'])('reports deletion conflicts for %s without acknowledging a version', async url => {
   const onClinicalConflict = jest.fn();
   const onVisitVersion = jest.fn();
   (global.fetch as jest.Mock).mockImplementation(async (_url, init) => init?.method === 'DELETE'
@@ -101,4 +102,24 @@ it('reports an upload conflict before another batch acknowledges success', async
     URL.revokeObjectURL = revokeURL;
     canvas.mockRestore();
   }
+});
+
+it('shows and deletes a legacy photo only through its API resource URL', async () => {
+  const fetchMock = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => ({
+    ok: true,
+    json: async () => init?.method === 'DELETE'
+      ? { items: [], visitVersion: 5 }
+      : { items: [{ url: '/visits/current/photos/legacy/front.jpg' }], visitVersion: 4 },
+  }));
+  global.fetch = fetchMock as unknown as typeof fetch;
+  const onVisitVersion = jest.fn();
+  render(<VisitPhotos patientId="p" visitId="current" allowDelete onVisitVersion={onVisitVersion} />);
+  expect(await screen.findByAltText('visit')).toHaveAttribute('src', '/api/visits/current/photos/legacy/front.jpg');
+  fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete photo' }));
+  await screen.findByText('No photos attached to this visit');
+  expect(fetchMock).toHaveBeenCalledWith('/api/visits/current/photos/legacy/front.jpg', { method: 'DELETE', credentials: 'include' });
+  expect(onVisitVersion).toHaveBeenCalledWith(5);
+  const requested = [...fetchMock.mock.calls.map(([url]) => String(url)), ...(apiClient.get as jest.Mock).mock.calls.map(([url]) => String(url))];
+  expect(requested.filter(url => url.includes('/uploads'))).toEqual([]);
 });

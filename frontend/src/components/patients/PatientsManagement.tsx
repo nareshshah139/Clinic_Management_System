@@ -16,6 +16,9 @@ import Link from 'next/link';
 import { Plus, Search, Edit, Eye, Archive, Link as LinkIcon, Unlink, MessageSquare, Stethoscope, Download, MoreHorizontal, CalendarPlus, Copy } from 'lucide-react';
 import { apiClient } from '@/lib/api';
 import { track } from '@/lib/analytics';
+import { csvCell } from '@/lib/csv-cell';
+import { can } from '@/lib/role-capabilities';
+import { useOptionalDashboardUser } from '@/components/layout/dashboard-user-context';
 import { formatPatientName, filterRoomsByVisitType, calculateAge } from '@/lib/utils';
 import { enumLabel } from '@/lib/labels';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -124,6 +127,8 @@ function patientsFrom(payload: unknown): Patient[] {
 
 const sexLabel = (patient: Patient) => (patient.gender && patient.gender !== 'UNKNOWN' ? enumLabel('gender', patient.gender) : null);
 
+const EXPORT_FORBIDDEN_MESSAGE = 'Your account is not allowed to export patients. Ask an admin to grant Patient export.';
+
 const PATIENT_CSV_COLUMNS = ['Patient code', 'Name', 'Phone', 'Age', 'Sex', 'Last visit', 'Portal linked'];
 
 function patientCsvRow(patient: Patient): string[] {
@@ -141,6 +146,8 @@ function patientCsvRow(patient: Patient): string[] {
 
 export default function PatientsManagement() {
   const router = useRouter();
+  const viewer = useOptionalDashboardUser()?.user;
+  const canExport = can(viewer?.role, 'patient-export') || !!viewer?.permissions?.includes('patients:export');
   const { toast } = useToast();
   const [confirm, confirmDialog] = useConfirm();
   const { sendWithOverbookConfirm, overbookDialog } = useOverbookConfirm();
@@ -346,12 +353,7 @@ export default function PatientsManagement() {
 
       const allPatients = patientsFrom(response);
 
-      const csvEscape = (v: unknown) => {
-        const s = String(v ?? '');
-        if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
-        return s;
-      };
-      const lines = [PATIENT_CSV_COLUMNS.join(','), ...allPatients.map((p) => patientCsvRow(p).map(csvEscape).join(','))];
+      const lines = [PATIENT_CSV_COLUMNS, ...allPatients.map(patientCsvRow)].map((row) => row.map(csvCell).join(','));
       const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -363,7 +365,11 @@ export default function PatientsManagement() {
       toast({ title: `Exported ${allPatients.length} patients to CSV` });
     } catch (err: any) {
       console.error('CSV export failed', err);
-      toast({ title: 'Export failed', description: err?.message || 'Could not export patients.', variant: 'destructive' });
+      toast({
+        title: 'Export failed',
+        description: err?.status === 403 ? EXPORT_FORBIDDEN_MESSAGE : err?.message || 'Could not export patients.',
+        variant: 'destructive',
+      });
     } finally {
       setExporting(false);
     }
@@ -1000,7 +1006,7 @@ export default function PatientsManagement() {
             </Select>
             <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
               <Button variant="outline" onClick={clearFilters}>Clear Filters</Button>
-              <Button variant="outline" onClick={exportCsv} disabled={exporting}><Download className="h-4 w-4 mr-2" /> {exporting ? 'Exporting...' : 'Export CSV'}</Button>
+              {canExport && <Button variant="outline" onClick={exportCsv} disabled={exporting}><Download className="h-4 w-4 mr-2" /> {exporting ? 'Exporting...' : 'Export CSV'}</Button>}
               <Button ref={newPatientButton} data-tour="add-patient-btn" onClick={() => setOpen(true)}>
                 <Plus className="h-4 w-4 mr-2" /> New Patient
               </Button>

@@ -108,14 +108,6 @@ const normalizeAssetUrl = (path: string) => {
   const value = String(path);
   if (/^https?:\/\//i.test(value)) return value;
   const cleaned = value.replace(/^\/?api\/+/, '/');
-  if (/^\/?uploads\//i.test(cleaned) || /\/uploads\//i.test(cleaned)) {
-    const startIndex = cleaned.toLowerCase().indexOf('/uploads/');
-    const suffix =
-      startIndex >= 0 ? cleaned.slice(startIndex) : `/${cleaned.replace(/^\/?/, '')}`;
-    return suffix.startsWith('/uploads/')
-      ? suffix
-      : `/uploads/${suffix.replace(/^\/?uploads\//i, '')}`;
-  }
   return `/api/${cleaned.replace(/^\//, '')}`;
 };
 

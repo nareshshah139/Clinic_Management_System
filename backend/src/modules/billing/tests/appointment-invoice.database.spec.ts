@@ -81,4 +81,16 @@ databaseTests('Clinic invoices linked to appointments on PostgreSQL', () => {
       .rejects.toMatchObject({ status: 400, message: 'The visit belongs to a different appointment' });
     expect(await db.newInvoice.count()).toBe(before);
   });
+
+  it('writes nothing about the patient, line items or a failure to the console', async () => {
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) => jest.spyOn(console, method).mockImplementation(() => undefined));
+    try {
+      await billing.createInvoice({ patientId: 'patient-branch', items: consultation } as any, 'branch');
+      await expect(billing.createInvoice({ patientId: 'no-such-patient', items: consultation } as any, 'branch')).rejects.toMatchObject({ status: 404 });
+      await expect(billing.createInvoice({ patientId: 'patient-branch', items: [] } as any, 'branch')).rejects.toMatchObject({ status: 400 });
+      expect(spies.flatMap((spy) => spy.mock.calls)).toEqual([]);
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+  });
 });

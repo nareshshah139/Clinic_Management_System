@@ -19,6 +19,7 @@ jest.mock('@/lib/api', () => ({
     createWhatsAppTemplate: jest.fn(),
     updateWhatsAppTemplate: jest.fn(),
     deleteWhatsAppTemplate: jest.fn(),
+    generateWhatsAppTemplate: jest.fn(),
     getPermissions: jest.fn(),
     getUserPermissions: jest.fn(),
   },
@@ -49,6 +50,7 @@ async function openMenu(name: RegExp) {
 
 describe('role options', () => {
   it('shows an Owner their own role instead of a blank select, and offers every assignable role', async () => {
+    mockViewer = { id: 'ow', role: 'OWNER' };
     render(<UsersManagement />);
     const row = (await screen.findByText('Olga Test')).closest('tr')!;
     const user = userEvent.setup();
@@ -62,7 +64,9 @@ describe('role options', () => {
 });
 
 describe('self and last-admin protection', () => {
-  it('locks role and status and explains why when editing your own account', async () => {
+  it('locks role and status and explains why when an Owner edits their own account', async () => {
+    mockViewer = { id: 'me', role: 'OWNER' };
+    api.getUsers.mockResolvedValue({ users: [person('me', 'Mina', 'OWNER'), person('o1', 'Olga', 'OWNER')] } as any);
     render(<UsersManagement />);
     const row = (await screen.findByText('Mina Test')).closest('tr')!;
     await userEvent.setup().click(within(row).getByRole('button', { name: /Edit/ }));
@@ -151,6 +155,58 @@ describe('WhatsApp template editor', () => {
     await user.click(screen.getByRole('button', { name: '{{patient_name}}' }));
     expect(editor.textContent).toBe('Hello {{patient_name}} see you');
     expect(screen.getByLabelText('Plain Text (fallback)')).toHaveValue('Hello {{patient_name}} see you');
+  });
+
+  describe('with HTML that carries a script payload', () => {
+    const payload = '<b>Hello</b><br><img src=x onerror="window.__xss=1"><script>window.__xss=2</script><a href="javascript:window.__xss=3">open</a><details open ontoggle="window.__xss=4">more</details><i>bye</i>';
+    const pending = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const stored = { id: 'tpl-evil', name: 'Evil', touchpoint: 'appointment_confirmation', language: 'en', ownerId: null, contentHtml: payload, contentText: 'Hello bye', variables: [], isActive: true };
+
+    beforeEach(() => {
+      delete (window as unknown as { __xss?: number }).__xss;
+    });
+
+    const expectCleanEditor = async (editor: HTMLElement) => {
+      await pending();
+      expect(Array.from(editor.querySelectorAll('*')).filter((el) => Array.from(el.attributes).length > 0)).toEqual([]);
+      expect(editor.querySelector('img, script, a, details')).toBeNull();
+      expect(editor.querySelector('b')?.textContent).toBe('Hello');
+      expect(editor.querySelector('br')).not.toBeNull();
+      expect(editor.querySelector('i')?.textContent).toBe('bye');
+      expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();
+    };
+
+    it('does not put the payload into the editor when a stored template is opened', async () => {
+      api.getWhatsAppTemplates.mockResolvedValue([stored]);
+      const { user, editor } = await openEditor();
+      const card = (await screen.findByText('Evil')).closest('.rounded-md') as HTMLElement;
+      await user.click(within(card).getByRole('button', { name: 'Edit' }));
+
+      expect(screen.getByLabelText('Name')).toHaveValue('Evil');
+      await expectCleanEditor(editor);
+    });
+
+    it('does not put the payload into the editor when the generator returns it', async () => {
+      api.generateWhatsAppTemplate.mockResolvedValue({ contentHtml: payload, contentText: 'Hello bye', variables: [] } as any);
+      const { user, editor } = await openEditor();
+      await user.click(screen.getByRole('button', { name: 'Generate' }));
+
+      await waitFor(() => expect(screen.getByLabelText('Plain Text (fallback)')).toHaveValue('Hello bye'));
+      await expectCleanEditor(editor);
+    });
+
+    it('saves only the sanitized HTML after a stored template is opened', async () => {
+      api.getWhatsAppTemplates.mockResolvedValue([stored]);
+      const { user } = await openEditor();
+      const card = (await screen.findByText('Evil')).closest('.rounded-md') as HTMLElement;
+      await user.click(within(card).getByRole('button', { name: 'Edit' }));
+      await user.click(screen.getByRole('button', { name: 'Save Template' }));
+
+      await waitFor(() => expect(api.updateWhatsAppTemplate).toHaveBeenCalledTimes(1));
+      const saved = (api.updateWhatsAppTemplate.mock.calls[0][1] as { contentHtml: string }).contentHtml;
+      expect(saved).toContain('<b>Hello</b>');
+      expect(saved).not.toMatch(/<img|<script|<a\b|<details|onerror|ontoggle|javascript:|__xss/);
+    });
   });
 
   it('shows an error toast when saving a template fails', async () => {

@@ -85,7 +85,7 @@ const state = L.loadState("default");
 })();
 ```
 
-Stable handles for this app: route query params (`area`, `view`, `invoice`, `new`); element ids on the bill form (`#distributor-name`, `#distributor-gstin`, `#distributor-dl`, `#invoice-number`, `#invoice-date`, `#goods-date`, `#purchase-invoice-upload`, line inputs `input[id$="-product|-pack-size|-unit|-batch|-expiry-month|-expiry-year|-qty|-free-qty|-rate|-mrp|-hsn"]`); `aria-label`s such as `Product line N`, `Stock status`, `Invoice actions`, `Open bill <no>`; and accessible button names. Prefer these over coordinates and nth-child.
+Stable handles for this app: route query params (`area`, `view`, `invoice`, `new`); element ids on the bill form (`#distributor-name`, `#distributor-gstin`, `#distributor-dl`, `#invoice-number`, `#invoice-date`, `#goods-date`, `#purchase-invoice-upload`, line inputs `input[id$="-product|-pack-size|-batch|-expiry-month|-expiry-year|-qty|-free-qty|-rate|-mrp|-hsn"]` and the stock-unit list `select[id$="-unit"]`); `aria-label`s such as `Product line N`, `Stock status`, `Invoice actions`, `Open bill <no>`; and accessible button names. Prefer these over coordinates and nth-child.
 
 ## Evidence
 

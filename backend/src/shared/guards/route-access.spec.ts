@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { ExecutionContext, RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
-import { AUTHENTICATED_KEY, ROLES_KEY } from '../decorators/roles.decorator';
+import { AUTHENTICATED_KEY, ENFORCE_LISTED_ROLES_KEY, ROLES_KEY } from '../decorators/roles.decorator';
 import { PERMISSIONS_KEY } from '../decorators/permissions.decorator';
 import { RolesGuard } from './roles.guard';
 import { PermissionsGuard } from './permissions.guard';
@@ -19,7 +19,17 @@ const PUBLIC_ROUTES = [
   'POST /auth/login',
   'POST /auth/logout',
   'POST /auth/reset-password',
+  'POST /integrations/claude/announcements',
   'POST /integrations/github/webhook',
+];
+
+const DOCTOR_RESTRICTED_ROUTES = [
+  'GET /audit-logs',
+  'GET /audit-logs/:id',
+  'GET /audit-logs/export',
+  'GET /audit-logs/export/json',
+  'GET /audit-logs/statistics',
+  'GET /audit-logs/user/:userId',
 ];
 
 const srcRoot = path.resolve(__dirname, '..', '..');
@@ -92,24 +102,34 @@ describe('route access across every controller', () => {
     ).toEqual(PUBLIC_ROUTES);
   });
 
-  it.each(['OWNER', 'ADMIN', 'DOCTOR'])(
-    'never blocks %s at the role or permission guard',
+  const blockedFor = async (role: string) => {
+    const roles = new RolesGuard(reflector);
+    const permissions = new PermissionsGuard(reflector, {
+      user: { findUnique: async () => ({ role, permissions: null }) },
+      role: { findFirst: async () => null },
+    } as any);
+    const blocked: string[] = [];
+    for (const route of routes) {
+      const user = { id: 'manager', role, branchId: 'branch' };
+      if (
+        !roles.canActivate(context(route, user)) ||
+        !(await permissions.canActivate(context(route, user)))
+      )
+        blocked.push(route.key);
+    }
+    return blocked;
+  };
+
+  it('never blocks OWNER at the role or permission guard', async () => {
+    expect(await blockedFor('OWNER')).toEqual([]);
+  });
+
+  it.each(['ADMIN', 'DOCTOR'])(
+    'blocks %s only on the reviewed routes whose role list ranks above it',
     async (role) => {
-      const roles = new RolesGuard(reflector);
-      const permissions = new PermissionsGuard(reflector, {
-        user: { findUnique: async () => ({ role, permissions: null }) },
-        role: { findFirst: async () => null },
-      } as any);
-      const blocked: string[] = [];
-      for (const route of routes) {
-        const user = { id: 'manager', role, branchId: 'branch' };
-        if (
-          !roles.canActivate(context(route, user)) ||
-          !(await permissions.canActivate(context(route, user)))
-        )
-          blocked.push(route.key);
-      }
-      expect(blocked).toEqual([]);
+      const blocked = await blockedFor(role);
+      if (role === 'DOCTOR') expect(blocked).toEqual(expect.arrayContaining(DOCTOR_RESTRICTED_ROUTES));
+      expect(blocked.join('\n')).toMatchSnapshot();
     },
   );
 
@@ -117,6 +137,7 @@ describe('route access across every controller', () => {
     const matrix = routes.map((route) => {
       if (read<boolean>('isPublic', route)) return `${route.key} | public`;
       const roles = read<string[]>(ROLES_KEY, route);
+      const listedRolesOnly = read<boolean>(ENFORCE_LISTED_ROLES_KEY, route);
       const permissions = read<(string | string[])[]>(PERMISSIONS_KEY, route);
       const methodRoles = reflector.get<string[]>(ROLES_KEY, route.handler);
       const methodPermissions = reflector.get<unknown[]>(PERMISSIONS_KEY, route.handler);
@@ -128,7 +149,7 @@ describe('route access across every controller', () => {
       const roleText = authenticated
         ? 'any signed-in user'
         : roles?.length
-          ? roles.join(',')
+          ? `${roles.join(',')}${listedRolesOnly ? ' (listed roles only)' : ''}`
           : permissions?.length
             ? 'permission holders'
             : 'nobody (no access policy)';

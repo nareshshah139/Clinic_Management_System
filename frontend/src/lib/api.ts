@@ -26,12 +26,12 @@ import type {
   UserPermissions,
 } from './types';
 import type { InventoryItemRequest, InventoryItemRequestStatus, PendingApprovalResponse } from './inventory-item-requests';
-import type { InboxKind, InboxNewerMessages, InboxOlderMessages, InboxStaff, InboxThreadDetail, InboxThreadPage, InboxUnread, SentInboxMessage } from './inbox';
+import type { InboxKind, InboxMessage, InboxNewerMessages, InboxOlderMessages, InboxStaff, InboxThreadDetail, InboxThreadPage, InboxUnread } from './inbox';
 
 export type DoctorLetterhead = { id: string; url: string; source: 'uploaded' | 'bundled' };
 
 const INVENTORY_EDITOR_REQUEST = /^\/inventory\/workspace\/(documents(\/by-request)?(\/[^/?#]+(\/(resolve|transition))?)?|reconciliation\/counts\/[^/?#]+)$/;
-const LONG_RUNNING_REQUEST = /^\/(prescriptions\/[^/?#]+\/(pdf|share)|pharmacy\/purchase-invoices\/[^/?#]+\/process|visits\/(translate|([^/?#]+\/)?transcribe(\/[^/?#]+)?)|auth\/backup)([?#]|$)/;
+const LONG_RUNNING_REQUEST = /^\/(prescriptions\/[^/?#]+\/(pdf|share)|pharmacy\/purchase-invoices\/[^/?#]+\/process|visits\/(translate|([^/?#]+\/)?transcribe(\/[^/?#]+)?))([?#]|$)/;
 const DEFAULT_TIMEOUT_MS = 30000;
 const LONG_RUNNING_TIMEOUT_MS = 120000;
 const MAX_RETRY_DELAY_MS = 5000;
@@ -160,7 +160,7 @@ export class ApiClient {
   /**
    * @cc [owner:nareshshah139,label:reliability] bounded-clinical-request
    * Every request times out after 30 seconds unless explicitly overridden. Uploads, PDF rendering
-   * and sharing, translation, transcription, invoice processing, backups and inventory editor
+   * and sharing, translation, transcription, invoice processing and inventory editor
    * mutations get 120 seconds. A caller's own abort signal cancels the request without a retry.
    * Only safe methods or mutations explicitly marked retryable may retry; deterministic 4xx
    * responses never retry.
@@ -1240,11 +1240,6 @@ export class ApiClient {
     return this.post('/pharmacy/1mg/orders', payload);
   }
 
-  // Admin operations
-  async createDatabaseBackup() {
-    return this.post('/auth/backup', {});
-  }
-
   // Utilities
   async translateTexts(target: 'HI' | 'TE', texts: string[]): Promise<{ translations: string[] }> {
     return this.post<{ translations: string[] }>('/visits/translate', { target, texts });
@@ -1314,8 +1309,8 @@ export class ApiClient {
     return this.get<{ url: string }>('/google-calendar/auth-url', redirect ? { redirect } : undefined);
   }
 
-  async exchangeGoogleCalendarCode(code: string) {
-    return this.post<{ success: boolean; calendarId?: string; email?: string | null }>('/google-calendar/exchange', { code });
+  async exchangeGoogleCalendarCode(code: string, state: string | null) {
+    return this.post<{ success: boolean; calendarId?: string; email?: string | null; redirect?: string }>('/google-calendar/exchange', { code, state });
   }
 
   async disconnectGoogleCalendar() {
@@ -1351,7 +1346,7 @@ export class ApiClient {
   }
 
   async sendInboxMessage(threadId: string, body: string) {
-    return this.post<SentInboxMessage>(`/inbox/threads/${threadId}/messages`, { body });
+    return this.post<InboxMessage>(`/inbox/threads/${threadId}/messages`, { body });
   }
 
   async markInboxThreadRead(threadId: string) {

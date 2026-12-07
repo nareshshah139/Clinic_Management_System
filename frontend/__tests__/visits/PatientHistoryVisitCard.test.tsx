@@ -85,7 +85,7 @@ it('shows nested clinical fields as labeled rows and links every photo to its fu
     exam: { dermatology: { itchScore: 0, diagnoses: ['Selected diagnosis'] } },
     plan: { dermatology: { labResults: { CBC: { value: '12', unit: 'g/dL', notes: 'Lab annotation' } } } },
     prescription: { items: JSON.stringify([{ drugName: 'Saved drug', applicationAmount: 'Thin layer' }]), instructions: 'Saved instructions', validUntil: '2026-10-01' } as any,
-    photoPreviewUrls: ['/visits/v/photos/one', '/visits/v/photos/two'],
+    photoPreviewUrls: ['/visits/v/photos/one', '/visits/v/photos/two', '/visits/v/photos/legacy/three.jpg'],
   }} />);
   await userEvent.click(screen.getByRole('button', { name: /show details/i }));
   await userEvent.click(screen.getByRole('button', { name: /full details/i }));
@@ -95,6 +95,7 @@ it('shows nested clinical fields as labeled rows and links every photo to its fu
   expect(screen.getByText('Custom Observation').parentElement).toHaveTextContent('Complete multiline detail');
   for (const text of ['Selected diagnosis', 'Lab annotation', 'Saved drug', 'Thin layer', 'Saved instructions', 'Prescription valid until']) expect(screen.getByText(text)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Open visit photo 2' })).toHaveAttribute('href', '/api/visits/v/photos/two');
+  expect(screen.getByRole('link', { name: 'Open visit photo 3' })).toHaveAttribute('href', '/api/visits/v/photos/legacy/three.jpg');
 });
 
 describe('CR-16 past-visit panel', () => {

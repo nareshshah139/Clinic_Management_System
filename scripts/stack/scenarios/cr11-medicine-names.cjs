@@ -46,7 +46,8 @@ const MISSING_STRENGTH = ["Cap. Omega 3", "Cap. Uprise D3 60000", "Tab. Acnosis"
       }).trim().split("\n").pop());
       const planned = run("plan", branchId, stack.users.owner.id, path.join(work, "review"));
       check("backfill dry run: 12 medicines to rename, 1 it cannot read, 4 missing a strength, 2 needing a unit, 2 not medicines", [planned.items, planned.changes, planned.couldNotRead, planned.missingStrength, planned.needsUnit, planned.notMedicine, planned.alreadyStandard], [15, 12, 1, 4, 2, 2, 0]);
-      const csv = (file) => fs.readFileSync(path.join(work, "review", file), "utf8").trim().split("\n").slice(1).map((line) => line.split('","').map((cell) => cell.replace(/^"|"$/g, "")));
+      const cells = (line) => [...line.matchAll(/"((?:[^"]|"")*)"|([^,]+)|(?<=^|,)(?=,|$)/g)].map((m) => (m[1] ?? m[2] ?? "").replace(/""/g, '"'));
+      const csv = (file) => fs.readFileSync(path.join(work, "review", file), "utf8").trim().split("\n").slice(1).map(cells);
       check("backfill lists the names it could not read", csv("could-not-read.csv").map((row) => [row[1], row[2], row[3]]).sort(), [["MEDICINE", "Augmentin 500mg 125mg Tab", "strength"]]);
       check("backfill lists the medicines missing a strength", csv("missing-strength.csv").map((row) => row[1]).sort(), MISSING_STRENGTH);
       check("needs-unit.csv lists the names with a number but no unit", csv("needs-unit.csv").map((row) => [row[1], row[2]]).sort(), [["Cap. Uprise D3 60000", "Uprise D3 60000 Cap"], ["Tab. Thyronorm 50", "Thyronorm 50 Tab"]]);

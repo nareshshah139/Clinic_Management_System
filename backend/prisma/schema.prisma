@@ -222,13 +222,13 @@ model InboxThread {
   id                String             @id @default(cuid())
   branchId          String
   subject           String?
-  createdById       String
+  createdById       String?
   githubIssueRepo   String?
   githubIssueNumber Int?
   createdAt         DateTime           @default(now())
   lastMessageAt     DateTime           @default(now())
   branch            Branch             @relation(fields: [branchId], references: [id])
-  createdBy         User               @relation("InboxThreadCreatedBy", fields: [createdById], references: [id])
+  createdBy         User?              @relation("InboxThreadCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   participants      InboxParticipant[]
   messages          InboxMessage[]
 
@@ -251,16 +251,17 @@ model InboxParticipant {
 }
 
 model InboxMessage {
-  id             String      @id @default(cuid())
-  threadId       String
-  senderId       String?
+  id                String      @id @default(cuid())
+  threadId          String
+  senderId          String?
   /// GitHub login of a developer writing from outside the app; exactly one of senderId and externalAuthor is set.
-  externalAuthor String?
-  externalId     String?     @unique
-  body           String
-  createdAt      DateTime    @default(now())
-  thread         InboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
-  sender         User?       @relation("InboxMessageSender", fields: [senderId], references: [id], onDelete: Restrict)
+  externalAuthor    String?
+  externalId        String?     @unique
+  body              String
+  forwardedToGithub Boolean?
+  createdAt         DateTime    @default(now())
+  thread            InboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  sender            User?       @relation("InboxMessageSender", fields: [senderId], references: [id], onDelete: Restrict)
 
   @@index([threadId, createdAt, id])
   @@map("inbox_messages")
@@ -310,7 +311,7 @@ enum ClinicBillType {
 
 model Permission {
   id          String   @id @default(cuid())
-  name        String
+  name        String   @unique
   description String?
   resource    String
   action      String
@@ -2818,6 +2819,17 @@ model InventoryMailboxConnection {
   updatedAt DateTime @updatedAt
   @@unique([branchId,userId])
   @@map("inventory_mailbox_connections")
+}
+
+model GoogleCalendarAuthState {
+  id String @id @default(cuid())
+  userId String @unique
+  branchId String
+  stateHash String
+  redirectPath String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  @@map("google_calendar_auth_states")
 }
 
 model InventoryMigration {

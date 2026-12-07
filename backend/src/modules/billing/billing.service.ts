@@ -58,25 +58,14 @@ export class BillingService {
    * MUST fail with a 400 and nothing written, instead of creating a one-off bill that drops the cycle.
    */
   async createInvoice(createInvoiceDto: CreateInvoiceDto, branchId: string) {
-    try {
-      console.log('🔧 BillingService.createInvoice called with:', {
-        patientId: createInvoiceDto.patientId,
-        itemsCount: createInvoiceDto.items?.length,
-        branchId,
-        discount: createInvoiceDto.discount
-      });
+    const { patientId, visitId, appointmentId, items, discount, discountReason, notes, dueDate, metadata, mode, gstin, hsn, isRecurring, recurringFrequency } = createInvoiceDto as any;
 
-      const { patientId, visitId, appointmentId, items, discount, discountReason, notes, dueDate, metadata, mode, gstin, hsn, isRecurring, recurringFrequency } = createInvoiceDto as any;
-
-      if (!items || items.length === 0) {
-        console.error('❌ No items provided for invoice');
-        throw new BadRequestException('Invoice must have at least one item');
-      }
-      if (isRecurring || recurringFrequency) {
-        throw new BadRequestException('Recurring invoices are not supported, so a bill cannot be created with a billing cycle.');
-      }
-
-      console.log('📋 Invoice items:', items);
+    if (!items || items.length === 0) {
+      throw new BadRequestException('Invoice must have at least one item');
+    }
+    if (isRecurring || recurringFrequency) {
+      throw new BadRequestException('Recurring invoices are not supported, so a bill cannot be created with a billing cycle.');
+    }
 
     // Verify patient exists and belongs to branch
     const patient = await this.prisma.patient.findFirst({
@@ -115,16 +104,6 @@ export class BillingService {
     if (gstin) data.gstin = gstin;
     if (hsn) data.hsn = hsn;
 
-    console.log('🔧 Creating invoice with data:', {
-      patientId: data.patientId,
-      branchId: data.branchId,
-      total: data.total,
-      itemsCount: invoiceItemsData.length,
-      invoiceNo: data.invoiceNo
-    });
-
-    console.log('📋 Invoice items data:', invoiceItemsData);
-
     const invoice = await this.prisma.newInvoice.create({
       data: {
         ...data,
@@ -145,20 +124,7 @@ export class BillingService {
       },
     });
 
-    console.log('✅ Invoice created successfully in service:', invoice.id);
     return invoice;
-    
-    } catch (error) {
-      console.error('❌ Error in BillingService.createInvoice:', error);
-      console.error('Error details:', {
-        message: error.message,
-        stack: error.stack,
-        name: error.name
-      });
-      
-      // Re-throw the error so it can be handled by the controller
-      throw error;
-    }
   }
 
   /**

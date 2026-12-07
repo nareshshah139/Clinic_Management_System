@@ -8,8 +8,12 @@ import { JwtService } from '@nestjs/jwt';
 import { readDoctorSignature, signatureDataUrl } from './doctor-signature';
 import { letterheadDataUrl, readDoctorLetterhead } from './doctor-letterhead';
 import { fixedGrants, permissionDeltas, tickedPermissions } from '../../shared/access/permission-grants';
+import { canManageRole } from '../../shared/guards/roles.guard';
+import { sealMetadata } from './whatsapp-token';
 
 const ADMIN_ROLES: UserRole[] = [UserRole.OWNER, UserRole.ADMIN];
+
+type Actor = { id: string; role: string };
 
 const statusColumns = (status: UserStatus) => ({ status, isActive: status === UserStatus.ACTIVE });
 
@@ -87,8 +91,31 @@ export class UsersService {
     });
   }
 
+  /**
+   * @cc [owner:nareshshah139,label:security] user-writes-below-caller-role
+   * Unless the caller is OWNER, creating, editing, re-roling, re-permissioning, re-statusing or
+   * deleting a user MUST fail with 403 and no write when the user's current role or the requested
+   * role is the caller's own role or higher, including the caller's own record. Changing another
+   * user's profile, metadata or password follows the same rule; a caller's own profile and
+   * password stay editable.
+   */
+  private assertCanManage(actor: Pick<Actor, 'role'>, ...roles: Array<string | undefined>) {
+    if (roles.some((role) => role !== undefined && !canManageRole(actor.role, role))) {
+      throw new ForbiddenException('You can only manage users whose role is below your own.');
+    }
+  }
+
   // User Management Methods
-  async createUser(createUserDto: CreateUserDto, branchId: string) {
+  async createUser(createUserDto: CreateUserDto, branchId: string, actor: Pick<Actor, 'role'>) {
+    this.assertCanManage(actor, createUserDto.role);
+    return this.insertUser(createUserDto, branchId);
+  }
+
+  async createPatientPortalUser(createUserDto: Omit<CreateUserDto, 'role'>, branchId: string) {
+    return this.insertUser({ ...createUserDto, role: UserRole.PATIENT }, branchId);
+  }
+
+  private async insertUser(createUserDto: CreateUserDto, branchId: string) {
     // Check if email already exists
     const existingUser = await this.prisma.user.findFirst({
       where: { email: createUserDto.email },
@@ -125,7 +152,7 @@ export class UsersService {
         ...(createUserDto.permissions
           ? await this.permissionColumns(createUserDto.role, createUserDto.permissions)
           : { permissions: null }),
-        metadata: createUserDto.metadata ? JSON.stringify(createUserDto.metadata) : null,
+        metadata: createUserDto.metadata ? JSON.stringify(sealMetadata(createUserDto.metadata)) : null,
       },
       include: {
         branch: true,
@@ -203,7 +230,7 @@ export class UsersService {
     return this.formatUser(user);
   }
 
-  async updateUser(id: string, updateUserDto: UpdateUserDto, branchId: string, actorId: string) {
+  async updateUser(id: string, updateUserDto: UpdateUserDto, branchId: string, actor: Actor) {
     const existingUser = await this.prisma.user.findFirst({
       where: { id, branchId },
     });
@@ -212,7 +239,8 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    await this.assertNotLockout(existingUser, actorId, { role: updateUserDto.role, status: updateUserDto.status });
+    this.assertCanManage(actor, existingUser.role, updateUserDto.role);
+    await this.assertNotLockout(existingUser, actor.id, { role: updateUserDto.role, status: updateUserDto.status });
 
     // Check if email already exists (excluding current user)
     if (updateUserDto.email && updateUserDto.email !== existingUser.email) {
@@ -255,7 +283,7 @@ export class UsersService {
     return this.formatUser(await this.saveUser(id, updateData));
   }
 
-  async deleteUser(id: string, branchId: string, actorId: string) {
+  async deleteUser(id: string, branchId: string, actor: Actor) {
     const user = await this.prisma.user.findFirst({
       where: { id, branchId },
     });
@@ -264,7 +292,8 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    await this.assertNotLockout(user, actorId, { remove: true });
+    this.assertCanManage(actor, user.role);
+    await this.assertNotLockout(user, actor.id, { remove: true });
 
     // Check if user has any related records
     const hasAppointments = await this.prisma.appointment.count({
@@ -339,6 +368,7 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
+    if (actor.id !== id) this.assertCanManage(actor, user.role);
 
     if (!user.password) {
       throw new BadRequestException('User does not have a password set');
@@ -378,11 +408,12 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
+    if (actor.id !== id) this.assertCanManage(actor, user.role);
 
     return this.formatUser(await this.saveUser(id, { ...updateProfileDto }));
   }
 
-  async updateUserStatus(id: string, userStatusDto: UserStatusDto, branchId: string, actorId: string) {
+  async updateUserStatus(id: string, userStatusDto: UserStatusDto, branchId: string, actor: Actor) {
     const user = await this.prisma.user.findFirst({
       where: { id, branchId },
     });
@@ -391,7 +422,8 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    await this.assertNotLockout(user, actorId, { status: userStatusDto.status });
+    this.assertCanManage(actor, user.role);
+    await this.assertNotLockout(user, actor.id, { status: userStatusDto.status });
 
     const updatedUser = await this.prisma.user.update({
       where: { id },
@@ -405,7 +437,7 @@ export class UsersService {
   }
 
   // Role and Permission Management Methods
-  async assignRole(id: string, assignRoleDto: AssignRoleDto, branchId: string, actorId: string) {
+  async assignRole(id: string, assignRoleDto: AssignRoleDto, branchId: string, actor: Actor) {
     const user = await this.prisma.user.findFirst({
       where: { id, branchId },
     });
@@ -414,7 +446,8 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    await this.assertNotLockout(user, actorId, { role: assignRoleDto.role });
+    this.assertCanManage(actor, user.role, assignRoleDto.role);
+    await this.assertNotLockout(user, actor.id, { role: assignRoleDto.role });
 
     // Find the role by name
     const roleRecord = await this.prisma.role.findFirst({
@@ -439,7 +472,7 @@ export class UsersService {
     return this.formatUser(updated);
   }
 
-  async updatePermissions(id: string, updatePermissionsDto: UpdatePermissionsDto, branchId: string) {
+  async updatePermissions(id: string, updatePermissionsDto: UpdatePermissionsDto, branchId: string, actor: Actor) {
     const user = await this.prisma.user.findFirst({
       where: { id, branchId },
     });
@@ -447,6 +480,8 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
+
+    this.assertCanManage(actor, user.role);
 
     const updatedUser = await this.prisma.user.update({
       where: { id },
@@ -705,12 +740,20 @@ export class UsersService {
       throw new NotFoundException('Permission not found');
     }
 
-    const permission = await this.prisma.permission.update({
-      where: { id },
-      data: updatePermissionDto,
-    });
-
-    return permission;
+    try {
+      return await this.prisma.permission.update({
+        where: { id },
+        data: updatePermissionDto,
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const target = error.meta?.target;
+        if (Array.isArray(target) && target.includes('name')) {
+          throw new ConflictException('Permission with this name already exists');
+        }
+      }
+      throw error;
+    }
   }
 
   async deletePermission(id: string) {
@@ -977,7 +1020,7 @@ export class UsersService {
         const stored = await this.prisma.user.findUnique({ where: { id }, select: { metadata: true } });
         const { count } = await this.prisma.user.updateMany({
           where: { id, metadata: stored?.metadata ?? null },
-          data: { metadata: JSON.stringify(mergeMetadata(stored?.metadata ?? null, metadata)) },
+          data: { metadata: JSON.stringify(sealMetadata(mergeMetadata(stored?.metadata ?? null, metadata), 'whatsappAccessToken' in metadata)) },
         });
         if (count === 1) break;
         if (attempt >= 20) throw new ConflictException('Settings changed while saving; please try again.');

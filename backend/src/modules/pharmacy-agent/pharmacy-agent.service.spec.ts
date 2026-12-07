@@ -1,5 +1,10 @@
+import { mkdtempSync, readdirSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import sharp from 'sharp';
 import { PharmacyAgentService } from './pharmacy-agent.service';
 import { InventoryItemRequestService } from '../inventory/inventory-item-request.service';
+import { xlsxBuffer } from '../../shared/testing/xlsx';
 import { DrugService } from '../pharmacy/drug.service';
 
 describe('PharmacyAgentService safety helpers', () => {
@@ -38,6 +43,35 @@ describe('PharmacyAgentService safety helpers', () => {
     });
   });
 
+  it('records and returns a generic failure when Codex throws', async () => {
+    const createMessage = jest.fn(({ data }) => Promise.resolve(data));
+    const updateRun = jest.fn().mockResolvedValue({ count: 1 });
+    const prisma = {
+      pharmacyAgentSession: { findFirst: jest.fn().mockResolvedValue({ id: 'session-1', status: 'ACTIVE' }) },
+      pharmacyAgentMessage: { create: createMessage },
+      pharmacyAgentRun: { create: jest.fn().mockResolvedValue({ id: 'run-1' }), updateMany: updateRun },
+    };
+    const agent = new PharmacyAgentService(
+      prisma as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+    ) as any;
+    jest.spyOn(agent, 'buildBaseContext').mockResolvedValue({});
+    const runCodex = jest.spyOn(agent, 'runCodexAgent').mockRejectedValue(new Error('internal Codex output'));
+    const logger = jest.spyOn(agent.logger, 'error').mockImplementation(() => undefined);
+
+    const response = await agent.sendMessage('session-1', { message: 'Check inventory' }, { id: 'user-1', branchId: 'branch-1' });
+
+    const publicError = 'The embedded Codex run could not complete.';
+    expect(runCodex).toHaveBeenCalledTimes(1);
+    expect(updateRun).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'FAILED', error: publicError }),
+    }));
+    expect(createMessage).toHaveBeenNthCalledWith(2, { data: expect.objectContaining({
+      role: 'ASSISTANT', structured: { error: publicError },
+    }) });
+    expect(response.message.structured).toEqual({ error: publicError });
+    expect(logger.mock.calls).toEqual([['Agent run run-1 failed.']]);
+  });
+
   it('normalizes proposal actions with required permissions', () => {
     const actions = service.normalizeProposalActions([
       {
@@ -68,7 +102,7 @@ describe('PharmacyAgentService safety helpers', () => {
     ]);
   });
 
-  it('passes the saved proposal revision to purchase invoice review', async () => {
+  it('passes the saved proposal revision and approving user to purchase invoice review', async () => {
     const expectedVersion = new Date('2026-11-04T00:00:00.000Z');
     const markReviewed = jest.fn().mockResolvedValue({ status: 'REVIEWED' });
     const agent = new PharmacyAgentService(
@@ -88,7 +122,7 @@ describe('PharmacyAgentService safety helpers', () => {
     expect(markReviewed).toHaveBeenCalledWith('invoice-1', {
       expectedUpdatedAt: expectedVersion.toISOString(),
       goodsReceivedDate: '2026-11-03',
-    }, 'branch-1');
+    }, 'branch-1', 'user-1');
   });
 
   it('drops unsupported data requests before the second Codex pass', () => {
@@ -618,6 +652,130 @@ describe('PharmacyAgentService medicines it proposes to add', () => {
     expect(inventory.createInventoryItem).not.toHaveBeenCalled();
   });
 });
+
+describe('PharmacyAgentService attachment storage', () => {
+  it('stores an upload under a name the caller cannot choose and keeps the caller name on the record', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'pharmacy-agent-'));
+    jest.spyOn(process, 'cwd').mockReturnValue(root);
+    try {
+      const create = jest.fn(async ({ data }: any) => ({ id: 'attachment-1', status: 'READY', createdAt: new Date(), ...data }));
+      const agent = new PharmacyAgentService(
+        { pharmacyAgentAttachment: { create } } as any,
+        {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      ) as any;
+      agent.assertSession = async () => ({ id: 'session-1', status: 'ACTIVE' });
+      agent.assertSessionWritable = () => undefined;
+      agent.audit = async () => undefined;
+      const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#ffffff' } }).png().toBuffer();
+
+      const saved = await agent.attachFile(
+        'session-1',
+        { buffer: png, originalname: 'invoice.html', mimetype: 'image/png', size: png.length },
+        { id: 'user-1', branchId: 'branch-1' },
+      );
+
+      expect(saved.fileName).toBe('invoice.html');
+      const stored: string = create.mock.calls[0][0].data.storagePath;
+      expect(stored.startsWith(join(root, 'uploads', 'pharmacy-agent', 'session-1'))).toBe(true);
+      expect(stored).not.toMatch(/\.html$/);
+      expect(readdirSync(join(root, 'uploads', 'pharmacy-agent', 'session-1')).filter(name => /\.html$/.test(name))).toEqual([]);
+    } finally {
+      jest.restoreAllMocks();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('PharmacyAgentService spreadsheet attachments', () => {
+  let root: string;
+  let create: jest.Mock;
+  let agent: any;
+  const user = { id: 'user-1', branchId: 'branch-1' };
+  const sessionDir = () => join(root, 'uploads', 'pharmacy-agent', 'session-1');
+  const attach = (buffer: Buffer, originalname: string, mimetype = 'application/octet-stream') =>
+    agent.attachFile('session-1', { buffer, originalname, mimetype, size: buffer.length }, user);
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'pharmacy-agent-'));
+    jest.spyOn(process, 'cwd').mockReturnValue(root);
+    create = jest.fn(async ({ data }: any) => ({ id: 'attachment-1', status: 'READY', createdAt: new Date(), ...data }));
+    agent = new PharmacyAgentService(
+      { pharmacyAgentAttachment: { create } } as any,
+      {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+    );
+    agent.assertSession = async () => ({ id: 'session-1', status: 'ACTIVE' });
+    agent.assertSessionWritable = () => undefined;
+    agent.audit = async () => undefined;
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('summarizes the first sheet of an .xlsx upload', async () => {
+    const book = await xlsxBuffer([
+      ['Drug', 'Qty'],
+      ['Acne gel', 4],
+      ['Sunscreen', 7],
+    ], 'Stock');
+
+    await attach(book, 'stock.xlsx');
+
+    expect(create.mock.calls[0][0].data).toMatchObject({
+      kind: 'spreadsheet',
+      summary: {
+        sheetNames: ['Stock'],
+        firstSheet: 'Stock',
+        rowCount: 2,
+        columns: ['Drug', 'Qty'],
+        sampleRows: [{ Drug: 'Acne gel', Qty: 4 }, { Drug: 'Sunscreen', Qty: 7 }],
+        truncated: false,
+      },
+    });
+  });
+
+  it('keeps quoted commas inside one CSV cell and caps the sample at 20 rows', async () => {
+    const lines = Array.from({ length: 25 }, (_, i) => `"Cream, ${i}",${i}`);
+    await attach(Buffer.from(['name,qty', ...lines].join('\n')), 'stock.csv', 'text/csv');
+
+    const { summary } = create.mock.calls[0][0].data;
+    expect(summary).toMatchObject({ rowCount: 25, columns: ['name', 'qty'], truncated: true });
+    expect(summary.sampleRows).toHaveLength(20);
+    expect(summary.sampleRows[0]).toEqual({ name: 'Cream, 0', qty: '0' });
+  });
+
+  it('rejects a legacy .xls with a 400 before writing anything to disk', async () => {
+    const legacy = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+
+    await expect(attach(legacy, 'stock.xls', 'application/vnd.ms-excel')).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringMatching(/save it as \.xlsx or CSV/),
+    });
+    expect(readdirSync(root)).toEqual([]);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('rejects an oversize workbook with a 400 and removes the stored file', async () => {
+    const oversize = Buffer.concat([Buffer.from([0x50, 0x4b]), Buffer.alloc(5 * 1024 * 1024)]);
+
+    await expect(attach(oversize, 'stock.xlsx')).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringMatching(/larger than 5 MB/),
+    });
+    expect(readdirSync(sessionDir())).toEqual([]);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('does not let a __proto__ column reach Object.prototype', async () => {
+    await attach(Buffer.from('name,__proto__\nAcne gel,polluted'), 'stock.csv', 'text/csv');
+
+    expect(({} as any).polluted).toBeUndefined();
+    const { summary } = create.mock.calls[0][0].data;
+    expect(summary.columns).toEqual(['name', '__proto__']);
+    expect(Object.getPrototypeOf(summary.sampleRows[0])).toBe(Object.prototype);
+    });
+  });
 
 describe('PharmacyAgentService drug price proposals', () => {
   function setup(role: string) {

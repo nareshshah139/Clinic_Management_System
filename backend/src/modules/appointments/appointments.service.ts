@@ -4,9 +4,11 @@ import {
   BadRequestException,
   NotFoundException,
   ConflictException,
+  Logger,
   Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../shared/database/prisma.service';
+import { decryptToken } from '../../shared/crypto/token-cipher';
 import {
   CreateAppointmentDto,
   RescheduleAppointmentDto,
@@ -97,6 +99,8 @@ function assertStatusEdit(from: AppointmentStatus, to: AppointmentStatus) {
  */
 @Injectable()
 export class AppointmentsService {
+  private readonly logger = new Logger(AppointmentsService.name);
+
   constructor(
     private prisma: PrismaService,
     @Optional()
@@ -238,10 +242,14 @@ export class AppointmentsService {
           ? meta.whatsappTemplateLanguage
           : undefined;
       // Optional per-doctor credential overrides
-      waOverrideToken =
-        typeof meta?.whatsappAccessToken === 'string'
-          ? meta.whatsappAccessToken
-          : undefined;
+      if (typeof meta?.whatsappAccessToken === 'string') {
+        try {
+          waOverrideToken = decryptToken(meta.whatsappAccessToken);
+        } catch (error) {
+          allowWhatsApp = false;
+          this.logger.warn(`Doctor ${doctorId} WhatsApp token is unreadable, skipping WhatsApp confirmation: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
       waOverridePhoneId =
         typeof meta?.whatsappPhoneNumberId === 'string'
           ? meta.whatsappPhoneNumberId

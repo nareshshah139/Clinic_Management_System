@@ -8,16 +8,9 @@ import { ResetPasswordDto } from './dto/password-reset.dto';
 import { UserRole } from '@prisma/client';
 import { Authenticated, Roles } from '../../shared/decorators/roles.decorator';
 import { PrismaService } from '../../shared/database/prisma.service';
-import { exec } from 'child_process';
-import { promisify } from 'util';
-import * as fs from 'fs/promises';
-import * as path from 'path';
-import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
+import { ApiTags } from '@nestjs/swagger';
 
 export const Public = () => SetMetadata('isPublic', true);
-
-/** The shape createBackup gives every job id: backup-<UTC timestamp>-<user id>. */
-const BACKUP_JOB_ID = /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-[A-Za-z0-9_-]+$/;
 
 interface AuthenticatedRequest {
   user: {
@@ -27,6 +20,11 @@ interface AuthenticatedRequest {
   };
 }
 
+/**
+ * @cc [owner:nareshshah139,label:security] no-dump-or-shell-endpoints
+ * The API MUST NOT expose any route that dumps the database or runs a shell command; POST
+ * /auth/backup and GET /auth/backup/:jobId MUST answer 404. Backups belong to the managed database.
+ */
 @ApiTags('auth')
 @Controller('auth')
 @Roles(...CLINIC_STAFF_ROLES)
@@ -145,101 +143,5 @@ export class AuthController {
       role: u.role,
       branchId: u.branchId,
     };
-  }
-
-  /**
-   * @cc [owner:nareshshah139,label:security] backup-owner-admin-only
-   * Queueing a backup and reading its status MUST be limited to OWNER and ADMIN; DOCTOR and every
-   * other role MUST get 403 with no job queued. A backup is a whole-database dump, so this is a
-   * deliberate exception to DOCTOR passing every Roles() gate.
-   */
-  @ApiBearerAuth()
-  @Post('backup')
-  async createBackup(@Request() req: AuthenticatedRequest) {
-    const user = req.user;
-    
-    // Check if user is admin/owner
-    if (!user.role || !['ADMIN', 'OWNER'].includes(user.role)) {
-      throw new HttpException('Insufficient permissions. Admin access required.', HttpStatus.FORBIDDEN);
-    }
-
-    try {
-      // Enqueue a background backup job and return a job id immediately
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const jobId = `backup-${timestamp}-${user.id}`;
-      const jobsDir = path.join(process.cwd(), '..', 'backups', '.jobs');
-      const jobFile = path.join(jobsDir, `${jobId}.json`);
-      await fs.mkdir(jobsDir, { recursive: true });
-      await fs.writeFile(jobFile, JSON.stringify({ id: jobId, status: 'QUEUED', createdAt: new Date().toISOString(), createdBy: user.id, branchId: user.branchId }));
-
-      // Kick off child process detached to perform backup safely using a JSON-escaped inline script
-      const jobsDirOnDisk = path.join(process.cwd(), '..', 'backups', '.jobs');
-      const nodeInlineCode = [
-        "const { exec } = require('child_process');",
-        "const fs = require('fs');",
-        "const path = require('path');",
-        `const jobsDir = ${JSON.stringify(jobsDirOnDisk)};`,
-        `const jobId = ${JSON.stringify(jobId)};`,
-        "const jobFile = path.join(jobsDir, jobId + '.json');",
-        "const backupsRoot = path.join(process.cwd(), '..', 'backups');",
-        "const backupDir = path.join(backupsRoot, jobId.replace(/^backup-/, ''));",
-        "const update = (obj) => fs.writeFileSync(jobFile, JSON.stringify({ id: jobId, ...obj }));",
-        "(async () => {",
-        "  try {",
-        "    update({ status: 'RUNNING', startedAt: new Date().toISOString() });",
-        "    fs.mkdirSync(backupDir, { recursive: true });",
-        "    const dumpFile = path.join(backupDir, 'cms_full_backup.sql');",
-        "    const cmd = 'docker exec cms-postgres pg_dump -U cms -d cms';",
-        "    const child = exec(cmd, { maxBuffer: 1024*1024*1024 }, (err) => {",
-        "      if (err) {",
-        "        update({ status: 'FAILED', error: String((err && err.message) || err), finishedAt: new Date().toISOString() });",
-        "        return;",
-        "      }",
-        "    });",
-        "    const write = fs.createWriteStream(dumpFile);",
-        "    child.stdout && child.stdout.pipe(write);",
-        "    child.stderr && child.stderr.on && child.stderr.on('data', () => {});",
-        "    await new Promise((res, rej) => {",
-        "      child.on('exit', (code) => code === 0 ? res(null) : rej(new Error('pg_dump exit ' + code)));",
-        "    });",
-        "    try { fs.copyFileSync(path.join(process.cwd(), 'prisma', 'schema.prisma'), path.join(backupDir, 'schema.prisma')); } catch (e) {}",
-        "    try { fs.cpSync(path.join(process.cwd(), 'prisma', 'migrations'), path.join(backupDir, 'migrations'), { recursive: true }); } catch (e) {}",
-        "    try { fs.copyFileSync(path.join(process.cwd(), 'scripts', 'fresh-seed.ts'), path.join(backupDir, 'fresh-seed.ts')); } catch (e) {}",
-        "    const size = fs.statSync(dumpFile).size;",
-        "    update({ status: 'COMPLETED', finishedAt: new Date().toISOString(), directory: 'backups/' + jobId.replace(/^backup-/, ''), size });",
-        "  } catch (e) {",
-        "    update({ status: 'FAILED', error: String((e && e.message) || e), finishedAt: new Date().toISOString() });",
-        "  }",
-        "})();",
-      ].join('\n');
-      const cmd = `${process.execPath} -e ${JSON.stringify(nodeInlineCode)}`;
-      promisify(exec)(cmd).catch(() => void 0);
-
-      return { success: true, jobId };
-    } catch (error) {
-      throw new HttpException('Failed to enqueue backup job', HttpStatus.INTERNAL_SERVER_ERROR);
-    }
-  }
-
-  /**
-   * @cc [owner:nareshshah139,label:security] backup-status-stays-in-jobs-dir
-   * Backup status MUST read only a job file inside backups/.jobs. A jobId that does not have the
-   * shape createBackup issues, including any with a slash or dots, MUST get 404 and no file content.
-   */
-  @ApiBearerAuth()
-  @Get('backup/:jobId')
-  async getBackupStatus(@Param('jobId') jobId: string, @Request() req: AuthenticatedRequest) {
-    const role = req.user?.role;
-    if (!role || !['ADMIN', 'OWNER'].includes(role)) {
-      throw new HttpException('Insufficient permissions. Admin access required.', HttpStatus.FORBIDDEN);
-    }
-    if (!BACKUP_JOB_ID.test(jobId)) throw new HttpException('Job not found', HttpStatus.NOT_FOUND);
-    const jobsDir = path.join(process.cwd(), '..', 'backups', '.jobs');
-    try {
-      const raw = await fs.readFile(path.join(jobsDir, `${jobId}.json`), 'utf8');
-      return JSON.parse(raw);
-    } catch {
-      throw new HttpException('Job not found', HttpStatus.NOT_FOUND);
-    }
   }
 }

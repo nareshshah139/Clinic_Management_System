@@ -21,12 +21,14 @@ import { QuickGuide } from '@/components/common/QuickGuide';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { enumLabel, humanizeEnum } from '@/lib/labels';
 import { getErrorMessage } from '@/lib/utils';
+import { sanitizeTemplateHtml, templateHtmlToText } from '@/lib/sanitize-template-html';
 import { Switch } from '@/components/ui/switch';
 import React, { useRef } from 'react';
 import { useToast } from '@/hooks/use-toast';
 import { BranchHolidaySettings, DoctorAvailabilitySettings } from '@/components/users/DoctorAvailabilitySettings';
 import { ResetCodeDialog } from '@/components/users/ResetCodeDialog';
 import { useDashboardUser } from '@/components/layout/dashboard-user-context';
+import { canManageRole } from '@/lib/role-capabilities';
 
 import {
   parseMetadataObject,
@@ -38,7 +40,6 @@ type UserForm = { id?: string; firstName: string; lastName: string; email: strin
 const EMPTY_FORM: UserForm = { firstName: '', lastName: '', email: '', phone: '', role: 'RECEPTION', status: 'ACTIVE' };
 const ASSIGNABLE_ROLES = ['OWNER', 'ADMIN', 'MANAGER', 'DOCTOR', 'NURSE', 'RECEPTION', 'PHARMACIST', 'ACCOUNTANT', 'LAB_TECH'];
 const USER_ADMIN_ROLES = ['OWNER', 'ADMIN'];
-const roleOptions = (current: string) => (!current || ASSIGNABLE_ROLES.includes(current) ? ASSIGNABLE_ROLES : [current, ...ASSIGNABLE_ROLES]);
 // The API serves at most 100 permissions per page.
 const PERMISSIONS_PAGE_SIZE = 100;
 
@@ -50,6 +51,9 @@ export default function UsersManagement() {
   const { toast } = useToast();
   const { user: signedInUser } = useDashboardUser();
   const canWrite = USER_ADMIN_ROLES.includes(String(signedInUser?.role));
+  const assignableRoles = ASSIGNABLE_ROLES.filter((role) => canManageRole(signedInUser?.role, role));
+  const roleOptions = (current: string) => (!current || assignableRoles.includes(current) ? assignableRoles : [current, ...assignableRoles]);
+  const outranked = (u: User) => !canManageRole(signedInUser?.role, String(u.role));
   const [confirm, confirmDialog] = useConfirm();
   const [formError, setFormError] = useState<string | null>(null);
   const [resetUser, setResetUser] = useState<User | null>(null);
@@ -133,7 +137,8 @@ export default function UsersManagement() {
   };
 
   const protectedReason = (u: User) => {
-    if (u.id === signedInUser?.id) return 'This is your own account. Ask another Owner or Admin to change it.';
+    if (outranked(u)) return 'Only an Owner can change an Owner or Admin account.';
+    if (u.id === signedInUser?.id) return 'This is your own account. Ask another Owner to change it.';
     const otherActiveAdmins = users.filter((x) => x.id !== u.id && USER_ADMIN_ROLES.includes(String(x.role)) && String(x.status) === 'ACTIVE');
     if (USER_ADMIN_ROLES.includes(String(u.role)) && String(u.status) === 'ACTIVE' && otherActiveAdmins.length === 0) {
       return 'This is the last active Owner or Admin. Make someone else an Owner or Admin first.';
@@ -224,16 +229,6 @@ export default function UsersManagement() {
     setWaOpen(true);
   };
 
-  const stripHtml = (html: string) => {
-    try {
-      const tmp = document.createElement('div');
-      tmp.innerHTML = html;
-      return (tmp.textContent || tmp.innerText || '').trim();
-    } catch {
-      return html;
-    }
-  };
-
   const extractPlaceholders = (text: string) => {
     const set = new Set<string>();
     const regex = /{{\s*([a-zA-Z0-9_]+)\s*}}/g;
@@ -265,10 +260,11 @@ export default function UsersManagement() {
   };
 
   const loadEditorContent = (html: string) => {
-    editorHtmlRef.current = html;
+    const clean = sanitizeTemplateHtml(html);
+    editorHtmlRef.current = clean;
     editorRange.current = null;
-    if (editorRef.current) editorRef.current.innerHTML = html;
-    setTplHtml(html);
+    if (editorRef.current) editorRef.current.innerHTML = clean;
+    setTplHtml(clean);
   };
 
   const bindEditor = useCallback((el: HTMLDivElement | null) => {
@@ -402,7 +398,7 @@ export default function UsersManagement() {
     const html = editorRef.current?.innerHTML || '';
     editorHtmlRef.current = html;
     setTplHtml(html);
-    setTplText(stripHtml(html));
+    setTplText(templateHtmlToText(html));
     return html;
   };
 
@@ -435,7 +431,7 @@ export default function UsersManagement() {
       selection?.addRange(target);
       editorRange.current = target.cloneRange();
       const html = syncEditor();
-      syncVarsWithContent(html, stripHtml(html));
+      syncVarsWithContent(html, templateHtmlToText(html));
     } catch {}
   };
 
@@ -680,19 +676,19 @@ export default function UsersManagement() {
                       <TableCell>{humanizeEnum(String(u.status))}</TableCell>
                       {canWrite && <TableCell>
                         <div className="flex items-center gap-1">
-                          <Button variant="outline" size="sm" onClick={() => onEdit(u)}><Edit /> Edit</Button>
+                          <Button variant="outline" size="sm" disabled={outranked(u)} title={outranked(u) ? protectedReason(u) ?? undefined : undefined} onClick={() => onEdit(u)}><Edit /> Edit</Button>
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                               <Button variant="ghost" size="icon" className="size-8" aria-label={`More actions for ${u.firstName} ${u.lastName}`.trim()}><MoreHorizontal /></Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
-                              <DropdownMenuItem onSelect={() => setResetUser(u)}><KeyRound /> Reset password</DropdownMenuItem>
-                              <DropdownMenuItem onSelect={() => void openRolePerms(u)}><Settings /> Role & Permissions</DropdownMenuItem>
+                              <DropdownMenuItem disabled={outranked(u)} onSelect={() => setResetUser(u)}><KeyRound /> Reset password</DropdownMenuItem>
+                              <DropdownMenuItem disabled={outranked(u)} onSelect={() => void openRolePerms(u)}><Settings /> Role & Permissions</DropdownMenuItem>
                               {u.role === 'DOCTOR' && <DropdownMenuItem onSelect={() => { setSelectedUser(u); setWhOpen(true); }}><Clock /> Working Hours</DropdownMenuItem>}
                               {u.role === 'DOCTOR' && <DropdownMenuItem onSelect={() => openWhatsAppSettings(u)}><MessageSquare /> WhatsApp Settings</DropdownMenuItem>}
                               <DropdownMenuSeparator />
                               <DropdownMenuItem variant="destructive" disabled={!!protectedReason(u)} title={protectedReason(u) ?? undefined} onSelect={() => void onDelete(u)}>
-                                <Trash2 /> Delete{protectedReason(u) && <span className="text-xs font-normal">(not available: {u.id === signedInUser?.id ? 'your own account' : 'last Owner or Admin'})</span>}
+                                <Trash2 /> Delete{protectedReason(u) && <span className="text-xs font-normal">(not available: {u.id === signedInUser?.id ? 'your own account' : outranked(u) ? 'Owner or Admin account' : 'last Owner or Admin'})</span>}
                               </DropdownMenuItem>
                             </DropdownMenuContent>
                           </DropdownMenu>

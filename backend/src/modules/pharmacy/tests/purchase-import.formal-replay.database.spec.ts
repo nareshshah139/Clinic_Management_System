@@ -105,7 +105,7 @@ databaseTests('Purchase import formal replay', () => {
     expect(attempt).toMatchObject({ status: 'INVOICE_SAVED', purchaseInvoiceId: savedBillId });
     expect(imported.automation.status).toBe('STOCK_COMMITTED');
     expect(bill.status).toBe('STOCK_COMMITTED');
-    await service.markReviewed(otherBill.id, { expectedUpdatedAt: otherBill.updatedAt.toISOString() }, branchId);
+    await service.markReviewed(otherBill.id, { expectedUpdatedAt: otherBill.updatedAt.toISOString() }, branchId, managerId);
     await service.commitStock(otherBill.id, branchId, managerId);
     expect(await prisma.pharmacyPurchaseInvoice.findUniqueOrThrow({ where: { id: otherBill.id } })).toMatchObject({ status: 'STOCK_COMMITTED' });
   });

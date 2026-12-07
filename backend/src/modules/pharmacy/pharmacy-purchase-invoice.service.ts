@@ -5,14 +5,15 @@ import { hasPurchaseNameEvidence, purchaseFormsConflict, purchaseFormsShared, pu
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
-import { canonicalPurchasePack, normalizedIdentity, verifyPurchaseRead } from './purchase-invoice-identity';
-import { compactNameMatches } from './purchase-name-lookup';
+import { batchUnitLabel, canonicalPurchasePack, isPackContentUnit, normalizedIdentity, purchaseNameKey, purchasePackLabel, siblingUnitLabel, verifyPurchaseRead } from './purchase-invoice-identity';
+import { compactNameMatches, sameNameDifferences } from './purchase-name-lookup';
 import { AppliedLesson, applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, CatalogueChange, CatalogueDrug, LearningExampleRow, lessonLookupKeys, Origin, pickOcrRead, productRawKey, PurchaseOcrRead, trustedLessonsEnabled } from './purchase-learning';
 import { forgetPurchaseLesson, LearnedBoosts, listPurchaseLessons, loadPurchaseLearnedAliases, loadPurchaseLessons, purchaseLearningMetrics, recordPurchaseOutcome } from './purchase-learning.repository';
 import { PURCHASE_INVOICE_EXTRACTION_PROMPT, PURCHASE_INVOICE_VERIFICATION_PROMPT, PURCHASE_INVOICE_SOURCE_PROMPT, PURCHASE_INVOICE_OCR_PROMPT_VERSION } from './purchase-invoice-ocr.prompts';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   Injectable,
   Logger,
@@ -29,6 +30,7 @@ import type { Express } from 'express';
 import { permissionGrants, userGrants } from '../../shared/access/permission-grants';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { readPackMultiplier } from '../../shared/pack-size';
+import { STOCK_UNITS, stockUnitFor } from '../../common/stock-unit';
 import { clinicDayOf, clinicDayRange, clinicDayStart } from './register-utils';
 import {
   ConfirmPharmacyPurchaseMasterDto,
@@ -869,12 +871,14 @@ export class PharmacyPurchaseInvoiceService {
    * Matching different names, known kinds, strengths or pack dimensions MUST fail before writes
    * unless mismatchAcknowledged is true. A successful match MUST atomically retain the original
    * line, selected product, mismatch reasons and acknowledgement in audit history with catalogue
-   * updates; confirming a match MUST NOT change stock.
+   * updates; confirming a match MUST NOT change stock. Recording the bill's pack on a saved product with
+   * none MUST wait for the bill save, in its transaction, and MUST need permission to edit products.
    */
   async confirmMasterRecord(
     dto: ConfirmPharmacyPurchaseMasterDto,
     branchId: string,
     userId?: string,
+    canEditProduct = false,
   ) {
     if (!dto?.item) {
       throw new BadRequestException(
@@ -899,6 +903,10 @@ export class PharmacyPurchaseInvoiceService {
         throw new NotFoundException('Drug master record not found');
       }
 
+      const recordsPack = !existing.packSizeLabel?.trim() && !!item.packSize?.trim();
+      if (recordsPack && !canEditProduct) {
+        throw new ForbiddenException('This saved product has no pack recorded, and saving the bill would record one. Ask a colleague who can edit products to record its pack, or use another product.');
+      }
       const mismatches = purchaseMatchMismatches(item, existing);
       if (mismatches.length && dto.mismatchAcknowledged !== true) {
         throw new ConflictException({ code: 'PURCHASE_PRODUCT_MISMATCH',
@@ -929,8 +937,8 @@ export class PharmacyPurchaseInvoiceService {
       return {
         action: PharmacyPurchaseMasterActionDto.MATCH_EXISTING,
         drug: this.masterDrugSummary(updated),
-        linePatch: this.linePatchFromDrug(updated, item),
-        message: `Matched ${item.productName} to ${updated.name}`,
+        linePatch: { ...this.linePatchFromDrug(updated, item), ...(recordsPack ? { recordPackOnProduct: updated.id } : {}) },
+        message: `Matched ${item.productName} to ${updated.name}${recordsPack ? `. Saving the bill records pack ${purchasePackLabel(item.packSize, item.packUnitType)} on this product.` : ''}`,
       };
     }
 
@@ -1003,8 +1011,10 @@ export class PharmacyPurchaseInvoiceService {
     userId?: string,
     canReadExisting = false,
     fence?: PurchaseImportFence,
+    canEditProduct = false,
   ) {
     const prismaAny = this.prisma as any;
+    this.requireProductEditForChosenPacks(dto.items, canEditProduct);
     try {
       const create = async (tx: any) => {
         await preparePurchaseWrite(tx, branchId);
@@ -1016,6 +1026,7 @@ export class PharmacyPurchaseInvoiceService {
         const sources=[...new Set([dto.sourceDocumentId,...(dto.sourceDocumentIds||[])].filter(Boolean))] as string[];
         if (fence) await bindPurchaseImport(tx, fence, created.id, sources);
         await this.purchaseAudit(tx, created.id, branchId, userId, 'CREATED', null, created);
+        await this.recordChosenPacks(tx, dto.items, branchId, userId);
         if(!sources.length)return created;
         for (const sourceId of sources) await this.linkOriginal(tx, sourceId, created.id, branchId, canReadExisting);
         return tx.pharmacyPurchaseInvoice.findFirst({
@@ -1096,7 +1107,8 @@ export class PharmacyPurchaseInvoiceService {
    * An expectedUpdatedAt value MUST match the saved draft before replacing lines; reviewed or
    * posted purchases MUST NOT be edited here. The correction and its audit record commit together.
    */
-  async updateDraft(id: string, dto: UpdatePharmacyPurchaseInvoiceDraftDto, branchId: string, userId?: string, canReadExisting = false) {
+  async updateDraft(id: string, dto: UpdatePharmacyPurchaseInvoiceDraftDto, branchId: string, userId?: string, canReadExisting = false, canEditProduct = false) {
+    this.requireProductEditForChosenPacks(dto.items, canEditProduct);
     const expectedUpdatedAt = this.parseDate(dto.expectedUpdatedAt ?? '', 'expectedUpdatedAt');
     const { createdBy, ...data } = this.draftData(dto, branchId);
     try {
@@ -1120,6 +1132,7 @@ export class PharmacyPurchaseInvoiceService {
           include: { documents: { select: this.documentMetadata }, items: { orderBy: { lineNumber: 'asc' } } },
         });
         await this.purchaseAudit(tx, id, branchId, userId, 'DRAFT_CORRECTED', before, updated);
+        await this.recordChosenPacks(tx, dto.items, branchId, userId);
         return this.formatPurchaseInvoice(updated);
       });
     } catch (error: any) {
@@ -1327,8 +1340,11 @@ export class PharmacyPurchaseInvoiceService {
     id: string,
     dto: ReviewPharmacyPurchaseInvoiceDto,
     branchId: string,
-    userId?: string,
+    userId: string,
   ) {
+    if (typeof userId !== 'string' || !userId.trim()) {
+      throw new BadRequestException('A reviewer is required to review a purchase invoice');
+    }
     const expectedUpdatedAt = this.parseDate(dto.expectedUpdatedAt ?? '', 'expectedUpdatedAt');
     return this.prisma.$transaction(async (prismaAny: any) => {
     const invoice = await prismaAny.pharmacyPurchaseInvoice.findFirst({
@@ -1997,6 +2013,7 @@ export class PharmacyPurchaseInvoiceService {
         where: { branchId, isActive: true, isDiscontinued: false, id: { in: ids }, ...sameManufacturer }, select,
       }));
     }
+    if (candidates.length === 0) candidates = await this.chosenBlankPackProduct(tx, item, branchId, select);
     if (candidates.length === 0) return { state: 'missing' as const };
     if (candidates.length > 1) return { state: 'ambiguous' as const };
     const drug = candidates[0];
@@ -2005,6 +2022,32 @@ export class PharmacyPurchaseInvoiceService {
     return missingFields.length
       ? { state: 'incomplete' as const, product, missingFields, drug }
       : { state: 'ready' as const, product, drug };
+  }
+
+  private async chosenBlankPackProduct(tx: any, item: any, branchId: string, select?: object): Promise<any[]> {
+    if (!item.recordPackOnProduct || !item.packSize?.trim()) return [];
+    const drug = await tx.drug.findFirst({ where: { id: item.recordPackOnProduct, branchId, isActive: true, isDiscontinued: false }, ...(select ? { select } : {}) });
+    const sameMaker = !item.manufacturer?.trim() || normalizedIdentity(drug?.manufacturerName) === normalizedIdentity(item.manufacturer);
+    return drug && !drug.packSizeLabel?.trim() && sameMaker && purchaseNameKey(drug.name) === purchaseNameKey(item.productName) ? [drug] : [];
+  }
+
+  private requireProductEditForChosenPacks(items: CreatePharmacyPurchaseInvoiceItemDto[], canEditProduct: boolean) {
+    if (!canEditProduct && items.some(item => item.recordPackOnProduct)) {
+      throw new ForbiddenException('Recording a pack on a saved product needs permission to edit products.');
+    }
+  }
+
+  private async recordChosenPacks(tx: any, items: CreatePharmacyPurchaseInvoiceItemDto[], branchId: string, userId?: string) {
+    for (const item of items) {
+      const [drug] = await this.chosenBlankPackProduct(tx, item, branchId);
+      if (!drug) continue;
+      const packSizeLabel = purchasePackLabel(item.packSize, item.packUnitType);
+      const written = await tx.drug.updateMany({ where: { id: drug.id, branchId, isActive: true, isDiscontinued: false, packSizeLabel: drug.packSizeLabel }, data: { packSizeLabel } });
+      if (written.count !== 1) continue;
+      await tx.auditLog.create({ data: { entity: 'PurchaseProductMatch', entityId: drug.id, action: 'PACK_RECORDED', userId,
+        oldValues: JSON.stringify({ branchId, packSizeLabel: drug.packSizeLabel }),
+        newValues: JSON.stringify({ branchId, packSizeLabel, line: item.productName }) } });
+    }
   }
 
   private async resolvePurchaseLineDrug(tx: any, item: any, branchId: string) {
@@ -2068,6 +2111,7 @@ export class PharmacyPurchaseInvoiceService {
         status: true,
         metadata: true,
         unit: true,
+        packUnit: true,
       },
     });
 
@@ -2103,7 +2147,7 @@ export class PharmacyPurchaseInvoiceService {
           supplier: invoice.distributorName,
           hsnCode: item.hsnCode.trim(),
           gstRate,
-          packUnit: item.packUnitType.trim(),
+          packUnit: batchUnitLabel(item.packUnitType, existingBatch.packUnit),
           stockStatus: this.deriveIncomingStockStatus({
             currentStock: newStock,
             minStockLevel: existingBatch.minStockLevel,
@@ -2117,6 +2161,10 @@ export class PharmacyPurchaseInvoiceService {
     const minStockLevel = this.toPositiveInt(drug.minStockLevel, 10);
     const currentStock = quantities.totalQuantity;
     const unit = this.mapUnitType(item.packUnitType, item.packSize);
+    const siblings = await tx.inventoryItem.findMany({
+      where: { branchId, unit, drugs: { some: { id: drug.id } } },
+      select: { id: true, packUnit: true, status: true, createdAt: true },
+    });
     return tx.inventoryItem.create({
       data: {
         branchId,
@@ -2133,7 +2181,7 @@ export class PharmacyPurchaseInvoiceService {
         mrp: this.money(item.mrp),
         unit,
         packSize: this.extractPackSize(item.packSize, unit),
-        packUnit: item.packUnitType.trim(),
+        packUnit: batchUnitLabel(item.packUnitType, siblingUnitLabel(item.packUnitType, siblings)),
         currentStock,
         minStockLevel,
         maxStockLevel:
@@ -2287,17 +2335,8 @@ export class PharmacyPurchaseInvoiceService {
    * historical batches; incompatible existing batch units remain blocking errors.
    */
   private mapUnitType(packUnitType?: string, packSize?: string): string {
-    const declared = String(packUnitType ?? '').trim().toLowerCase();
-    const units: Record<string, string> = {
-      strip: 'STRIPS', strips: 'STRIPS', bottle: 'BOTTLES', bottles: 'BOTTLES',
-      tube: 'TUBES', tubes: 'TUBES', vial: 'VIALS', vials: 'VIALS',
-      amp: 'AMPOULES', ampoule: 'AMPOULES', ampoules: 'AMPOULES',
-      ampule: 'AMPOULES', ampules: 'AMPOULES', syringe: 'SYRINGES', syringes: 'SYRINGES',
-      kit: 'KITS', kits: 'KITS', box: 'BOXES', boxes: 'BOXES', pack: 'PACKS', packs: 'PACKS',
-      piece: 'PIECES', pieces: 'PIECES', tablet: 'PIECES', tablets: 'PIECES',
-      capsule: 'PIECES', capsules: 'PIECES', unit: 'PIECES', units: 'PIECES',
-    };
-    if (Object.hasOwn(units, declared)) return units[declared];
+    const declared = stockUnitFor(packUnitType);
+    if (declared) return declared;
 
     // Preserve legacy inference only when no recognized stock unit was declared.
     const normalized = `${packUnitType ?? ''} ${packSize ?? ''}`.toLowerCase();
@@ -2343,15 +2382,20 @@ export class PharmacyPurchaseInvoiceService {
   /**
    * @cc [owner:nareshshah139,label:product] ocr-shared-search-suggestions-only
    * OCR suggestions MUST use shared name/alias scoring, exclude known strength, dosage-form and
-   * pack conflicts, and break score ties deterministically. Suggesting a product MUST NOT write
+   * pack conflicts (a product with the invoice's own name stays listed, with its differences, unless a
+   * same-name product that fits the pack is no worse on maker), and break score ties deterministically. Suggesting a product MUST NOT write
    * catalogue, invoice or stock data or bypass explicit selection and exact commitment checks.
    * A low-confidence candidate MUST request review instead of recommending a duplicate new record.
    * Every candidate MUST have distinguishing name/alias evidence; generic forms or pack metadata
    * alone MUST produce no candidates, regardless of manufacturer, price or combined score.
    */
   private rankMasterMatchCandidates(item: CreatePharmacyPurchaseInvoiceItemDto, candidates: DrugSearchCandidate[], chosen?: Map<string, number>) {
-    return candidates.map(drug => this.scoreMasterCandidate(item, drug, chosen?.get(drug.id) || 0))
-      .filter((c): c is NonNullable<typeof c> => !!c && c.score >= 35)
+    const scored = candidates.map(drug => this.scoreMasterCandidate(item, drug, chosen?.get(drug.id) || 0))
+      .filter((c): c is NonNullable<typeof c> => !!c && c.score >= 35);
+    const packDiffers = (c: typeof scored[number]) => c.sameName && c.differences.some(difference => difference.startsWith('Pack:'));
+    const makerDiffers = (c: typeof scored[number]) => c.differences.some(difference => difference.startsWith('Maker:'));
+    const fitting = scored.filter(c => c.sameName && !packDiffers(c));
+    return scored.filter(c => !(packDiffers(c) && fitting.some(f => !makerDiffers(f) || makerDiffers(c))))
       .sort((a,b) => b.score-a.score || b.searchMatch.score-a.searchMatch.score || a.drug.name.localeCompare(b.drug.name) || a.drug.id.localeCompare(b.drug.id))
       .slice(0,3);
   }
@@ -2359,12 +2403,13 @@ export class PharmacyPurchaseInvoiceService {
   private scoreMasterCandidate(item: CreatePharmacyPurchaseInvoiceItemDto, drug: DrugSearchCandidate, chosen = 0) {
     if (!hasPurchaseNameEvidence(item, drug)) return null;
     const mismatches = purchaseMatchMismatches(item, drug);
+    const sameName = !mismatches.includes('Product names differ');
     if (mismatches.includes('Product kinds differ')) return null;
     const { query, notes } = ocrProductSearchQuery(item.productName);
     const name = matchProductSearch(query, searchableDrug(drug), 'name');
     if (!name) return null;
     const pack = searchPackKey(item.packSize || ''), candidatePack = searchPackKey(drug.packSizeLabel || '');
-    if (pack && candidatePack && pack !== candidatePack) return null;
+    if (!sameName && pack && candidatePack && pack !== candidatePack) return null;
     if (purchaseFormsConflict(item.productName, drug)) return null;
     const manufacturer = item.manufacturer ? matchProductSearch(item.manufacturer, {names:[drug.manufacturerName || '']}, 'name') : null;
     const score = this.money(Math.min(100, name.quality * 64 + (manufacturer?.quality || 0) * 18 + (pack && candidatePack && pack===candidatePack ? 14 : 0) + (purchaseFormsShared(item.productName, drug) ? 4 : 0) + Math.min(12, 4 * chosen)));
@@ -2373,7 +2418,7 @@ export class PharmacyPurchaseInvoiceService {
     if (manufacturer) reasons.push('manufacturer match');
     if (pack && pack===candidatePack) reasons.push('pack size match');
     if (chosen) reasons.push(`chosen ${chosen}× for this supplier`);
-    return { drug:this.masterDrugSummary(drug), score, confidence:score>=85?'HIGH':score>=65?'MEDIUM':'LOW', reasons, searchMatch:name, mismatches };
+    return { drug:this.masterDrugSummary(drug), score, confidence:score>=85?'HIGH':score>=65?'MEDIUM':'LOW', reasons, searchMatch:name, mismatches, sameName, differences: sameName ? sameNameDifferences(item, drug) : [] };
   }
 
   private masterLineSummary(item: CreatePharmacyPurchaseInvoiceItemDto) {
@@ -2419,7 +2464,7 @@ export class PharmacyPurchaseInvoiceService {
     return {
       productName: drug.name,
       manufacturer: drug.manufacturerName,
-      packSize: drug.packSizeLabel,
+      packSize: drug.packSizeLabel?.trim() ? drug.packSizeLabel : item.packSize,
       packUnitType: item.packUnitType,
       mrp: this.money(item.mrp || drug.price || 0),
       purchaseRate: this.money(item.purchaseRate),
@@ -3020,6 +3065,9 @@ export class PharmacyPurchaseInvoiceService {
     const issues: string[] = [];
     for (const field of ['productName', 'packSize', 'packUnitType', 'hsnCode', 'batchNumber'] as const) {
       if (!item[field]?.trim()) issues.push(`${lineLabel}: ${field} is required before review`);
+    }
+    if (item.packUnitType?.trim() && !stockUnitFor(item.packUnitType) && !isPackContentUnit(item.packUnitType.trim())) {
+      issues.push(`${lineLabel}: packUnitType must be a stock unit: ${STOCK_UNITS.map(unit => unit.label).join(', ')}`);
     }
     if (!(Number(item.mrp) > 0)) issues.push(`${lineLabel}: mrp is required before review`);
     const quantityPurchased = Number(item.quantityPurchased);

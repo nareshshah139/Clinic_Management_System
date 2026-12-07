@@ -4,6 +4,7 @@ import { Controller, Get, Post, Body, Query, Request, UseGuards, HttpStatus, Htt
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { ReportsService } from './reports.service';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
+import { EXPORT_THROTTLE } from '../../shared/http/throttling';
 import {
   RevenueReportQueryDto,
   RevenueReportResponseDto,
@@ -135,6 +136,7 @@ export class ReportsController {
   }
 
   @Post('export')
+  @EXPORT_THROTTLE
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Export report to various formats' })
   @ApiResponse({ status: 200, description: 'Report exported successfully', type: ExportResponseDto })

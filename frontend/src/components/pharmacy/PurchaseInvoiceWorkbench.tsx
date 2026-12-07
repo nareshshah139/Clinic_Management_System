@@ -101,6 +101,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm, usePrompt } from "@/components/ui/confirm-dialog";
 import { NativeSelect } from '@/components/ui/native-select';
+import { STOCK_UNITS, stockUnitFor, stockUnitLabel } from '@/lib/stock-unit';
 
 type BillType = "CASH" | "CREDIT" | "";
 type SourceType = "MANUAL" | "OCR" | "CSV" | "GMAIL";
@@ -145,6 +146,7 @@ type HeaderForm = {
 
 type LineForm = {
   productKind?: PurchaseProductCatalog["productKind"];
+  recordPackOnProduct?: string;
   ocrSourceRef?: string;
   ocrLineKey?: string;
   learnedCorrections?: string;
@@ -315,6 +317,8 @@ type MasterCandidate = {
   score: number;
   confidence: "HIGH" | "MEDIUM" | "LOW";
   reasons?: string[];
+  sameName?: boolean;
+  differences?: string[];
 };
 
 type MasterMatch = {
@@ -810,6 +814,7 @@ function buildDraftPayload(header: HeaderForm, lines: LineForm[]) {
         ocrSourceRef: line.ocrSourceRef,
         ocrLineKey: line.ocrLineKey,
         serialNumber: Number(line.serialNumber || index + 1),
+        recordPackOnProduct: line.recordPackOnProduct || undefined,
         productName: line.productName.trim(),
         manufacturer: line.manufacturer.trim(),
         packSize: line.packSize.trim(),
@@ -1528,7 +1533,7 @@ function PurchaseInvoiceEditor({
     const index = lines.findIndex(line => line.localId === localId);
     const line = lines[index];
     if (!line) return;
-    const next = { ...line, [key]: value };
+    const next = { ...line, [key]: value, ...(["productName", "manufacturer", "packSize", "packUnitType"].includes(key) ? { recordPackOnProduct: undefined } : {}) };
     const review = confirmPurchaseChecks(pendingPurchaseOcrFlags(currentLineFlags[index], next, checkedOcr[localId], index), next, checkedOcr[localId], index, key);
     setCheckedOcr(current => ({ ...current, [localId]: review.checked }));
     setLines(current => current.map(row => row.localId === localId ? { ...next, ocrFlags: review.flags.join(', ') } : row));
@@ -1801,6 +1806,7 @@ function PurchaseInvoiceEditor({
             patch.packUnitType !== undefined
               ? formString(patch.packUnitType)
               : line.packUnitType,
+          recordPackOnProduct: patch.recordPackOnProduct ? formString(patch.recordPackOnProduct) : undefined,
           mrp: patch.mrp !== undefined ? formString(patch.mrp) : line.mrp,
           purchaseRate:
             patch.purchaseRate !== undefined
@@ -3151,6 +3157,10 @@ function PurchaseInvoiceEditor({
   }));
   const catalogueReady = catalogueRows.length === lines.length && catalogueRows.length > 0 && catalogueRows.every(row => row.resolution.state === 'ready');
   const catalogueBlockers = catalogueRows.filter(row => row.resolution.state !== 'ready');
+  const sameNameProducts = (row: CatalogueRow) => {
+    const match = row.resolution.state === 'missing' ? masterMatches.find(entry => entry.lineIndex === row.lineIndex) : undefined;
+    return match ? match.candidates.filter(candidate => candidate.sameName).map(candidate => ({ match, candidate })) : [];
+  };
   const catalogueChecks = stockAdded || activeInvoice?.status === 'CANCELLED' ? 0 : catalogueReady ? 0 : Math.max(1, catalogueBlockers.length);
   const canReview =
     catalogueReady &&
@@ -3336,7 +3346,7 @@ function PurchaseInvoiceEditor({
               "batchNumber",
             ] as const
           )
-            .filter((field) => !line[field].trim())
+            .filter((field) => field === "packUnitType" ? !stockUnitFor(line.packUnitType) : !line[field].trim())
             .map(
               (field) =>
                 `Line ${index + 1}: ${field} is required before review`,
@@ -3347,6 +3357,7 @@ function PurchaseInvoiceEditor({
   const flaggedFields = new Set([
     ...currentHeaderFlags.map(flag => purchaseReviewIssue(flag)),
     ...currentLineFlags.flatMap((flags, index) => flags.map(flag => purchaseReviewIssue(flag, index))),
+    ...activeIssues.map(raw => purchaseReviewIssue(raw)),
   ].filter(issue => issue.field).map(issue => `${issue.lineIndex ?? "header"}:${issue.field}`));
   const otherReviewIssues = uniquePurchaseReviewIssues([
     ...activeIssues,
@@ -3431,6 +3442,13 @@ function PurchaseInvoiceEditor({
             <p>Missing {row.resolution.missingFields.map(field => catalogueFieldLabels[field]).join(', ')}.</p>
             <p>Check the product type first. Enter verified details from the product label.</p>
             {access.editProduct && !savedFormLocked && !draftWriteBlocked ? <Button type="button" variant="outline" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => openCatalogueDetails(row)}>Complete {row.resolution.product.name} details</Button> : <p>A colleague with product-edit permission must complete this saved product.</p>}
+          </> : sameNameProducts(row).length ? <>
+            <p>A saved product with this name exists but is not an exact match for the bill. Use it to add stock without creating a duplicate, or correct the bill.</p>
+            {sameNameProducts(row).map(({ match, candidate }) => <div key={candidate.drug.id} role="group" aria-label={`Saved product ${candidate.drug.name}`} className="space-y-1 rounded-md border bg-background p-3">
+              <p className="font-medium">{[candidate.drug.name, candidate.drug.packSizeLabel, candidate.drug.manufacturerName].filter(Boolean).join(' · ')}</p>
+              {!!candidate.differences?.length && <ul className="list-disc pl-5">{candidate.differences.map(difference => <li key={difference}>{difference}</li>)}</ul>}
+              {access.create && !savedFormLocked && <Button type="button" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => confirmMasterLine(match, 'MATCH_EXISTING', candidate)}>Use this product</Button>}
+            </div>)}
           </> : <p>{row.resolution.state === 'missing' ? 'No exact active product matches this name and pack. Correct the invoice identity or choose an existing product. Create a product only if none exists.' : row.resolution.state === 'ambiguous' ? 'More than one active product has this identity. Correct the manufacturer or pack, or ask a catalogue editor to resolve duplicate records.' : 'This product has not been checked. Retry before final review.'}</p>}
           {row.resolution.state !== 'incomplete' && access.create && !savedFormLocked && <Button type="button" variant="outline" disabled={busy} onClick={() => focusPurchaseField('purchase-master-matching')}>Resolve line {row.lineIndex + 1} product</Button>}
         </div>)}
@@ -3691,7 +3709,7 @@ function PurchaseInvoiceEditor({
       <div className="flex flex-wrap gap-2">
         {catalogueIssue && !stockAdded && !stockStatusUnknown && !savedFormLocked && access.create && <Button variant="outline" onClick={openProductRecovery} disabled={busy || draftWriteBlocked}>Fix products on this invoice</Button>}
         {canReview && !comparison && !pendingMismatch && !duplicateRefusal && <Button disabled={busy} onClick={() => focusPurchaseField("purchase-review-checklist")}>Continue to final review</Button>}
-        {access.create && !savedFormLocked && !draftWriteBlocked && !comparison && !duplicateRefusal && <Button variant="outline" disabled={busy} onClick={() => saveDraft()}>Save corrections and check again</Button>}
+        {access.create && !savedFormLocked && !draftWriteBlocked && !comparison && !duplicateRefusal && <Button variant="outline" disabled={editsLocked} onClick={() => saveDraft()}>Save corrections and check again</Button>}
         {(needsHandoff || (recovery && (recovery.kind === 'duplicate' || recovery.kind === 'receipt') && !recovery.existingInvoiceId)) && <Button variant="outline" onClick={copyHandoff}>Copy handoff details</Button>}
       </div>
       {activeInvoice && !['STOCK_COMMITTED', 'CANCELLED'].includes(activeInvoice.status) && !activeInvoice.stockCommittedAt && access.create && access.review && !draftWriteBlocked && <Button variant="outline" disabled={busy} onClick={rejectSavedInvoice}>Reject invoice</Button>}
@@ -3807,7 +3825,7 @@ function PurchaseInvoiceEditor({
         )}
         {!stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice) && (
           <>
-            <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={() => {
+            <Button variant="outline" disabled={editsLocked || draftWriteBlocked} onClick={() => {
               const errors = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts)];
               setValidationErrors(errors);
               return errors.length ? saveIncompleteDraft() : saveDraft();
@@ -5154,6 +5172,7 @@ function PurchaseInvoiceEditor({
                                           <PurchaseProductDetails
                                             id={`product-${match.lineIndex}-new`}
                                             createLabel="Create new item"
+                                            invoiceKind={line?.productKind || ""}
                                             onKindChange={kind => { if (line) updateLine(line.localId, "productKind", kind); }}
                                             disabled={
                                               busy || masterConfirming !== null
@@ -5173,6 +5192,7 @@ function PurchaseInvoiceEditor({
                                           <PurchaseProductDetails
                                             id={`product-${match.lineIndex}-new`}
                                             createLabel="Create new item"
+                                            invoiceKind={line?.productKind || ""}
                                             onKindChange={kind => { if (line) updateLine(line.localId, "productKind", kind); }}
                                             disabled={
                                               busy || masterConfirming !== null
@@ -5272,7 +5292,7 @@ function PurchaseInvoiceEditor({
                                 <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
 <Field id={`${line.localId}-product`} label="Product" value={line.productName} className="col-span-2" onChange={event => updateLine(line.localId, "productName", event.target.value)} />
 <Field id={`${line.localId}-pack-size`} label="Pack Size" value={line.packSize} onChange={event => updateLine(line.localId, "packSize", event.target.value)} />
-<Field id={`${line.localId}-unit`} label="Stock unit" value={line.packUnitType} onChange={event => updateLine(line.localId, "packUnitType", event.target.value)} />
+<StockUnitField id={`${line.localId}-unit`} value={line.packUnitType} locked={savedFormLocked} onChange={unit => updateLine(line.localId, "packUnitType", unit)} />
 <Field id={`${line.localId}-batch`} label="Batch" value={line.batchNumber} onChange={event => updateLine(line.localId, "batchNumber", event.target.value)} />
 <Field id={`${line.localId}-expiry-month`} label="Exp. Month" value={line.expiryMonth} type="number" min="1" max="12" onChange={event => updateLine(line.localId, "expiryMonth", event.target.value)} />
 <Field id={`${line.localId}-expiry-year`} label="Exp. Year" value={line.expiryYear} type="number" min="2020" max="2100" onChange={event => updateLine(line.localId, "expiryYear", event.target.value)} />
@@ -5783,6 +5803,37 @@ function Field({ id, label, className, ...props }: FieldProps) {
         aria-describedby={tone ? `${id}-review-state` : undefined}
         className={`${tone ? reviewColors[tone] : ""} ${source.enabled && source.selectedId === id ? "outline-2 outline-info" : ""}`}
       />
+    </div>
+  );
+}
+
+function StockUnitField({ id, value, locked, onChange }: { id: string; value: string; locked: boolean; onChange: (unit: string) => void }) {
+  const source = useContext(PurchaseSourceContext);
+  const tone = usePurchaseFieldTone(id);
+  const storedText = locked && value.trim() && !stockUnitFor(value) ? value.trim() : undefined;
+  const className = `w-full rounded-md ${tone ? reviewColors[tone] : ""} ${source.enabled && source.selectedId === id ? "outline-2 outline-info" : ""}`;
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Label htmlFor={id}>Stock unit</Label>
+        <PurchaseFieldStatus id={id} />
+        <SourceFieldLink id={id} label="Stock unit" />
+      </div>
+      {storedText ? (
+        <Input id={id} value={storedText} readOnly aria-describedby={tone ? `${id}-review-state` : undefined} className={className} />
+      ) : (
+        <NativeSelect
+          id={id}
+          value={stockUnitLabel(value) ?? ""}
+          onChange={event => onChange(event.target.value)}
+          aria-invalid={tone === "error" || undefined}
+          aria-describedby={tone ? `${id}-review-state` : undefined}
+          className={className}
+        >
+          <option value="">Choose a unit</option>
+          {STOCK_UNITS.map(unit => <option key={unit.stored} value={unit.label}>{unit.label}</option>)}
+        </NativeSelect>
+      )}
     </div>
   );
 }

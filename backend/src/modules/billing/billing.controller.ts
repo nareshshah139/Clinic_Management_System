@@ -54,6 +54,12 @@ export class BillingController {
   constructor(private readonly billingService: BillingService) {}
 
   // Invoice endpoints
+  /**
+   * @cc [owner:nareshshah139,label:security] invoice-create-no-phi-logs
+   * Creating an invoice MUST NOT write the patient, line items, request body, user, error or stack
+   * to console or any log; a failure MUST reach the global exception handling unchanged, and a
+   * log line may carry only the invoice id.
+   */
   @Post('invoices')
   @Roles(UserRole.ADMIN, UserRole.RECEPTION)
   @Permissions('billing:invoice:create')
@@ -61,22 +67,7 @@ export class BillingController {
     @Body() createInvoiceDto: CreateInvoiceDto,
     @Request() req: AuthenticatedRequest,
   ) {
-    try {
-      console.log('🔥 Invoice creation request received:', {
-        patientId: createInvoiceDto.patientId,
-        items: createInvoiceDto.items,
-        branchId: req.user.branchId,
-        userId: req.user.id
-      });
-      
-      const result = await this.billingService.createInvoice(createInvoiceDto, req.user.branchId);
-      console.log('✅ Invoice created successfully:', result.id);
-      return result;
-    } catch (error) {
-      console.error('❌ Invoice creation failed:', error);
-      console.error('Error stack:', error.stack);
-      throw error;
-    }
+    return this.billingService.createInvoice(createInvoiceDto, req.user.branchId);
   }
 
   @Get('invoices')

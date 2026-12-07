@@ -17,6 +17,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { InventoryService } from './inventory.service';
 import { BATCH_DELETE_ROLES } from './inventory-stock';
 import { InventoryImportService } from './inventory-import.service';
+import { SPREADSHEET_MAX_BYTES } from '../../shared/spreadsheet/read-spreadsheet';
 import { InventoryItemRequestService } from './inventory-item-request.service';
 import {
   CreateInventoryItemDto,
@@ -141,7 +142,7 @@ export class InventoryController {
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
   @Permissions('inventory:item:create')
   @UseInterceptors(
-    FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }),
+    FileInterceptor('file', { limits: { fileSize: SPREADSHEET_MAX_BYTES } }),
   )
   previewImport(@UploadedFile() file: Express.Multer.File) {
     return this.inventoryImportService.previewStarterExcel(file);
@@ -152,7 +153,7 @@ export class InventoryController {
   @Permissions('inventory:item:create')
   @UseInterceptors(
     FileInterceptor('file', {
-      limits: { fileSize: 5 * 1024 * 1024 },
+      limits: { fileSize: SPREADSHEET_MAX_BYTES },
     }),
   )
   importInventoryStarterExcel(

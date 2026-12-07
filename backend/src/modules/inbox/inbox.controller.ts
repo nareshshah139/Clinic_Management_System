@@ -11,7 +11,6 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
 import { Roles } from '../../shared/decorators/roles.decorator';
 import {
@@ -21,17 +20,7 @@ import {
   ThreadPageQuery,
 } from './dto/inbox.dto';
 import { Actor, InboxService } from './inbox.service';
-
-const INBOX_ROLES = [
-  UserRole.OWNER,
-  UserRole.ADMIN,
-  UserRole.MANAGER,
-  UserRole.DOCTOR,
-  UserRole.NURSE,
-  UserRole.RECEPTION,
-  UserRole.PHARMACIST,
-  UserRole.ACCOUNTANT,
-];
+import { INBOX_ROLES } from './inbox.view';
 
 /**
  * @cc [owner:nareshshah139,label:security] inbox-route-access

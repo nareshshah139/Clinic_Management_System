@@ -68,7 +68,6 @@ function InboxContent() {
   const [composing, setComposing] = useState(false);
   const [recipients, setRecipients] = useState<InboxStaff[] | null>(null);
   const [sending, setSending] = useState(false);
-  const [undeliveredIds, setUndeliveredIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const loadCounts = useCallback(async () => {
     try {
@@ -282,8 +281,7 @@ function InboxContent() {
     if (!id) return false;
     setSending(true);
     try {
-      const { forwardedToGithub, ...message } = await apiClient.sendInboxMessage(id, body);
-      if (forwardedToGithub === false) setUndeliveredIds((current) => new Set(current).add(message.id));
+      const message = await apiClient.sendInboxMessage(id, body);
       appendToOpen(id, [message]);
       void loadThreads(tabRef.current);
       return true;
@@ -327,7 +325,6 @@ function InboxContent() {
       thread={open.thread}
       meId={meId}
       sending={sending}
-      undeliveredIds={undeliveredIds}
       loadingOlder={loadingOlder}
       onBack={back}
       onSend={send}

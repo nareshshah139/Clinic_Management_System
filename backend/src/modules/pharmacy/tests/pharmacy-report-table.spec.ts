@@ -2,14 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
-import * as XLSX from 'xlsx';
+import JSZip from 'jszip';
 import { purchaseLine, slabBills } from '../pharmacy-gst-reports';
+import { loadXlsx, sheetArrays } from '../../../shared/testing/xlsx';
 import {
   INDIAN_MONEY_FORMAT,
   PharmacyReport,
   ReportColumn,
   columnTotals,
-  csvField,
   displayCell,
   reportCsv,
   reportFile,
@@ -98,10 +98,17 @@ describe('CSV', () => {
     expect(lines[2]).toBe('PHI-2026-536,2026-11-03,2,12.00,159656.74');
   });
 
-  it('defuses spreadsheet formulas and quotes fields that need it', () => {
-    expect(csvField('=HYPERLINK("x")')).toBe(`"'=HYPERLINK(""x"")"`);
-    expect(csvField('-27.10')).toBe('-27.10');
-    expect(csvField('Shah, Meera')).toBe('"Shah, Meera"');
+  it('defuses spreadsheet formulas, keeps negative money numeric and quotes fields that need it', () => {
+    const lines = reportCsv(report()).replace(/^﻿/, '').trim().split('\r\n');
+    expect(lines[3]).toBe(`"'=HYPERLINK(""x"")",2026-11-04,1,5.00,-27.10`);
+
+    const named = section({
+      id: 's',
+      title: 'Sales Register',
+      columns,
+      rows: [{ key: '1', cells: { billNo: 'Shah, Meera', billDate: '2026-11-03', qty: 1, rate: 0, amount: 0 } }],
+    });
+    expect(reportCsv(report([named]))).toContain('\r\n"Shah, Meera",2026-11-03,1,0.00,0.00\r\n');
   });
 
   it('names each section when a report has several', () => {
@@ -146,16 +153,9 @@ describe('Excel', () => {
     ],
   });
 
-  it('carries the slab structure: merged group headings, sub-headings, totals, then rows, with Indian digit grouping', () => {
-    const book = XLSX.read(
-      reportWorkbook(report([slab.section]), 'Linaé Clinic'),
-      { type: 'buffer', cellStyles: true, cellNF: true },
-    );
-    const sheet = book.Sheets[book.SheetNames[0]];
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-      header: 1,
-      blankrows: false,
-    });
+  it('carries the slab structure: merged group headings, sub-headings, totals, then rows, with Indian digit grouping', async () => {
+    const workbook = await reportWorkbook(report([slab.section]), 'Linaé Clinic');
+    const rows = await sheetArrays(workbook);
     expect(rows[0]).toEqual(['Sales Register']);
     const groupRow = rows[2] as unknown[];
     expect(groupRow.filter(Boolean)).toEqual([
@@ -185,21 +185,36 @@ describe('Excel', () => {
     const fiveBase = header.indexOf('Base', 5 + 4 * 2); // CESS, 0%, then 5%
     expect(totals[fiveBase]).toBe(21345.6);
     expect(firstRow[1]).toBe('SUP/101');
-    expect(sheet['!merges']!.length).toBe(8);
-    const moneyCell = Object.entries(sheet).find(
-      ([address, cell]) =>
-        !address.startsWith('!') && (cell as XLSX.CellObject).v === 21345.6,
-    )![1] as XLSX.CellObject;
-    expect(moneyCell.z).toBe(INDIAN_MONEY_FORMAT);
+    const sheet = (await loadXlsx(workbook)).worksheets[0];
+    expect(sheet.model.merges.length).toBe(8);
+    const moneyFormats: (string | undefined)[] = [];
+    sheet.eachRow((row) =>
+      row.eachCell((cell) => {
+        if (cell.value === 21345.6) moneyFormats.push(cell.numFmt);
+      }),
+    );
+    expect(moneyFormats.length).toBeGreaterThan(0);
+    expect(new Set(moneyFormats)).toEqual(
+      new Set([INDIAN_MONEY_FORMAT.replace(/\\/g, '')]),
+    );
+    const styles = await (await JSZip.loadAsync(workbook))
+      .file('xl/styles.xml')!
+      .async('string');
+    expect(styles).toContain(
+      `formatCode="${INDIAN_MONEY_FORMAT.replaceAll('>', '&gt;')}"`,
+    );
   });
 
-  it('writes one sheet per section with unique names', () => {
+  it('writes one sheet per section with unique names', async () => {
     const many = report([
       section({ id: 'a', title: 'Same name', columns, rows: [] }),
       section({ id: 'b', title: 'Same name', columns, rows: [] }),
     ]);
-    const book = XLSX.read(reportWorkbook(many, 'Clinic'), { type: 'buffer' });
-    expect(book.SheetNames).toEqual(['Same name', 'Same name 2']);
+    const book = await loadXlsx(await reportWorkbook(many, 'Clinic'));
+    expect(book.worksheets.map((sheet) => sheet.name)).toEqual([
+      'Same name',
+      'Same name 2',
+    ]);
   });
 });
 

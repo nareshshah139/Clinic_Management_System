@@ -13,13 +13,15 @@ import { UserRole } from '@prisma/client';
 
 /**
  * @cc [owner:nareshshah139,label:security] user-admin-writes-managers-only
- * Creating, editing or deleting a user, changing a user's role, permissions or status, and every
- * branch, permission and role write MUST succeed for OWNER, ADMIN and DOCTOR and MUST return 403
- * without writing for every other role, including when the caller targets their own record.
- * Editing or deleting a branch MUST be limited to the caller's own branch; any other branch
- * answers 404 without a write.
+ * Creating, editing or deleting a user, and changing a user's role, permissions or status, MUST
+ * return 403 without writing for every role except OWNER, ADMIN and DOCTOR. OWNER MUST succeed
+ * for any role; ADMIN only when the user's current and requested role are below ADMIN; DOCTOR
+ * only when they are below DOCTOR. Every other attempt, including one on the caller's own record,
+ * MUST return 403 without writing. Every branch, permission and role write MUST be open to OWNER,
+ * ADMIN and DOCTOR and return 403 without writing for every other role. Editing or deleting a branch MUST be
+ * limited to the caller's own branch; any other branch answers 404 without a write.
  */
-const MANAGE = [UserRole.OWNER, UserRole.ADMIN];
+const MANAGE = [UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR];
 
 interface AuthenticatedRequest {
   user: {
@@ -77,7 +79,7 @@ export class UsersController {
   @Post()
   @Roles(...MANAGE)
   createUser(@Body() createUserDto: CreateUserDto, @Request() req: AuthenticatedRequest) {
-    return this.usersService.createUser(createUserDto, req.user.branchId);
+    return this.usersService.createUser(createUserDto, req.user.branchId, req.user);
   }
 
   @Get()
@@ -196,13 +198,13 @@ export class UsersController {
   @Patch(':id')
   @Roles(...MANAGE)
   updateUser(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto, @Request() req: AuthenticatedRequest) {
-    return this.usersService.updateUser(id, updateUserDto, req.user.branchId, req.user.id);
+    return this.usersService.updateUser(id, updateUserDto, req.user.branchId, req.user);
   }
 
   @Delete(':id')
   @Roles(...MANAGE)
   deleteUser(@Param('id') id: string, @Request() req: AuthenticatedRequest) {
-    return this.usersService.deleteUser(id, req.user.branchId, req.user.id);
+    return this.usersService.deleteUser(id, req.user.branchId, req.user);
   }
 
   @Post(':id/change-password')
@@ -220,7 +222,7 @@ export class UsersController {
   @Patch(':id/role')
   @Roles(...MANAGE)
   assignRole(@Param('id') id: string, @Body() assignRoleDto: AssignRoleDto, @Request() req: AuthenticatedRequest) {
-    return this.usersService.assignRole(id, assignRoleDto, req.user.branchId, req.user.id);
+    return this.usersService.assignRole(id, assignRoleDto, req.user.branchId, req.user);
   }
 
   @Get(':id/permissions')
@@ -232,12 +234,12 @@ export class UsersController {
   @Patch(':id/permissions')
   @Roles(...MANAGE)
   updatePermissions(@Param('id') id: string, @Body() updatePermissionsDto: UpdatePermissionsDto, @Request() req: AuthenticatedRequest) {
-    return this.usersService.updatePermissions(id, updatePermissionsDto, req.user.branchId);
+    return this.usersService.updatePermissions(id, updatePermissionsDto, req.user.branchId, req.user);
   }
 
   @Patch(':id/status')
   @Roles(...MANAGE)
   updateUserStatus(@Param('id') id: string, @Body() userStatusDto: UserStatusDto, @Request() req: AuthenticatedRequest) {
-    return this.usersService.updateUserStatus(id, userStatusDto, req.user.branchId, req.user.id);
+    return this.usersService.updateUserStatus(id, userStatusDto, req.user.branchId, req.user);
   }
 }

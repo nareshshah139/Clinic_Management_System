@@ -1,4 +1,5 @@
 import { displayClinicDateTime } from '../../common/date-display';
+import { csvCell } from '../../common/csv-cell';
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { addDays, clinicDay, clinicDayOf, clinicInstants } from '../pharmacy/register-utils';
@@ -8,6 +9,7 @@ import { viewerGrants } from '../../shared/access/viewer-grants';
 import { isLowStock, readLowStock } from '../inventory/inventory-stock-query';
 import { readUpcomingAppointments } from '../appointments/upcoming-appointments';
 import { statusWhere } from '../billing/clinic-bill-register';
+import { xlsxFromRecords } from '../../shared/spreadsheet/write-spreadsheet';
 import {
   RevenueReportResponseDto,
   PaymentBreakdownDto,
@@ -1023,16 +1025,12 @@ export class ReportsService {
       fileSize = pdfBuffer.length;
     } else if (exportFormat === 'EXCEL') {
       // Build a workbook with a single sheet from rows
-      const XLSX = require('xlsx');
       const rows = this.prepareRowsForCsv(reportType, data);
-      const ws = XLSX.utils.json_to_sheet(rows);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Report');
-      const excelBuffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
-      const base64 = Buffer.from(excelBuffer).toString('base64');
+      const excelBuffer = await xlsxFromRecords([['Report', rows]]);
+      const base64 = excelBuffer.toString('base64');
       fileUrl = `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${base64}`;
       fileName = `${fileBase}.xlsx`;
-      fileSize = (excelBuffer as Buffer).length;
+      fileSize = excelBuffer.length;
     } else {
       throw new BadRequestException('Unsupported report export format');
     }
@@ -1081,17 +1079,9 @@ export class ReportsService {
     const allKeys = new Set<string>();
     for (const r of rows) Object.keys(r).forEach((k) => allKeys.add(k));
     const headers = Array.from(allKeys);
-    const escape = (val: any) => {
-      if (val === null || val === undefined) return '';
-      const s = String(val);
-      if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-        return '"' + s.replace(/"/g, '""') + '"';
-      }
-      return s;
-    };
-    const lines = [headers.join(',')];
+    const lines = [headers.map(csvCell).join(',')];
     for (const r of rows) {
-      lines.push(headers.map((h) => escape(r[h])).join(','));
+      lines.push(headers.map((h) => csvCell(r[h])).join(','));
     }
     return lines.join('\n');
   }

@@ -70,3 +70,6 @@ output/verify-clinic/
 .claude/worktrees/
 
 /output/pdf/
+
+# Keep the committed template for infra/.env
+!.env.example

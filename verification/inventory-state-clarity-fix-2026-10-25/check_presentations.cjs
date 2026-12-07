@@ -18,7 +18,7 @@ function load(file){
  const compiled=new Module(full,module);loaded.set(full,compiled);
  compiled.filename=full;compiled.paths=Module._nodeModulePaths(path.dirname(full));
  const parentRequire=compiled.require.bind(compiled);
- compiled.require=name=>name.startsWith('.')?load(path.relative(root,path.resolve(path.dirname(full),name+'.ts'))):parentRequire(name);
+ compiled.require=name=>name.startsWith('.')?load(path.relative(root,path.resolve(path.dirname(full),name+'.ts'))):name.startsWith('@/')?load(path.join('frontend/src',name.slice(2)+'.ts')):parentRequire(name);
  compiled._compile(ts.transpileModule(fs.readFileSync(full,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,full);
  return compiled.exports;
 }

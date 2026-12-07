@@ -6,6 +6,7 @@ const url = 'postgresql://invoice_review@127.0.0.1:55443/inventory_workflow_acce
 process.env.DATABASE_URL = url;
 require(root + '/node_modules/ts-node').register({ transpileOnly: true, project: root + '/backend/tsconfig.json' });
 const { PrismaClient } = require('@prisma/client');
+const { csvObjects, sheetObjects } = require('../xlsx-files.cjs');
 const { PharmacyPurchaseInvoiceService } = require(root + '/backend/src/modules/pharmacy/pharmacy-purchase-invoice.service');
 const { InventoryWorkflowService } = require(root + '/backend/src/modules/inventory/inventory-workflow.service');
 const { InventoryPurchaseActionsService } = require(root + '/backend/src/modules/inventory/inventory-purchase-actions.service');
@@ -128,12 +129,12 @@ async function main() {
     for (let index = 0; index < 35; index++) await purchases.createDraft(dto(`ALL-ROWS-${token}-${String(index).padStart(2, '0')}`), branch.id, user.id);
     const query = { search: `ALL-ROWS-${token}`, page: 2, limit: 10, source: 'MANUAL' };
     assert.equal((await purchases.findAll(query, branch.id)).data.length, 10);
-    const csv = await actions.export(actor, 'csv', undefined, query), xlsx = await actions.export(actor, 'xlsx', undefined, query), XLSX = require('xlsx');
+    const csv = await actions.export(actor, 'csv', undefined, query), xlsx = await actions.export(actor, 'xlsx', undefined, query);
     fs.writeFileSync(path.join(output, 'purchase-register.csv'), csv.data); fs.writeFileSync(path.join(output, 'purchase-register.xlsx'), xlsx.data);
-    const book = XLSX.read(xlsx.data, { type: 'buffer' }), rows = XLSX.utils.sheet_to_json(book.Sheets['All purchase rows']);
-    assert.equal(rows.length, 35); assert.equal(XLSX.utils.sheet_to_json(book.Sheets.Bills).length, 35);
+    const rows = await sheetObjects(xlsx.data, 'All purchase rows');
+    assert.equal(rows.length, 35); assert.equal((await sheetObjects(xlsx.data, 'Bills')).length, 35);
     for (const row of rows) { assert.equal(row['Net Payable'], 11600); assert.equal(row['Line Quantity Purchased'], 10); assert.equal(row['Line Free Quantity'], 2); assert.equal(row['Line Scheme Amount'], 0); }
-    const csvRows = XLSX.utils.sheet_to_json(XLSX.read(csv.data, { type: 'buffer' }).Sheets.Sheet1); assert.equal(csvRows.length, 35);
+    const csvRows = await csvObjects(csv.data); assert.equal(csvRows.length, 35);
     assert.equal((await purchases.findAll({ search: `purchase:${bill.id}` }, branch.id)).data[0].id, bill.id);
   });
   await test('PDF and QR export are complete, nonempty read-only artifacts of the saved posted purchase', async () => {

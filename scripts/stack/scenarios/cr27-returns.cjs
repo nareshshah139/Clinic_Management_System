@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { createRequire } = require("node:module");
+const { sheetObjects } = require("../../xlsx-files.cjs");
 const { chromium } = require("playwright");
 const { bootStack } = require("../boot.cjs");
 const { seed, tokenFor, api, addDays, DISTRIBUTORS } = require("./cr27-seed.cjs");
@@ -501,7 +501,6 @@ const watch = (page) => {
     });
 
     await scenario("13", "excel-export-of-the-credit-note-register", async (s) => {
-      const XLSX = createRequire(path.join(root, "backend/package.json"))("xlsx");
       const { page } = s.track(await open("pharmacist"));
       await goto(page, `${RETURNS}&gstin=${DISTRIBUTORS.SLV.gstin}&state=RECEIVED`);
       await page.getByRole("button", { name: "More", exact: true }).click();
@@ -513,7 +512,7 @@ const watch = (page) => {
         fs.writeFileSync(file, await res.body());
         s.note("export opened in a new tab; fetched the same URL to read the file");
       }
-      const sheet = XLSX.utils.sheet_to_json(XLSX.readFile(file).Sheets["Purchase returns"]);
+      const sheet = await sheetObjects(file, "Purchase returns");
       const expected = (await register({ distributorGstin: DISTRIBUTORS.SLV.gstin, state: "RECEIVED" })).rows;
       s.check("one row per filtered credit note", sheet.map((x) => [x["Credit Note No."], x["Status"], x["Credit Note Amount"]]), expected.map((x) => [x.creditNote.number, "Received", x.creditNote.amount]));
     });
