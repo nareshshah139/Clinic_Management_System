@@ -732,6 +732,30 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
+  it('keeps draft saves clickable while the automatic product check that follows applying corrections is still running', async () => {
+    const existing = { ...draftInvoice, id: 'existing-1', invoiceNumber: 'EXISTING', updatedAt: '2026-10-19T00:00:00Z', handwrittenNotes: null };
+    api.updatePharmacyPurchaseInvoiceDraft.mockRejectedValueOnce(Object.assign(new Error('Invoice already exists'), { status:409, body:{ code:'PURCHASE_DUPLICATE_INVOICE', existingInvoiceId:'existing-1' } }));
+    renderSavedInvoice(); await editSelectedInvoice();
+    fireEvent.change(screen.getByLabelText('Notes'),{target:{value:'My correction'}});
+    saveCurrentInvoice();
+    await screen.findByRole('button',{name:'Open existing invoice'});
+    api.getPharmacyPurchaseInvoiceById.mockResolvedValueOnce(existing);
+    fireEvent.click(screen.getByRole('button',{name:'Open existing invoice'}));
+    await screen.findByRole('button',{name:'Apply my corrections to this invoice'});
+    api.suggestPharmacyPurchaseMasterMatches.mockImplementation(() => new Promise(() => {}));
+    const checksBefore = api.suggestPharmacyPurchaseMasterMatches.mock.calls.length;
+    fireEvent.click(screen.getByRole('button',{name:'Apply my corrections to this invoice'}));
+    await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches.mock.calls.length).toBeGreaterThan(checksBefore));
+    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expect(screen.getByRole('button',{name:'Save draft'})).toBeEnabled();
+    const saveCorrections = screen.getByRole('button',{name:'Save corrections and check again'});
+    expect(saveCorrections).toBeEnabled();
+    api.updatePharmacyPurchaseInvoiceDraft.mockResolvedValueOnce({ ...existing, handwrittenNotes: 'My correction', updatedAt: '2026-10-19T00:00:01Z' });
+    fireEvent.click(saveCorrections);
+    await waitFor(()=>expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenLastCalledWith('existing-1',expect.objectContaining({expectedUpdatedAt:existing.updatedAt,invoiceNumber:'EXISTING',handwrittenNotes:'My correction'})));
+    expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+  });
+
   it.each(['edit', 'remove'])('discards a comparison response after an ordinary local %s', async action => {
     renderSavedInvoice({...draftInvoice,items:[...draftInvoice.items,{...draftInvoice.items[0],id:'line-2',lineNumber:2}]}); await editSelectedInvoice();
     api.updatePharmacyPurchaseInvoiceDraft.mockRejectedValueOnce(Object.assign(new Error('Invoice changed'),{status:409,body:{code:'PURCHASE_STALE_REVISION'}}));
