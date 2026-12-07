@@ -32,6 +32,7 @@ import { PrismaService } from '../../shared/database/prisma.service';
 import { readPackMultiplier } from '../../shared/pack-size';
 import { STOCK_UNITS, stockUnitFor } from '../../common/stock-unit';
 import { clinicDayOf, clinicDayRange, clinicDayStart } from './register-utils';
+import { STANDARD_GST_SLABS } from './gst-slabs';
 import {
   ConfirmPharmacyPurchaseMasterDto,
   CreatePharmacyPurchaseInvoiceDto,
@@ -86,6 +87,8 @@ type AnalyticsLine = {
   gstAmount: number;
   lineTotal: number;
 };
+
+type GstRates = { cgstPercent: number; sgstPercent: number; igstPercent: number };
 
 type MasterMatchDrug = {
   type?: string;
@@ -2598,8 +2601,9 @@ export class PharmacyPurchaseInvoiceService {
       ...this.stringArray(raw?.ocrFlags),
     ];
     const itemsRaw = Array.isArray(raw?.items) ? raw.items : [];
+    const billGst = this.billGstRates(raw, itemsRaw);
     const items = itemsRaw.map((item, index) =>
-      this.normalizeExtractedPurchaseLine(item, index + 1),
+      this.normalizeExtractedPurchaseLine(item, index + 1, billGst),
     );
     if (items.length === 0) flags.push('missing_items');
 
@@ -2703,9 +2707,54 @@ export class PharmacyPurchaseInvoiceService {
     };
   }
 
+  private rowGstRates(raw: Record<string, any>): GstRates {
+    const gstPercent = this.optionalMoney(raw?.gstPercent ?? raw?.taxPercent);
+    const explicitCgst = this.optionalMoney(raw?.cgstPercent);
+    const explicitSgst = this.optionalMoney(raw?.sgstPercent);
+    const explicitIgst = this.optionalMoney(raw?.igstPercent);
+    return {
+      cgstPercent:
+        explicitCgst ??
+        (explicitIgst === undefined && explicitSgst === undefined && gstPercent
+          ? this.money(gstPercent / 2)
+          : 0),
+      sgstPercent:
+        explicitSgst ??
+        (explicitIgst === undefined && explicitCgst === undefined && gstPercent
+          ? this.money(gstPercent / 2)
+          : 0),
+      igstPercent: explicitIgst ?? 0,
+    };
+  }
+
+  private billGstRates(
+    raw: Record<string, any>,
+    itemsRaw: Record<string, any>[],
+  ): GstRates | undefined {
+    const rowRates = itemsRaw.map((item) => this.rowGstRates(item));
+    if (rowRates.some((rates) => rates.cgstPercent + rates.sgstPercent + rates.igstPercent > 0)) {
+      return undefined;
+    }
+    const split = (this.optionalMoney(raw?.totalCgst) ?? 0) + (this.optionalMoney(raw?.totalSgst) ?? 0);
+    const integrated = this.optionalMoney(raw?.totalIgst) ?? 0;
+    const printedGst =
+      this.optionalMoney(raw?.totalGst) ??
+      (this.money(split + integrated) ||
+        this.sum(itemsRaw, (item) => this.optionalMoney(item?.gstAmount ?? item?.taxAmount) ?? 0));
+    const taxable = this.sum(itemsRaw, (item) => this.optionalMoney(item?.taxableAmount ?? item?.taxableValue) ?? 0);
+    const slabs = STANDARD_GST_SLABS.filter(
+      (slab) => slab > 0 && this.withinTolerance((taxable * slab) / 100, printedGst),
+    );
+    if (printedGst <= 0 || slabs.length !== 1) return undefined;
+    return integrated > 0 && split === 0
+      ? { cgstPercent: 0, sgstPercent: 0, igstPercent: slabs[0] }
+      : { cgstPercent: this.money(slabs[0] / 2), sgstPercent: this.money(slabs[0] / 2), igstPercent: 0 };
+  }
+
   private normalizeExtractedPurchaseLine(
     raw: Record<string, any>,
     serialNumber: number,
+    billGst?: GstRates,
   ): CreatePharmacyPurchaseInvoiceItemDto {
     const flags = this.stringArray(raw?.ocrFlags);
     const expiry = this.normalizeExpiry(raw);
@@ -2728,21 +2777,7 @@ export class PharmacyPurchaseInvoiceService {
     const freeQuantity = this.optionalQuantity(raw?.freeQuantity ?? raw?.freeQty) ?? 0;
     const taxableAmount =
       this.optionalMoney(raw?.taxableAmount ?? raw?.taxableValue) ?? 0;
-    const gstPercent = this.optionalMoney(raw?.gstPercent ?? raw?.taxPercent);
-    const explicitCgst = this.optionalMoney(raw?.cgstPercent);
-    const explicitSgst = this.optionalMoney(raw?.sgstPercent);
-    const explicitIgst = this.optionalMoney(raw?.igstPercent);
-    const cgstPercent =
-      explicitCgst ??
-      (explicitIgst === undefined && explicitSgst === undefined && gstPercent
-        ? this.money(gstPercent / 2)
-        : 0);
-    const sgstPercent =
-      explicitSgst ??
-      (explicitIgst === undefined && explicitCgst === undefined && gstPercent
-        ? this.money(gstPercent / 2)
-        : 0);
-    const igstPercent = explicitIgst ?? 0;
+    const { cgstPercent, sgstPercent, igstPercent } = billGst ?? this.rowGstRates(raw);
     const gstAmount =
       this.optionalMoney(raw?.gstAmount ?? raw?.taxAmount) ??
       this.money((taxableAmount * (cgstPercent + sgstPercent + igstPercent)) / 100);
