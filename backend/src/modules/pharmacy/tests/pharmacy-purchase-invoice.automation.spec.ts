@@ -178,6 +178,37 @@ describe('Automatic purchase invoice intake', () => {
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
   });
 
+  describe('a scanned bill whose GST rate came only from its GST total', () => {
+    const INFERRED = 'gst_rate_inferred_from_bill_total';
+    const mixedBill = () => {
+      const { cgstPercent, sgstPercent, igstPercent, gstAmount, lineTotal, ...base } = draft.items[0];
+      const row = (batchNumber: string, taxableAmount: number) => ({
+        ...base, batchNumber, freeQuantity: 0, quantityPurchased: 10, purchaseRate: taxableAmount / 10, taxableAmount,
+      });
+      return (service as any).normalizeExtractedPurchaseDraft({
+        ...draft, items: [row('TEST-B1', 600), row('TEST-B2', 700)], grossAmount: 1300, taxableAmount: 1300,
+        totalCgst: 78, totalSgst: 78, totalIgst: 0, totalGst: 156, netPayable: 1456, ocrFlags: [],
+      }, []);
+    };
+
+    it('saves the bill for review and adds no stock, although its totals match', async () => {
+      draft = mixedBill();
+      expect(draft.ocrFlags).toEqual([INFERRED]);
+      const result = await importInvoice();
+      expect(result.automation.status).toBe('SAVED_FOR_REVIEW');
+      expect(result.automation.issues).toEqual([`OCR: ${INFERRED}`]);
+      expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
+    });
+
+    it('adds the stock once staff have confirmed the check and the saved draft no longer carries it', async () => {
+      draft = mixedBill();
+      draft.ocrFlags = draft.ocrFlags.filter((flag: string) => flag !== INFERRED);
+      const result = await importInvoice();
+      expect(result.automation.status).toBe('STOCK_COMMITTED');
+      expect(prisma.stockTransaction.create).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('enriches a uniquely matched product from its saved manufacturer and canonical pack', async () => {
     draft.items[0].manufacturer = '';
     draft.items[0].packSize = '20';
