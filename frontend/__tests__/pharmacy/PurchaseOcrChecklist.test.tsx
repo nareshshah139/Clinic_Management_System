@@ -104,3 +104,26 @@ it('directs the wrong document to the correct invoice upload without confirming 
   expect(screen.getByRole('textbox', { name: 'Invoice upload' })).toHaveFocus();
   expect(confirmPurchaseChecks(['not_a_purchase_invoice'], {}).flags).toEqual(['not_a_purchase_invoice']);
 });
+
+describe('GST rate taken from the bill total', () => {
+  const flag = 'gst_rate_inferred_from_bill_total';
+  const values = { distributorName: 'Apex Pharma', invoiceNumber: 'INV-1' };
+
+  it('asks staff to compare the rates with the original and confirm them', () => {
+    render(<PurchaseOcrChecklist flags={[flag]} values={values} />);
+    const check = screen.getByRole('listitem');
+    expect(check).toHaveTextContent('The GST rate was taken from the bill total, not read from each product.');
+    expect(check).toHaveTextContent('Correct it if wrong, or confirm the invoice if it is right.');
+    expect(check).toHaveAttribute('data-review-state', 'warning');
+    expect(screen.getByRole('link', { name: 'Edit GST rates' })).toHaveAttribute('href', '#purchase-line-items');
+  });
+
+  it('stays pending until the invoice is confirmed, and returns if the invoice values change', () => {
+    expect(pendingPurchaseOcrFlags([flag], values)).toEqual([flag]);
+    expect(confirmPurchaseChecks([flag], values, {}, undefined, 'distributorName').flags).toEqual([flag]);
+    const review = confirmPurchaseChecks([flag], values);
+    expect(review.flags).toEqual([]);
+    expect(pendingPurchaseOcrFlags([], values, review.checked)).toEqual([]);
+    expect(pendingPurchaseOcrFlags([], { ...values, invoiceNumber: 'INV-2' }, review.checked)).toEqual([flag]);
+  });
+});

@@ -121,6 +121,11 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
       message: `${prefix}Check the ${label}.`,
       help: `The ${subject} was corrected using earlier reviews of bills from this supplier. Compare it with the original invoice. Use Undo on the learned note to go back to what was read, or edit it, then confirm this check.` };
   }
+  if (/gst_rate_inferred_from_bill_total/i.test(body)) {
+    return { ...base, category: 'manual', key: `${index ?? 'header'}:gst-rate-inferred`, label: 'GST rates', target: 'purchase-line-items',
+      message: `${prefix}The GST rate was taken from the bill total, not read from each product.`,
+      help: 'Compare every product\'s GST rate with the original bill. If the bill mixes rates, correct each product. Then confirm the invoice.' };
+  }
   if (/\bexpired batch(?:es)?\b/i.test(body)) {
     return { ...base, key: `${index ?? 'header'}:expiryMonth:expired`, field: 'expiryMonth', label: 'expiry', target: 'expiry-month',
       message: prefix + body,

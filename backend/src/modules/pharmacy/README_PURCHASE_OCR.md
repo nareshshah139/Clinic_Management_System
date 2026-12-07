@@ -97,6 +97,12 @@ invoice identity/total, row count, batch, expiry, quantities, MRP and purchase r
 and confirm page completeness. Disagreement or failure adds blocking flags; the
 first read is not silently replaced. Confidence alone is insufficient. Automatic
 intake also requires one active branch supplier with matching name and GSTIN.
+When no row reads a GST rate and the footer prints only CGST and SGST (or only IGST),
+exactly one standard slab that fits that footer within Rs 1 becomes every row's rate, and
+the header gets the blocking flag `gst_rate_inferred_from_bill_total`. The footer cannot say
+which products carry which rate, so staff compare the rates with the original and confirm
+the check; automatic intake never posts such a bill. A footer that prints only a total GST
+names no tax type, so its rows stay at 0% for staff to correct.
 Products must resolve
 to exactly one active, complete master record by name, manufacturer and canonical pack size;
 a unique exact name/pack match can fill a missing manufacturer from the master.
