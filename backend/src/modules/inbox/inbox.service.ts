@@ -18,9 +18,11 @@ import {
 } from './dto/inbox.dto';
 import { Cursor, encodeCursor } from './inbox.cursor';
 import {
+  CLAUDE_ANNOUNCEMENT_AUTHOR,
   PREVIEW_LENGTH,
   STAFF_SELECT,
   WITH_SENDER,
+  isAnnouncement,
   toMessage,
   toPreview,
 } from './inbox.view';
@@ -32,6 +34,15 @@ export interface Actor {
 }
 
 const THREAD_REF = { id: true, githubIssueNumber: true } as const;
+
+const THREAD_SELECT = {
+  id: true,
+  subject: true,
+  githubIssueNumber: true,
+  createdById: true,
+  createdAt: true,
+  lastMessageAt: true,
+} satisfies Prisma.InboxThreadSelect;
 
 const repoKey = (repo: string) => repo.trim().toLowerCase();
 
@@ -94,12 +105,45 @@ const UNREAD_OF_PARTICIPANT = Prisma.sql`
       AND m."createdAt" > COALESCE(p."lastReadAt", '-infinity'::timestamp)
   ) c`;
 
-const activeStaff = (branchId: string): Prisma.UserWhereInput => ({
-  branchId,
+const ACTIVE_STAFF = {
   status: UserStatus.ACTIVE,
   isActive: true,
   role: { notIn: [UserRole.PATIENT, UserRole.LAB_TECH] },
+} satisfies Prisma.UserWhereInput;
+
+const activeStaff = (branchId: string): Prisma.UserWhereInput => ({
+  branchId,
+  ...ACTIVE_STAFF,
 });
+
+const anyOf = <T>(values: T[] | undefined) =>
+  values?.length ? { in: values } : undefined;
+
+const ANNOUNCEMENT_RECIPIENT_SELECT = {
+  ...STAFF_SELECT,
+  branchId: true,
+  branch: { select: { name: true } },
+} satisfies Prisma.UserSelect;
+
+export type AudienceFilter = {
+  roles?: UserRole[];
+  branchIds?: string[];
+  userIds?: string[];
+};
+
+export type AnnouncementRecipient = Prisma.UserGetPayload<{
+  select: typeof ANNOUNCEMENT_RECIPIENT_SELECT;
+}>;
+
+export type Announcement = {
+  key: string;
+  subject: string;
+  body: string;
+  recipients: Pick<AnnouncementRecipient, 'id' | 'branchId'>[];
+};
+
+const announcementMessageId = (key: string, userId: string) =>
+  `announcement:${key}:${userId}`;
 
 const NO_READER = 'No one else in this conversation can read it';
 
@@ -138,11 +182,7 @@ export class InboxService {
       orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
       select: {
-        id: true,
-        subject: true,
-        githubIssueNumber: true,
-        createdAt: true,
-        lastMessageAt: true,
+        ...THREAD_SELECT,
         participants: {
           select: { user: { select: STAFF_SELECT } },
           orderBy: { user: { firstName: 'asc' } },
@@ -157,8 +197,9 @@ export class InboxService {
     ]);
     const last = page[page.length - 1];
     return {
-      threads: page.map(({ participants, ...thread }) => ({
+      threads: page.map(({ participants, createdById, ...thread }) => ({
         ...thread,
+        announcement: isAnnouncement({ createdById, ...thread }),
         participants: participants.map((participant) => participant.user),
         lastMessage: previews.get(thread.id) ?? null,
         unreadCount: unread.get(thread.id) ?? 0,
@@ -231,11 +272,7 @@ export class InboxService {
         participants: { some: { userId: actor.id } },
       },
       select: {
-        id: true,
-        subject: true,
-        githubIssueNumber: true,
-        createdAt: true,
-        lastMessageAt: true,
+        ...THREAD_SELECT,
         participants: {
           select: { user: { select: STAFF_SELECT } },
           orderBy: { user: { firstName: 'asc' } },
@@ -243,7 +280,7 @@ export class InboxService {
       },
     });
     if (!thread) throw new NotFoundException('Conversation not found');
-    const { participants, ...rest } = thread;
+    const { participants, createdById, ...rest } = thread;
     const { messages, olderCursor } = await this.messagePage(
       threadId,
       MESSAGE_PAGE.default,
@@ -251,6 +288,7 @@ export class InboxService {
     const newest = messages[messages.length - 1];
     return {
       ...rest,
+      announcement: isAnnouncement({ createdById, ...rest }),
       canReply: await this.canReply(threadId, rest.githubIssueNumber, actor),
       participants: participants.map((participant) => participant.user),
       messages,
@@ -471,6 +509,63 @@ export class InboxService {
         }),
       );
     }
+  }
+
+  announcementAudience({ roles, branchIds, userIds }: AudienceFilter = {}) {
+    return this.prisma.user.findMany({
+      where: {
+        AND: [
+          ACTIVE_STAFF,
+          {
+            role: anyOf(roles),
+            branchId: anyOf(branchIds),
+            id: anyOf(userIds),
+          },
+        ],
+      },
+      select: ANNOUNCEMENT_RECIPIENT_SELECT,
+      orderBy: [
+        { branch: { name: 'asc' } },
+        { firstName: 'asc' },
+        { lastName: 'asc' },
+        { id: 'asc' },
+      ],
+    });
+  }
+
+  async announce({ key, subject, body, recipients }: Announcement) {
+    let delivered = 0;
+    for (const recipient of recipients) {
+      const now = new Date();
+      try {
+        await this.prisma.inboxThread.create({
+          data: {
+            branchId: recipient.branchId,
+            subject,
+            createdAt: now,
+            lastMessageAt: now,
+            participants: { create: { userId: recipient.id } },
+            messages: {
+              create: {
+                externalAuthor: CLAUDE_ANNOUNCEMENT_AUTHOR,
+                externalId: announcementMessageId(key, recipient.id),
+                body,
+                createdAt: now,
+              },
+            },
+          },
+          select: { id: true },
+        });
+        delivered += 1;
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+      }
+    }
+    return {
+      recipients: recipients.length,
+      delivered,
+      alreadyDelivered: recipients.length - delivered,
+    };
   }
 
   private async requireParticipant(threadId: string, actor: Actor) {

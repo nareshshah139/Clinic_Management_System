@@ -58,6 +58,8 @@ GITHUB_ISSUES_ATTACHMENTS_REPO="nareshshah139/clinic-issue-attachments" # keep p
 GITHUB_ISSUES_ATTACHMENTS_BRANCH="issue-attachments"
 # Optional – lets the developer's GitHub comments and closes reach the reporter's inbox (see below)
 GITHUB_WEBHOOK_SECRET="long-random-string"
+# Optional – lets Claude post announcements into the staff inbox (see below)
+CLAUDE_INBOX_TOKEN="long-random-string"
 ```
 
 The application performs a startup validation and will refuse to boot if `DATABASE_URL` or `JWT_SECRET` are missing. Missing optional values log helpful warnings.
@@ -84,6 +86,43 @@ To move issues to a private repo such as `nareshshah139/clinic-management-issues
 
 When the server boots on a deploy it has not announced, it posts a message from Claude into the inbox thread of every issue closed by a pull request merged since the last announced deploy. It reads `Fixes #<issue>` (or `Fixes owner/repo#<issue>`, or an issue link) and the `## For staff` section from the pull request body, falling back to a standard line. Only issues in `GITHUB_ISSUES_REPO` count, and a bare `#<issue>` only while it equals `GITHUB_CODE_REPO`; pull requests and commits are read from `GITHUB_CODE_REPO`.
 The deploy is `DEPLOY_COMMIT_SHA`, else the `RAILWAY_GIT_COMMIT_SHA` that Railway sets. With neither, or without `GITHUB_ISSUES_TOKEN`, nothing is announced, and the first deploy it sees only sets a baseline.
+
+### Announcements from Claude
+
+Claude can announce a change to staff in the inbox, for example after a merge. Each recipient gets a conversation of their own in the Messages tab, shown as `Claude · announcement`. They can read it and mark it read. They cannot reply.
+
+Set `CLAUDE_INBOX_TOKEN` to a long random string and give the same value to Claude. Without it the endpoint answers `503`. A missing or wrong `Authorization: Bearer <token>` header gets `401`.
+
+`POST /integrations/claude/announcements` takes a JSON body:
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `key` | yes | Names the announcement, for example `pr-247`. Lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit, up to 80 characters. |
+| `subject` | yes | Up to 120 characters. |
+| `body` | yes | Up to 4000 characters. |
+| `audience` | yes | `{}` reaches every active staff member in every branch. Add `roles`, `branchIds` or `userIds` to narrow it. The filters combine with AND, and a list cannot be empty. Roles are `OWNER`, `ADMIN`, `MANAGER`, `DOCTOR`, `NURSE`, `RECEPTION`, `PHARMACIST` and `ACCOUNTANT`. |
+| `dryRun` | no | `true` lists the recipients and sends nothing. |
+
+Inactive users, patients and lab technicians never receive an announcement. The endpoint answers `400` when the audience matches nobody, and when the body has a field it does not know, so a misspelt `dryRun` cannot send by accident.
+
+A dry run answers `{ dryRun, recipientCount, recipients }`. A send answers `{ dryRun, recipientCount, delivered, alreadyDelivered, recipients }`. Each recipient is `{ id, name, role, branch: { id, name } }`.
+
+Each person receives a given `key` once. Repeat the call, or retry it after an error, and only people who do not have it yet get it. The rest count as `alreadyDelivered`. A wider audience under the same key reaches only the new people. To send different text, use a new key.
+
+```bash
+curl -sS -X POST "$BACKEND_URL/integrations/claude/announcements" \
+  -H "Authorization: Bearer $CLAUDE_INBOX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "key": "pr-247",
+    "subject": "You now have an Inbox",
+    "body": "Open Inbox in the top bar to read messages from your colleagues.",
+    "audience": { "roles": ["DOCTOR", "NURSE", "RECEPTION"] },
+    "dryRun": true
+  }'
+```
+
+Check the recipient list, then send the same call with `"dryRun": false`.
 
 ### Transcription models
 

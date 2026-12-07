@@ -55,7 +55,8 @@ async function fillBill(page, run, steps) {
     const section = page.locator(`[aria-label="Product line ${i + 1}"]`);
     await section.locator("details:not([open]) > summary").first().click({ timeout: 2000 }).catch(() => {});
     const f = (suffix) => section.locator(`input[id$="-${suffix}"]`).first();
-    for (const [suffix, key, name] of [["product", "product", "Product"], ["pack-size", "pack", "Pack Size"], ["unit", "unit", "Stock unit"], ["batch", "batch", "Batch"], ["expiry-month", "expM", "Exp. Month"], ["expiry-year", "expY", "Exp. Year"], ["qty", "qty", "Paid Qty"], ["free-qty", "free", "Free Qty"], ["rate", "rate", "Rate"], ["mrp", "mrp", "MRP"], ["hsn", "hsn", "HSN"]])
+    await act(`line ${i + 1} choose Stock unit`, () => section.locator('select[id$="-unit"]').selectOption({ label: l.unit }));
+    for (const [suffix, key, name] of [["product", "product", "Product"], ["pack-size", "pack", "Pack Size"], ["batch", "batch", "Batch"], ["expiry-month", "expM", "Exp. Month"], ["expiry-year", "expY", "Exp. Year"], ["qty", "qty", "Paid Qty"], ["free-qty", "free", "Free Qty"], ["rate", "rate", "Rate"], ["mrp", "mrp", "MRP"], ["hsn", "hsn", "HSN"]])
       await act(`line ${i + 1} fill ${name}`, () => f(suffix).fill(l[key]));
   }
 }

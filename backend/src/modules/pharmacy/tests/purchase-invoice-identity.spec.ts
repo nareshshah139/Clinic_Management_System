@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process';
-import { canonicalPurchasePack, verifyPurchaseRead } from '../purchase-invoice-identity';
+import { batchUnitLabel, canonicalPurchasePack, purchasePackLabel, siblingUnitLabel, verifyPurchaseRead } from '../purchase-invoice-identity';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
 
 describe('Purchase identity and access', () => {
@@ -132,6 +132,11 @@ describe('Purchase identity and access', () => {
     expect(canonicalPurchasePack('10X10')).not.toBe(canonicalPurchasePack("10'S"));
   });
 
+  it.each([['20', 'GM', '20 GM'], ['20', 'Gms', '20 Gms'], ['30', 'ML', '30 ML'], ['30ML', 'Bottle', '30ML'], ['20', 'Strip', '20'], ['  10 tablets ', 'Strip', '10 tablets'], ['50 g', 'GM', '50 g']])('writes a saved pack label for bill pack %p and unit %p that reads as the bill does', (size, unit, label) => {
+    expect(purchasePackLabel(size, unit)).toBe(label);
+    expect(canonicalPurchasePack(label)).toBe(canonicalPurchasePack(size, unit));
+  });
+
   it('keeps container words, the leading decimal point and the spelling in the pack, so a pack is only equal to the same wording', () => {
     expect(canonicalPurchasePack('Tube of 100 g')).toBe('TUBEOF100G');
     expect(canonicalPurchasePack('Tube of 100 g')).not.toBe(canonicalPurchasePack('100 G'));
@@ -147,5 +152,51 @@ describe('Purchase identity and access', () => {
     expect(await service.capabilities({id:'test',role:'RECEPTION'})).toEqual({read:true,create:true,review:true,commit:true,automate:true,saveSupplier:false,catalogDetails:true,sourceHighlights:true,reopenReview:true,editProduct:false,editSupplier:false});
     prisma.user.findUnique = async()=>({role:'RECEPTION',permissions:'[]'});
     expect(await service.capabilities({id:'test',role:'RECEPTION'})).toMatchObject({create:true,commit:false,automate:false});
+  });
+});
+
+describe('the stock-unit label a batch stores', () => {
+  it.each([
+    ['SYP', undefined, 'Bottle'],
+    ['syrup', 'Bottles', 'Bottles'],
+    ['Tablet', 'Piece', 'Piece'],
+    ['Tablet', 'Bottle', 'Piece'],
+    [' ML ', 'Bottle', 'ML'],
+  ])('stores bill unit %p over existing %p as %p', (declared, existing, label) => {
+    expect(batchUnitLabel(declared, existing)).toBe(label);
+  });
+
+  it('is not the catalogue pack-size label, which joins a size and a unit', () => {
+    expect(batchUnitLabel('GM')).toBe('GM');
+    expect(purchasePackLabel('20', 'GM')).toBe('20 GM');
+  });
+});
+
+describe('the pack label a new batch copies from its product', () => {
+  const batch = (packUnit: string | null, id: string, day: number, status = 'ACTIVE') => ({ id, packUnit, status, createdAt: new Date(2026, 0, day) });
+
+  it('is the label of the newest batch that spells the same stock unit', () => {
+    const batches = [batch('Tablet', 'a', 1), batch('Piece', 'b', 3), batch('Tablets', 'c', 2), batch('Bottle', 'd', 9)];
+    expect(siblingUnitLabel('Capsule', batches)).toBe('Piece');
+  });
+
+  it('prefers an active batch to a newer inactive one, and falls back to the inactive one', () => {
+    expect(siblingUnitLabel('Tablet', [batch('Piece', 'a', 1), batch('Tablet', 'b', 5, 'INACTIVE')])).toBe('Piece');
+    expect(siblingUnitLabel('Tablet', [batch('Tablet', 'b', 5, 'INACTIVE')])).toBe('Tablet');
+  });
+
+  it('breaks a tie on creation time by id so the choice never depends on row order', () => {
+    const same = [batch('Tablet', 'a', 1), batch('Piece', 'b', 1)];
+    expect(siblingUnitLabel('Tablet', same)).toBe('Piece');
+    expect(siblingUnitLabel('Tablet', [...same].reverse())).toBe('Piece');
+  });
+
+  it.each([
+    ['no batches', 'Tablet', []],
+    ['only unlabelled batches', 'Tablet', [batch(null, 'a', 1), batch('', 'b', 2)]],
+    ['only another stock unit', 'Tablet', [batch('Bottle', 'a', 1)]],
+    ['text outside the stock-unit table', 'ML', [batch('ML', 'a', 1)]],
+  ])('is nothing for %s', (_case, declared, batches) => {
+    expect(siblingUnitLabel(declared, batches)).toBeUndefined();
   });
 });

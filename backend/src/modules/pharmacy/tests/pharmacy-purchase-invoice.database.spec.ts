@@ -9,6 +9,7 @@ import { readFileSync } from 'fs';
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { ReviewPharmacyPurchaseInvoiceDto } from '../dto/pharmacy-purchase-invoice.dto';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
+import { resolvePrescriptionInventory } from '../pharmacy-stock-identity';
 import { PrismaService } from '../../../shared/database/prisma.service';
 
 // Opt-in real PostgreSQL tests. Only OCR is replaced with synthetic extraction.
@@ -262,6 +263,60 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     }
   });
 
+  it('offers a same-name product that differs only in pack wording, blank pack, maker or kind, and lets staff use it without a duplicate (#316, #318)', async () => {
+    const make = (name: string, data: Record<string, unknown>) => prisma.drug.create({ data: { branchId, name, manufacturerName: 'Rega Pharma', packSizeLabel: '30 ml', price: 559, type: 'cosmetic', category: 'Skin care', ...data } });
+    const saved = { blank: await make('Rega Np Serum', { packSizeLabel: '' }), other: await make('Anaboom Pro Serum', { packSizeLabel: '60 ml' }), kind: await make('Kind Serum', { type: 'allopathy', composition1: 'Niacinamide', dosageForm: 'Serum', strength: '5%' }), maker: await make('Maker Serum', {}) };
+    try {
+      const line = (productName: string, overrides: Record<string, unknown> = {}) => ({ ...draft.items[0], productName, manufacturer: '', packSize: '30ML', packUnitType: 'Bottle', hsnCode: '33049930', mrp: 559, ...overrides });
+      const lines = [line('REGA NP SERUM'), line('ANABOOM PRO SERUM', { packSize: '30ML' }), line('ANABOOM PRO SERUM', { packSize: '60 Ml', productKind: 'MEDICINE' }), line('KIND SERUM', { productKind: 'COSMETIC' }), line('MAKER SERUM', { manufacturer: 'Rega Labs' })];
+      const { matches } = await service.suggestMasterMatches(lines, branchId);
+      expect(matches.map(match => match.catalogueResolution.state)).toEqual(['missing', 'missing', 'ready', 'ready', 'missing']);
+      expect(matches[0].candidates[0]).toMatchObject({ drug: { id: saved.blank.id }, sameName: true, differences: ['Pack: saved product has none recorded, bill says 30ML'] });
+      expect(matches[1].candidates[0]).toMatchObject({ drug: { id: saved.other.id }, sameName: true, differences: ['Pack: bill 30ML, saved 60 ml'], mismatches: ['Pack sizes or types differ'] });
+      expect(matches[4].candidates[0]).toMatchObject({ drug: { id: saved.maker.id }, sameName: true, differences: ['Maker: bill Rega Labs, saved Rega Pharma'] });
+      const confirmed = await service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: saved.blank.id, item: lines[0] }, branchId, userId, true);
+      expect(confirmed.linePatch).toMatchObject({ productName: 'Rega Np Serum', packSize: '30ML', recordPackOnProduct: saved.blank.id });
+      expect((await prisma.drug.findUniqueOrThrow({ where: { id: saved.blank.id } })).packSizeLabel).toBe('');
+      await expect(service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: saved.other.id, item: lines[1] }, branchId)).rejects.toMatchObject({ response: { code: 'PURCHASE_PRODUCT_MISMATCH' } });
+      await expect(service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: saved.kind.id, item: lines[3] }, branchId)).resolves.toMatchObject({ drug: { id: saved.kind.id } });
+      expect(await prisma.drug.count({ where: { branchId, name: { in: ['Rega Np Serum', 'Anaboom Pro Serum', 'Kind Serum', 'Maker Serum'] } } })).toBe(4);
+    } finally {
+      await prisma.drug.deleteMany({ where: { id: { in: Object.values(saved).map(drug => drug.id) } } });
+    }
+  });
+
+  it('records the bill pack on a saved product with none only when the bill is saved, as a pack that reads like the bill pack (#316, #318)', async () => {
+    const product = await prisma.drug.create({ data: { branchId, name: 'Gm Cream Np', manufacturerName: 'Rega Pharma', packSizeLabel: '', price: 120, type: 'cosmetic', category: 'Skin care' } });
+    const packOnProduct = async () => (await prisma.drug.findUniqueOrThrow({ where: { id: product.id } })).packSizeLabel;
+    const state = async (line: any) => (await service.suggestMasterMatches([line], branchId)).matches[0].catalogueResolution.state;
+    try {
+      const bill = { ...draft.items[0], productName: 'GM CREAM NP', manufacturer: '', packSize: '20', packUnitType: 'GM', mrp: 120 };
+      expect(await state(bill)).toBe('missing');
+      const confirmed = await service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: product.id, item: bill }, branchId, userId, true);
+      const line = { ...bill, ...confirmed.linePatch };
+      expect(line).toMatchObject({ productName: 'Gm Cream Np', manufacturer: 'Rega Pharma', packSize: '20', recordPackOnProduct: product.id });
+      expect(await packOnProduct()).toBe('');
+      expect(await state(line)).toBe('ready');
+      expect(await state({ ...line, recordPackOnProduct: undefined })).toBe('missing');
+
+      const saved = { ...draft, items: [line] };
+      await expect(service.createDraft(saved, branchId, userId, false, undefined, false)).rejects.toMatchObject({ status: 403 });
+      expect(await packOnProduct()).toBe('');
+      await service.createDraft({ ...draft, invoiceNumber: 'taken', items: [{ ...draft.items[0], batchNumber: 'other' }] }, branchId, userId);
+      await expect(service.createDraft({ ...saved, invoiceNumber: 'taken' }, branchId, userId, false, undefined, true)).rejects.toBeDefined();
+      expect(await packOnProduct()).toBe('');
+
+      const created = await service.createDraft(saved, branchId, userId, false, undefined, true);
+      expect(created.items).toHaveLength(1);
+      expect(await packOnProduct()).toBe('20 GM');
+      expect(await state({ ...line, recordPackOnProduct: undefined })).toBe('ready');
+      await expect((service as any).resolvePurchaseLineDrug(prisma, { ...created.items[0], lineNumber: 1 }, branchId)).resolves.toMatchObject({ id: product.id });
+      expect(await prisma.auditLog.count({ where: { entity: 'PurchaseProductMatch', entityId: product.id, action: 'PACK_RECORDED' } })).toBe(1);
+    } finally {
+      await prisma.drug.deleteMany({ where: { id: product.id } });
+    }
+  });
+
   it('still matches a saved name with a micro sign, a sharp s or a no-break space when the invoice prints the same text, as before', async () => {
     const make = (name: string) => prisma.drug.create({ data: { branchId, name, manufacturerName: 'Sidac Pharma', packSizeLabel: '100 g', price: 120,
       composition1: 'Urea', category: 'Skin care', dosageForm: 'Cream', strength: '10%' } });
@@ -346,6 +401,100 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     const batches = await prisma.inventoryItem.findMany({ where: { batchNumber: draft.items[0].batchNumber } });
     expect(batches).toHaveLength(1);
     expect(batches[0].currentStock).toBe(24);
+  });
+
+  describe('a product received under different spellings of one stock unit', () => {
+    const post = async (productName: string, packUnitType: string, batchNumber: string, packSize = '60 ML') => {
+      const invoice = await service.createDraft({ ...draft, invoiceNumber: randomUUID(), items: [{
+        ...draft.items[0], productName, manufacturer: 'Synthetic Pharma', packSize, packUnitType, batchNumber,
+      }] }, branchId, userId);
+      const result = await service.processInvoice(invoice.id, branchId, userId);
+      expect([result.automation.status, result.automation.issues]).toEqual(['STOCK_COMMITTED', []]);
+      return invoice.id;
+    };
+    const newDrug = (name: string, packSizeLabel: string, dosageForm: string) => prisma.drug.create({ data: { branchId, name,
+      manufacturerName: 'Synthetic Pharma', packSizeLabel, price: 150, composition1: 'Synthetic', category: dosageForm, dosageForm, strength: '1%',
+    } });
+    const newSyrup = (name: string) => newDrug(name, '60 ML', 'Syrup');
+    const batch = (batchNumber: string) => prisma.inventoryItem.findFirstOrThrow({ where: { batchNumber } });
+
+    it.each(['SYP', 'syrup', 'Bottles', 'bottle'])('lets a Bottle-anchored prescription see a batch received as %s', async (spelling) => {
+      const name = `Synthetic Syrup ${randomUUID()}`;
+      await newSyrup(name);
+      const [first, second] = [randomUUID(), randomUUID()];
+      await post(name, 'Bottle', first);
+      const invoiceId = await post(name, spelling, second);
+
+      const resolved = await resolvePrescriptionInventory(prisma, { drugName: name, inventoryItemId: (await batch(first)).id }, branchId);
+      expect(resolved!.batches.map((row: any) => [row.batchNumber, row.currentStock]).sort()).toEqual([[first, 12], [second, 12]].sort());
+      expect([(await batch(first)).packUnit, (await batch(second)).packUnit]).toEqual(['Bottle', 'Bottle']);
+      expect((await prisma.pharmacyPurchaseInvoiceItem.findFirstOrThrow({ where: { purchaseInvoiceId: invoiceId } })).packUnitType).toBe(spelling);
+    });
+
+    it('keeps the label of an existing batch that a later delivery spells differently', async () => {
+      const name = `Synthetic Syrup ${randomUUID()}`;
+      await newSyrup(name);
+      const shared = randomUUID();
+      await post(name, 'Bottle', shared);
+      await post(name, 'syrup', shared);
+      expect(await batch(shared)).toMatchObject({ unit: 'BOTTLES', packUnit: 'Bottle', currentStock: 24 });
+
+      await prisma.inventoryItem.update({ where: { id: (await batch(shared)).id }, data: { packUnit: 'SYP' } });
+      await post(name, 'Bottle', shared);
+      expect(await batch(shared)).toMatchObject({ unit: 'BOTTLES', packUnit: 'SYP', currentStock: 36 });
+    });
+
+    const legacyBatch = async (name: string, packUnitType: string, packUnit: string, packSize?: string) => {
+      const batchNumber = randomUUID();
+      await post(name, packUnitType, batchNumber, packSize);
+      await prisma.inventoryItem.update({ where: { id: (await batch(batchNumber)).id }, data: { packUnit } });
+      return batchNumber;
+    };
+    const seenFrom = async (name: string, anchor: string) => (await resolvePrescriptionInventory(prisma,
+      { drugName: name, inventoryItemId: (await batch(anchor)).id }, branchId))!.batches.map((row: any) => row.batchNumber).sort();
+
+    it.each(['Tablet', 'Tablets'])('keeps a delivery received as %s in the same pack group as a legacy Tablet batch', async (spelling) => {
+      const name = `Synthetic Tablet ${randomUUID()}`;
+      await newDrug(name, '10', 'Tablet');
+      const legacy = await legacyBatch(name, 'Tablet', 'Tablet', '10');
+      const delivered = randomUUID();
+      await post(name, spelling, delivered, '10');
+
+      expect([(await batch(legacy)).unit, (await batch(delivered)).unit]).toEqual(['PIECES', 'PIECES']);
+      expect((await batch(delivered)).packUnit).toBe('Tablet');
+      expect(await seenFrom(name, legacy)).toEqual([legacy, delivered].sort());
+    });
+
+    it('keeps a Bottle delivery in the same pack group as a legacy SYP batch', async () => {
+      const name = `Synthetic Syrup ${randomUUID()}`;
+      await newSyrup(name);
+      const legacy = await legacyBatch(name, 'Bottle', 'SYP');
+      const delivered = randomUUID();
+      await post(name, 'Bottle', delivered);
+
+      expect((await batch(delivered)).packUnit).toBe('SYP');
+      expect(await seenFrom(name, legacy)).toEqual([legacy, delivered].sort());
+    });
+
+    it('labels the first batch of a product with the table label', async () => {
+      const name = `Synthetic Syrup ${randomUUID()}`;
+      await newSyrup(name);
+      const first = randomUUID();
+      await post(name, 'SYP', first);
+      expect(await batch(first)).toMatchObject({ unit: 'BOTTLES', packUnit: 'Bottle' });
+    });
+
+    it('keeps a delivery visible to a prescription saved against a legacy batch that has since been archived', async () => {
+      const name = `Synthetic Tablet ${randomUUID()}`;
+      await newDrug(name, '10', 'Tablet');
+      const legacy = await legacyBatch(name, 'Tablet', 'Tablet', '10');
+      await prisma.inventoryItem.update({ where: { id: (await batch(legacy)).id }, data: { status: 'INACTIVE' } });
+      const delivered = randomUUID();
+      await post(name, 'Tablet', delivered, '10');
+
+      expect((await batch(delivered)).packUnit).toBe('Tablet');
+      expect(await seenFrom(name, legacy)).toEqual([delivered]);
+    });
   });
 
   it('rolls back review and inventory writes if the stock transaction fails', async () => {

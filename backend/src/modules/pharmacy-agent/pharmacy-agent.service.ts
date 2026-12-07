@@ -208,6 +208,7 @@ const PROPOSAL_REVIEWED_ELSEWHERE =
 const MAX_ACTIVE_AGENT_THREADS = 12;
 const MAX_HISTORY_AGENT_THREADS = 30;
 const DEFAULT_CODEX_STATUS_CACHE_MS = 60_000;
+const CODEX_RUN_FAILED = 'The embedded Codex run could not complete.';
 
 @Injectable()
 export class PharmacyAgentService implements OnModuleInit {
@@ -626,14 +627,14 @@ export class PharmacyAgentService implements OnModuleInit {
         runId: run.id,
       };
       proposalCount = proposals.length;
-    } catch (error: any) {
-      this.logger.error(`Agent run failed: ${error?.message || error}`);
+    } catch (error) {
+      this.logger.error(`Agent run ${run.id} failed.`);
       const failed = await prisma.pharmacyAgentRun.updateMany({
         where: { id: run.id, status: 'RUNNING' },
         data: {
           status: 'FAILED',
           completedAt: new Date(),
-          error: String(error?.message || error).slice(0, 2000),
+          error: CODEX_RUN_FAILED,
         },
       });
       if (failed.count === 0) throw error;
@@ -642,9 +643,8 @@ export class PharmacyAgentService implements OnModuleInit {
           sessionId: session.id,
           branchId: user.branchId,
           role: 'ASSISTANT',
-          content:
-            'The embedded Codex run could not complete. Check the server Codex login/status and try again. No database changes were made.',
-          structured: { error: String(error?.message || error).slice(0, 500) },
+          content: `${CODEX_RUN_FAILED} Check the server Codex login/status and try again. No database changes were made.`,
+          structured: { error: CODEX_RUN_FAILED },
         },
       });
       return {
@@ -1257,7 +1257,7 @@ export class PharmacyAgentService implements OnModuleInit {
       '-',
     ];
 
-    const { stdout, stderr, exitCode } = await this.spawnWithInput(
+    const { stdout, exitCode } = await this.spawnWithInput(
       codex,
       args,
       prompt,
@@ -1265,9 +1265,7 @@ export class PharmacyAgentService implements OnModuleInit {
     );
 
     if (exitCode !== 0) {
-      throw new ServiceUnavailableException(
-        `Codex exited with ${exitCode}: ${stderr || stdout}`.slice(0, 1000),
-      );
+      throw new ServiceUnavailableException(`Codex exited with ${exitCode}.`);
     }
 
     const outputText =

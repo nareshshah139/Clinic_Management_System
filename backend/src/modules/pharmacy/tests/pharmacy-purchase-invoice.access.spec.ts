@@ -193,6 +193,22 @@ describe('Purchase invoice access through HTTP', () => {
     expect(service.extractDraftFromDocument).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])('tells every route that can record a pack on a saved product whether the caller may edit products (%p)', async editProduct => {
+    userPermissions = ['inventory:po:create'];
+    const asCaller = () => service.capabilities.mockResolvedValueOnce({ read: true, create: true, review: false, commit: false, automate: false, editProduct });
+    const http = () => request(app.getHttpServer());
+    asCaller();
+    await http().post('/pharmacy/purchase-invoices/drafts').send({ items: [] }).expect(201);
+    expect(service.createDraft).toHaveBeenCalledWith({ items: [] }, 'branch-1', 'staff-1', true, undefined, editProduct);
+    asCaller();
+    await http().patch('/pharmacy/purchase-invoices/drafts/draft-1').send({ items: [] }).expect(200);
+    expect(service.updateDraft).toHaveBeenCalledWith('draft-1', { items: [] }, 'branch-1', 'staff-1', true, editProduct);
+    asCaller();
+    const confirmation = { action: 'MATCH_EXISTING', drugId: 'drug-1', item: {} };
+    await http().post('/pharmacy/purchase-invoices/master-confirmations').send(confirmation).expect(201);
+    expect(service.confirmMasterRecord).toHaveBeenCalledWith(confirmation, 'branch-1', 'staff-1', editProduct);
+  });
+
   it('keeps Pharmacist explicit purchase permissions working', async () => {
     role = UserRole.PHARMACIST;
     userPermissions = ['pharmacy:purchase-invoice:create'];
