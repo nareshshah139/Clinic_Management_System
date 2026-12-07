@@ -2602,6 +2602,7 @@ export class PharmacyPurchaseInvoiceService {
     ];
     const itemsRaw = Array.isArray(raw?.items) ? raw.items : [];
     const billGst = this.billGstRates(raw, itemsRaw);
+    if (billGst) flags.push('gst_rate_inferred_from_bill_total');
     const items = itemsRaw.map((item, index) =>
       this.normalizeExtractedPurchaseLine(item, index + 1, billGst),
     );
@@ -2737,16 +2738,13 @@ export class PharmacyPurchaseInvoiceService {
     }
     const split = (this.optionalMoney(raw?.totalCgst) ?? 0) + (this.optionalMoney(raw?.totalSgst) ?? 0);
     const integrated = this.optionalMoney(raw?.totalIgst) ?? 0;
-    const printedGst =
-      this.optionalMoney(raw?.totalGst) ??
-      (this.money(split + integrated) ||
-        this.sum(itemsRaw, (item) => this.optionalMoney(item?.gstAmount ?? item?.taxAmount) ?? 0));
+    if ((split > 0) === (integrated > 0)) return undefined;
     const taxable = this.sum(itemsRaw, (item) => this.optionalMoney(item?.taxableAmount ?? item?.taxableValue) ?? 0);
     const slabs = STANDARD_GST_SLABS.filter(
-      (slab) => slab > 0 && this.withinTolerance((taxable * slab) / 100, printedGst),
+      (slab) => slab > 0 && this.withinTolerance((taxable * slab) / 100, split + integrated),
     );
-    if (printedGst <= 0 || slabs.length !== 1) return undefined;
-    return integrated > 0 && split === 0
+    if (slabs.length !== 1) return undefined;
+    return integrated > 0
       ? { cgstPercent: 0, sgstPercent: 0, igstPercent: slabs[0] }
       : { cgstPercent: this.money(slabs[0] / 2), sgstPercent: this.money(slabs[0] / 2), igstPercent: 0 };
   }
