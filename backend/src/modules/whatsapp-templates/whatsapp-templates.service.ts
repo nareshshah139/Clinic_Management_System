@@ -224,7 +224,9 @@ export class WhatsAppTemplatesService {
       where: { id: templateId, branchId },
     });
     if (!tpl) throw new NotFoundException('Template not found');
-    this.assertCanWrite(tpl, requesterId, isAdminOrOwner, 'send test for');
+    if (!isAdminOrOwner && tpl.ownerId && tpl.ownerId !== requesterId) {
+      throw new ForbiddenException('Not allowed to send test for this template');
+    }
     const hydrated = this.hydrate(tpl);
     const components = this.buildTemplateComponents(hydrated.variables, variables || {});
     await this.notifications.sendWhatsApp({
@@ -298,7 +300,7 @@ export class WhatsAppTemplatesService {
     template: { ownerId: string | null },
     requesterId: string,
     isAdminOrOwner: boolean,
-    action: 'edit' | 'delete' | 'send test for',
+    action: 'edit' | 'delete',
   ) {
     if (isAdminOrOwner) return;
     if (!template.ownerId || template.ownerId !== requesterId) {

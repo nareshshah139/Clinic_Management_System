@@ -30,7 +30,7 @@ const USER_WRITES = [
   ['patch', '/users/target/permissions', { permissions: ['all'] }],
   ['patch', '/users/target/status', { status: 'INACTIVE' }],
 ] as const;
-const OWNER_ONLY_WRITES = [
+const CLINIC_SETUP_WRITES = [
   ['post', '/users/branches', { name: 'New branch', address: '1 Road' }],
   ['patch', '/users/branches/branch', { name: 'Renamed branch' }],
   ['post', '/users/permissions', { name: 'x.read', resource: 'x', action: 'read' }],
@@ -184,20 +184,18 @@ describe('/users access control', () => {
     });
   });
 
-  it.each(OWNER_ONLY_WRITES)('lets only the owner %s %s', async (method, path, body) => {
-    const res = await send(method, path, 'owner', body);
-    expect({ status: res.status, body: res.body }).toEqual({ status: method === 'post' ? 201 : 200, body: expect.anything() });
-    expect(writes().length).toBeGreaterThan(0);
-    jest.clearAllMocks();
-    for (const caller of ['admin', 'doctor']) {
-      expect((await send(method, path, caller, body)).status).toBe(403);
-      expect(writes()).toEqual([]);
-    }
-  });
+  describe.each(MANAGERS)('%s', (manager) => {
+    it.each(CLINIC_SETUP_WRITES)('may %s %s', async (method, path, body) => {
+      const res = await send(method, path, manager, body);
+      expect({ status: res.status, body: res.body }).toEqual({ status: method === 'post' ? 201 : 200, body: expect.anything() });
+      expect(writes().length).toBeGreaterThan(0);
+    });
 
-  it.each(['admin', 'doctor'])('forbids %s from deleting a branch without a write', async (caller) => {
-    await send(DELETE_BRANCH[0], DELETE_BRANCH[1], caller).expect(403);
-    expect(writes()).toEqual([]);
+    it('is refused a branch delete while the branch still has staff, without a write', async () => {
+      const res = await send(DELETE_BRANCH[0], DELETE_BRANCH[1], manager);
+      expect({ status: res.status, message: res.body.message }).toEqual({ status: 400, message: 'Cannot delete branch with existing users' });
+      expect(writes()).toEqual([]);
+    });
   });
 
   it('returns a conflict when a permission is renamed to an existing name', async () => {
@@ -211,7 +209,7 @@ describe('/users access control', () => {
   });
 
   describe.each(NON_MANAGERS)('%s', (staff) => {
-    it.each([...USER_WRITES, ...OWNER_ONLY_WRITES, DELETE_BRANCH])('is forbidden from %s %s without a write', async (method, path, body) => {
+    it.each([...USER_WRITES, ...CLINIC_SETUP_WRITES, DELETE_BRANCH])('is forbidden from %s %s without a write', async (method, path, body) => {
       const res = await send(method, path, staff, body);
       expect(res.status).toBe(403);
       expect(writes()).toEqual([]);

@@ -228,12 +228,6 @@ describe('WhatsAppTemplatesService', () => {
         expect(prisma.whatsAppTemplate.delete).not.toHaveBeenCalled();
       });
 
-      it('refuses a doctor a test send and sends nothing', async () => {
-        const { svc } = setup(ownerId);
-        await expect(testSend(svc, doctor)).rejects.toBeInstanceOf(ForbiddenException);
-        expect(mockNotifications.sendWhatsApp).not.toHaveBeenCalled();
-      });
-
       it('lets an admin edit, delete and test-send it', async () => {
         const { prisma, svc } = setup(ownerId);
         await expect(update(svc, admin)).resolves.toMatchObject({ name: 'renamed' });
@@ -242,6 +236,18 @@ describe('WhatsAppTemplatesService', () => {
         expect(prisma.whatsAppTemplate.delete).toHaveBeenCalledWith({ where: { id: 'tpl-1' } });
         expect(mockNotifications.sendWhatsApp).toHaveBeenCalledTimes(1);
       });
+    });
+
+    it('lets a doctor test-send a branch-level template', async () => {
+      const { svc } = setup(null);
+      await expect(testSend(svc, doctor)).resolves.toEqual({ success: true });
+      expect(mockNotifications.sendWhatsApp).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses a doctor a test send of another doctor's template and sends nothing", async () => {
+      const { svc } = setup('doctor-2');
+      await expect(testSend(svc, doctor)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(mockNotifications.sendWhatsApp).not.toHaveBeenCalled();
     });
 
     it("lets a doctor edit, delete and test-send the doctor's own template", async () => {
@@ -327,13 +333,13 @@ describe('WhatsAppTemplatesService', () => {
       },
     );
 
-    it('forbids a doctor from sending a branch template', async () => {
+    it('allows a doctor to send a branch template', async () => {
       const { controller } = templateAccess(null);
 
       await expect(
         controller.sendTest('tpl-1', { to: '+18005550199' }, doctor),
-      ).rejects.toThrow(ForbiddenException);
-      expect(mockNotifications.sendWhatsApp).not.toHaveBeenCalled();
+      ).resolves.toEqual({ success: true });
+      expect(mockNotifications.sendWhatsApp).toHaveBeenCalledTimes(1);
     });
   });
 });

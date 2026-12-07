@@ -99,7 +99,7 @@ export class UsersController {
 
   // Branch Management Endpoints
   @Post('branches')
-  @Roles(UserRole.OWNER)
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
   createBranch(@Body() createBranchDto: CreateBranchDto) {
     return this.usersService.createBranch(createBranchDto);
   }
@@ -115,20 +115,20 @@ export class UsersController {
   }
 
   @Patch('branches/:id')
-  @Roles(UserRole.OWNER)
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
   updateBranch(@Param('id') id: string, @Body() updateBranchDto: UpdateBranchDto, @Request() req: AuthenticatedRequest) {
     return this.usersService.updateBranch(id, updateBranchDto, req.user);
   }
 
   @Delete('branches/:id')
-  @Roles(UserRole.OWNER)
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
   deleteBranch(@Param('id') id: string, @Request() req: AuthenticatedRequest) {
     return this.usersService.deleteBranch(id, req.user);
   }
 
   // Permission Management Endpoints
   @Post('permissions')
-  @Roles(UserRole.OWNER)
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
   createPermission(@Body() createPermissionDto: CreatePermissionDto) {
     return this.usersService.createPermission(createPermissionDto);
   }
@@ -144,20 +144,20 @@ export class UsersController {
   }
 
   @Patch('permissions/:id')
-  @Roles(UserRole.OWNER)
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
   updatePermission(@Param('id') id: string, @Body() updatePermissionDto: UpdatePermissionDto) {
     return this.usersService.updatePermission(id, updatePermissionDto);
   }
 
   @Delete('permissions/:id')
-  @Roles(UserRole.OWNER)
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
   deletePermission(@Param('id') id: string) {
     return this.usersService.deletePermission(id);
   }
 
   // Role Management Endpoints
   @Post('roles')
-  @Roles(UserRole.OWNER)
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
   createRole(@Body() createRoleDto: CreateRoleDto) {
     return this.usersService.createRole(createRoleDto);
   }
@@ -173,13 +173,13 @@ export class UsersController {
   }
 
   @Patch('roles/:id')
-  @Roles(UserRole.OWNER)
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
   updateRole(@Param('id') id: string, @Body() updateRoleDto: UpdateRoleDto) {
     return this.usersService.updateRole(id, updateRoleDto);
   }
 
   @Delete('roles/:id')
-  @Roles(UserRole.OWNER)
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
   deleteRole(@Param('id') id: string) {
     return this.usersService.deleteRole(id);
   }

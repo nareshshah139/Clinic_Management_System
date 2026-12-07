@@ -327,7 +327,7 @@ describe('WhatsApp templates through the real service over HTTP', () => {
     expect(rows.get(created.body.id)!.contentHtml).toMatch(/^<b>Hello<\/b><br\s*\/?>open$/);
   });
 
-  it('keeps a branch template out of a doctor’s hands and in an admin’s', async () => {
+  it('lets a doctor test-send a branch template but keeps edits and deletes with an admin', async () => {
     user = admin;
     const branch = await http().post('/whatsapp/templates').send({ ...body, ownerScope: 'BRANCH' }).expect(201);
     expect(branch.body.ownerId).toBeNull();
@@ -335,8 +335,8 @@ describe('WhatsApp templates through the real service over HTTP', () => {
     user = doctor;
     await http().patch(`/whatsapp/templates/${branch.body.id}`).send({ name: 'Hijacked', contentHtml: hostile }).expect(403);
     await http().delete(`/whatsapp/templates/${branch.body.id}`).expect(403);
-    await http().post(`/whatsapp/templates/${branch.body.id}/test`).send({ to: '+12025550123' }).expect(403);
     expect(rows.get(branch.body.id)).toMatchObject({ name: 'Hello' });
+    await http().post(`/whatsapp/templates/${branch.body.id}/test`).send({ to: '+12025550123' }).expect(201);
 
     user = admin;
     await http().patch(`/whatsapp/templates/${branch.body.id}`).send({ name: 'Renamed' }).expect(200);

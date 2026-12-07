@@ -31,7 +31,7 @@ const SECTION_LABELS: Record<SectionId, string> = {
 
 const DOCTOR_SECTIONS: SectionId[] = ['appearance', 'signature', 'availability', 'whatsapp', 'password'];
 const STAFF_SECTIONS: SectionId[] = ['appearance', 'password'];
-const OWNER_SECTIONS: SectionId[] = ['appearance', 'clinic', 'password'];
+const CLINIC_ADMIN_SECTIONS: SectionId[] = ['appearance', 'clinic', 'password'];
 
 function listOf(names: string[]) {
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
@@ -46,8 +46,8 @@ export function SettingsDialog() {
 
   const role = String(user?.role || '').toUpperCase();
   const isDoctor = role === UserRole.DOCTOR;
-  const isOwner = role === UserRole.OWNER;
-  const sections = isDoctor ? DOCTOR_SECTIONS : isOwner ? OWNER_SECTIONS : STAFF_SECTIONS;
+  const isClinicAdmin = role === UserRole.OWNER || role === UserRole.ADMIN;
+  const sections = isDoctor ? DOCTOR_SECTIONS : isClinicAdmin ? CLINIC_ADMIN_SECTIONS : STAFF_SECTIONS;
 
   const track = useMemo(() => {
     const setter = (id: SectionId) => (dirty: boolean) =>
@@ -101,7 +101,7 @@ export function SettingsDialog() {
             <TabsContent value="appearance" forceMount>
               <ColourThemeSetting />
             </TabsContent>
-            {isOwner && (
+            {isClinicAdmin && (
               <TabsContent value="clinic" forceMount>
                 <ClinicDetailsForm onDirtyChange={track.clinic} />
               </TabsContent>

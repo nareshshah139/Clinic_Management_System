@@ -141,14 +141,14 @@ describe('branch edits stay inside the caller’s own clinic branch, over HTTP',
   });
 
   describe('roles', () => {
-    it('lets OWNER edit their own branch', async () => {
-      await as('OWNER').patch('/users/branches/branch-1', { phone: '9999999999' }).expect(200);
+    it.each(['OWNER', 'ADMIN', 'DOCTOR'])('lets %s edit their own branch', async (role) => {
+      await as(role).patch('/users/branches/branch-1', { phone: '9999999999' }).expect(200);
 
       expect(branches['branch-1']).toMatchObject({ phone: '9999999999' });
-      expect(audit[0]).toMatchObject({ userId: 'OWNER-user', action: 'BRANCH_UPDATED' });
+      expect(audit[0]).toMatchObject({ userId: `${role}-user`, action: 'BRANCH_UPDATED' });
     });
 
-    it.each(['ADMIN', 'DOCTOR', 'MANAGER', 'NURSE', 'RECEPTION', 'PHARMACIST', 'ACCOUNTANT', 'LAB_TECH', 'PATIENT'])('keeps %s from editing or deleting any branch', async (role) => {
+    it.each(['MANAGER', 'NURSE', 'RECEPTION', 'PHARMACIST', 'ACCOUNTANT', 'LAB_TECH', 'PATIENT'])('keeps %s from editing or deleting any branch', async (role) => {
       await as(role).patch('/users/branches/branch-1', { phone: '9999999999' }).expect(403);
       await as(role).delete('/users/branches/branch-1').expect(403);
 
