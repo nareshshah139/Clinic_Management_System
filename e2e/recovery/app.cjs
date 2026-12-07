@@ -21,6 +21,13 @@ req("ts-node").register({
   project: path.join(root, "backend/tsconfig.json"),
 });
 const source = (name) => require(path.join(root, "backend/src", name));
+const sourceClass = (name) => {
+  const found = Object.values(source(name)).filter(
+    (value) => typeof value === "function" && /^class\b/.test(Function.prototype.toString.call(value)),
+  );
+  if (found.length !== 1) throw Error(`Expected one exported class in ${name}`);
+  return found[0];
+};
 const { Module } = req("@nestjs/common");
 const { NestFactory, APP_GUARD, APP_INTERCEPTOR } = req("@nestjs/core");
 const { ConfigModule } = req("@nestjs/config");
@@ -49,18 +56,16 @@ Module({
       "inventory/inventory",
       "users/users",
       "reports/reports",
-    ].map((name) => Object.values(source(`modules/${name}.module`))[0]),
+    ].map((name) => sourceClass(`modules/${name}.module`)),
   ],
   providers: [
     ...["jwt-auth", "roles", "permissions"].map((name) => ({
       provide: APP_GUARD,
-      useClass: Object.values(source(`shared/guards/${name}.guard`))[0],
+      useClass: sourceClass(`shared/guards/${name}.guard`),
     })),
     ...["request-context", "idempotency"].map((name) => ({
       provide: APP_INTERCEPTOR,
-      useClass: Object.values(
-        source(`shared/interceptors/${name}.interceptor`),
-      )[0],
+      useClass: sourceClass(`shared/interceptors/${name}.interceptor`),
     })),
   ],
 })(RecoveryModule);
