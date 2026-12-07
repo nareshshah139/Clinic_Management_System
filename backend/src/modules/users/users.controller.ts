@@ -17,8 +17,8 @@ import { UserRole } from '@prisma/client';
  * return 403 without writing for every role except OWNER, ADMIN and DOCTOR. OWNER MUST succeed
  * for any role; ADMIN only when the user's current and requested role are below ADMIN; DOCTOR
  * only when they are below DOCTOR. Every other attempt, including one on the caller's own record,
- * MUST return 403 without writing. Every branch, permission and role write MUST succeed only for
- * OWNER and return 403 without writing for every other role. Editing or deleting a branch MUST be
+ * MUST return 403 without writing. Every branch, permission and role write MUST be open to OWNER,
+ * ADMIN and DOCTOR and return 403 without writing for every other role. Editing or deleting a branch MUST be
  * limited to the caller's own branch; any other branch answers 404 without a write.
  */
 const MANAGE = [UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR];
@@ -99,7 +99,7 @@ export class UsersController {
 
   // Branch Management Endpoints
   @Post('branches')
-  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
+  @Roles(...MANAGE)
   createBranch(@Body() createBranchDto: CreateBranchDto) {
     return this.usersService.createBranch(createBranchDto);
   }
@@ -115,20 +115,20 @@ export class UsersController {
   }
 
   @Patch('branches/:id')
-  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
+  @Roles(...MANAGE)
   updateBranch(@Param('id') id: string, @Body() updateBranchDto: UpdateBranchDto, @Request() req: AuthenticatedRequest) {
     return this.usersService.updateBranch(id, updateBranchDto, req.user);
   }
 
   @Delete('branches/:id')
-  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
+  @Roles(...MANAGE)
   deleteBranch(@Param('id') id: string, @Request() req: AuthenticatedRequest) {
     return this.usersService.deleteBranch(id, req.user);
   }
 
   // Permission Management Endpoints
   @Post('permissions')
-  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
+  @Roles(...MANAGE)
   createPermission(@Body() createPermissionDto: CreatePermissionDto) {
     return this.usersService.createPermission(createPermissionDto);
   }
@@ -144,20 +144,20 @@ export class UsersController {
   }
 
   @Patch('permissions/:id')
-  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
+  @Roles(...MANAGE)
   updatePermission(@Param('id') id: string, @Body() updatePermissionDto: UpdatePermissionDto) {
     return this.usersService.updatePermission(id, updatePermissionDto);
   }
 
   @Delete('permissions/:id')
-  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
+  @Roles(...MANAGE)
   deletePermission(@Param('id') id: string) {
     return this.usersService.deletePermission(id);
   }
 
   // Role Management Endpoints
   @Post('roles')
-  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
+  @Roles(...MANAGE)
   createRole(@Body() createRoleDto: CreateRoleDto) {
     return this.usersService.createRole(createRoleDto);
   }
@@ -173,13 +173,13 @@ export class UsersController {
   }
 
   @Patch('roles/:id')
-  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
+  @Roles(...MANAGE)
   updateRole(@Param('id') id: string, @Body() updateRoleDto: UpdateRoleDto) {
     return this.usersService.updateRole(id, updateRoleDto);
   }
 
   @Delete('roles/:id')
-  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.DOCTOR)
+  @Roles(...MANAGE)
   deleteRole(@Param('id') id: string) {
     return this.usersService.deleteRole(id);
   }

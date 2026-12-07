@@ -204,7 +204,7 @@ describe('/users access control', () => {
       { code: 'P2002', clientVersion: Prisma.prismaVersion.client, meta: { target: ['name'] } },
     ));
 
-    const res = await send('patch', '/users/permissions/perm', 'owner', { name: 'users:read' }).expect(409);
+    const res = await send('patch', '/users/permissions/perm', 'admin', { name: 'users:read' }).expect(409);
     expect(res.body.message).toBe('Permission with this name already exists');
   });
 

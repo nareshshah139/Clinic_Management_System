@@ -109,19 +109,38 @@ databaseTests('user role rank on PostgreSQL', () => {
       expect(await snapshot()).toEqual(before);
     });
 
-    it('cannot change global branches, roles or permissions', async () => {
-      const before = await snapshot();
-      await send('post', '/users/branches', caller, { name: 'Rogue', address: '1 Road' }).expect(403);
-      await send('patch', '/users/branches/branch', caller, { name: 'Rogue' }).expect(403);
-      await send('delete', '/users/branches/branch', caller).expect(403);
-      await send('post', '/users/roles', caller, { name: 'Rogue' }).expect(403);
-      await send('patch', '/users/roles/anything', caller, { description: 'Rogue' }).expect(403);
-      await send('delete', '/users/roles/anything', caller).expect(403);
-      await send('post', '/users/permissions', caller, { name: 'rogue', resource: 'x', action: 'y' }).expect(403);
-      await send('patch', '/users/permissions/perm', caller, { description: 'Rogue' }).expect(403);
-      await send('delete', '/users/permissions/perm', caller).expect(403);
-      expect(await snapshot()).toEqual(before);
+    it('may change branches, roles and permissions', async () => {
+      await send('post', '/users/branches', caller, { name: `Annex ${caller}`, address: '1 Road' }).expect(201);
+      await send('patch', '/users/branches/branch', caller, { phone: '9999999999' }).expect(200);
+      const role = await send('post', '/users/roles', caller, { name: `Auditor ${caller}` }).expect(201);
+      await send('patch', `/users/roles/${role.body.id}`, caller, { description: `Edited by ${caller}` }).expect(200);
+      const permission = await send('post', '/users/permissions', caller, { name: `audit:${caller}`, resource: 'audit', action: caller }).expect(201);
+      await send('patch', '/users/permissions/perm', caller, { description: `Edited by ${caller}` }).expect(200);
+
+      expect(await db.branch.findFirst({ where: { name: `Annex ${caller}` } })).not.toBeNull();
+      expect(await db.branch.findUniqueOrThrow({ where: { id: 'branch' } })).toMatchObject({ phone: '9999999999' });
+      expect(await db.role.findUniqueOrThrow({ where: { id: role.body.id } })).toMatchObject({ description: `Edited by ${caller}` });
+      expect(await db.permission.findUniqueOrThrow({ where: { id: 'perm' } })).toMatchObject({ description: `Edited by ${caller}` });
+
+      await send('delete', `/users/roles/${role.body.id}`, caller).expect(200);
+      await send('delete', `/users/permissions/${permission.body.id}`, caller).expect(200);
+      expect(await db.role.findUnique({ where: { id: role.body.id } })).toBeNull();
+      expect(await db.permission.findUnique({ where: { id: permission.body.id } })).toBeNull();
     });
+  });
+
+  it.each(['nurse', 'reception'] as const)('keeps %s from changing branches, roles or permissions', async (caller) => {
+    const before = await snapshot();
+    await send('post', '/users/branches', caller, { name: 'Rogue', address: '1 Road' }).expect(403);
+    await send('patch', '/users/branches/branch', caller, { name: 'Rogue' }).expect(403);
+    await send('delete', '/users/branches/branch', caller).expect(403);
+    await send('post', '/users/roles', caller, { name: 'Rogue' }).expect(403);
+    await send('patch', '/users/roles/anything', caller, { description: 'Rogue' }).expect(403);
+    await send('delete', '/users/roles/anything', caller).expect(403);
+    await send('post', '/users/permissions', caller, { name: 'rogue', resource: 'x', action: 'y' }).expect(403);
+    await send('patch', '/users/permissions/perm', caller, { description: 'Rogue' }).expect(403);
+    await send('delete', '/users/permissions/perm', caller).expect(403);
+    expect(await snapshot()).toEqual(before);
   });
 
   it('lets a manager edit their own profile and a lower-ranked user profile', async () => {

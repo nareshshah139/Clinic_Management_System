@@ -292,9 +292,10 @@ export class WhatsAppTemplatesService {
 
   /**
    * @cc [owner:nareshshah139,label:security] whatsapp-template-write-ownership
-   * Only an ADMIN or OWNER, or the user whose id equals the template's ownerId, MUST be able to edit,
-   * delete or test-send it. A branch-level template (no ownerId) is therefore writable by administrators
-   * only. Listing and reading templates are unaffected.
+   * Only an ADMIN or OWNER, or the user whose id equals the template's ownerId, MUST be able to edit
+   * or delete it. A branch-level template (no ownerId) is therefore writable by administrators only.
+   * Test-sending MUST follow the same rule except that any caller may test-send a branch-level
+   * template. Listing and reading templates are unaffected.
    */
   private assertCanWrite(
     template: { ownerId: string | null },
