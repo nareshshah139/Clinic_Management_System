@@ -16,7 +16,6 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import sharp from 'sharp';
-import * as XLSX from 'xlsx';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { UserRole } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
@@ -29,6 +28,11 @@ import { InventoryItemRequestService } from '../inventory/inventory-item-request
 import { ITEM_NAMING_INSTRUCTIONS, ITEM_NAMING_SCHEMA, nameProposedItem, ProposedItemNaming } from './proposed-item-naming';
 import { ReportsService } from '../reports/reports.service';
 import { userGrants } from '../../shared/access/permission-grants';
+import {
+  readCsvRows,
+  readXlsxRows,
+  rejectLegacyXls,
+} from '../../shared/spreadsheet/read-spreadsheet';
 import {
   CreatePharmacyAgentSessionDto,
   RejectPharmacyAgentProposalDto,
@@ -459,7 +463,7 @@ export class PharmacyAgentService implements OnModuleInit {
     const safeName = this.safeFileName(
       file.originalname || `attachment-${Date.now()}`,
     );
-    const diskName = `${Date.now()}-${randomUUID()}-${safeName}`;
+    const diskName = `${Date.now()}-${randomUUID()}.${kind}`;
     const storagePath = path.join(storageDir, diskName);
     await fs.writeFile(storagePath, file.buffer);
 
@@ -468,7 +472,10 @@ export class PharmacyAgentService implements OnModuleInit {
       storagePath,
       kind,
       storageDir,
-    );
+    ).catch(async (error) => {
+      await fs.rm(storagePath, { force: true });
+      throw error;
+    });
     const prisma = this.prisma as any;
     const attachment = await prisma.pharmacyAgentAttachment.create({
       data: {
@@ -1651,8 +1658,8 @@ export class PharmacyAgentService implements OnModuleInit {
   private detectAttachmentKind(file: Express.Multer.File) {
     const name = file.originalname || '';
     const mime = file.mimetype || '';
-    if (/\.(xlsx|xls)$/i.test(name)) return 'spreadsheet';
-    if (/\.csv$/i.test(name) || mime === 'text/csv') return 'spreadsheet';
+    rejectLegacyXls(name, '.xlsx or CSV');
+    if (/\.(xlsx|csv)$/i.test(name) || mime === 'text/csv') return 'spreadsheet';
     if (mime === 'application/pdf' || /\.pdf$/i.test(name)) return 'pdf';
     if (/^image\//i.test(mime)) return 'image';
     throw new BadRequestException(
@@ -1667,25 +1674,16 @@ export class PharmacyAgentService implements OnModuleInit {
     storageDir: string,
   ): Promise<{ summary: Record<string, unknown>; extractedText?: string }> {
     if (kind === 'spreadsheet') {
-      const workbook = XLSX.read(file.buffer, {
-        type: 'buffer',
-        cellDates: true,
-      });
-      const sheetName = workbook.SheetNames[0];
-      const rows = sheetName
-        ? XLSX.utils.sheet_to_json<Record<string, unknown>>(
-            workbook.Sheets[sheetName],
-            { defval: '', raw: false },
-          )
-        : [];
-      const columns = rows[0] ? Object.keys(rows[0]) : [];
+      const { sheetNames, rows } = await (/\.xlsx$/i.test(file.originalname || '')
+        ? readXlsxRows(file.buffer)
+        : readCsvRows(file.buffer));
       return {
         summary: {
-          sheetNames: workbook.SheetNames,
-          firstSheet: sheetName || null,
+          sheetNames,
+          firstSheet: sheetNames[0] || null,
           rowCount: rows.length,
-          columns,
-          sampleRows: rows.slice(0, 20),
+          columns: rows[0] ? Object.keys(rows[0]) : [],
+          sampleRows: rows.slice(0, 20).map((row) => ({ ...row })),
           truncated: rows.length > 20,
         },
       };

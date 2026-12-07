@@ -3,11 +3,11 @@ import { createHash, randomInt } from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { Prisma, UserStatus } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
+import { canManageRole } from '../../shared/guards/roles.guard';
 
 export const RESET_CODE_TTL_MS = 24 * 60 * 60 * 1000;
 /** No 0/O, 1/I/L, so a code read aloud or handwritten is unambiguous. */
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const ROLE_RANK: Record<string, number> = { OWNER: 3, ADMIN: 2, DOCTOR: 1 };
 const INVALID_CODE_MESSAGE = 'This reset code is invalid or has expired. Ask an admin for a new one.';
 
 const USABLE = { status: UserStatus.ACTIVE, isActive: true } as const;
@@ -37,9 +37,7 @@ export class PasswordResetService {
       select: { id: true, role: true },
     });
     if (!target) throw new NotFoundException('User not found');
-    const actorRank = ROLE_RANK[actor.role] ?? 0;
-    const targetRank = ROLE_RANK[target.role] ?? 0;
-    if (actorRank === 0 || (targetRank >= actorRank && actor.role !== 'OWNER')) {
+    if (!canManageRole(actor.role, target.role)) {
       throw new ForbiddenException('You cannot reset the password of a user at or above your role.');
     }
     return this.storeCode(target.id, { issuedBy: actor.id, branchId: actor.branchId });

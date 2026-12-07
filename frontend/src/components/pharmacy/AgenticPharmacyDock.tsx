@@ -784,7 +784,7 @@ export function AgenticPharmacyDock() {
                 ref={fileInputRef}
                 type="file"
                 className="hidden"
-                accept=".xlsx,.xls,.csv,image/*,application/pdf"
+                accept=".xlsx,.csv,image/*,application/pdf"
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   if (file) void uploadFile(file);

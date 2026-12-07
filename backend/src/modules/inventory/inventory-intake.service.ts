@@ -10,8 +10,11 @@ import {
   createDecipheriv,
 } from 'node:crypto';
 import { google } from 'googleapis';
-import * as XLSX from 'xlsx';
 import { PrismaService } from '../../shared/database/prisma.service';
+import {
+  readCsvRows,
+  SPREADSHEET_MAX_BYTES,
+} from '../../shared/spreadsheet/read-spreadsheet';
 import { InventoryWorkspaceService } from './inventory-workspace.service';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy/pharmacy-purchase-invoice.service';
 import { WorkflowActor } from './inventory-workflow.types';
@@ -30,16 +33,11 @@ export class InventoryIntakeService {
    */
   async csv(actor: WorkflowActor, file: Express.Multer.File) {
     await this.workspace.require(actor, 'inventory:po:create');
-    if (!file?.buffer?.length || file.buffer.length > 10 * 1024 * 1024)
-      throw new BadRequestException('Choose a CSV under 10 MB');
+    if (!file?.buffer?.length || file.buffer.length > SPREADSHEET_MAX_BYTES)
+      throw new BadRequestException('Choose a CSV under 5 MB');
     if (!/\.csv$/i.test(file.originalname) || file.buffer.includes(0))
       throw new BadRequestException('Choose a UTF-8 CSV invoice');
-    const text = file.buffer.toString('utf8'),
-      book = XLSX.read(text, { type: 'string', raw: true }),
-      rows = XLSX.utils.sheet_to_json<Record<string, any>>(
-        book.Sheets[book.SheetNames[0]],
-        { defval: '', raw: false },
-      );
+    const { rows } = await readCsvRows(file.buffer);
     if (!rows.length || rows.length > 1000)
       throw new BadRequestException('CSV must contain 1–1,000 invoice lines');
     const hash = createHash('sha256').update(file.buffer).digest('hex');

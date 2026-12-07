@@ -22,13 +22,15 @@ const matches = (record: Record<string, unknown>, where: Record<string, unknown>
 const MANAGERS = ['owner', 'admin', 'doctor'] as const;
 const NON_MANAGERS = ['reception', 'pharmacist', 'nurse'] as const;
 
-const MANAGER_WRITES = [
+const USER_WRITES = [
   ['post', '/users', { firstName: 'New', lastName: 'Person', email: 'new@example.test', password: 'Password1!', role: 'NURSE' }],
   ['patch', '/users/target', { firstName: 'Renamed' }],
   ['delete', '/users/target', undefined],
-  ['patch', '/users/target/role', { role: 'ADMIN' }],
+  ['patch', '/users/target/role', { role: 'RECEPTION' }],
   ['patch', '/users/target/permissions', { permissions: ['all'] }],
   ['patch', '/users/target/status', { status: 'INACTIVE' }],
+] as const;
+const CLINIC_SETUP_WRITES = [
   ['post', '/users/branches', { name: 'New branch', address: '1 Road' }],
   ['patch', '/users/branches/branch', { name: 'Renamed branch' }],
   ['post', '/users/permissions', { name: 'x.read', resource: 'x', action: 'read' }],
@@ -38,13 +40,26 @@ const MANAGER_WRITES = [
   ['patch', '/users/roles/role-admin', { description: 'Changed' }],
   ['delete', '/users/roles/role-admin', undefined],
 ] as const;
-const FORBIDDEN_WRITES = [...MANAGER_WRITES, ['delete', '/users/branches/branch', undefined]] as const;
+const DELETE_BRANCH = ['delete', '/users/branches/branch', undefined] as const;
+
+const newUser = (role: string) => ({ firstName: 'New', lastName: 'Person', email: 'new@example.test', password: 'Password1!', role });
+const writesAgainst = (id: string) => [
+  ['patch', `/users/${id}`, { firstName: 'Renamed' }],
+  ['delete', `/users/${id}`, undefined],
+  ['patch', `/users/${id}/role`, { role: 'RECEPTION' }],
+  ['patch', `/users/${id}/permissions`, { permissions: ['all'] }],
+  ['patch', `/users/${id}/status`, { status: 'INACTIVE' }],
+] as const;
+const RANKS = { admin: ['OWNER', 'ADMIN'], doctor: ['OWNER', 'ADMIN', 'DOCTOR'] } as const;
+const OUTRANKING = { admin: ['owner', 'admin', 'admin2'], doctor: ['owner', 'admin', 'doctor', 'doctor2'] } as const;
+const BELOW = { admin: ['DOCTOR', 'NURSE'], doctor: ['NURSE', 'RECEPTION'] } as const;
 
 describe('/users access control', () => {
   let app: INestApplication;
   let png: Buffer;
   const users: Record<string, ReturnType<typeof row>> = {
-    owner: row('owner', 'OWNER'), admin: row('admin', 'ADMIN'), doctor: row('doctor', 'DOCTOR'),
+    owner: row('owner', 'OWNER'), admin: row('admin', 'ADMIN'), admin2: row('admin2', 'ADMIN'),
+    doctor: row('doctor', 'DOCTOR'), doctor2: row('doctor2', 'DOCTOR'),
     reception: row('reception', 'RECEPTION'), pharmacist: row('pharmacist', 'PHARMACIST'), nurse: row('nurse', 'NURSE'),
     target: row('target', 'NURSE'), lab: row('lab', 'LAB_TECH'),
   };
@@ -52,6 +67,8 @@ describe('/users access control', () => {
   const roleRecords: Record<string, { permissions: string | null }> = {
     ADMIN: roleRecord,
     NURSE: { permissions: JSON.stringify(['appointments:read', 'visits:read', 'patients:read']) },
+    DOCTOR: { permissions: null },
+    RECEPTION: { permissions: null },
   };
   const branchRecord = { id: 'branch', name: 'Home' };
   const permissionRecord = { id: 'perm', name: 'appointments:read' };
@@ -159,11 +176,25 @@ describe('/users access control', () => {
   });
 
   describe.each(MANAGERS)('%s', (manager) => {
-    it.each(MANAGER_WRITES)('may %s %s', async (method, path, body) => {
+    it.each(USER_WRITES)('may %s %s on a user below their role', async (method, path, body) => {
       const res = await send(method, path, manager, body);
       expect({ status: res.status, body: res.body }).toEqual({ status: method === 'post' ? 201 : 200, body: expect.anything() });
       expect(writes().length).toBeGreaterThan(0);
       expect(JSON.stringify(res.body)).not.toContain('synthetic-hash');
+    });
+  });
+
+  describe.each(MANAGERS)('%s', (manager) => {
+    it.each(CLINIC_SETUP_WRITES)('may %s %s', async (method, path, body) => {
+      const res = await send(method, path, manager, body);
+      expect({ status: res.status, body: res.body }).toEqual({ status: method === 'post' ? 201 : 200, body: expect.anything() });
+      expect(writes().length).toBeGreaterThan(0);
+    });
+
+    it('is refused a branch delete while the branch still has staff, without a write', async () => {
+      const res = await send(DELETE_BRANCH[0], DELETE_BRANCH[1], manager);
+      expect({ status: res.status, message: res.body.message }).toEqual({ status: 400, message: 'Cannot delete branch with existing users' });
+      expect(writes()).toEqual([]);
     });
   });
 
@@ -178,10 +209,47 @@ describe('/users access control', () => {
   });
 
   describe.each(NON_MANAGERS)('%s', (staff) => {
-    it.each(FORBIDDEN_WRITES)('is forbidden from %s %s without a write', async (method, path, body) => {
+    it.each([...USER_WRITES, ...CLINIC_SETUP_WRITES, DELETE_BRANCH])('is forbidden from %s %s without a write', async (method, path, body) => {
       const res = await send(method, path, staff, body);
       expect(res.status).toBe(403);
       expect(writes()).toEqual([]);
+    });
+  });
+
+  describe('a user may only manage roles below their own', () => {
+    it('lets the owner create, promote and edit any role', async () => {
+      for (const role of ['OWNER', 'ADMIN', 'DOCTOR']) await send('post', '/users', 'owner', newUser(role)).expect(201);
+      await send('patch', '/users/target/role', 'owner', { role: 'ADMIN' }).expect(200);
+      await send('patch', '/users/target', 'owner', { role: 'ADMIN' }).expect(200);
+      await send('patch', '/users/admin2', 'owner', { firstName: 'Renamed' }).expect(200);
+      await send('delete', '/users/admin2', 'owner').expect(200);
+    });
+
+    describe.each(['admin', 'doctor'] as const)('%s', (caller) => {
+      it.each(RANKS[caller])('cannot create a %s without a write', async (role) => {
+        await send('post', '/users', caller, newUser(role)).expect(403);
+        expect(writes()).toEqual([]);
+      });
+
+      it.each(RANKS[caller])('cannot promote anyone, themselves included, to %s without a write', async (role) => {
+        for (const id of ['target', caller]) {
+          await send('patch', `/users/${id}/role`, caller, { role }).expect(403);
+          await send('patch', `/users/${id}`, caller, { role }).expect(403);
+        }
+        expect(writes()).toEqual([]);
+      });
+
+      it.each(OUTRANKING[caller])('cannot edit, re-role, re-permission, re-status or delete %s without a write', async (id) => {
+        for (const [method, path, body] of writesAgainst(id)) expect({ path, status: (await send(method, path, caller, body)).status }).toEqual({ path, status: 403 });
+        expect(writes()).toEqual([]);
+      });
+
+      it.each(BELOW[caller])('can create and assign the lower role %s', async (role) => {
+        await send('post', '/users', caller, newUser(role)).expect(201);
+        await send('patch', '/users/target/role', caller, { role }).expect(200);
+        const updates = db.user.update.mock.calls;
+        expect(updates[updates.length - 1][0].data).toMatchObject({ role });
+      });
     });
   });
 
@@ -281,7 +349,7 @@ describe('/users access control', () => {
     });
 
     it('clears both columns when a role is assigned without permissions', async () => {
-      await send('patch', '/users/target/role', 'admin', { role: 'ADMIN' }).expect(200);
+      await send('patch', '/users/target/role', 'owner', { role: 'ADMIN' }).expect(200);
       expect(written()).toEqual([{ role: 'ADMIN', permissions: null, revokedPermissions: null }]);
     });
 

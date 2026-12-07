@@ -1,5 +1,6 @@
-import * as XLSX from 'xlsx';
+import * as ExcelJS from 'exceljs';
 import { money } from './gst-slabs';
+import { csvCell } from '../../common/csv-cell';
 
 /**
  * One shape for every Pharmacy Report: the screen, the Excel workbook, the CSV and the PDF are all
@@ -102,20 +103,9 @@ export function section(
 const headerLabel = (column: ReportColumn) =>
   column.group ? `${column.group} ${column.label}` : column.label;
 
-function textOf(value: CellValue, kind: ColumnKind): string {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'number' && (kind === 'money' || kind === 'percent'))
-    return value.toFixed(2);
-  return String(value);
-}
-
-/** Quotes when needed, and defuses a leading = + - @ in text so a spreadsheet cannot run it as a formula. */
-export function csvField(text: string) {
-  const safe =
-    /^[=+\-@]/.test(text) && Number.isNaN(Number(text)) ? `'${text}` : text;
-  return /[",\r\n]/.test(safe) || safe !== text
-    ? `"${safe.replace(/"/g, '""')}"`
-    : safe;
+function csvReportCell(value: CellValue, kind: ColumnKind): string {
+  if (typeof value !== 'number') return csvCell(value);
+  return kind === 'money' || kind === 'percent' ? value.toFixed(2) : String(value);
 }
 
 /** Header, then the totals row, then the rows, in the screen's column order. Multi-section reports are separated by their titles. */
@@ -125,10 +115,10 @@ export function reportCsv(report: PharmacyReport): string {
   report.sections.forEach((sec, index) => {
     if (many) {
       if (index) lines.push('');
-      lines.push(csvField(sec.title));
+      lines.push(csvCell(sec.title));
     }
     lines.push(
-      sec.columns.map((column) => csvField(headerLabel(column))).join(','),
+      sec.columns.map((column) => csvCell(headerLabel(column))).join(','),
     );
     const body = [
       ...(sec.totals ? [sec.totals] : []),
@@ -137,7 +127,7 @@ export function reportCsv(report: PharmacyReport): string {
     for (const cells of body)
       lines.push(
         sec.columns
-          .map((column) => csvField(textOf(cells[column.key], column.kind)))
+          .map((column) => csvReportCell(cells[column.key], column.kind))
           .join(','),
       );
   });
@@ -161,47 +151,47 @@ function sheetName(title: string, used: Set<string>) {
   return name;
 }
 
-function moneyCell(value: number): XLSX.CellObject {
+type SheetCell = { v: string | number; z?: string };
+
+function moneyCell(value: number): SheetCell {
   // Negative amounts (returns) cannot use the conditional Indian pattern, so they fall back to plain grouping.
-  return { t: 'n', v: value, z: value < 0 ? '#,##0.00' : INDIAN_MONEY_FORMAT };
+  return { v: value, z: value < 0 ? '#,##0.00' : INDIAN_MONEY_FORMAT };
 }
 
-function excelCell(value: CellValue, kind: ColumnKind): XLSX.CellObject {
-  if (value === null || value === undefined || value === '')
-    return { t: 's', v: '' };
+function excelCell(value: CellValue, kind: ColumnKind): SheetCell {
+  if (value === null || value === undefined || value === '') return { v: '' };
   if (typeof value === 'number') {
     if (kind === 'money') return moneyCell(value);
-    if (kind === 'percent') return { t: 'n', v: value, z: '0.00' };
-    return { t: 'n', v: value };
+    if (kind === 'percent') return { v: value, z: '0.00' };
+    return { v: value };
   }
-  return { t: 's', v: value };
+  return { v: value };
 }
 
 /** One sheet per section: title and period, merged group headings, column headings, totals, then the rows. */
-export function reportWorkbook(
+export async function reportWorkbook(
   report: PharmacyReport,
   clinicName: string,
-): Buffer {
-  const book = XLSX.utils.book_new();
+): Promise<Buffer> {
+  const book = new ExcelJS.Workbook();
   const used = new Set<string>();
   for (const sec of report.sections) {
-    const aoa: XLSX.CellObject[][] = [];
-    const merges: XLSX.Range[] = [];
+    const aoa: SheetCell[][] = [];
+    const merges: { row: number; start: number; end: number }[] = [];
     const width = sec.columns.length;
     const title =
       report.sections.length > 1
         ? `${report.title} — ${sec.title}`
         : report.title;
-    aoa.push([{ t: 's', v: title }]);
+    aoa.push([{ v: title }]);
     aoa.push([
       {
-        t: 's',
         v: `${clinicName} · ${report.period.startDate} to ${report.period.endDate} · Amounts in INR`,
       },
     ]);
     const grouped = sec.columns.some((column) => column.group);
     if (grouped) {
-      const row: XLSX.CellObject[] = sec.columns.map(() => ({ t: 's', v: '' }));
+      const row: SheetCell[] = sec.columns.map(() => ({ v: '' }));
       let start = 0;
       while (start < width) {
         const group = sec.columns[start].group;
@@ -209,12 +199,8 @@ export function reportWorkbook(
         while (end + 1 < width && group && sec.columns[end + 1].group === group)
           end++;
         if (group) {
-          row[start] = { t: 's', v: group };
-          if (end > start)
-            merges.push({
-              s: { r: aoa.length, c: start },
-              e: { r: aoa.length, c: end },
-            });
+          row[start] = { v: group };
+          if (end > start) merges.push({ row: aoa.length, start, end });
         }
         start = end + 1;
       }
@@ -222,7 +208,6 @@ export function reportWorkbook(
     }
     aoa.push(
       sec.columns.map((column) => ({
-        t: 's',
         v: grouped && column.group ? column.label : headerLabel(column),
       })),
     );
@@ -238,29 +223,30 @@ export function reportWorkbook(
           excelCell(row.cells[column.key], column.kind),
         ),
       );
-    if (!sec.rows.length && sec.emptyText)
-      aoa.push([{ t: 's', v: sec.emptyText }]);
-    const sheet = XLSX.utils.aoa_to_sheet(aoa as unknown as unknown[][]);
-    // aoa_to_sheet copies CellObjects through, including their number formats.
-    sheet['!merges'] = merges;
-    sheet['!cols'] = sec.columns.map((column) => ({
-      wch: Math.min(
+    if (!sec.rows.length && sec.emptyText) aoa.push([{ v: sec.emptyText }]);
+    const sheet = book.addWorksheet(sheetName(sec.title, used));
+    aoa.forEach((cells, row) =>
+      cells.forEach(({ v, z }, column) => {
+        const cell = sheet.getCell(row + 1, column + 1);
+        cell.value = v;
+        if (z) cell.numFmt = z;
+      }),
+    );
+    for (const { row, start, end } of merges)
+      sheet.mergeCells(row + 1, start + 1, row + 1, end + 1);
+    sec.columns.forEach((column, index) => {
+      sheet.getColumn(index + 1).width = Math.min(
         40,
         Math.max(
           headerLabel(column).length + 2,
           column.kind === 'money' ? 14 : 10,
         ),
-      ),
-    }));
-    XLSX.utils.book_append_sheet(book, sheet, sheetName(sec.title, used));
+      );
+    });
   }
   if (!report.sections.length)
-    XLSX.utils.book_append_sheet(
-      book,
-      XLSX.utils.aoa_to_sheet([[report.title], ['No data']]),
-      'Report',
-    );
-  return XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    book.addWorksheet('Report').addRows([[report.title], ['No data']]);
+  return Buffer.from(await book.xlsx.writeBuffer());
 }
 
 const indian = new Intl.NumberFormat('en-IN', {
@@ -566,7 +552,7 @@ export async function reportFile(
       mimeType: 'application/pdf',
     };
   return {
-    data: reportWorkbook(report, clinicName),
+    data: await reportWorkbook(report, clinicName),
     fileName: `${base}.xlsx`,
     mimeType:
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

@@ -1,9 +1,20 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { createHash, randomBytes } from 'node:crypto';
 import { google, calendar_v3 } from 'googleapis';
 import { PrismaService } from '../../shared/database/prisma.service';
+import { decryptToken, encryptToken, isTokenCipherConfigured } from '../../shared/crypto/token-cipher';
 import { SchedulingUtils } from '../appointments/utils/scheduling.utils';
+import { localRedirectPath } from './redirect-path';
 
 const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
+const STATE_TTL_MS = 10 * 60_000;
+
+export interface CalendarActor {
+  id: string;
+  branchId: string;
+}
+
+const hashState = (state: string) => createHash('sha256').update(state).digest('hex');
 
 @Injectable()
 export class GoogleCalendarService {
@@ -12,7 +23,12 @@ export class GoogleCalendarService {
   constructor(private readonly prisma: PrismaService) {}
 
   isConfigured(): boolean {
-    return !!(process.env.GCAL_CLIENT_ID && process.env.GCAL_CLIENT_SECRET && process.env.GCAL_REDIRECT_URI);
+    return !!(
+      process.env.GCAL_CLIENT_ID &&
+      process.env.GCAL_CLIENT_SECRET &&
+      process.env.GCAL_REDIRECT_URI &&
+      isTokenCipherConfigured()
+    );
   }
 
   private createOAuthClient() {
@@ -28,23 +44,14 @@ export class GoogleCalendarService {
   }
 
   private ensureClient() {
-    const client = this.createOAuthClient();
+    const client = this.isConfigured() ? this.createOAuthClient() : null;
     if (!client) {
       throw new BadRequestException('Google Calendar is not configured on the server');
     }
     return client;
   }
 
-  async getStatus(userId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        googleCalendarId: true,
-        googleRefreshToken: true,
-        email: true,
-      },
-    });
-
+  private statusOf(user: { googleCalendarId: string | null; googleRefreshToken: string | null; email: string } | null) {
     return {
       connected: !!user?.googleRefreshToken,
       calendarId: user?.googleCalendarId || null,
@@ -52,17 +59,96 @@ export class GoogleCalendarService {
     };
   }
 
-  async generateAuthUrl(state?: string) {
+  private readRefreshToken(stored: string | null | undefined): string | null {
+    if (!stored) return null;
+    try {
+      return decryptToken(stored);
+    } catch (err) {
+      this.logger.warn(`Stored Google refresh token is unreadable: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
+  async getStatus(userId: string) {
+    return this.statusOf(
+      await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { googleCalendarId: true, googleRefreshToken: true, email: true },
+      }),
+    );
+  }
+
+  /**
+   * @cc [owner:nareshshah139,label:security] google-doctor-status-branch-scope
+   * A user's Google Calendar connection and email MUST be readable only for a user in the
+   * caller's own branch; any other id MUST answer 404 and reveal nothing about that user.
+   */
+  async getDoctorStatus(doctorId: string, branchId: string) {
+    const user = branchId
+      ? await this.prisma.user.findFirst({
+          where: { id: doctorId, branchId },
+          select: { googleCalendarId: true, googleRefreshToken: true, email: true },
+        })
+      : null;
+    if (!user) throw new NotFoundException('User not found');
+    return this.statusOf(user);
+  }
+
+  /**
+   * @cc [owner:nareshshah139,label:security] google-oauth-state-nonce
+   * Starting a Google Calendar connection MUST issue a fresh 32-byte random state, store only its
+   * sha256 with a 10 minute expiry bound to the caller's user and branch, and replace any earlier
+   * one. Completing it MUST require that same state from that same user and branch before expiry
+   * and MUST consume it in the same step, so a missing, wrong, expired, foreign or replayed
+   * state answers 400 and links nothing.
+   */
+  async createAuthUrl(actor: CalendarActor, redirect?: unknown) {
     const oauth2Client = this.ensureClient();
+    const state = randomBytes(32).toString('base64url');
+    const data = {
+      branchId: actor.branchId,
+      stateHash: hashState(state),
+      redirectPath: localRedirectPath(redirect),
+      expiresAt: new Date(Date.now() + STATE_TTL_MS),
+    };
+    await this.prisma.googleCalendarAuthState.upsert({
+      where: { userId: actor.id },
+      create: { userId: actor.id, ...data },
+      update: data,
+    });
     return oauth2Client.generateAuthUrl({
       access_type: 'offline',
       prompt: 'consent',
       scope: [CALENDAR_SCOPE],
-      state: state || undefined,
+      state,
     });
   }
 
-  async handleOAuthCallback(userId: string, code: string) {
+  async connect(actor: CalendarActor, code: string, state: unknown) {
+    if (!code) {
+      throw new BadRequestException('Missing code');
+    }
+    const redirect = await this.consumeState(actor, state);
+    const result = await this.handleOAuthCallback(actor.id, code);
+    return { ...result, redirect };
+  }
+
+  private async consumeState(actor: CalendarActor, state: unknown) {
+    const stateHash = typeof state === 'string' && state && actor.branchId ? hashState(state) : null;
+    const row = stateHash
+      ? await this.prisma.googleCalendarAuthState.findFirst({
+          where: { userId: actor.id, branchId: actor.branchId, stateHash, expiresAt: { gt: new Date() } },
+        })
+      : null;
+    const claimed =
+      row && (await this.prisma.googleCalendarAuthState.deleteMany({ where: { id: row.id, stateHash: row.stateHash } })).count === 1;
+    if (!row || !claimed) {
+      throw new BadRequestException('The Google Calendar connection expired or was not started here. Start Connect Google Calendar again.');
+    }
+    return row.redirectPath;
+  }
+
+  private async handleOAuthCallback(userId: string, code: string) {
     if (!code) {
       throw new BadRequestException('Missing code');
     }
@@ -87,7 +173,7 @@ export class GoogleCalendarService {
       select: { googleRefreshToken: true },
     });
 
-    const refreshToken = tokens.refresh_token || user?.googleRefreshToken;
+    const refreshToken = tokens.refresh_token || this.readRefreshToken(user?.googleRefreshToken);
 
     if (!refreshToken) {
       throw new BadRequestException('Google did not return a refresh token. Please retry with "consent" prompt.');
@@ -113,7 +199,7 @@ export class GoogleCalendarService {
     await this.prisma.user.update({
       where: { id: userId },
       data: {
-        googleRefreshToken: refreshToken,
+        googleRefreshToken: encryptToken(refreshToken),
         googleCalendarId: calendarId,
       },
     });
@@ -144,8 +230,8 @@ export class GoogleCalendarService {
       where: { id: callerUserId },
       select: { googleRefreshToken: true, googleCalendarId: true },
     });
-    if (!user?.googleRefreshToken) return null;
-    return { refreshToken: user.googleRefreshToken, calendarId: user.googleCalendarId || 'primary' };
+    const refreshToken = this.readRefreshToken(user?.googleRefreshToken);
+    return refreshToken ? { refreshToken, calendarId: user?.googleCalendarId || 'primary' } : null;
   }
 
   async syncAppointmentEvent(appointmentId: string, callerUserId?: string): Promise<{ eventId?: string; error?: string }> {
@@ -180,8 +266,9 @@ export class GoogleCalendarService {
 
     // Try caller first (the logged-in user), then fall back to the doctor
     const callerCreds = await this.resolveCalendarCredentials(callerUserId);
-    const doctorCreds = appointment.doctor?.googleRefreshToken
-      ? { refreshToken: appointment.doctor.googleRefreshToken, calendarId: appointment.doctor.googleCalendarId || 'primary' }
+    const doctorRefreshToken = this.readRefreshToken(appointment.doctor?.googleRefreshToken);
+    const doctorCreds = doctorRefreshToken
+      ? { refreshToken: doctorRefreshToken, calendarId: appointment.doctor?.googleCalendarId || 'primary' }
       : null;
     const creds = callerCreds || doctorCreds;
 
@@ -267,8 +354,9 @@ export class GoogleCalendarService {
       where: { id: appointment.doctorId },
       select: { googleRefreshToken: true, googleCalendarId: true },
     });
-    const doctorCreds = doctor?.googleRefreshToken
-      ? { refreshToken: doctor.googleRefreshToken, calendarId: doctor.googleCalendarId || 'primary' }
+    const doctorRefreshToken = this.readRefreshToken(doctor?.googleRefreshToken);
+    const doctorCreds = doctorRefreshToken
+      ? { refreshToken: doctorRefreshToken, calendarId: doctor?.googleCalendarId || 'primary' }
       : null;
     const creds = callerCreds || doctorCreds;
 

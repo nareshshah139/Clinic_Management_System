@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import * as XLSX from 'xlsx';
 import { PrismaService } from '../../shared/database/prisma.service';
+import { xlsxFromRecords } from '../../shared/spreadsheet/write-spreadsheet';
 import { PharmacyPurchaseLedgerService } from './pharmacy-purchase-ledger.service';
 import {
   DistributorPosition,
@@ -68,14 +68,10 @@ export class PharmacyPurchaseRegisterService {
     now = new Date(),
   ): Promise<PurchaseRegisterFile> {
     const rows = purchaseRegisterRows(await this.entries(query, actor, now), query);
-    const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(
-      book,
-      XLSX.utils.json_to_sheet(purchaseRegisterSheet(rows)),
-      'Purchase bills',
-    );
     return {
-      data: XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }),
+      data: await xlsxFromRecords([
+        ['Purchase bills', purchaseRegisterSheet(rows)],
+      ]),
       fileName: `purchase-bills-${query.from}-${query.to}.xlsx`,
       mimeType:
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

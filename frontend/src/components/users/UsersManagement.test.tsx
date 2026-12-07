@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import UsersManagement from './UsersManagement';
 import { apiClient } from '@/lib/api';
 
-jest.mock('@/components/layout/dashboard-user-context', () => ({ useDashboardUser: () => ({ user: { id: 'u-owner', role: 'OWNER' }, loading: false }) }));
+let mockSignedInRole = 'OWNER';
+jest.mock('@/components/layout/dashboard-user-context', () => ({ useDashboardUser: () => ({ user: { id: 'u-me', role: mockSignedInRole }, loading: false }) }));
 jest.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: jest.fn() }) }));
 jest.mock('@/lib/api', () => ({
   apiClient: {
@@ -32,6 +33,7 @@ const fieldValues = () => within(screen.getByRole('dialog')).getAllByRole('textb
 
 describe('UsersManagement', () => {
   beforeEach(() => {
+    mockSignedInRole = 'OWNER';
     Object.values(api).forEach((mock) => mock.mockReset());
     api.getUsers.mockResolvedValue({ users: USERS });
     api.getUserPermissions.mockResolvedValue({ permissions: [], always: [] });
@@ -244,5 +246,48 @@ describe('UsersManagement', () => {
     for (const role of ['Owner', 'Admin', 'Manager', 'Doctor', 'Nurse', 'Receptionist', 'Pharmacist', 'Accountant', 'Lab technician']) {
       expect(roleLine).toContain(role);
     }
+  });
+
+  describe('signed in as an Admin', () => {
+    const SENIOR = [
+      { id: 'u-meera', firstName: 'Meera', lastName: 'Joshi', email: 'meera@example.test', phone: '9000000004', role: 'OWNER', status: 'ACTIVE' },
+      { id: 'u-me', firstName: 'Anil', lastName: 'Kapoor', email: 'anil@example.test', phone: '9000000005', role: 'ADMIN', status: 'ACTIVE' },
+      { id: 'u-farah', firstName: 'Farah', lastName: 'Khan', email: 'farah@example.test', phone: '9000000006', role: 'ADMIN', status: 'ACTIVE' },
+    ];
+    beforeEach(() => {
+      mockSignedInRole = 'ADMIN';
+      api.getUsers.mockResolvedValue({ users: [...USERS, ...SENIOR] });
+    });
+
+    it('offers only roles below Admin for a new user', async () => {
+      Element.prototype.scrollIntoView = () => undefined;
+      render(<UsersManagement />);
+      await screen.findByText('Asha Rao');
+
+      fireEvent.click(screen.getByRole('button', { name: /New User/ }));
+      fireEvent.keyDown(within(screen.getByRole('dialog')).getByRole('combobox', { name: 'Role' }), { key: 'ArrowDown' });
+      expect((await screen.findAllByRole('option')).map((option) => option.textContent))
+        .toEqual(['Manager', 'Doctor', 'Nurse', 'Receptionist', 'Pharmacist', 'Accountant', 'Lab technician']);
+    });
+
+    it.each(['Meera Joshi', 'Anil Kapoor', 'Farah Khan'])('offers no action on %s, whose role is not below Admin', async (name) => {
+      render(<UsersManagement />);
+      await screen.findByText(name);
+
+      expect(within(rowOf(name)).getByRole('button', { name: /Edit/ })).toBeDisabled();
+      await userEvent.click(within(rowOf(name)).getByRole('button', { name: `More actions for ${name}` }));
+      for (const action of ['Reset password', 'Role & Permissions', /^Delete/]) {
+        expect(await screen.findByRole('menuitem', { name: action })).toHaveAttribute('aria-disabled', 'true');
+      }
+    });
+
+    it('still lets an Admin edit and delete a user below Admin', async () => {
+      render(<UsersManagement />);
+      await screen.findByText('Asha Rao');
+
+      expect(within(rowOf('Asha Rao')).getByRole('button', { name: /Edit/ })).toBeEnabled();
+      await userEvent.click(within(rowOf('Asha Rao')).getByRole('button', { name: 'More actions for Asha Rao' }));
+      expect(await screen.findByRole('menuitem', { name: /^Delete/ })).not.toHaveAttribute('aria-disabled', 'true');
+    });
   });
 });

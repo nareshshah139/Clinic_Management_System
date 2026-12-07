@@ -8,6 +8,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { xlsxFromArrays } = require("../../../scripts/xlsx-files.cjs");
 
 const DB_URL =
   process.env.DB_URL ||
@@ -273,14 +274,10 @@ const driver = {
       name: shared.existingName, type: "MEDICINE", form: "OTHER", costPrice: 5, sellingPrice: 6, unit: "PIECES", sku: shared.existingSku,
     });
     if (r.status !== 201) throw Error(`fixture item: ${r.status} ${JSON.stringify(r.body)}`);
-    const XLSX = require(path.resolve(__dirname, "../../../node_modules/xlsx"));
     shared.xlsxDir = fs.mkdtempSync(path.join(os.tmpdir(), "cr30-xlsx-"));
-    shared.makeXlsx = (name) => {
-      const ws = XLSX.utils.aoa_to_sheet([["Item Name", "Batch", "Expiry", "Quantity", "MRP"], [name, "IMP1", "2028-12-31", 20, 99]]);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Stock");
+    shared.makeXlsx = async (name) => {
       const file = path.join(shared.xlsxDir, `${name.replace(/\W+/g, "-")}.xlsx`);
-      XLSX.writeFile(wb, file);
+      fs.writeFileSync(file, await xlsxFromArrays([["Item Name", "Batch", "Expiry", "Quantity", "MRP"], [name, "IMP1", "2028-12-31", 20, 99]], "Stock"));
       return file;
     };
   },
@@ -372,7 +369,7 @@ const driver = {
       const { page } = ctx;
       await page.goto(`${ctx.baseUrl}/dashboard/inventory?area=stock&view=opening`);
       await page.getByRole("heading", { name: "Opening stock import" }).waitFor({ timeout: 60_000 });
-      await page.locator('input[type="file"]').first().setInputFiles(ctx.shared.makeXlsx(ctx.vars.name));
+      await page.locator('input[type="file"]').first().setInputFiles(await ctx.shared.makeXlsx(ctx.vars.name));
       await page.getByRole("button", { name: "Preview import" }).click();
       await page.getByRole("button", { name: "Confirm opening import" }).click({ timeout: 30_000 });
       await until(async () => itemCount(ctx.vars.name) > 0 || (await page.getByText("Import failed").count()) > 0, 30_000);

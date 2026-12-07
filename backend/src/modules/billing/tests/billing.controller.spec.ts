@@ -88,6 +88,38 @@ describe('BillingController', () => {
       expect(result).toEqual(mockInvoice);
       expect(service.createInvoice).toHaveBeenCalledWith(createInvoiceDto, mockRequest.user.branchId);
     });
+
+    describe('logging', () => {
+      const dto = {
+        patientId: 'patient-secret-1',
+        items: [{ name: 'Botox forehead', quantity: 1, unitPrice: 9000, gstRate: 18 }],
+      };
+      const consoleSpies = () =>
+        (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) => jest.spyOn(console, method).mockImplementation(() => undefined));
+      const written = (spies: jest.SpyInstance[]) => JSON.stringify(spies.flatMap((spy) => spy.mock.calls.map((args) => args.map(String))));
+
+      afterEach(() => jest.restoreAllMocks());
+
+      it('writes nothing about the patient or line items to the console when it succeeds', async () => {
+        const spies = consoleSpies();
+        mockBillingService.createInvoice.mockResolvedValue({ id: 'invoice-1' });
+
+        await controller.createInvoice(dto as any, mockRequest as any);
+
+        expect(spies.flatMap((spy) => spy.mock.calls)).toEqual([]);
+      });
+
+      it('writes no request body, error or stack to the console when the service throws, and rethrows the same error', async () => {
+        const spies = consoleSpies();
+        const failure = new Error(`insert failed for ${dto.patientId} Botox forehead`);
+        mockBillingService.createInvoice.mockRejectedValue(failure);
+
+        await expect(controller.createInvoice(dto as any, mockRequest as any)).rejects.toBe(failure);
+
+        expect(spies.flatMap((spy) => spy.mock.calls)).toEqual([]);
+        expect(written(spies)).not.toMatch(/patient-secret-1|Botox|insert failed|user-123/);
+      });
+    });
   });
 
   describe('findAllInvoices', () => {

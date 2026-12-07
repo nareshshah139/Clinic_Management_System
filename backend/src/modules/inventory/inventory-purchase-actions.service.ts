@@ -1,6 +1,8 @@
 import { displayCalendarDate, displayClinicDateTime, displayUtcDate } from '../../common/date-display';
+import { csvCell } from '../../common/csv-cell';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../shared/database/prisma.service';
+import { xlsxFromRecords } from '../../shared/spreadsheet/write-spreadsheet';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy/pharmacy-purchase-invoice.service';
 import { QueryPharmacyPurchaseInvoiceDto } from '../pharmacy/dto/pharmacy-purchase-invoice.dto';
 import { InventoryWorkflowService } from './inventory-workflow.service';
@@ -175,19 +177,15 @@ export class InventoryPurchaseActionsService {
       })));
     if (format === 'csv') {
       const keys = [...new Set(rows.flatMap(row => Object.keys(row)))];
-      const cell = (value: any) => { let text = String(scalar(value)); if (/^[\s]*[=+@-]/.test(text) && typeof value !== 'number') text = `'${text}`; return `"${text.replace(/"/g, '""')}"`; };
-      const csv = [keys.map(cell).join(','), ...rows.map(row => keys.map(key => cell(row[key])).join(','))].join('\r\n');
+      const csv = [keys.map(csvCell).join(','), ...rows.map(row => keys.map(key => csvCell(scalar(row[key]))).join(','))].join('\r\n');
       return { data: Buffer.from(`\uFEFF${csv}`), mimeType: 'text/csv; charset=utf-8', fileName: `${name}.csv` };
     }
     if (format === 'xlsx') {
-      const XLSX = require('xlsx'), book = XLSX.utils.book_new();
       const originals = invoices.flatMap(invoice => (invoice.documents || []).map((doc: any) => ({
         invoiceNumber: invoice.invoiceNumber, ...Object.fromEntries(Object.entries(doc).map(([key, value]) => [key, scalar(value)])),
       })));
-      for (const [title, data] of [['Bills', headers], ['All purchase rows', rows], ['Originals', originals]] as const) {
-        const sheet = XLSX.utils.json_to_sheet(data); sheet['!cols'] = Object.keys(data[0] || {}).map(() => ({ wch: 22 })); XLSX.utils.book_append_sheet(book, sheet, title);
-      }
-      return { data: XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }), mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', fileName: `${name}.xlsx` };
+      const data = await xlsxFromRecords([['Bills', headers], ['All purchase rows', rows], ['Originals', originals]], 22);
+      return { data, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', fileName: `${name}.xlsx` };
     }
     return { data: await this.pdf(invoices, format === 'qr'), mimeType: 'application/pdf', fileName: `${name}${format === 'qr' ? '-qr' : ''}.pdf` };
   }

@@ -28,6 +28,7 @@
     "@radix-ui/react-tooltip": "^1.2.8",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "dompurify": "^3.3.1",
     "es5-ext": "^0.10.64",
     "html2canvas": "^1.4.1",
     "html2pdf.js": "^0.14.0",

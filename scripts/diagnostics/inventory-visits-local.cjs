@@ -80,7 +80,7 @@ async function start() {
   const manifest = JSON.parse(fs.readFileSync(root + '/frontend/.next/routes-manifest.json', 'utf8'));
   const rewrites = Array.isArray(manifest.rewrites) ? manifest.rewrites : Object.values(manifest.rewrites).flat();
   assert.equal(rewrites.find(route => route.source === '/api/:path*')?.destination, report.backend + '/:path*', 'Rebuild frontend with the local API proxy before acceptance');
-  assert.equal(rewrites.find(route => route.source === '/uploads/:path*')?.destination, report.backend + '/uploads/:path*', 'Uploads must use the isolated local API');
+  assert.equal(rewrites.some(route => route.source === '/uploads/:path*'), false, 'Uploads must not be proxied');
   const frontend = child('local-frontend', [root + '/node_modules/next/dist/bin/next', 'start', '--port', '3002'], root + '/frontend', { PATH: process.env.PATH, NODE_ENV: 'production', NEXT_PUBLIC_API_PROXY: report.backend });
   await waitHealthy(report.frontend + '/login', frontend);
   const login = await fetch(report.backend + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier: doctor.email, password }) });

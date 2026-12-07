@@ -73,7 +73,9 @@ describe('/audit-logs access control', () => {
 
   describe('DOCTOR', () => {
     it.each(adminOwner)('may not read %s', async (path) => {
+      service.findAll.mockClear();
       expect((await get(path, 'DOCTOR')).status).toBe(403);
+      expect(service.findAll).not.toHaveBeenCalled();
     });
 
     it('may read entity history', async () => {

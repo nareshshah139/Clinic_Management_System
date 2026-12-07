@@ -50,25 +50,22 @@ export class PatientsController {
     @Query() sort: ListPatientsSortDto,
     @Request() req: AuthenticatedRequest,
   ) {
-    const isExport = exportAll === 'true';
-    const pageNum = isExport ? 1 : Math.max(1, +page || 1);
-    const limitNum = isExport ? 10000 : Math.min(100, Math.max(1, +limit || 10));
-    const searchTerm = search?.trim() || undefined;
-    const genderFilter = gender?.trim() || undefined;
-    const consultationTypeFilter = consultationType?.trim() || undefined;
-    const dateRangeFilter = dateRange?.trim() || undefined;
+    const filters = {
+      search: search?.trim() || undefined,
+      gender: gender?.trim() || undefined,
+      consultationType: consultationType?.trim() || undefined,
+      dateRange: dateRange?.trim() || undefined,
+      primaryDoctorId: primaryDoctorId?.trim() || undefined,
+      sortBy: sort.sortBy,
+      sortOrder: sort.sortOrder,
+    };
+    if (exportAll === 'true') return this.patientsService.exportAll(filters, req.user);
 
     return this.patientsService.findAll(
-      { 
-        page: pageNum, 
-        limit: limitNum, 
-        search: searchTerm, 
-        gender: genderFilter,
-        consultationType: consultationTypeFilter,
-        dateRange: dateRangeFilter,
-        primaryDoctorId: primaryDoctorId?.trim() || undefined,
-        sortBy: sort.sortBy,
-        sortOrder: sort.sortOrder,
+      {
+        ...filters,
+        page: Math.max(1, +page || 1),
+        limit: Math.min(100, Math.max(1, +limit || 10)),
       },
       req.user.branchId,
     );

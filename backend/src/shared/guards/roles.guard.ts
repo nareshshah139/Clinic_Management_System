@@ -4,14 +4,26 @@ import { AUTHENTICATED_KEY, ENFORCE_LISTED_ROLES_KEY, ROLES_KEY } from '../decor
 import { PERMISSIONS_KEY, PermissionRequirement } from '../decorators/permissions.decorator';
 import { UserRole } from '@prisma/client';
 
+const MANAGER_RANK = new Map<string, number>([['OWNER', 3], ['ADMIN', 2], ['DOCTOR', 1]]);
+
+const roleRank = (role: string | undefined): number => MANAGER_RANK.get(role ?? '') ?? 0;
+
+export const canManageRole = (actor: string | undefined, target: string | undefined): boolean =>
+  actor === 'OWNER' || roleRank(actor) > roleRank(target);
+
 /**
  * @cc [owner:nareshshah139,label:security] manager-roles-pass-role-gate
- * OWNER, ADMIN and DOCTOR MUST pass Roles() lists by default. With EnforceListedRoles(),
- * every role MUST be listed. A request without a user role MUST be denied on a role-listed route.
+ * Roles rank OWNER > ADMIN > DOCTOR > every other role. A role MUST pass a Roles() list when it is
+ * listed, or when it is OWNER, ADMIN or DOCTOR and ranks at or above the lowest-ranked role in the
+ * list: OWNER passes every list, Roles(OWNER) admits only OWNER, Roles(ADMIN) and
+ * Roles(OWNER, ADMIN) deny DOCTOR, and a list with any role below DOCTOR still admits OWNER,
+ * ADMIN and DOCTOR. With EnforceListedRoles(), every role MUST be listed, so rank never widens
+ * the list. Other roles MUST be listed, and a request without a user role MUST be denied on a
+ * role-listed route.
  */
 export function roleMeetsRoles(role: string | undefined, required: readonly UserRole[]): boolean {
   if (!role) return false;
-  return role === 'OWNER' || role === 'ADMIN' || role === 'DOCTOR' || required.includes(role as UserRole);
+  return required.includes(role as UserRole) || (roleRank(role) > 0 && roleRank(role) >= Math.min(...required.map(roleRank)));
 }
 
 @Injectable()

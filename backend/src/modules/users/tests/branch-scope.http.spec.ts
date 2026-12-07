@@ -67,7 +67,7 @@ describe('branch edits stay inside the caller’s own clinic branch, over HTTP',
   it('answers a foreign branch exactly like a missing one and changes nothing', async () => {
     const missing = await as('OWNER').patch('/users/branches/no-such-branch', { name: 'Hijacked' }).expect(404);
     const foreignUpdate = await as('OWNER').patch('/users/branches/branch-2', { name: 'Hijacked', isActive: false }).expect(404);
-    const foreignDelete = await as('ADMIN').delete('/users/branches/branch-2').expect(404);
+    const foreignDelete = await as('OWNER').delete('/users/branches/branch-2').expect(404);
 
     expect(foreignUpdate.body).toEqual(missing.body);
     expect(foreignDelete.body.message).toBe(missing.body.message);
@@ -83,16 +83,16 @@ describe('branch edits stay inside the caller’s own clinic branch, over HTTP',
   });
 
   it('ignores a settings object sent with the details', async () => {
-    await as('DOCTOR').patch('/users/branches/branch-1', { address: '2 Road', metadata: { procedureAccess: { recordRoles: [] } } }).expect(200);
+    await as('OWNER').patch('/users/branches/branch-1', { address: '2 Road', metadata: { procedureAccess: { recordRoles: [] } } }).expect(200);
 
     expect(branches['branch-1']).toMatchObject({ address: '2 Road', metadata: settings });
   });
 
   it('writes one audit row naming the actor and only the fields that were sent', async () => {
-    await as('ADMIN').patch('/users/branches/branch-1', { name: 'Linae Central', city: 'Pune' }).expect(200);
+    await as('OWNER').patch('/users/branches/branch-1', { name: 'Linae Central', city: 'Pune' }).expect(200);
 
     expect(audit).toEqual([{
-      userId: 'ADMIN-user', action: 'BRANCH_UPDATED', entity: 'Branch', entityId: 'branch-1',
+      userId: 'OWNER-user', action: 'BRANCH_UPDATED', entity: 'Branch', entityId: 'branch-1',
       oldValues: expect.any(String), newValues: expect.any(String),
     }]);
     expect(JSON.parse(audit[0].oldValues)).toEqual({ name: 'Linae Main', city: 'Mumbai' });
@@ -100,7 +100,7 @@ describe('branch edits stay inside the caller’s own clinic branch, over HTTP',
   });
 
   it('saves the clinic name trimmed, so a receipt heading never carries stray spaces', async () => {
-    await as('ADMIN').patch('/users/branches/branch-1', { name: '  Linaé Skin, Hair and Aesthetic Clinic  ', gstNumber: ' 36AAAAA0000A1Z5 ' }).expect(200);
+    await as('OWNER').patch('/users/branches/branch-1', { name: '  Linaé Skin, Hair and Aesthetic Clinic  ', gstNumber: ' 36AAAAA0000A1Z5 ' }).expect(200);
 
     expect(branches['branch-1']).toMatchObject({ name: 'Linaé Skin, Hair and Aesthetic Clinic', gstNumber: '36AAAAA0000A1Z5' });
   });

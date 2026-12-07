@@ -19,6 +19,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
+import { SPREADSHEET_MAX_BYTES } from '../../shared/spreadsheet/read-spreadsheet';
 import { InventoryWorkflowService } from './inventory-workflow.service';
 import { InventoryWorkspaceService } from './inventory-workspace.service';
 import { InventoryReconciliationService } from './reconciliation/inventory-reconciliation.service';
@@ -115,7 +116,7 @@ export class InventoryWorkflowController {
   }
   @Post('intake/csv')
   @UseInterceptors(
-    FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }),
+    FileInterceptor('file', { limits: { fileSize: SPREADSHEET_MAX_BYTES } }),
   )
   csv(@Request() r: any, @UploadedFile() file: Express.Multer.File) {
     return this.intakeService.csv(r.user, file);

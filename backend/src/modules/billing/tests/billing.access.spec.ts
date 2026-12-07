@@ -88,7 +88,7 @@ describe('/billing access control', () => {
   };
   const allowed = (status: number) => status >= 200 && status < 300;
 
-  describe.each(['OWNER', 'ADMIN', 'DOCTOR'])('%s', (role) => {
+  describe.each(['OWNER', 'ADMIN'])('%s', (role) => {
     it.each([...adminOnly, ...frontDesk, ...readInvoices])(
       'may %s %s',
       async (method, path) => {
@@ -97,7 +97,7 @@ describe('/billing access control', () => {
     );
   });
 
-  describe.each(['RECEPTION'])('%s', (role) => {
+  describe.each(['DOCTOR', 'RECEPTION'])('%s', (role) => {
     it.each([...frontDesk, ...readInvoices])(
       'may %s %s',
       async (method, path) => {

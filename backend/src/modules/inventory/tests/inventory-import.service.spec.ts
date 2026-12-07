@@ -1,19 +1,13 @@
 import { Logger } from '@nestjs/common';
-import * as XLSX from 'xlsx';
 import { InventoryImportService } from '../inventory-import.service';
+import { xlsxBuffer } from '../../../shared/testing/xlsx';
+import * as ExcelJS from 'exceljs';
 
-const file = (rows: unknown[][]) => {
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(
-    workbook,
-    XLSX.utils.aoa_to_sheet(rows),
-    'Stock',
-  );
-  return {
+const file = async (rows: unknown[][]) =>
+  ({
     originalname: 'stock.xlsx',
-    buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
-  } as Express.Multer.File;
-};
+    buffer: await xlsxBuffer(rows, 'Stock'),
+  }) as Express.Multer.File;
 
 describe('Pharmacy stock export compatibility', () => {
   beforeEach(() => {
@@ -27,7 +21,7 @@ describe('Pharmacy stock export compatibility', () => {
     async (header) => {
       const service = new InventoryImportService({} as any);
       const result = await service.previewStarterExcel(
-        file([
+        await file([
           [
             header,
             'Manufacturer Name',
@@ -111,7 +105,7 @@ describe('Pharmacy stock export compatibility', () => {
   ])('imports pack size %s as %s with %s units per stock unit', async (packSize, unit, units) => {
     const service = new InventoryImportService({} as any);
     const result = await service.previewStarterExcel(
-      file([
+      await file([
         ['Drug name', 'Pack Size', 'Current Stock(Loose)'],
         ['Tab. Example', packSize, 20],
       ]),
@@ -122,7 +116,7 @@ describe('Pharmacy stock export compatibility', () => {
   it('does not guess that an arbitrary unnamed column contains medicine names', async () => {
     const service = new InventoryImportService({} as any);
     const result = await service.previewStarterExcel(
-      file([
+      await file([
         ['', 'Price'],
         ['123', 10],
       ]),
@@ -140,7 +134,7 @@ describe('Pharmacy stock export compatibility', () => {
     async (expiry, expected) => {
       const service = new InventoryImportService({} as any);
       const result = await service.previewStarterExcel(
-        file([
+        await file([
           ['Drug name', 'Expiry'],
           ['Example', expiry],
         ]),
@@ -160,7 +154,7 @@ describe('Stock import continuation and duplicate handling', () => {
   it('appends composition-only export rows without creating extra stock rows', async () => {
     const service = new InventoryImportService({} as any);
     const result = await service.previewStarterExcel(
-      file([
+      await file([
         [
           null,
           'Manufacturer Name',
@@ -184,7 +178,7 @@ describe('Stock import continuation and duplicate handling', () => {
   it('rejects both conflicting opening stocks before writing either one, while allowing other batches', async () => {
     const service = new InventoryImportService({} as any);
     const result = await service.previewStarterExcel(
-      file([
+      await file([
         ['Drug name', 'SKU', 'Batch', 'Current stock'],
         ['Medicine', 'SKU1', 'B1', 12],
         ['Other name for same medicine', 'SKU1', 'B1', 11],
@@ -212,5 +206,138 @@ describe('Stock import continuation and duplicate handling', () => {
       OR: [{ sku: 'SKU1' }],
       batchNumber: { equals: 'B2', mode: 'insensitive' },
     });
+  });
+});
+
+describe('Opening stock workbook limits and legacy files', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const legacy = {
+    originalname: 'stock.xls',
+    buffer: Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
+  } as Express.Multer.File;
+
+  it('tells staff to save a legacy .xls as .xlsx instead of previewing it', async () => {
+    const service = new InventoryImportService({} as any);
+    await expect(service.previewStarterExcel(legacy)).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringMatching(/\.xls.*save it as \.xlsx/),
+    });
+  });
+
+  it('rejects a legacy .xls before creating an import record', async () => {
+    const upsert = jest.fn();
+    const service = new InventoryImportService({
+      inventoryMigration: { upsert },
+    } as any);
+    await expect(
+      service.importStarterExcel(legacy, 'branch', 'user'),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('rejects a legacy file renamed to .xlsx without parsing it', async () => {
+    const service = new InventoryImportService({} as any);
+    await expect(
+      service.previewStarterExcel({
+        ...legacy,
+        originalname: 'stock.xlsx',
+      } as Express.Multer.File),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('rejects an oversize upload with a 400 and no import record', async () => {
+    const upsert = jest.fn();
+    const service = new InventoryImportService({
+      inventoryMigration: { upsert },
+    } as any);
+    const oversize = {
+      originalname: 'stock.xlsx',
+      buffer: Buffer.concat([
+        Buffer.from([0x50, 0x4b]),
+        Buffer.alloc(5 * 1024 * 1024),
+      ]),
+    } as Express.Multer.File;
+    await expect(service.previewStarterExcel(oversize)).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringMatching(/larger than 5 MB/),
+    });
+    await expect(
+      service.importStarterExcel(oversize, 'branch', 'user'),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('rejects a workbook with more than 20,000 rows', async () => {
+    const service = new InventoryImportService({} as any);
+    const rows: unknown[][] = [['Drug name']];
+    for (let i = 0; i < 20_000; i++) rows.push([`Medicine ${i}`]);
+    await expect(
+      service.previewStarterExcel(await file(rows)),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringMatching(/more than 20000 rows/),
+    });
+  }, 60_000);
+
+  it('does not let a __proto__ header pollute Object.prototype or the row', async () => {
+    const service = new InventoryImportService({} as any);
+    const result = await service.previewStarterExcel(
+      await file([
+        ['Drug name', '__proto__', 'constructor', 'Current stock'],
+        ['Medicine', 'polluted', 'x', 4],
+      ]),
+    );
+    expect(result.rows[0]).toMatchObject({ name: 'Medicine', currentStock: 4 });
+    expect(({} as any).polluted).toBeUndefined();
+    expect(Object.getPrototypeOf(result.rows[0])).toBe(Object.prototype);
+  });
+
+  it('converts an Excel serial expiry date to the matching calendar day', async () => {
+    const service = new InventoryImportService({} as any);
+    const result = await service.previewStarterExcel(
+      await file([
+        ['Drug name', 'Expiry'],
+        ['Serial 45000', 45000],
+        ['Serial 25569', 25569],
+      ]),
+    );
+    expect(result.rows.map((row: any) => row.expiryDate)).toEqual([
+      '2023-03-15T00:00:00.000Z',
+      '1970-01-01T00:00:00.000Z',
+    ]);
+  });
+
+  it('keeps a real date cell and a month/year text expiry', async () => {
+    const service = new InventoryImportService({} as any);
+    const result = await service.previewStarterExcel(
+      await file([
+        ['Drug name', 'Expiry'],
+        ['Date cell', new Date(Date.UTC(2027, 4, 17))],
+        ['Text', '11/2028'],
+      ]),
+    );
+    expect(result.rows.map((row: any) => row.expiryDate)).toEqual([
+      '2027-05-17T00:00:00.000Z',
+      '2028-11-30T23:59:59.999Z',
+    ]);
+  });
+
+  it('reads a percent-formatted GST cell as a percentage', async () => {
+    const service = new InventoryImportService({} as any);
+    const book = new ExcelJS.Workbook();
+    const sheet = book.addWorksheet('Stock');
+    sheet.addRow(['Drug name', 'GST']);
+    sheet.addRow(['Medicine', 0.12]);
+    sheet.getCell('B2').numFmt = '0%';
+    const result = await service.previewStarterExcel({
+      originalname: 'stock.xlsx',
+      buffer: Buffer.from(await book.xlsx.writeBuffer()),
+    } as Express.Multer.File);
+    expect(result.rows[0]).toMatchObject({ name: 'Medicine', gstRate: 12 });
   });
 });

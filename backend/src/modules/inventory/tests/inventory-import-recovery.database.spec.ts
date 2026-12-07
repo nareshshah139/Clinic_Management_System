@@ -2,22 +2,19 @@ import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
-import * as XLSX from 'xlsx';
 import { InventoryImportService } from '../inventory-import.service';
 import { writeStockMovement } from '../inventory-stock';
 import { localDatabase } from '../../../shared/testing/local-database';
+import { xlsxBuffer } from '../../../shared/testing/xlsx';
 
 const databaseTests = process.env.OPENING_IMPORT_TEST_DATABASE_URL
   ? describe
   : describe.skip;
-const workbook = (rows: unknown[][]) => {
-  const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), 'Stock');
-  return {
+const workbook = async (rows: unknown[][]) =>
+  ({
     originalname: 'opening.xlsx',
-    buffer: XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }),
-  } as Express.Multer.File;
-};
+    buffer: await xlsxBuffer(rows, 'Stock'),
+  }) as Express.Multer.File;
 
 databaseTests('Opening import recovery with PostgreSQL', () => {
   let fixture: Awaited<ReturnType<typeof localDatabase>>;
@@ -96,7 +93,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
         }
         return save(row, ...args);
       });
-    const uploaded = workbook([
+    const uploaded = await workbook([
       ['Drug name', 'Current stock'],
       ['Saved row', 4],
       ['Retry row', 7],
@@ -140,7 +137,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
       );
     fault.mockImplementationOnce(save);
     const first = await service.importStarterExcel(
-      workbook([
+      await workbook([
         ['Drug name', 'Current stock'],
         ['Concurrent row', 9],
       ]),
@@ -163,7 +160,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
   });
 
   it('recovers a lost summary after successful zero-stock and metadata rows without reapplying them', async () => {
-    const uploaded = workbook([
+    const uploaded = await workbook([
       ['Drug name', 'Current stock'],
       ['Zero row', 0],
     ]);
@@ -196,7 +193,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
         .currentStock,
     ).toBe(5);
     expect(await db.stockTransaction.count({ where: { branchId } })).toBe(0);
-    const metadataFile = workbook([
+    const metadataFile = await workbook([
       ['Drug name', 'Description'],
       ['Zero row', 'Corrected description'],
     ]);
@@ -227,7 +224,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
       .spyOn(service as any, 'saveRowSuccess')
       .mockRejectedValueOnce(new Error('Synthetic marker failure'));
     const first = await service.importStarterExcel(
-      workbook([
+      await workbook([
         ['Drug name', 'Current stock'],
         ['Atomic row', 6],
       ]),
@@ -246,7 +243,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
   });
 
   it('reconciles a complete legacy aggregate and retries only its recorded database failure', async () => {
-    const uploaded = workbook([
+    const uploaded = await workbook([
       ['Drug name', 'Current stock'],
       ['Legacy saved', 2],
       ['Legacy failed', 3],
@@ -313,7 +310,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
       errors: [null],
     },
   ])('does not replay uncertain legacy outcomes %j', async (result) => {
-    const uploaded = workbook([
+    const uploaded = await workbook([
       ['Drug name', 'Current stock'],
       ['Unknown legacy', 8],
     ]);
@@ -343,7 +340,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
 
   it('rejects lookup and retry from another branch', async () => {
     const first = await service.importStarterExcel(
-      workbook([['Drug name'], ['Scoped row']]),
+      await workbook([['Drug name'], ['Scoped row']]),
       branchId,
       userId,
     );
@@ -368,7 +365,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
         Object.assign(new Error('Private database details'), { code: 'P2028' }),
       );
     const first = await service.importStarterExcel(
-      workbook([['Drug name'], [], ['Private medicine name']]),
+      await workbook([['Drug name'], [], ['Private medicine name']]),
       branchId,
       userId,
     );
@@ -383,7 +380,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/Private/);
     fault.mockRestore();
     const invalid = await service.importStarterExcel(
-      workbook([
+      await workbook([
         ['Drug name', 'SKU', 'Batch', 'Current stock'],
         ['Duplicate', 'SKU1', 'B1', 1],
         ['Duplicate', 'SKU1', 'B1', 2],
@@ -402,7 +399,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
 
   it('does not overwrite a sale committed after an existing batch was read', async () => {
     await service.importStarterExcel(
-      workbook([
+      await workbook([
         ['Drug name', 'Current stock', 'Reorder level'],
         ['Concurrent sale batch', 10, 9],
       ]),
@@ -435,7 +432,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
         return snapshot;
       });
     const result = await service.importStarterExcel(
-      workbook([
+      await workbook([
         ['Drug name', 'Current stock', 'Reorder level', 'Description'],
         ['Concurrent sale batch', 10, 9, 'Metadata correction'],
       ]),
@@ -448,7 +445,7 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
     expect(result).toMatchObject({ created: 0, updated: 0, skipped: 1 });
     const rejected = await db.inventoryItem.findUniqueOrThrow({ where: { id: item.id } });
     expect(rejected).toMatchObject({ currentStock: 9, description: item.description });
-    const corrected = await service.importStarterExcel(workbook([
+    const corrected = await service.importStarterExcel(await workbook([
       ['Drug name', 'Current stock', 'Reorder level', 'Description'],
       ['Concurrent sale batch', 9, 9, 'Metadata correction'],
     ]), branchId, userId);

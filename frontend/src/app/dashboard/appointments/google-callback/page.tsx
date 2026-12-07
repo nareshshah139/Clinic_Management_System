@@ -8,7 +8,7 @@ import { apiClient } from '@/lib/api';
 import { Card, CardContent } from '@/components/ui/card';
 import { CheckCircle2, XCircle } from 'lucide-react';
 
-const googleCodeExchangePromises = new Map<string, Promise<unknown>>();
+const googleCodeExchangePromises = new Map<string, Promise<{ redirect?: string }>>();
 
 function GoogleCallbackInner() {
   const searchParams = useSearchParams();
@@ -41,15 +41,15 @@ function GoogleCallbackInner() {
       try {
         let exchangePromise = googleCodeExchangePromises.get(code);
         if (!exchangePromise) {
-          exchangePromise = apiClient.exchangeGoogleCalendarCode(code);
+          exchangePromise = apiClient.exchangeGoogleCalendarCode(code, state);
           googleCodeExchangePromises.set(code, exchangePromise);
         }
 
-        await exchangePromise;
+        const result = await exchangePromise;
         if (cancelled) return;
         setStatus('success');
         setMessage('Google Calendar connected successfully!');
-        const redirect = state || '/dashboard/appointments';
+        const redirect = result?.redirect || '/dashboard/appointments';
         setTimeout(() => router.push(redirect), 1500);
       } catch (e: any) {
         if (cancelled) return;

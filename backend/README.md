@@ -47,6 +47,8 @@ CODEX_AUTH_JSON_B64="base64-encoded-codex-auth-json"
 CODEX_ACCESS_TOKEN="codex-access-token-from-chatgpt"
 # Optional – choose the transcription model (defaults to gpt-4o-transcribe)
 OPENAI_TRANSCRIBE_MODEL="gpt-4o-transcribe" # or whisper-1, gpt-4o-mini-transcribe
+# Optional – 32 random bytes, base64 (openssl rand -base64 32); required to link Google Calendar and to save per-doctor WhatsApp tokens
+TOKEN_ENCRYPTION_KEY="base64-encoded-32-byte-key"
 # Optional – enable outbound WhatsApp via Meta Cloud
 WHATSAPP_TOKEN="your-meta-whatsapp-cloud-api-token"
 WHATSAPP_PHONE_NUMBER_ID="your-meta-whatsapp-phone-number-id"
@@ -58,6 +60,12 @@ GITHUB_ISSUES_ATTACHMENTS_REPO="nareshshah139/clinic-issue-attachments" # keep p
 GITHUB_ISSUES_ATTACHMENTS_BRANCH="issue-attachments"
 # Optional – lets the developer's GitHub comments and closes reach the reporter's inbox (see below)
 GITHUB_WEBHOOK_SECRET="long-random-string"
+# Optional – requests a minute per client and route before 429 (default 600; login, reset, AI and export routes have their own lower limits)
+THROTTLE_GLOBAL_LIMIT="600"
+# Optional – proxy hops to trust for the client address (default 1 when NODE_ENV=production, else 0); never "true"
+TRUST_PROXY_HOPS="1"
+# Optional – serve the API docs at /docs when NODE_ENV=production (always on outside production)
+ENABLE_SWAGGER="true"
 # Optional – lets Claude post announcements into the staff inbox (see below)
 CLAUDE_INBOX_TOKEN="long-random-string"
 ```

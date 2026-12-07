@@ -59,6 +59,27 @@ it("shows every failed row and a failure toast in the inventory page compact upl
   );
 });
 
+it("rejects a legacy .xls file with instructions to save it as .xlsx", async () => {
+  const { container } = render(<PharmacyInventoryStarterImport compact />);
+  expect(container.querySelector("input[type=file]")!.getAttribute("accept")).not.toMatch(/\.xls(,|$)|ms-excel/);
+  fireEvent.change(container.querySelector("input[type=file]")!, {
+    target: { files: [new File(["test"], "stock.xls")] },
+  });
+  await waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: "destructive",
+        title: "Unsupported file",
+        description: expect.stringContaining("save it as .xlsx"),
+      }),
+    ),
+  );
+  expect(
+    screen.getByRole("button", { name: /^Preview import$/i }),
+  ).toBeDisabled();
+  expect(global.fetch).not.toHaveBeenCalled();
+});
+
 it("rejects oversized files before submitting an import", async () => {
   const { container } = render(<PharmacyInventoryStarterImport compact />);
   const file = new File(["test"], "stock.xlsx");

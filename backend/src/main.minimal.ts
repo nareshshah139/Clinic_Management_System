@@ -1,10 +1,9 @@
 import { NestFactory } from '@nestjs/core';
 import { AppMinimalModule } from './app.minimal.module';
 import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
-import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { Logger } from '@nestjs/common';
-import { installHttpObservability } from './shared/logging/http-observability';
-import { configureRequestBody } from './shared/http/request-body';
+import { configureApp } from './shared/http/configure-app';
+import { setupSwagger } from './shared/http/swagger';
 
 async function bootstrap() {
   const logger = new Logger('BootstrapMinimal');
@@ -13,25 +12,11 @@ async function bootstrap() {
     AppMinimalModule,
     new ExpressAdapter(),
   );
-  installHttpObservability(app);
-  configureRequestBody(app);
-  app.enableCors({
-    origin: [/^http:\/\/localhost:(3000|3001|3002)$/],
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Request-Id', 'X-Request-Attempt'],
-    exposedHeaders: ['X-Request-Id', 'Retry-After'],
+  configureApp(app);
+  setupSwagger(app, {
+    title: 'Clinic Management System API (Minimal)',
+    description: 'API docs available in minimal boot mode',
   });
-
-  // Swagger setup
-  const config = new DocumentBuilder()
-    .setTitle('Clinic Management System API (Minimal)')
-    .setDescription('API docs available in minimal boot mode')
-    .setVersion('1.0.0')
-    .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' })
-    .build();
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('docs', app, document);
 
   const port = Number(process.env.PORT ?? 4000);
   await app.listen(port);

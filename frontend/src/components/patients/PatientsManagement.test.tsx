@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import PatientsManagement from './PatientsManagement';
 import { apiClient } from '@/lib/api';
+import { DashboardUserProvider } from '@/components/layout/dashboard-user-context';
 
 const push = jest.fn();
 const mockSearchParams = { current: new URLSearchParams() };
@@ -18,6 +19,15 @@ const PATIENTS = [
   { id: 'p-ananya', patientCode: 'ES93U', name: 'Ananya Reddy', gender: 'FEMALE', age: 28, phone: '9848010000', abhaId: '12345678901234', referralSource: 'Instagram', consultationType: 'OFFLINE', lastVisitAt: '2026-11-10T06:00:00.000Z', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' },
   { id: 'p-karthik', patientCode: null, name: 'Karthik N', gender: 'MALE', age: 30, phone: '9848010959', lastVisitAt: null, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' },
 ];
+
+const renderAs = (role: string, permissions: string[] | null = null) => {
+  const user = { id: 'staff-1', role, permissions } as never;
+  return render(
+    <DashboardUserProvider value={{ user, loading: false, refresh: async () => undefined, logout: async () => undefined }}>
+      <PatientsManagement />
+    </DashboardUserProvider>,
+  );
+};
 
 const rowOf = (name: string) => screen.getByRole('link', { name }).closest('tr') as HTMLElement;
 
@@ -117,7 +127,7 @@ describe('PatientsManagement table', () => {
     const createObjectURL = jest.fn((blob: Blob) => { exported = blob; return 'blob:patients'; });
     Object.assign(URL, { createObjectURL, revokeObjectURL: jest.fn() });
     const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    render(<PatientsManagement />);
+    renderAs('ADMIN');
     await screen.findByRole('link', { name: 'Ananya Reddy' });
 
     await userEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
@@ -133,6 +143,65 @@ describe('PatientsManagement table', () => {
       ',Karthik N,9848010959,30,Male,,No',
     ]);
     click.mockRestore();
+  });
+
+  it('neutralises a spreadsheet formula typed into a patient name or phone', async () => {
+    let exported: Blob | undefined;
+    Object.assign(URL, { createObjectURL: jest.fn((blob: Blob) => { exported = blob; return 'blob:patients'; }), revokeObjectURL: jest.fn() });
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const hostile = [{ ...PATIENTS[1], name: '=HYPERLINK("http://evil.test","x")', phone: '+9848010959' }];
+    (apiClient.getPatients as jest.Mock).mockResolvedValue({ data: hostile, meta: { page: 1, limit: 20, total: 1, totalPages: 1 } });
+    renderAs('OWNER');
+    await userEvent.click(await screen.findByRole('button', { name: 'Export CSV' }));
+    await waitFor(() => expect(exported).toBeDefined());
+    const text = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(exported as Blob);
+    });
+    expect(text.split('\n')[1]).toBe(`,"'=HYPERLINK(""http://evil.test"",""x"")","'+9848010959",30,Male,,No`);
+    click.mockRestore();
+  });
+
+  describe('patient export permission', () => {
+    it.each(['OWNER', 'ADMIN', 'MANAGER', 'DOCTOR'])('offers Export CSV to %s', async (role) => {
+      renderAs(role);
+      await screen.findByRole('link', { name: 'Ananya Reddy' });
+      expect(screen.getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
+    });
+
+    it.each(['RECEPTION', 'NURSE', 'PHARMACIST', 'ACCOUNTANT'])('hides Export CSV from %s while the list still loads', async (role) => {
+      renderAs(role);
+      await screen.findByRole('link', { name: 'Ananya Reddy' });
+      expect(screen.queryByRole('button', { name: 'Export CSV' })).not.toBeInTheDocument();
+      expect(apiClient.getPatients as jest.Mock).not.toHaveBeenCalledWith(expect.objectContaining({ export: 'true' }));
+    });
+
+    it('offers Export CSV to a receptionist who was granted patients:export', async () => {
+      renderAs('RECEPTION', ['patients:export']);
+      await screen.findByRole('link', { name: 'Ananya Reddy' });
+      expect(screen.getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
+    });
+
+    it('explains a refused export instead of showing a raw error', async () => {
+      const refused = Object.assign(new Error('Forbidden resource'), { status: 403 });
+      (apiClient.getPatients as jest.Mock).mockImplementation(async (params: Record<string, unknown>) => {
+        if (params?.export === 'true') throw refused;
+        return { data: PATIENTS, meta: { page: 1, limit: 20, total: 2, totalPages: 1 } };
+      });
+      mockToast.mockClear();
+      const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
+      renderAs('MANAGER');
+      await userEvent.click(await screen.findByRole('button', { name: 'Export CSV' }));
+
+      await waitFor(() => expect(mockToast).toHaveBeenCalled());
+      logged.mockRestore();
+      expect(mockToast).toHaveBeenLastCalledWith(expect.objectContaining({
+        title: 'Export failed',
+        description: 'Your account is not allowed to export patients. Ask an admin to grant Patient export.',
+      }));
+      expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
+    });
   });
 
   describe('portal unlink and paging', () => {

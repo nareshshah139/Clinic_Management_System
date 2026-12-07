@@ -13,5 +13,5 @@ it("keeps negative amounts numeric while neutralising formula-like text", async 
     reader.onload = () => resolve(String(reader.result));
     reader.readAsText(blob!);
   });
-  expect(text.replace(/^﻿/, "")).toBe('"Item","Amount","Note"\r\n"\'=HYPERLINK(1)","-110.5","\'-5 strips"');
+  expect(text.replace(/^﻿/, "")).toBe('Item,Amount,Note\r\n"\'=HYPERLINK(1)",-110.5,"\'-5 strips"');
 });

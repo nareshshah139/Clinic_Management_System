@@ -14,6 +14,7 @@ import { QueryAuditLogsDto } from './dto/query-audit-logs.dto';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
 import { Authenticated, EnforceListedRoles, Roles } from '../../shared/decorators/roles.decorator';
 import { Permissions } from '../../shared/decorators/permissions.decorator';
+import { EXPORT_THROTTLE } from '../../shared/http/throttling';
 import { UserRole } from '@prisma/client';
 
 interface AuthenticatedRequest extends Request {
@@ -63,6 +64,7 @@ export class AuditLogsController {
   }
 
   @Get('export')
+  @EXPORT_THROTTLE
   @Roles(UserRole.ADMIN, UserRole.OWNER)
   @Permissions('audit:export')
   @ApiOperation({ summary: 'Export audit logs' })
@@ -76,6 +78,7 @@ export class AuditLogsController {
   }
 
   @Get('export/json')
+  @EXPORT_THROTTLE
   @Roles(UserRole.ADMIN, UserRole.OWNER)
   @Permissions('audit:export')
   @ApiOperation({ summary: 'Export audit logs as JSON' })

@@ -7,6 +7,7 @@ import { QueryVisitsDto, PatientVisitHistoryDto, DoctorVisitsDto } from './dto/q
 import { Language, Prisma, VisitStatus } from '@prisma/client';
 import { clinicDay, clinicDayStart } from '../pharmacy/register-utils';
 import { isRecordedProcedure } from './procedure-access';
+import { ATTACHMENT_IMAGE_TYPES } from './attachment-response';
 import { join, posix as pathPosix } from 'path';
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
@@ -758,14 +759,13 @@ export class VisitsService {
         }
         const visit = visits.find(v => v.id === entry.id)!;
         // Sanitize legacy filesystem attachments to avoid returning non-existent files on Railway
-        const legacyRaw = this.safeParse<string[]>(visit.attachments as any, []);
-        const legacySanitized = this.sanitizeAttachmentPaths(legacyRaw);
-        const legacyCount = Array.isArray(legacySanitized) ? legacySanitized.length : 0;
+        const legacySanitized = this.legacyVisitFiles(visit.attachments);
+        const legacyCount = legacySanitized.length;
         const dbCount = dbAttachmentCounts[visit.id] || 0;
         const photos = dbCount + legacyCount;
         // Build preview URLs for all photos (prefer DB-backed first, then legacy)
         const dbPreviews = (dbAttachmentPreviews[visit.id] || []).map(p => `/visits/${visit.id}/photos/${p.id}`);
-        const legacyPreviews = Array.isArray(legacySanitized) ? legacySanitized : [];
+        const legacyPreviews = legacySanitized.map(stored => this.legacyVisitUrl(visit.id, stored));
         const photoPreviewUrls = [...dbPreviews, ...legacyPreviews];
 
         return {
@@ -1003,7 +1003,7 @@ export class VisitsService {
       allowedPrefixes?: string[];
     },
   ): string[] {
-    const allowedExtensions = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
+    const allowedExtensions = new Set(Object.keys(ATTACHMENT_IMAGE_TYPES));
     const prefixes = (options?.allowedPrefixes || ['/uploads/visits/']).map(prefix => {
       let normalizedPrefix = pathPosix.normalize(prefix);
       if (!normalizedPrefix.startsWith('/')) {
@@ -1082,19 +1082,10 @@ export class VisitsService {
       select: { id: true, filename: true, createdAt: true, position: true, displayOrder: true },
     });
 
-    // Legacy filesystem attachments for backward compatibility
-    const baseDir = join(process.cwd(), 'uploads', 'patients', patientId, dateStr);
-    let legacyFiles: string[] = [];
-    try {
-      const entries = fs.readdirSync(baseDir, { withFileTypes: true });
-      legacyFiles = entries
-        .filter(e => e.isFile())
-        .map(e => `/uploads/patients/${patientId}/${dateStr}/${e.name}`);
-    } catch {}
-    const sanitizedLegacy = this.sanitizeAttachmentPaths(legacyFiles, {
-      allowedPrefixes: [`/uploads/patients/${patientId}/${dateStr}/`],
-    });
-    const legacyItems = sanitizedLegacy.map((url: string) => ({ url, uploadedAt: null as string | null }));
+    const legacyItems = this.legacyDraftFiles(patientId, dateStr).map(stored => ({
+      url: `/visits/photos/draft/${patientId}/${dateStr}/legacy/${pathPosix.basename(stored)}`,
+      uploadedAt: null as string | null,
+    }));
 
     const items = [
       ...dbItems.map((i: any) => ({ url: `/visits/photos/draft/${patientId}/${dateStr}/${i.id}`, uploadedAt: (i.createdAt as Date).toISOString(), position: i.position ?? 'OTHER', displayOrder: i.displayOrder ?? 0 })),
@@ -1111,29 +1102,43 @@ export class VisitsService {
     return { attachments: items.map(i => i.url), items };
   }
 
-  async addAttachments(visitId: string, relPaths: string[], branchId: string) {
+  private async visitInBranch(visitId: string, branchId: string) {
     const visit = await this.prisma.visit.findFirst({ where: { id: visitId, deletedAt: null }, include: { patient: true, doctor: true } });
     if (!visit) throw new NotFoundException('Visit not found');
-    // Scope by branch via patient and doctor
     if (visit.patient.branchId !== branchId || visit.doctor.branchId !== branchId) {
       throw new NotFoundException('Visit not found in this branch');
     }
-    // Save any filesystem relPaths into legacy JSON for compatibility
-    const existing = this.safeParse<string[]>(visit.attachments as any, []);
-    const sanitizedExisting = this.sanitizeAttachmentPaths(existing);
-    const sanitizedIncoming = this.sanitizeAttachmentPaths(relPaths);
-    const merged = Array.from(new Set([...(sanitizedExisting || []), ...(sanitizedIncoming || [])]));
+    return visit;
+  }
 
-    const updated = await this.prisma.visit.update({ where: { id: visitId, version: visit.version, deletedAt: null }, data: { attachments: JSON.stringify(merged), version: { increment: 1 } } });
-    return { attachments: merged, visitVersion: updated.version };
+  private legacyVisitFiles(raw: string | null | undefined): string[] {
+    return this.sanitizeAttachmentPaths(this.safeParse<string[]>(raw, []));
+  }
+
+  private legacyVisitUrl(visitId: string, storedPath: string): string {
+    return `/visits/${visitId}/photos/legacy/${pathPosix.basename(storedPath)}`;
+  }
+
+  private legacyDraftFiles(patientId: string, dateStr: string): string[] {
+    if (!/^[A-Za-z0-9_-]+$/.test(patientId) || !/^\d{8}$/.test(dateStr)) return [];
+    const prefix = `/uploads/patients/${patientId}/${dateStr}/`;
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(join(process.cwd(), prefix), { withFileTypes: true })
+        .filter(entry => entry.isFile())
+        .map(entry => entry.name);
+    } catch {}
+    return this.sanitizeAttachmentPaths(names.map(name => `${prefix}${name}`), { allowedPrefixes: [prefix] });
+  }
+
+  private async readLegacyFile(storedPath: string) {
+    const data = await fs.promises.readFile(join(process.cwd(), storedPath.replace(/^\//, ''))).catch(() => null);
+    if (!data) throw new NotFoundException('Attachment not found');
+    return { data, contentType: ATTACHMENT_IMAGE_TYPES[pathPosix.extname(storedPath).toLowerCase()] };
   }
 
   async listAttachments(visitId: string, branchId: string) {
-    const visit = await this.prisma.visit.findFirst({ where: { id: visitId, deletedAt: null }, include: { patient: true, doctor: true } });
-    if (!visit) throw new NotFoundException('Visit not found');
-    if (visit.patient.branchId !== branchId || visit.doctor.branchId !== branchId) {
-      throw new NotFoundException('Visit not found in this branch');
-    }
+    const visit = await this.visitInBranch(visitId, branchId);
 
     // DB-backed attachments
     const dbItems = await (this.prisma as any).visitAttachment.findMany({
@@ -1142,14 +1147,11 @@ export class VisitsService {
       select: { id: true, createdAt: true, position: true, displayOrder: true },
     });
 
-    // Legacy filesystem
-    const files = this.safeParse<string[]>(visit.attachments as any, []);
-    const sanitized = this.sanitizeAttachmentPaths(files);
-
+    const sanitized = this.legacyVisitFiles(visit.attachments);
 
     const items = [
       ...dbItems.map((i: any) => ({ url: `/visits/${visitId}/photos/${i.id}`, uploadedAt: (i.createdAt as Date).toISOString(), position: i.position ?? 'OTHER', displayOrder: i.displayOrder ?? 0 })),
-      ...sanitized.map((url: string) => ({ url, uploadedAt: null as string | null, position: 'OTHER', displayOrder: 999 })),
+      ...sanitized.map((stored: string) => ({ url: this.legacyVisitUrl(visitId, stored), uploadedAt: null as string | null, position: 'OTHER', displayOrder: 999 })),
     ].sort((a, b) => {
       const ao = typeof (a as any).displayOrder === 'number' ? (a as any).displayOrder : this.positionOrderValue((a as any).position);
       const bo = typeof (b as any).displayOrder === 'number' ? (b as any).displayOrder : this.positionOrderValue((b as any).position);
@@ -1245,6 +1247,27 @@ export class VisitsService {
     return { data: Buffer.from(att.data as unknown as ArrayBuffer), contentType: att.contentType };
   }
   
+  /**
+   * @cc [owner:nareshshah139,label:security] legacy-attachment-serving
+   * Legacy files under uploads/ MUST be served only through authenticated routes for a visit,
+   * or an authorized draft patient, in the caller's branch, and only by a filename listed in that
+   * record's sanitized attachments. A missing, foreign-branch, unlisted, traversing or non-image
+   * filename MUST fail with NotFoundException. Lists MUST return API URLs, never /uploads paths.
+   */
+  async getLegacyVisitAttachmentBinary(visitId: string, filename: string, branchId: string) {
+    const visit = await this.visitInBranch(visitId, branchId);
+    const stored = this.legacyVisitFiles(visit.attachments).find(path => pathPosix.basename(path) === filename);
+    if (!stored) throw new NotFoundException('Attachment not found');
+    return this.readLegacyFile(stored);
+  }
+
+  async getLegacyDraftAttachmentBinary(patientId: string, dateStr: string, filename: string, branchId: string) {
+    await this.authorizeDraftPatient(patientId, branchId);
+    const stored = this.legacyDraftFiles(patientId, dateStr).find(path => pathPosix.basename(path) === filename);
+    if (!stored) throw new NotFoundException('Attachment not found');
+    return this.readLegacyFile(stored);
+  }
+
   async deleteDraftAttachment(patientId: string, dateStr: string, attachmentId: string, branchId: string) {
     await this.authorizeDraftPatient(patientId, branchId);
     const att = await (this.prisma as any).draftAttachment.findFirst({ where: { id: attachmentId, patientId, dateStr }, select: { id: true } });
@@ -1266,39 +1289,17 @@ export class VisitsService {
     });
   }
 
-  async deleteLegacyAttachment(visitId: string, url: string, branchId: string) {
-    const visit = await this.prisma.visit.findFirst({ where: { id: visitId, deletedAt: null }, include: { patient: true, doctor: true } });
-    if (!visit) throw new NotFoundException('Visit not found');
-    if (visit.patient.branchId !== branchId || visit.doctor.branchId !== branchId) {
-      throw new NotFoundException('Visit not found in this branch');
-    }
+  async deleteLegacyAttachment(visitId: string, filename: string, branchId: string) {
+    const visit = await this.visitInBranch(visitId, branchId);
+    const existing = this.legacyVisitFiles(visit.attachments);
+    const target = existing.find(path => pathPosix.basename(path) === filename);
+    if (!target) throw new NotFoundException('Attachment not found');
 
-    const existing = this.safeParse<string[]>(visit.attachments as any, []);
-    const sanitizedExisting = this.sanitizeAttachmentPaths(existing);
-    const sanitizedTargetList = this.sanitizeAttachmentPaths([url]);
-    const target = sanitizedTargetList[0];
-    if (!target) {
-      // If the provided URL is invalid or not part of allowed paths, treat as not found for safety
-      throw new NotFoundException('Attachment not found');
-    }
-
-    const next = sanitizedExisting.filter(u => u !== target);
-    if (next.length === sanitizedExisting.length) {
-      // nothing to remove
-      throw new NotFoundException('Attachment not found');
-    }
-
-    const updated = await this.prisma.visit.update({ where: { id: visitId, version: visit.version, deletedAt: null }, data: { attachments: JSON.stringify(next), version: { increment: 1 } } });
-
-    try {
-      const absolutePath = join(process.cwd(), target.replace(/^\//, ''));
-      try {
-        const stat = fs.statSync(absolutePath);
-        if (stat.isFile()) {
-          fs.unlinkSync(absolutePath);
-        }
-      } catch {}
-    } catch {}
+    const updated = await this.prisma.visit.update({
+      where: { id: visitId, version: visit.version, deletedAt: null },
+      data: { attachments: JSON.stringify(existing.filter(path => path !== target)), version: { increment: 1 } },
+    });
+    await fs.promises.unlink(join(process.cwd(), target.replace(/^\//, ''))).catch(() => {});
 
     return { ok: true, visitVersion: updated.version };
   }

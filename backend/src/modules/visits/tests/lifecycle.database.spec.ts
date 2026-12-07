@@ -12,7 +12,9 @@ import { RolesGuard } from '../../../shared/guards/roles.guard';
 import { PermissionsGuard } from '../../../shared/guards/permissions.guard';
 import { randomUUID } from 'crypto';
 import { execFileSync } from 'child_process';
-import { resolve } from 'path';
+import { join, resolve } from 'path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { VisitsService } from '../visits.service';
 import { ProceduresController } from '../procedures.controller';
 import { ProcedureAccessService } from '../procedure-access';
@@ -368,6 +370,25 @@ databaseTests('Visit and prescription lifecycle against PostgreSQL', () => {
     await visits.findOne(v.id, branchId);
     await visits.getPatientVisitHistory({ patientId: patient.id }, branchId);
     expect(await db.visit.findUnique({ where: { id: v.id } })).toEqual(v);
+  });
+
+  it('lists legacy photos as API URLs and serves them only inside the visit branch', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'legacy-photos-'));
+    const cwd = jest.spyOn(process, 'cwd').mockReturnValue(root);
+    try {
+      mkdirSync(join(root, 'uploads', 'visits'), { recursive: true });
+      writeFileSync(join(root, 'uploads', 'visits', 'front.png'), 'SYNTHETIC-PNG');
+      const v = await visit({ attachments: '["/uploads/visits/front.png"]' });
+      const url = `/visits/${v.id}/photos/legacy/front.png`;
+      expect((await visits.listAttachments(v.id, branchId)).attachments).toEqual([url]);
+      expect((await visits.getPatientVisitHistory({ patientId: patient.id }, branchId)).visits[0]).toMatchObject({ photos: 1, photoPreviewUrls: [url] });
+      expect((await visits.getLegacyVisitAttachmentBinary(v.id, 'front.png', branchId)).data.toString()).toBe('SYNTHETIC-PNG');
+      await expect(visits.getLegacyVisitAttachmentBinary(v.id, 'front.png', otherBranchId)).rejects.toThrow('Visit not found in this branch');
+      await expect(visits.getLegacyVisitAttachmentBinary(v.id, '../front.png', branchId)).rejects.toThrow('Attachment not found');
+    } finally {
+      cwd.mockRestore();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('acknowledges the exact visit version after photo mutations', async () => {
