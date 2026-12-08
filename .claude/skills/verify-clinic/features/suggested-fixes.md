@@ -11,6 +11,7 @@ When the review of a purchase bill has a check that also carries a second value,
 - `fix-rounding`: printed net payable within 1 rupee of taxable plus GST plus TCS shows "Rounding <amount>" and starts picked.
 - `fix-date`: goods received date before the invoice date offers the invoice date or today. It starts unpicked. When the invoice date is today, the single choice reads "Invoice date <date>".
 - `fix-apply`: the button reads "Apply N fixes" for the picked rows and "Pick the fixes to apply" when none is picked. Products are confirmed first, then a new supplier is saved, then every field patch lands in one state update, with the notice "N fixes applied. Stock has not changed."
+- `fix-no-repeat`: whatever a row offers is not repeated below the panel, and `fixCoverage` in `frontend/src/lib/purchase-suggested-fixes.ts` is the one list of what a row covers. A covered field has no "Needs checking" badge or learned chip, and its line has no "N check" chip. A product line with a row hides its candidate and Confirm Match, but keeps "Search saved products" and "Create new item", and the matching section starts closed. The Supplier row hides "No saved supplier matches these details". The "Products need attention" box lists only blockers with no row. The stepper, the status cue and the Invoice checks nav share one count: "N fixes to apply" plus "N checks left". The nav hides at zero. Anything still open after Apply, or never covered, shows again.
 - Not suggested, left as ordinary checks: missing pages, wrong document, row count, completeness, expired batch, invalid values with no second value, uncertain bill type, due date, duplicate invoice, historical hold, ambiguous or incomplete saved products, printed-versus-calculated line amounts.
 
 ## How to get to it (user POV)
@@ -38,7 +39,7 @@ Preconditions:
 ## Gotchas
 
 - The stack copies the frontend sources when it launches. After changing the panel, stop and relaunch before driving.
-- Picking a choice is not an invoice edit (the panel is marked `data-purchase-local-controls`), so it does not reset the catalogue check. Apply does reset it, so "N checks to finish" can briefly show 1 while the catalogue rechecks. Wait for Add stock to enable before clicking it.
+- Picking a choice is not an invoice edit (the panel is marked `data-purchase-local-controls`), so it does not reset the catalogue check. Apply does reset it, so the checks count can briefly show "1 check left" while the catalogue rechecks. Wait for Add stock to enable before clicking it.
 - A second read longer than 120 characters, or one that is not a usable GSTIN, date or number, yields a plain check and no row.
 - The panel's Edit link moves focus to the field. It does not apply anything.
 - Use a fresh tag per run: the bill number and batches embed it, and a supplier GSTIN plus bill number pair posts only once per schema.
