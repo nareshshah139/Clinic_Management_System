@@ -7,6 +7,11 @@ import { focusPurchaseField } from "@/lib/purchase-invoice-review";
 // Keep aligned with PharmacyPurchaseInvoiceService's reconciliation tolerance.
 const reconciliationTolerance = 1;
 
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+export const checksLeftLabel = (checks: number) => `${plural(checks, "check", "checks")} left`;
+export const reviewLeftLabel = (fixes: number, checks: number) =>
+  [fixes > 0 && `${plural(fixes, "fix", "fixes")} to apply`, checks > 0 && checksLeftLabel(checks)].filter(Boolean).join(" · ");
+
 const money = (value: number) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(
     value,
@@ -33,6 +38,7 @@ export function PurchaseReviewSummary({
   cancelled,
   unknown,
   stockReceivedEarlier = false,
+  fixes = 0,
   checks,
   lines,
   calculated,
@@ -44,6 +50,7 @@ export function PurchaseReviewSummary({
   cancelled: boolean;
   unknown: boolean;
   stockReceivedEarlier?: boolean;
+  fixes?: number;
   checks: number;
   lines: number;
   calculated: number;
@@ -92,7 +99,7 @@ export function PurchaseReviewSummary({
             onClick={() => focusPurchaseField("purchase-review-checklist")}
             className="flex items-center gap-2 underline underline-offset-4"
           >
-            {checks > 0 ? (
+            {fixes + checks > 0 ? (
               <AlertTriangle
                 aria-hidden="true"
                 className="h-4 w-4 text-warning-text"
@@ -100,9 +107,7 @@ export function PurchaseReviewSummary({
             ) : (
               <FileSearch aria-hidden="true" className="h-4 w-4" />
             )}
-            {checks
-              ? `${checks} ${checks === 1 ? "check" : "checks"} left`
-              : "Compare every item with the bill"}
+            {reviewLeftLabel(fixes, checks) || "Compare every item with the bill"}
           </a>
           <a
             href="#purchase-line-items"

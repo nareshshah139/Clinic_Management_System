@@ -60,6 +60,20 @@ it('selects an existing supplier instead of creating a duplicate identity', asyn
   expect(api.post).not.toHaveBeenCalled();
 });
 
+it('drops the unmatched-supplier line when the Suggested fixes panel offers the supplier, and keeps the way to select one', async () => {
+  api.get.mockResolvedValue([supplier]);
+  render(<Review {...props()} name="OCR spelling" offered />);
+  await waitFor(() => expect(screen.getByLabelText('Saved supplier')).toBeEnabled());
+  expect(screen.queryByText(/A saved supplier has this name or GSTIN/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/No saved supplier matches/)).not.toBeInTheDocument();
+});
+
+it('still confirms a matching saved supplier when the panel offers one', async () => {
+  api.get.mockResolvedValue([supplier]);
+  render(<Review {...props()} offered />);
+  await screen.findByText(/Matching saved supplier found/);
+});
+
 it('distinguishes list failure from an empty directory and supports retry', async () => {
   api.get.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([supplier]);
   render(<Review {...props()} />);

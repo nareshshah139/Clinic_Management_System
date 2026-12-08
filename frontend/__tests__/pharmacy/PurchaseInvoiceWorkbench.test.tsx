@@ -113,6 +113,8 @@ function importAutomatically() {
   fireEvent.click(screen.getByRole('button', { name: 'Import & Add Stock' }));
 }
 
+const checklist = () => screen.findByRole('region', { name: 'Check before adding stock' });
+
 async function reviewConfirmation() {
   const button = await screen.findByRole('button', { name: /Confirm reviewed values & add stock|Confirm & post bill/ });
   await waitFor(() => expect(button).toBeEnabled());
@@ -187,7 +189,7 @@ describe('PurchaseInvoiceWorkbench', () => {
   it('retains corrections and stops posting when the saved revision is stale', async () => {
     renderSavedInvoice({ ...draftInvoice, unresolvedOcrFlags: 1, ocrFlags: ['uncertain_distributorGstin'] });
     await editSelectedInvoice();
-    expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('1 check to review');
+    expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('1 check left');
     fireEvent.change(screen.getByLabelText('Batch'), { target: { value: 'LOCAL-CORRECTION' } });
     api.updatePharmacyPurchaseInvoiceDraft.mockRejectedValueOnce(new Error('Invoice changed while editing'));
     await reviewConfirmation();
@@ -1137,13 +1139,13 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(within(panel).getByRole('radio', { name: 'Bill: AZT2401' })).not.toBeChecked();
       expect(within(panel).getByRole('radio', { name: 'Second read: AZT2402' })).not.toBeChecked();
       expect(within(panel).getByRole('button', { name: 'Pick the fixes to apply' })).toBeDisabled();
-      expect(screen.getByText('1 check to finish')).toBeVisible();
+      expect(within(await checklist()).getByText('1 fix to apply')).toBeVisible();
       fireEvent.click(within(panel).getByRole('radio', { name: 'Second read: AZT2402' }));
       apply(panel, 1);
       expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
       expect(screen.getByDisplayValue('AZT2402')).toBeInTheDocument();
       expect(screen.queryByRole('region', { name: 'Suggested fixes' })).not.toBeInTheDocument();
-      await waitFor(() => expect(screen.queryByText('1 check to finish')).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.queryByText('1 fix to apply')).not.toBeInTheDocument());
       noInvoiceWrites();
     });
 
@@ -1155,7 +1157,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       apply(panel, 1);
       expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
       expect(screen.getByDisplayValue('AZT2401')).toBeInTheDocument();
-      await waitFor(() => expect(screen.queryByText('1 check to finish')).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.queryByText('1 fix to apply')).not.toBeInTheDocument());
       noInvoiceWrites();
     });
 
@@ -1232,7 +1234,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       apply(await fixes(), 1);
       expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
       expect(screen.getByDisplayValue('Azithral 500 Tablet')).toBeInTheDocument();
-      await waitFor(() => expect(screen.queryByText('1 check to finish')).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.queryByText('1 fix to apply')).not.toBeInTheDocument());
     });
 
     it('picks the saved supplier with the same GSTIN and uses its spelling', async () => {
@@ -1277,6 +1279,170 @@ describe('PurchaseInvoiceWorkbench', () => {
       renderSavedInvoice(); await editSelectedInvoice();
       expect(await screen.findByText('No saved supplier matches these details.')).toBeVisible();
       expect(screen.queryByRole('region', { name: 'Suggested fixes' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('what the review leaves to the Suggested fixes panel', () => {
+    const learned = { field: 'product', from: 'AZITHRAL 500', to: 'Azithral 500 Tablet', support: 3, tier: 'APPLY', restore: { productName: 'AZITHRAL 500' }, applied: { productName: 'Azithral 500 Tablet' }, restoreFlags: [] };
+    const billOf = (flags: string[], item: any = {}) => ({ ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: flags.length, items: [{ ...draftInvoice.items[0], ocrFlags: flags, ...item }] });
+    const panel = () => screen.findByRole('region', { name: 'Suggested fixes' });
+    const stateOf = (label: string) => document.getElementById(`${(screen.getByLabelText(label) as HTMLElement).id}-review-state`);
+    const stepper = () => within(screen.getByRole('region', { name: 'Invoice progress' })).getByRole('link', { name: /left|to apply|Compare every item/ });
+    const cue = async () => within(await checklist()).getByText(/^(\d+ fix(es)? to apply( · \d+ checks? left)?|\d+ checks? left|Ready for your final check)$/, { selector: 'span' });
+    const pickAndApply = (view: HTMLElement, name: string, count: number) => {
+      fireEvent.click(within(view).getByRole('radio', { name }));
+      fireEvent.click(within(view).getByRole('button', { name: `Apply ${count} ${count === 1 ? 'fix' : 'fixes'}` }));
+    };
+
+    describe('on the line', () => {
+      const flags = ['independent_read_disagrees_batchNumber=AZT2402', 'learned_product_needs_confirmation', 'uncertain_hsnCode'];
+      const arrange = async () => { renderSavedInvoice(billOf(flags, { learnedCorrections: [learned] })); await editSelectedInvoice(); await panel(); };
+
+      it('shows no Needs checking badge, check chip or learned chip for a field the panel offers, and keeps them for one it does not', async () => {
+        await arrange();
+        expect(stateOf('Batch')).toBeNull();
+        expect(stateOf('Product')).toBeNull();
+        expect(stateOf('HSN')).toHaveTextContent('Needs checking');
+        const line = screen.getByRole('region', { name: 'Product line 1' });
+        expect(within(line).getByText('1 check')).toBeVisible();
+        expect(screen.queryByRole('list', { name: 'Line 1 learned corrections' })).not.toBeInTheDocument();
+      });
+
+      it('keeps the learned chip when its correction has no row in the panel', async () => {
+        renderSavedInvoice(billOf([], { learnedCorrections: [learned] })); await editSelectedInvoice();
+        expect(await screen.findByRole('list', { name: 'Line 1 learned corrections' })).toBeVisible();
+        expect(screen.queryByRole('region', { name: 'Suggested fixes' })).not.toBeInTheDocument();
+      });
+
+      it('keeps a row\'s field covered while its pick is left alone, and shows only what is still open once the others are applied', async () => {
+        renderSavedInvoice(billOf(['independent_read_disagrees_batchNumber=AZT2402', 'independent_read_disagrees_mrp=125'])); await editSelectedInvoice();
+        const fixes = await panel();
+        pickAndApply(fixes, 'Second read: AZT2402', 1);
+        expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
+        expect(stateOf('Batch')).toHaveTextContent('Verified');
+        expect(stateOf('MRP')).toBeNull();
+        expect(within(await panel()).getByText('Line 1 · MRP')).toBeVisible();
+      });
+
+      it('still marks a covered field red when its value is invalid', async () => {
+        renderSavedInvoice(billOf(['independent_read_disagrees_batchNumber=AZT2402'], { batchNumber: '' })); await editSelectedInvoice();
+        await panel();
+        expect(stateOf('Batch')).toHaveTextContent('Needs correction');
+      });
+    });
+
+    describe('in the counts', () => {
+      it('says the same thing in the stepper, the status cue and the navigation', async () => {
+        renderSavedInvoice(billOf(['independent_read_disagrees_batchNumber=AZT2402', 'uncertain_hsnCode'])); await editSelectedInvoice();
+        await panel();
+        expect(stepper()).toHaveTextContent('1 fix to apply · 1 check left');
+        expect(await cue()).toHaveTextContent('1 fix to apply · 1 check left');
+        expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('1 check left');
+        pickAndApply(await panel(), 'Second read: AZT2402', 1);
+        await waitFor(() => expect(screen.queryByRole('region', { name: 'Suggested fixes' })).not.toBeInTheDocument());
+        await waitFor(() => expect(stepper()).toHaveTextContent(/^1 check left$/));
+        expect(await cue()).toHaveTextContent(/^1 check left$/);
+        expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('1 check left');
+      });
+
+      it('counts only the fixes, and hides the navigation, when the panel covers every check', async () => {
+        renderSavedInvoice(billOf(['independent_read_disagrees_batchNumber=AZT2402', 'independent_read_disagrees_mrp=125'])); await editSelectedInvoice();
+        await panel();
+        expect(stepper()).toHaveTextContent(/^2 fixes to apply$/);
+        expect(await cue()).toHaveTextContent(/^2 fixes to apply$/);
+        expect(screen.queryByRole('navigation', { name: 'Invoice checks' })).not.toBeInTheDocument();
+        expect(screen.queryByText('No outstanding OCR checks — compare with the bill')).not.toBeInTheDocument();
+      });
+
+      it('walks only the checks the panel does not cover', async () => {
+        renderSavedInvoice(billOf(['independent_read_disagrees_batchNumber=AZT2402', 'uncertain_hsnCode'])); await editSelectedInvoice();
+        await panel();
+        fireEvent.click(screen.getByRole('button', { name: 'Next check' }));
+        expect(screen.getByLabelText('HSN')).toHaveFocus();
+        expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('Check 1 of 1');
+      });
+    });
+
+    describe('in the product matching', () => {
+      const rega = { id: 'rega', name: 'REGA-NP SERUM PLUS', manufacturerName: 'Rega Pharma', packSizeLabel: '60 ml', productKind: 'COSMETIC', type: 'cosmetic', price: 559 };
+      const near = { drug: rega, score: 40, confidence: 'LOW', sameName: false, differences: [], mismatches: ['Product names differ'], reasons: ['part of the name matches'] };
+      const matches = (...rows: [any[], string][]) => ({ matches: rows.map(([candidates, state], lineIndex) => ({ lineIndex, ocr: {}, candidates, recommendedAction: candidates.length ? 'REVIEW_MATCHES' : 'CREATE_NEW', matchLabel: 'Possible match', catalogueResolution: { state } })) });
+      const linesOf = (...names: string[]) => ({ ...draftInvoice, items: names.map((name, index) => ({ ...draftInvoice.items[0], id: `item-${index}`, productName: name, batchNumber: `B${index}` })) });
+      const section = () => within(document.getElementById('purchase-master-matching') as HTMLElement);
+      const detailsOf = () => (document.getElementById('purchase-master-matching') as HTMLElement).closest('details') as HTMLDetailsElement;
+
+      beforeEach(() => { mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true } as typeof mockPurchaseAccess; });
+
+      it('drops the product check box, the candidate and Confirm Match for a line with a row, and starts the section closed', async () => {
+        api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(matches([[near], 'missing']));
+        renderSavedInvoice(linesOf('REGA NP SERUM')); await editSelectedInvoice();
+        const fixes = await panel();
+        expect(within(fixes).getByText('REGA NP SERUM → REGA-NP SERUM PLUS · 60 ml · Rega Pharma')).toBeVisible();
+        expect(screen.queryByRole('region', { name: 'Invoice product checks' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Retry product check' })).not.toBeInTheDocument();
+        expect(section().queryByRole('button', { name: 'Confirm Match' })).not.toBeInTheDocument();
+        expect(section().queryByText('part of the name matches')).not.toBeInTheDocument();
+        expect(section().queryByText(/Possible match/)).not.toBeInTheDocument();
+        expect(section().queryByText(/REGA-NP SERUM PLUS/)).not.toBeInTheDocument();
+        expect(section().getByText('Line 1: REGA NP SERUM')).toBeInTheDocument();
+        expect(section().getByLabelText('Search saved products')).toBeInTheDocument();
+        expect(section().getByText('Create new item', { selector: 'summary' })).toBeInTheDocument();
+        expect(detailsOf().open).toBe(false);
+        expect(await cue()).toHaveTextContent(/^1 fix to apply$/);
+      });
+
+      it('lands the panel\'s Edit link on the search box, opening the section', async () => {
+        api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(matches([[near], 'missing']));
+        renderSavedInvoice(linesOf('REGA NP SERUM')); await editSelectedInvoice();
+        fireEvent.click(within(await panel()).getByRole('button', { name: 'Edit Line 1 Product' }));
+        expect(detailsOf().open).toBe(true);
+        expect(screen.getByLabelText('Search saved products')).toHaveFocus();
+      });
+
+      it('keeps a product with no row in the check box and in the open section, with its candidate and Confirm Match', async () => {
+        api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(matches([[near], 'missing'], [[], 'missing'], [[near], 'ambiguous']));
+        renderSavedInvoice(linesOf('REGA NP SERUM', 'UNKNOWN CREAM', 'REGA NP SERUM B')); await editSelectedInvoice();
+        await panel();
+        const box = within(await screen.findByRole('region', { name: 'Invoice product checks' }));
+        expect(box.queryByText(/Line 1 /)).not.toBeInTheDocument();
+        expect(box.getByText('Line 2 · UNKNOWN CREAM')).toBeVisible();
+        expect(box.getByText('Not in inventory. Search or create it below.')).toBeVisible();
+        expect(box.getByText('Line 3 · REGA NP SERUM B')).toBeVisible();
+        expect(box.getByText('More than one saved product matches. Ask a catalogue editor to resolve the duplicates.')).toBeVisible();
+        expect(box.getByRole('button', { name: 'Retry product check' })).toBeEnabled();
+        expect(detailsOf().open).toBe(true);
+        expect(section().getAllByRole('button', { name: 'Confirm Match' })).toHaveLength(1);
+        expect(section().getAllByLabelText('Search saved products')).toHaveLength(3);
+        expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+      });
+
+      it('keeps Retry out of a box that holds only missing products', async () => {
+        api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(matches([[], 'missing']));
+        renderSavedInvoice(linesOf('UNKNOWN CREAM')); await editSelectedInvoice();
+        const box = within(await screen.findByRole('region', { name: 'Invoice product checks' }));
+        expect(box.getByText('Not in inventory. Search or create it below.')).toBeVisible();
+        expect(box.queryByRole('button', { name: 'Retry product check' })).not.toBeInTheDocument();
+      });
+    });
+
+    describe('in the supplier section', () => {
+      const savedSuppliers = (rows: any[]) => api.get.mockImplementation(async (url: string) => (url === '/pharmacy/purchase-invoices/suppliers' ? rows : []));
+      const warning = /A saved supplier has this name or GSTIN with different details/;
+
+      it('drops the warning while the panel has a Supplier row, and keeps the saved supplier list', async () => {
+        savedSuppliers([{ id: 's1', name: 'Apex Distributors Pvt Ltd', gstNumber: '36ABCDE1234F1Z5' }]);
+        renderSavedInvoice(); await editSelectedInvoice();
+        expect(within(await panel()).getByText('Bill · Supplier')).toBeVisible();
+        expect(screen.queryByText(warning)).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Saved supplier')).toBeEnabled();
+      });
+
+      it('keeps the warning when the panel has no Supplier row', async () => {
+        savedSuppliers([{ id: 's1', name: 'Other One', gstNumber: '36ABCDE1234F1Z5' }, { id: 's2', name: 'Other Two', gstNumber: '36ABCDE1234F1Z5' }]);
+        renderSavedInvoice(); await editSelectedInvoice();
+        expect(await screen.findByText(warning)).toBeVisible();
+        expect(screen.queryByRole('region', { name: 'Suggested fixes' })).not.toBeInTheDocument();
+      });
     });
   });
 
@@ -2988,7 +3154,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     await reviewConfirmation();
     fireEvent.change(screen.getByLabelText('Distributor'), { target: { value: 'Corrected supplier' } });
     expect(screen.getByLabelText('GSTIN')).toHaveClass('border-warning');
-    expect(await screen.findByText('1 check to finish')).toBeInTheDocument();
+    expect(await within(await checklist()).findByText('1 check left')).toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: /I verified the invoice against the original/ })).not.toBeInTheDocument();
     const recovery = JSON.parse(sessionStorage.getItem('purchase-intake:branch-1:user-1:pinv-1')!);
     expect(recovery.headerFlags).toBe('uncertain_distributorGstin');
@@ -3001,11 +3167,11 @@ describe('PurchaseInvoiceWorkbench', () => {
     render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', ocrFlags: flags } }} />);
     await screen.findByDisplayValue('APX-001');
     const checks = await screen.findByRole('navigation', { name: 'Invoice checks' });
-    expect(checks).toHaveTextContent('2 checks to review');
+    expect(checks).toHaveTextContent('2 checks left');
     fireEvent.change(screen.getByLabelText('Distributor'), { target: { value: 'Apex Distributors Pvt Ltd' } });
-    expect(checks).toHaveTextContent('2 checks to review');
+    expect(checks).toHaveTextContent('2 checks left');
     fireEvent.change(screen.getByLabelText('GSTIN'), { target: { value: '36ABCDE1234F1Z6' } });
-    expect(checks).toHaveTextContent('1 check to review');
+    expect(checks).toHaveTextContent('1 check left');
     expect(document.getElementById('distributor-gstin-review-state')).toHaveTextContent('Verified');
     expect(document.getElementById('distributor-name-review-state')).toBeNull();
     fireEvent.change(screen.getByLabelText('Invoice No.'), { target: { value: 'APX-002' } });
@@ -3019,11 +3185,11 @@ describe('PurchaseInvoiceWorkbench', () => {
     render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', ocrFlags: flags } }} />);
     await screen.findByDisplayValue('APX-001');
     const checks = await screen.findByRole('navigation', { name: 'Invoice checks' });
-    expect(checks).toHaveTextContent('3 checks to review');
+    expect(checks).toHaveTextContent('3 checks left');
     await screen.findByRole('option', { name: /Apex Distributors Pvt Ltd/ });
     fireEvent.change(screen.getByLabelText('Saved supplier'), { target: { value: 'supplier-1' } });
     expect(screen.getByLabelText('Distributor')).toHaveValue('Apex Distributors Pvt Ltd');
-    expect(checks).toHaveTextContent('1 check to review');
+    expect(checks).toHaveTextContent('1 check left');
     expect(document.getElementById('distributor-gstin-review-state')).toHaveTextContent('Verified');
     expect(document.getElementById('distributor-name-review-state')).toHaveTextContent('Verified');
     expect(document.getElementById('invoice-number-review-state')).toHaveTextContent('Needs checking');
@@ -3055,7 +3221,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       for (const gstin of ['36ABCDE1234F1Z6', '36ABCDE1234F1Z7', '36ABCDE1234F1Z8']) {
         fireEvent.change(screen.getByLabelText('GSTIN'), { target: { value: gstin } });
         expect(status()).toHaveTextContent('Verified');
-        expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('1 check to review');
+        expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('1 check left');
       }
       expect((await savedFlags()).ocrFlags).toEqual(['independent_read_disagrees_invoiceNumber']);
     });
@@ -3065,7 +3231,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       for (const invoiceNumber of ['APX-002', 'APX-003', 'APX-004']) {
         fireEvent.change(screen.getByLabelText('Invoice No.'), { target: { value: invoiceNumber } });
         expect(document.getElementById('invoice-number-review-state')).toHaveTextContent('Verified');
-        expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('1 check to review');
+        expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('1 check left');
       }
       expect((await savedFlags()).ocrFlags).toEqual(['independent_read_disagrees_distributorGstin']);
     });
@@ -3095,7 +3261,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', ocrFlags: ['independent_read_disagrees_distributorGstin'] } }} />);
     await screen.findByDisplayValue('APX-001');
     fireEvent.change(screen.getByLabelText('GSTIN'), { target: { value: '36ABCDE' } });
-    expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('1 check to review');
+    expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('1 check left');
     expect(document.getElementById('distributor-gstin-review-state')).toHaveTextContent('Needs correction');
   });
 
@@ -3117,7 +3283,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     fireEvent.change(screen.getByLabelText('Exp. Year'), { target: { value: '' } });
     expect(screen.getByLabelText('Exp. Month')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
-    expect(await screen.findByText('1 check to finish')).toBeInTheDocument();
+    expect(await within(await checklist()).findByText('1 check left')).toBeInTheDocument();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
@@ -3249,7 +3415,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     fireEvent.click(within(checks).getByRole('button', { name: 'Next check' }));
     fireEvent.click(within(checks).getByRole('button', { name: 'Back to review' }));
     expect(document.getElementById('purchase-review-checklist')).toHaveFocus();
-    expect(checks).toHaveTextContent('2 checks to review');
+    expect(checks).toHaveTextContent('2 checks left');
     expect(screen.getByLabelText('GSTIN')).toHaveClass('border-warning');
     expect(screen.getByLabelText('HSN')).toHaveClass('border-warning');
     expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
@@ -3307,7 +3473,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       draftInvoice.items[0], { ...draftInvoice.items[0], id: 'line-2', batchNumber: 'SECOND', ocrFlags: ['uncertain_hsnCode'] },
     ] });
     await editSelectedInvoice();
-    expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('1 check to review');
+    expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('1 check left');
     fireEvent.click(screen.getByRole('button', { name: 'Remove line 1' }));
     fireEvent.click(screen.getByRole('button', { name: 'Next check' }));
     expect(screen.getByLabelText('HSN')).toHaveFocus();

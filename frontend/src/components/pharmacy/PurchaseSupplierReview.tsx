@@ -25,13 +25,14 @@ import { supplierGstin as gstin, supplierIdentity as identity, type PurchaseSupp
  * invoice identity or reloading suppliers MUST invalidate confirmation; success MUST be verified
  * from the server response without silently changing invoice fields.
  */
-export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, canSave, canEdit = false, readOnly, disabled, nextAction = 'Save & Process', onChange, onSaved, onBusy, onEdit }: {
+export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, canSave, canEdit = false, offered = false, readOnly, disabled, nextAction = 'Save & Process', onChange, onSaved, onBusy, onEdit }: {
   name: string;
   gstNumber: string;
   directory: PurchaseSupplierDirectory;
   canLoad: boolean;
   canSave: boolean;
   canEdit?: boolean;
+  offered?: boolean;
   readOnly: boolean;
   disabled: boolean;
   nextAction?: string;
@@ -117,7 +118,7 @@ export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, ca
         </NativeSelect>
       </div>
       {loadError ? <div role="alert" className="space-y-2 text-sm"><p>Could not load saved suppliers. Retry to check for an existing record. Your invoice details are kept.</p><Button type="button" variant="outline" size="sm" disabled={disabled || loading} onClick={load}>Retry supplier list</Button></div>
-        : !loading && differentGstins.length === 0 && <p role="status" className="text-sm"><ReviewStatus tone={matches.length === 1 ? 'success' : 'warning'}>{matches.length === 1 ? 'Matching saved supplier found. Continue with invoice review.' : matches.length > 1 ? 'More than one saved record matches. Ask a supplier administrator to remove the duplicate; manual invoice review remains available.' : related ? 'A saved supplier has this name or GSTIN with different details. Check the original and select the correct record above.' : suppliers.length ? 'No saved supplier matches these details.' : canSave && !readOnly ? 'Your supplier directory is empty. You can add this supplier below.' : 'Your supplier directory is empty.'}</ReviewStatus></p>}
+        : !loading && differentGstins.length === 0 && !(offered && matches.length === 0) && <p role="status" className="text-sm"><ReviewStatus tone={matches.length === 1 ? 'success' : 'warning'}>{matches.length === 1 ? 'Matching saved supplier found. Continue with invoice review.' : matches.length > 1 ? 'More than one saved record matches. Ask a supplier administrator to remove the duplicate; manual invoice review remains available.' : related ? 'A saved supplier has this name or GSTIN with different details. Check the original and select the correct record above.' : suppliers.length ? 'No saved supplier matches these details.' : canSave && !readOnly ? 'Your supplier directory is empty. You can add this supplier below.' : 'Your supplier directory is empty.'}</ReviewStatus></p>}
     </>}
     {canLoad && !loading && !loadError && differentGstins.length > 0 && <div className={`space-y-3 rounded-md border p-3 text-sm ${reviewColors.error}`}>
       <h6 className="font-semibold"><ReviewStatus tone="error">Supplier GSTIN differs</ReviewStatus></h6>
