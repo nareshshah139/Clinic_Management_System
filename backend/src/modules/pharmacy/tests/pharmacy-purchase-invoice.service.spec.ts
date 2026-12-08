@@ -259,6 +259,20 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.pharmacyPurchaseInvoice.update).not.toHaveBeenCalled();
   });
 
+  it.each(['independent_read_disagrees_batchNumber', 'independent_read_disagrees_batchNumber=B12A46'])('counts and blocks review on the second-read flag %s alike', async flag => {
+    const dto = validDto();
+    const saved = { ...dto, id: 'purchase-1', updatedAt, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1, reconciliationIssues: null,
+      items: [{ ...dto.items[0], manufacturer: '', ocrFlags: JSON.stringify(['missing_manufacturer', flag]) }],
+    };
+    prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue(saved);
+    const displayed = (service as any).formatPurchaseInvoice(saved);
+    expect(displayed.unresolvedOcrFlags).toBe(1);
+    expect(displayed.items[0].ocrFlags).toEqual([flag]);
+    const failure = await service.markReviewed(saved.id, { expectedUpdatedAt }, branchId, userId).catch(error => error);
+    expect(failure.getResponse()).toMatchObject({ code: 'PURCHASE_REVIEW_REQUIRED' });
+    expect(prisma.pharmacyPurchaseInvoice.update).not.toHaveBeenCalled();
+  });
+
   it('replaces draft lines atomically and clears corrected review issues', async () => {
     prisma.pharmacyPurchaseInvoice.updateMany.mockResolvedValue({ count: 1 });
     prisma.pharmacyPurchaseInvoice.update.mockImplementation(({ data }: any) => ({ id: 'purchase-1', ...data, items: data.items.create }));

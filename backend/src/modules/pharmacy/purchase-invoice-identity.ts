@@ -48,15 +48,24 @@ export function purchasePackLabel(size: string, unit = ''): string {
   return canonicalPurchasePack(label) === canonicalPurchasePack(size, unit) ? label : `${label} ${unit.trim()}`;
 }
 
+const MAX_SECOND_READ_LENGTH = 120;
+
+// The second read's value rides on the flag as `=<encoded value>`. Every consumer matches the flag name and ignores the suffix.
+export function secondReadFlag(field: string, value: unknown): string {
+  const text = typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) ? String(value).trim() : '';
+  const flag = `independent_read_disagrees_${field}`;
+  return text && text.length <= MAX_SECOND_READ_LENGTH ? `${flag}=${encodeURIComponent(text)}` : flag;
+}
+
 export function verifyPurchaseRead(draft: any, verification: any) {
   const flags: string[] = [];
   for (const field of ['distributorGstin', 'invoiceNumber', 'invoiceDate']) {
     if (!verification?.[field] || normalizedIdentity(draft[field]) !== normalizedIdentity(verification[field])) {
-      flags.push(`independent_read_disagrees_${field}`);
+      flags.push(secondReadFlag(field, verification?.[field]));
     }
   }
   if (verification?.complete !== true) flags.push('document_completeness_unconfirmed');
-  if (verification?.netPayable == null || Number(verification.netPayable) !== Number(draft.netPayable)) flags.push('independent_read_disagrees_netPayable');
+  if (verification?.netPayable == null || Number(verification.netPayable) !== Number(draft.netPayable)) flags.push(secondReadFlag('netPayable', verification?.netPayable));
   if (!Array.isArray(verification?.items) || verification.items.length !== draft.items.length) flags.push('independent_read_disagrees_row_count');
   const items = draft.items.map((item: any, index: number) => {
     const other = verification?.items?.[index];
@@ -65,13 +74,13 @@ export function verifyPurchaseRead(draft: any, verification: any) {
       const normalize = key === 'packSize' ? canonicalPurchasePack
         : key === 'productName' ? normalizedProductName : normalizedIdentity;
       const read = key === 'packSize' ? canonicalPurchasePack(String(item.packSize ?? ''), String(item.packUnitType ?? '')) : normalize(String(item[key] ?? ''));
-      if (!other?.[key] || read !== normalize(String(other[key]))) itemFlags.push(`independent_read_disagrees_${key}`);
+      if (!other?.[key] || read !== normalize(String(other[key]))) itemFlags.push(secondReadFlag(key, other?.[key]));
     }
     for (const key of ['batchNumber', 'expiryMonth', 'expiryYear', 'quantityPurchased', 'freeQuantity', 'mrp', 'purchaseRate']) {
       const equal = key === 'batchNumber'
         ? normalizedIdentity(item[key]) === normalizedIdentity(other?.[key])
         : Number(item[key] ?? 0) === Number(other?.[key]);
-      if (other?.[key] == null || String(other[key]).trim() === '' || !equal) itemFlags.push(`independent_read_disagrees_${key}`);
+      if (other?.[key] == null || String(other[key]).trim() === '' || !equal) itemFlags.push(secondReadFlag(key, other?.[key]));
     }
     return { ...item, ocrFlags: [...new Set(itemFlags)] };
   });
