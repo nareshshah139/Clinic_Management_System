@@ -1,4 +1,4 @@
-import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, productStrengthConflict, searchPackKey } from '../../shared/search/product-search';
+import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, productStrengthConflict, productVariantConflict, searchPackKey } from '../../shared/search/product-search';
 import { purchaseNameKey } from './purchase-invoice-identity';
 import { purchaseProductKind } from './purchase-product-catalog';
 
@@ -31,6 +31,7 @@ export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: Sav
   // The same name, or the same words once case, punctuation and tab/tablet-style synonyms are ignored.
   const namesDiffer = purchaseNameKey(query) !== purchaseNameKey(product.name) && normalizeProductSearch(query) !== normalizeProductSearch(product.name);
   if (namesDiffer) reasons.push('Product names differ');
+  if (namesDiffer && productVariantConflict(query, [product.name])) reasons.push('Product variants differ');
   if (namesDiffer && line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
   // searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
   const withZero = (value: string) => value.normalize('NFKC').replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');

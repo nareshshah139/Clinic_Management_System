@@ -237,6 +237,12 @@ function ocrWordMatches(token: string, target: string): boolean {
 const variantWords = new Set(['forte', 'plus', 'duo', 'sr', 'xr', 'cr', 'er', 'od', 'xl', 'mr', 'ds', 'dt', 'lc', 'ls', 'am', 'kid', 'kids', 'junior', 'max']);
 const variants = (tokens: string[]) => tokens.filter((t, i) =>
   /^\p{L}+$/u.test(t) && !protectedWords.has(t) && (variantWords.has(t) || (t.length <= 2 && !['s', 'x'].includes(t) && !(i > 0 && numeric(tokens[i - 1])))));
+
+export function productVariantConflict(rawQuery: string, names: readonly string[]): boolean {
+  const wanted = variants(normalizeProductSearch(rawQuery).split(' ').filter(Boolean));
+  const saved = names.map((name) => normalizeProductSearch(name).split(' ').filter(Boolean));
+  return wanted.some((v) => !saved.flat().includes(v)) || !saved.some((name) => variants(name).every((v) => wanted.includes(v)));
+}
 const numbersIn = (tokens: string[]) => tokens.filter((t) => /^\d+(\.\d+)?$/.test(t)).map(Number);
 
 /**
@@ -262,9 +268,7 @@ export function partialProductMatch(
   if (productStrengthConflict(rawQuery, product)) return null;
   const wantedNumbers = numbersIn(queryTokens), savedNumbers = numbersIn([...words, ...normalizeProductSearch(product.strength || '').split(' ')]);
   if (wantedNumbers.length && savedNumbers.length && !savedNumbers.includes(wantedNumbers[0])) return null;
-  const wantedVariants = variants(queryTokens);
-  if (wantedVariants.some((v) => !words.includes(v))) return null;
-  if (!productTokens.some((name) => variants(name).every((v) => wantedVariants.includes(v)))) return null;
+  if (productVariantConflict(rawQuery, mode === 'ingredient' ? product.ingredients || [] : [...product.names, ...(product.aliases || [])])) return null;
   const matchedNames = nameWords.filter(placed);
   const exactNames = nameWords.filter((t) => words.includes(t));
   const others = queryTokens.filter((t) => !nameWords.includes(t));
@@ -401,12 +405,16 @@ function strictProductMatch(
   const corrections: string[] = [];
   let weakest = 1,
     weight = 0;
-  for (const token of queryTokens) {
+  for (const [position, token] of queryTokens.entries()) {
+    // A lone letter names a variant (Betnovate N, Candid B): it is that word, or the start of the word still being typed.
+    const letter = queryTokens.length > 1 && /^\p{L}$/u.test(token);
     const direct = fieldsWithTokens.filter((f) =>
       f.tokens.some((t) =>
         numeric(token) || protectedWords.has(token)
           ? t === token
-          : t.includes(token),
+          : letter
+            ? t === token || (position === queryTokens.length - 1 && t.startsWith(token))
+            : t.includes(token),
       ),
     );
     if (direct.length) {
