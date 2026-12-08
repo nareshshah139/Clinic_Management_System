@@ -25,6 +25,7 @@ export type SuggestedFix = {
   preselect: number | null;
   notes: readonly string[];
   check?: { scope: 'header' | string; field: string };
+  covers?: readonly string[];
   target?: string;
 };
 
@@ -167,6 +168,8 @@ function savedSupplierFor(name: string, gstin: string, suppliers: readonly Saved
 const LEARNED_WHAT: Record<LearnedCorrection['field'], string> = { product: 'Product', manufacturer: 'Manufacturer', distributorName: 'Supplier' };
 const LEARNED_TARGET: Record<LearnedCorrection['field'], string> = { product: 'product', manufacturer: 'manufacturer', distributorName: 'distributor-name' };
 const PRODUCT_FIELDS: readonly LineField[] = ['productName', 'manufacturer', 'packSize', 'packUnitType'];
+const SUPPLIER_FIX = 'header:supplier';
+const NEW_SUPPLIER_FIX = 'header:new-supplier';
 
 /**
  * @cc [owner:nareshshah139,label:product] purchase-suggested-fix-safety
@@ -278,7 +281,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     if (found && found !== 'ambiguous' && claim('header:distributorName', 'header:distributorGstin')) {
       const { supplier, sameGstin } = found;
       header.push({
-        id: 'header:supplier', where: 'Bill', what: 'Supplier', preselect: sameGstin ? 1 : null,
+        id: SUPPLIER_FIX, where: 'Bill', what: 'Supplier', preselect: sameGstin ? 1 : null,
         notes: sameGstin ? [] : [!gstin ? 'Bill has no GSTIN' : gstinOf(supplier.gstNumber) ? 'GSTIN differs from the saved supplier' : 'Saved supplier has no GSTIN'],
         choices: [
           { source: 'bill', text: supplierText(name, gstin), patch: null },
@@ -288,7 +291,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
       });
     } else if (!found && input.canSaveSupplier && name.length >= 2 && GSTIN.test(gstin) && claim('header:distributorName', 'header:distributorGstin')) {
       header.push({
-        id: 'header:new-supplier', where: 'Bill', what: 'Supplier', notes: ['Not in saved suppliers'], preselect: null,
+        id: NEW_SUPPLIER_FIX, where: 'Bill', what: 'Supplier', notes: ['Not in saved suppliers'], preselect: null,
         choices: [{ source: 'new supplier', text: `Save ${supplierText(name, gstin)} as a new supplier`, patch: { target: 'new-supplier', name, gstNumber: gstin } }],
         target: HEADER_SOURCE_IDS.distributorName,
       });
@@ -298,7 +301,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const { invoiceDate, goodsReceivedDate } = input.header;
   if (ISO_DATE.test(invoiceDate) && ISO_DATE.test(goodsReceivedDate) && goodsReceivedDate < invoiceDate && invoiceDate <= input.today && claim('header:goodsReceivedDate')) {
     header.push({
-      id: 'header:goodsReceivedDate', where: 'Bill', what: 'Goods received date', notes: ['Received before the invoice date'], preselect: null,
+      id: 'header:goodsReceivedDate', where: 'Bill', what: 'Goods received date', notes: ['Received before the invoice date'], preselect: null, covers: ['header:goodsReceivedDate'],
       choices: [
         { source: 'invoice date', text: `${input.today === invoiceDate ? 'Invoice date ' : ''}${formatFixDate(invoiceDate)}`, patch: { target: 'header', values: { goodsReceivedDate: invoiceDate } } },
         ...(input.today === invoiceDate ? [] : [{ source: 'today' as const, text: formatFixDate(input.today), patch: { target: 'header' as const, values: { goodsReceivedDate: input.today } } }]),
@@ -322,6 +325,27 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   }
 
   return [...header, ...perLine.flat()];
+}
+
+export type FixCoverage = {
+  fields: ReadonlySet<string>;
+  productLines: ReadonlySet<number>;
+  learned: ReadonlySet<string>;
+  supplier: boolean;
+};
+
+export function fixCoverage(fixes: readonly SuggestedFix[]): FixCoverage {
+  const coverage = { fields: new Set<string>(), productLines: new Set<number>(), learned: new Set<string>(), supplier: false };
+  for (const fix of fixes) {
+    if (fix.check) coverage.fields.add(`${fix.check.scope}:${fix.check.field}`);
+    fix.covers?.forEach(key => coverage.fields.add(key));
+    if (fix.id === SUPPLIER_FIX || fix.id === NEW_SUPPLIER_FIX) coverage.supplier = true;
+    for (const { patch } of fix.choices) {
+      if (patch?.target === 'product') coverage.productLines.add(patch.lineIndex);
+      if (patch?.target === 'undo-learning') coverage.learned.add(`${patch.scope}:${patch.correction.field}`);
+    }
+  }
+  return coverage;
 }
 
 function patchSignature(patch: FixPatch | null): unknown {

@@ -1,4 +1,4 @@
-import { appliedFixes, fixKey, formatFixDate, pickedIndex, planFixes, suggestedFixes, type SuggestedFix, type SuggestedFixInput } from '@/lib/purchase-suggested-fixes';
+import { appliedFixes, fixCoverage, fixKey, formatFixDate, pickedIndex, planFixes, suggestedFixes, type SuggestedFix, type SuggestedFixInput } from '@/lib/purchase-suggested-fixes';
 import type { HeaderForm, LineForm, MasterCandidate, MasterMatch } from '@/lib/purchase-invoice-types';
 import type { LearnedCorrection } from '@/lib/purchase-learning';
 
@@ -304,6 +304,56 @@ describe('suggested fixes: goods received date', () => {
   it('formats a date without a time zone shift', () => {
     expect(formatFixDate('2026-01-01')).toBe('1 Jan 2026');
     expect(formatFixDate('2026-12-31')).toBe('31 Dec 2026');
+  });
+});
+
+describe('what the rows cover', () => {
+  const candidate: MasterCandidate = { drug: { id: 'rega', name: 'REGA-NP SERUM', price: 559, manufacturerName: 'Rega Pharma', packSizeLabel: '60 ml' }, score: 40, confidence: 'LOW', sameName: false, differences: [], mismatches: ['Product names differ'] };
+  const missing = (lineIndex: number, localId: string) => ({ localId, lineIndex, name: 'REGA NP SERUM', resolution: { state: 'missing' } as const });
+  const matchOf = (lineIndex: number): MasterMatch => ({ lineIndex, ocr: {}, candidates: [candidate], recommendedAction: 'REVIEW_MATCHES', catalogueResolution: { state: 'missing' } });
+  const saved = [{ id: 's1', name: 'Apex Distributors Pvt Ltd', gstNumber: GSTIN }];
+
+  it('covers nothing when there are no rows', () => {
+    const coverage = fixCoverage([]);
+    expect([coverage.fields.size, coverage.productLines.size, coverage.learned.size, coverage.supplier]).toEqual([0, 0, 0, false]);
+  });
+
+  it('covers the flagged field of a second read and of a learned correction, by scope and field', () => {
+    const fixes = suggestedFixes(input({ lines: [{ line: line({ learnedCorrections: JSON.stringify([learnedCorrection()]) }), flags: ['learned_product_needs_confirmation', 'independent_read_disagrees_batchNumber=B12A46'] }], headerFlags: [`independent_read_disagrees_invoiceNumber=APX-002`] }));
+    const coverage = fixCoverage(fixes);
+    expect([...coverage.fields].sort()).toEqual(['header:invoiceNumber', 'line-a:batchNumber', 'line-a:productName']);
+    expect([...coverage.learned]).toEqual(['line-a:product']);
+    expect(coverage.supplier).toBe(false);
+  });
+
+  it('covers an expiry year read through the expiry check it resolves', () => {
+    const fixes = suggestedFixes(input({ lines: [{ line: line(), flags: ['independent_read_disagrees_expiryYear=2028'] }] }));
+    expect(fixCoverage(fixes).fields.has('line-a:expiryMonth')).toBe(true);
+  });
+
+  it('covers a line with a saved-product row, and only that line', () => {
+    const fixes = suggestedFixes(input({ catalogue: [missing(1, 'line-b')], masterMatches: [matchOf(1)], lines: [{ line: line(), flags: [] }, { line: line({ localId: 'line-b' }), flags: [] }] }));
+    expect([...fixCoverage(fixes).productLines]).toEqual([1]);
+  });
+
+  it('covers the supplier for a saved-supplier row and for a new-supplier row, but not for a learned supplier name', () => {
+    expect(fixCoverage(suggestedFixes(input({ suppliers: saved }))).supplier).toBe(true);
+    expect(fixCoverage(suggestedFixes(input({ suppliers: [{ id: 'z', name: 'Zenith Pharma', gstNumber: '36ZZZZZ9999Z1Z1' }] }))).supplier).toBe(true);
+    const learnedSupplier = suggestedFixes(input({
+      headerFlags: ['learned_distributor_needs_confirmation'],
+      headerLearned: [learnedCorrection({ field: 'distributorName', from: 'APEX DIST', to: 'Apex Distributors', restore: { distributorName: 'APEX DIST' }, applied: { distributorName: 'Apex Distributors' } })],
+    }));
+    expect(fixCoverage(learnedSupplier).supplier).toBe(false);
+  });
+
+  it('covers the goods received date, which a row fixes without confirming a flag', () => {
+    const fixes = suggestedFixes(input({ header: header({ invoiceDate: '2026-05-10', goodsReceivedDate: '2026-05-02' }) }));
+    expect(fixCoverage(fixes).fields.has('header:goodsReceivedDate')).toBe(true);
+  });
+
+  it('does not cover a field whose flag has no second value to offer', () => {
+    const fixes = suggestedFixes(input({ lines: [{ line: line(), flags: ['independent_read_disagrees_batchNumber', 'uncertain_hsnCode'] }] }));
+    expect(fixCoverage(fixes).fields.size).toBe(0);
   });
 });
 
