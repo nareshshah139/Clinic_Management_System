@@ -3390,6 +3390,7 @@ function PurchaseInvoiceEditor({
     !line.productName.trim() || flagGroupsLeft(currentLineFlags[index], line.localId, index) > 0 ||
     readLearnedCorrections(line.learnedCorrections).some(correction => !covered.learned.has(`${line.localId}:${correction.field}`)) ||
     Object.entries(fieldTones).some(([id, tone]) => id.startsWith(`${line.localId}-`) && (tone === "error" || tone === "warning"));
+  const rowShown = (line: LineForm, index: number) => !editingChecks || (rowOpen[line.localId] ?? lineNeedsYou(line, index));
   const checkSession = `${previewDocument?.id || "manual"}:${activeInvoice?.id || "new"}`;
   const checksRemaining = confirmationCount + correctionIssues.length + manualConfidenceLines.length + catalogueChecks;
   const reviewLeft = reviewLeftLabel(shownFixes.length, checksRemaining);
@@ -5006,6 +5007,7 @@ function PurchaseInvoiceEditor({
                       <div className="flex items-center justify-between">
                         <h4 className="font-semibold">Products on this bill</h4>
                         <div className="flex gap-2">
+                          {lines.some((line, index) => !rowShown(line, index)) && <Button variant="ghost" onClick={() => setRowOpen(Object.fromEntries(lines.map(line => [line.localId, true])))}>{lines.length === 1 ? "Show product" : `Show all ${lines.length} products`}</Button>}
                           <Button variant="outline" onClick={addLine}>
                             <Plus className="h-4 w-4 mr-2" />
                             Add Line
@@ -5021,8 +5023,10 @@ function PurchaseInvoiceEditor({
                             key={line.localId}
                             className="rounded-lg border"
                             aria-label={`Product line ${index + 1}`}
+                            hidden={!rowShown(line, index)}
+                            data-reveal-on-focus
                           >
-                            <details id={`${line.localId}-review`} open={rowOpen[line.localId] ?? lineNeedsYou(line, index)} onToggle={event => { const open = event.currentTarget.open; setRowOpen(rows => rows[line.localId] === open ? rows : { ...rows, [line.localId]: open }); }}>
+                            <details id={`${line.localId}-review`} open={rowShown(line, index)} onToggle={event => { const open = event.currentTarget.open; setRowOpen(rows => rows[line.localId] === open ? rows : { ...rows, [line.localId]: open }); }}>
                             <summary className="cursor-pointer list-none p-4">
                               <span className="inline-flex w-full flex-wrap items-center justify-between gap-2 align-middle text-sm">
                                 <span className="min-w-0">

@@ -7,6 +7,8 @@ import { apiClient } from '@/lib/api';
 configure({ asyncUtilTimeout: 10_000 });
 jest.setTimeout(30_000);
 
+const showAllProducts = () => { const button = screen.queryByRole('button', { name: /^Show (all \d+ products|product)$/ }); if (button) fireEvent.click(button); };
+
 let mockPurchaseAccess = { read: true, create: true, review: true, commit: true, automate: true };
 jest.mock('@/hooks/usePurchasePermissions', () => ({ usePurchasePermissions: () => ({ permissions: mockPurchaseAccess, loading: false, error: '' }) }));
 
@@ -395,6 +397,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.suggestPharmacyPurchaseMasterMatches.mockImplementation((request: any) => new Promise(resolve => { releases.push(() => resolve(checkWith(request))); }));
     const checksBefore = api.suggestPharmacyPurchaseMasterMatches.mock.calls.length;
     const user = userEvent.setup();
+    showAllProducts();
     const product = screen.getByLabelText('Product');
     await user.click(product);
     await user.keyboard('A');
@@ -485,7 +488,8 @@ describe('PurchaseInvoiceWorkbench', () => {
 
   it.each([['STRIPS', 'Strip'], ['bottles', 'Bottle'], ['Tablet', 'Piece']])('shows the unit read from the invoice as %p already selected as %p', async (read, shown) => {
     renderSavedInvoice({ ...draftInvoice, items: [{ ...draftInvoice.items[0], packUnitType: read }] });
-    expect(await screen.findByRole('combobox', { name: 'Stock unit' })).toHaveValue(shown);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show product' }));
+    expect(screen.getByRole('combobox', { name: 'Stock unit' })).toHaveValue(shown);
   });
 
   it('shows a unit read from the invoice that is not a stock unit as a missing choice, never as Verified', async () => {
@@ -741,7 +745,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.getPharmacyPurchaseInvoiceById.mockImplementationOnce(()=>new Promise(r=>{resolve=r;}));
     fireEvent.click(screen.getAllByRole('button',{name:'Compare with saved version'})[0]);
     if(action==='edit') fireEvent.change(screen.getByLabelText('Notes'),{target:{value:'New correction'}});
-    else fireEvent.click(screen.getByRole('button',{name:'Remove line 2'}));
+    else { showAllProducts(); fireEvent.click(screen.getByRole('button',{name:'Remove line 2'})); }
     await act(async()=>resolve({...draftInvoice,updatedAt:'2026-10-19T00:00:00Z'}));
     expect(screen.queryByRole('button',{name:'Use saved values'})).not.toBeInTheDocument();
     if(action==='edit') expect(screen.getByLabelText('Notes')).toHaveValue('New correction');
@@ -825,7 +829,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     fireEvent.click(await screen.findByRole('button',{name:'Confirm Match'}));
     await screen.findByRole('button',{name:'Confirm this match'});
     if(action==='edit') fireEvent.change(screen.getAllByLabelText('Product')[0],{target:{value:'Corrected cream'}});
-    else if(action==='remove') fireEvent.click(screen.getByRole('button',{name:'Remove line 1'}));
+    else if(action==='remove') { showAllProducts(); fireEvent.click(screen.getByRole('button',{name:'Remove line 1'})); }
     else fireEvent.click(screen.getByRole('button',{name:'Retry product check'}));
     expect(screen.queryByRole('button',{name:'Confirm this match'})).not.toBeInTheDocument();
     expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledTimes(1);
@@ -2081,7 +2085,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     await act(async () => { fireEvent.click(extractButton); });
     const rows = container.querySelectorAll<HTMLDetailsElement>('details[id$="-review"]');
     expect(rows).toHaveLength(20);
-    rows.forEach((row, index) => { expect(row.open).toBe(false); expect(row.querySelector('summary')).toHaveTextContent(`BATCH-${index + 1}`); });
+    rows.forEach(row => expect(row.closest('section')).not.toBeVisible());
     // Select the batch inputs directly; scanning every label is slow in JSDOM.
     const batchInputs = container.querySelectorAll<HTMLInputElement>('input[id$="-batch"]');
     expect(batchInputs).toHaveLength(20);
@@ -2089,7 +2093,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(batchInputs[0]).toHaveValue('BATCH-1');
     expect(batchInputs[19]).toHaveAccessibleName('Batch');
     expect(batchInputs[19]).toHaveValue('BATCH-20');
-    fireEvent.click(rows[19].querySelector('summary')!);
+    fireEvent.click(screen.getByText('Show all 20 products'));
     expect(batchInputs[19]).toBeVisible();
     fireEvent.change(batchInputs[19], { target: { value: 'CORRECTED-20' } });
     // A role query over twenty review rows costs seconds in JSDOM; find the button by its label.
@@ -2801,9 +2805,11 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(within(checklist).getByRole('link', { name: 'Edit line 2 stock unit' })).toBeVisible();
     const [first, second] = screen.getAllByLabelText('Product');
     expect(first).not.toBeVisible();
-    expect(within(screen.getByRole('region', { name: 'Product line 1' })).getByText(/Azithral 500 Tablet/)).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Product line 1' })).not.toBeInTheDocument();
     expect(second).toBeVisible();
-    fireEvent.click(within(checklist).getByRole('link', { name: 'Edit line 2 stock unit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 2 products' }));
+    expect(first).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Show all 2 products' })).not.toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Stock status' })).toHaveTextContent('Stock not added');
   });
 
@@ -3398,6 +3404,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Line' }));
     expect(screen.getByRole('status', { name: 'Selected rows' })).toHaveTextContent('1 of 2 rows selected');
     expect(screen.getByLabelText('Select line 2 for shared terms')).not.toBeChecked();
+    showAllProducts();
     fireEvent.click(screen.getByRole('button', { name: 'Remove line 1' }));
     expect(screen.getByRole('status', { name: 'Selected rows' })).toHaveTextContent('0 of 1 rows selected');
     expect(screen.getByLabelText('Select line 1 for shared terms')).not.toBeChecked();

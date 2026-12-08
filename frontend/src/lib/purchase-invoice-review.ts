@@ -44,8 +44,10 @@ export function purchaseCheckStops(headerFlags: string[], rows: readonly { local
 export function focusPurchaseField(id: string) {
   const target = document.getElementById(id);
   if (!target) return;
-  for (let parent: HTMLElement | null = target; parent; parent = parent.parentElement)
+  for (let parent: HTMLElement | null = target; parent; parent = parent.parentElement) {
     if (parent instanceof HTMLDetailsElement) parent.open = true;
+    if (parent.hidden && 'revealOnFocus' in parent.dataset) parent.hidden = false;
+  }
   if (!target.matches('input, select, textarea, button, a, [tabindex]')) target.tabIndex = -1;
   target.focus({ preventScroll: true });
   target.scrollIntoView?.({ block: 'center', behavior: 'instant' });
