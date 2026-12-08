@@ -3094,7 +3094,6 @@ describe('PurchaseInvoiceWorkbench', () => {
     const addStock = await screen.findByRole('button', { name: 'Add stock', exact: true });
     expect(addStock).toBeEnabled();
     const actions = screen.getByRole('region', { name: 'Invoice actions' });
-    expect(actions).toHaveTextContent('Adds the received quantities to stock.');
     expect(actions).not.toHaveTextContent('requires create and review permissions');
   });
 

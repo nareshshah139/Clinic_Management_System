@@ -3148,7 +3148,7 @@ function PurchaseInvoiceEditor({
       setSourceDocument(importedDraft.sourceDocument || null);
       setAdditionalSourceIds(importedDraft.draft.sourceDocumentIds || []);
       setNotice(
-        "Imported draft ready for review. The original is saved; stock has not changed.",
+        "Imported draft ready for review. The original is saved.",
       );
       onImported?.();
     }
@@ -3839,7 +3839,7 @@ function PurchaseInvoiceEditor({
       {duplicateRefusal ? <div role="alert" className="flex flex-wrap items-center gap-2">
         <ReviewStatus tone="error">Nothing added</ReviewStatus>
         <span className="text-sm">{duplicateRefusal.existingInvoice ? `Already on ${duplicateRefusal.existingInvoice.invoiceNumber} · ${purchaseInvoiceStatusLabel(duplicateRefusal.existingInvoice)}` : 'Already on a saved invoice'}</span>
-      </div> : !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm">{editingChecks && postingBlocker ? <>{postingBlocker}{!checkStops.length && <> <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusPurchaseField('purchase-review-checklist'); }}>Review checks</a></>}</> : <>Confirm values against the original. {!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : 'Adds the received quantities to stock.'}</>}</p>}
+      </div> : !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden">{editingChecks && postingBlocker ? <>{postingBlocker}{!checkStops.length && <> <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusPurchaseField('purchase-review-checklist'); }}>Review checks</a></>}</> : <>{!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : ''}</>}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {stockStatusUnknown ? (
           <Button variant="outline" onClick={() => unknownStockInvoiceId && refreshStockStatus(unknownStockInvoiceId)} disabled={busy}>Refresh stock status</Button>
@@ -3879,7 +3879,6 @@ function PurchaseInvoiceEditor({
             </details>}
           </>
         )}
-        {!duplicateRefusal && <span className="hidden text-sm text-muted-foreground sm:inline">{stockStatusUnknown ? "Stock status unknown" : stockAdded ? committedLabel : linkedReceipt ? "Stock received earlier · 0 added again" : activeInvoice ? "Stock not added" : "Not saved · stock not added"}</span>}
       </div>
       {checkStops.length > 0 && <nav aria-label="Invoice checks" className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="mr-auto text-sm text-muted-foreground" aria-live="polite">{!activeCheck ? `${checkStops.length} ${checkStops.length === 1 ? 'check' : 'checks'} to review` : `Check ${activeCheckIndex + 1} of ${checkStops.length} · ${activeCheck.lineIndex === undefined ? '' : `Line ${activeCheck.lineIndex + 1} `}${activeCheck.label}`}</span>
@@ -4344,13 +4343,13 @@ function PurchaseInvoiceEditor({
                   </p>
                 ) : (
                   <>
-                    <p className="text-sm font-medium">
+                    <p className="text-sm font-medium empty:hidden">
                       {stockStatusUnknown
                         ? "The request was interrupted. Refresh stock status to confirm the saved outcome before continuing."
                         : activeInvoice.status === "REVIEWED"
                           ? linkedReceipt
                             ? "These goods were received earlier. Choose Post bill to record this invoice. No additional stock will be added."
-                            : "Review complete. Choose Add stock when ready."
+                            : ""
                           : historicalStockHold
                             ? "Check this bill against opening stock with an inventory administrator before proceeding."
                           : awaitingManualReview
@@ -4493,7 +4492,6 @@ function PurchaseInvoiceEditor({
                       : "Scan a bill"}
                   </summary>
                   <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-                    <PurchaseStatusCue>Scan only · stock stays unchanged</PurchaseStatusCue>
                     <PurchaseHelp label="Invoice import">Scanning keeps the original and fills in the details for you to check. You can correct any misread value before saving.</PurchaseHelp>
                   </div>
                   <div className="mt-3 space-y-4">
