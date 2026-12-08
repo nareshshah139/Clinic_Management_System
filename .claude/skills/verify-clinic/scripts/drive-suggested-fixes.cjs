@@ -66,7 +66,7 @@ async function newSupplier(browser, state, dir, bill, c) {
   const writesBefore = log.writes.length;
   await panel.getByRole("button", { name: "Apply 1 fix" }).click();
   await page.getByText("1 fix applied. Stock has not changed.").waitFor({ timeout: 60000 });
-  const writes = log.writes.slice(writesBefore).map((w) => `${w.method} ${w.path}`);
+  const writes = log.writes.slice(writesBefore).filter((w) => !/\/pharmacy\/trade-terms\/lookup$/.test(w.path)).map((w) => `${w.method} ${w.path}`);
   c.ok("[new supplier] Apply saved the supplier and nothing else", writes.length === 1 && /POST .*\/pharmacy\/purchase-invoices\/suppliers$/.test(writes[0]), writes);
   const [saved] = sql(state, `SELECT name, "gstNumber", "isActive" FROM suppliers WHERE "gstNumber" = '${bill.gstin}'`);
   c.ok("[new supplier] the database holds the new supplier once", before === 0 && saved?.name === `Fresh Pharma ${tag}` && saved.isActive, { before, saved });

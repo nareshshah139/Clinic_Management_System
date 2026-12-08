@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Lists every visible text block on the purchase-bill review before and after the "Suggested fixes" panel, with block and
 // word counts for each side. It seeds the review-bill.cjs bill (see there), opens it at 1280px and writes the list and a
-// full-page screenshot. Run it before and after a change that adds or removes text around the panel.
+// screenshot of the whole page. The review scrolls inside the page, so the window is grown to its height first.
+// Run it before and after a change that adds or removes text around the panel.
 // Usage: node .claude/skills/verify-clinic/scripts/dump-review-blocks.cjs [--instance NAME] --out FILE.txt
 const fs = require("node:fs");
 const { chromium } = require("playwright");
@@ -42,6 +43,13 @@ if (!out) throw Error("Pass --out FILE.txt (the screenshot is written beside it 
   const stat = (side) => { const list = blocks.filter((block) => block.side === side); return `${side} the panel: ${list.length} blocks, ${words(list)} words`; };
   const summary = `${stat("before")}\n${stat("after")}`;
   fs.writeFileSync(out, `${summary}\n\n${blocks.map((block) => `${block.side}\t${block.tag}\t${block.text}`).join("\n")}\n`);
+  const tall = await page.evaluate(() => {
+    let height = document.documentElement.scrollHeight;
+    for (let el = document.querySelector("main"); el; el = el.parentElement) if (el.scrollHeight > el.clientHeight) height = Math.max(height, el.scrollHeight);
+    return height;
+  });
+  await page.setViewportSize({ width: 1280, height: Math.min(tall + 120, 12000) });
+  await page.waitForTimeout(600);
   await page.screenshot({ path: out.replace(/\.txt$/, "") + ".png", fullPage: true });
   console.log(summary);
   await browser.close();

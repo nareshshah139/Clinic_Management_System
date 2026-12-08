@@ -40,6 +40,8 @@ Preconditions:
 
 - The stack copies the frontend sources when it launches. After changing the panel, stop and relaunch before driving.
 - Picking a choice is not an invoice edit (the panel is marked `data-purchase-local-controls`), so it does not reset the catalogue check. Apply does reset it, so the checks count can briefly show "1 check left" while the catalogue rechecks. Wait for Add stock to enable before clicking it.
+- Reads can look like writes. `POST /api/pharmacy/trade-terms/lookup` only reads agreed terms and is debounced by 400 ms, so it can land inside the Apply window. The driver ignores it in the new-supplier write check.
+- Run the driver once per instance. A second run finds the first run's "Fresh Pharma …" supplier as a close saved supplier and shows a saved-supplier row instead of the new-supplier checkbox. Relaunch for a clean run.
 - A second read longer than 120 characters, or one that is not a usable GSTIN, date or number, yields a plain check and no row.
 - The panel's Edit link moves focus to the field. It does not apply anything.
 - Use a fresh tag per run: the bill number and batches embed it, and a supplier GSTIN plus bill number pair posts only once per schema.
