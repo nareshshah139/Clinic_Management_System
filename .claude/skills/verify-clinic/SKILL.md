@@ -120,4 +120,5 @@ All are in `.claude/skills/verify-clinic/scripts/` and run from the repo root.
 | `doctor.cjs [--instance N]` | Read-only health check; exits 0 or 1. |
 | `drive-manual-bill.cjs [--instance N] [--only …]` | Scripted end-to-end proof of manual bill intake; exits 0 only if all checks pass. |
 | `stop.cjs [--instance N]` | Tears down only what `launch.cjs` started. |
+| `audit-review-text.cjs [--instance N] [--label L]` | Imports a 4-line CSV bill with unsaved products and measures the review screen: visible words, buttons, form fields, repeated button labels, repeated lines and sentences of 12+ words. Writes `audit.json`, the page text and a screenshot. Run it before and after a UI text change. |
 | `lib.cjs` | Library, not a CLI: `loadState`, `openPage` (one login per role, cookie reuse), `recorder`, `sql` (read-only JSON rows from the instance schema), `evidenceDir`, `checker`. |
