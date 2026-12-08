@@ -48,6 +48,25 @@ describe('Purchase OCR review controls', () => {
     expect(confirmPurchaseChecks(['independent_read_disagrees_manufacturer'], { manufacturer: '' }).flags).toEqual([]);
   });
 
+  it('treats a second-read flag with a value as the same check for listing, grouping and confirming', () => {
+    const flags = ['independent_read_disagrees_batchNumber=B12A46', 'uncertain_batchNumber'];
+    render(<PurchaseOcrChecklist flags={flags} lineIndex={0} lineId="line-1" values={{ batchNumber: 'B12A45' }} />);
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByText('Line 1: Check batch.')).toBeVisible();
+    expect(screen.queryByText(/B12A46/)).not.toBeInTheDocument();
+    const confirmed = confirmPurchaseChecks(flags, { batchNumber: 'B12A45' }, {}, 0, 'batchNumber');
+    expect(confirmed.flags).toEqual([]);
+    expect(pendingPurchaseOcrFlags([], { batchNumber: 'B12A99' }, confirmed.checked, 0)).toEqual(flags);
+  });
+
+  it('confirms a net payable disagreement against the reported amount and only while it is a valid amount', () => {
+    const flag = 'independent_read_disagrees_netPayable=1698.5';
+    const confirmed = confirmPurchaseChecks([flag], { netPayable: '1698.50' }, {}, undefined, 'netPayable');
+    expect(confirmed.flags).toEqual([]);
+    expect(pendingPurchaseOcrFlags([], { netPayable: '1700' }, confirmed.checked)).toEqual([flag]);
+    for (const netPayable of ['', 'abc', '-5']) expect(confirmPurchaseChecks([flag], { netPayable }, {}, undefined, 'netPayable').flags).toEqual([flag]);
+  });
+
   it('retains invalid GSTIN and credit terms without a due date', () => {
     const flags = ['independent_read_disagrees_distributorGstin', 'uncertain_bill_type'];
     const values = { distributorGstin: 'UNREADABLE', billType: 'CREDIT', dueDate: '' };

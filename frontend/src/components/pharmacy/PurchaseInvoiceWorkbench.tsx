@@ -56,6 +56,7 @@ import {
   purchaseBlockingIssues,
   purchaseInvoiceStatusLabel,
   purchaseInvoiceReviewTone,
+  purchaseIssueText,
   purchaseReviewIssue,
   uniquePurchaseReviewIssues,
 } from "@/lib/purchase-invoice-review";
@@ -63,6 +64,7 @@ import { purchaseRecovery, purchaseRecoveryTarget, purchaseDifferences, isPurcha
 import { useDashboardUser } from "@/components/layout/dashboard-user-context";
 import {
   preserveInvoiceTotals,
+  headerReviewValues,
   reportedAmountErrors,
   reportedHeaderAmounts,
   reportedLineAmounts,
@@ -1315,7 +1317,8 @@ function PurchaseInvoiceEditor({
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const currentHeaderFlags = useMemo(() => pendingPurchaseOcrFlags(splitFlags(headerFlags) || [], { ...header, printedAmounts: JSON.stringify(originalAmounts) }, checkedOcr.header), [headerFlags, header, originalAmounts, checkedOcr]);
+  const reviewHeader = useMemo(() => headerReviewValues(header, originalAmounts), [header, originalAmounts]);
+  const currentHeaderFlags = useMemo(() => pendingPurchaseOcrFlags(splitFlags(headerFlags) || [], reviewHeader, checkedOcr.header), [headerFlags, reviewHeader, checkedOcr]);
   const currentLineFlags = useMemo(() => lines.map((line, index) => pendingPurchaseOcrFlags(splitFlags(line.ocrFlags) || [], line, checkedOcr[line.localId], index)), [lines, checkedOcr]);
   const pendingHeaderFlags = currentHeaderFlags.join(", ");
   const linesWithPendingChecks = useMemo(() => lines.map((line, index) => ({ ...line, ocrFlags: currentLineFlags[index].join(", ") })), [lines, currentLineFlags]);
@@ -1515,9 +1518,10 @@ function PurchaseInvoiceEditor({
     if (changes.goodsReceivedDate !== undefined) setReviewDate(changes.goodsReceivedDate);
     const next = { ...header, ...changes };
     if (changes.billType === 'CASH') next.dueDate = '';
-    let review = { flags: pendingPurchaseOcrFlags(currentHeaderFlags, { ...next, printedAmounts: JSON.stringify(originalAmounts) }, checkedOcr.header), checked: checkedOcr.header ?? {} };
+    const nextValues = headerReviewValues(next, originalAmounts);
+    let review = { flags: pendingPurchaseOcrFlags(currentHeaderFlags, nextValues, checkedOcr.header), checked: checkedOcr.header ?? {} };
     for (const key of Object.keys(changes) as (keyof HeaderForm)[]) {
-      if (changes[key] !== header[key]) review = confirmPurchaseChecks(review.flags, next, review.checked, undefined, key);
+      if (changes[key] !== header[key]) review = confirmPurchaseChecks(review.flags, nextValues, review.checked, undefined, key);
     }
     setCheckedOcr(current => ({ ...current, header: review.checked }));
     setHeaderFlags(review.flags.join(', '));
@@ -2089,7 +2093,7 @@ function PurchaseInvoiceEditor({
     } else {
       setNotice(null);
       setError(
-        `Invoice was not saved. ${outcome?.issues.join(" ") || "Save the extracted draft after checking the required fields."}`,
+        `Invoice was not saved. ${outcome?.issues.map(purchaseIssueText).join(" ") || "Save the extracted draft after checking the required fields."}`,
       );
     }
   };
@@ -2483,7 +2487,7 @@ function PurchaseInvoiceEditor({
    * printed amounts. Invalid values, unknown checks and unreconciled amounts MUST yield no submission.
    */
   const prepareReviewedDraft = (): ReviewedDraft | null => {
-    const headerReview = confirmPurchaseChecks(currentHeaderFlags, { ...header, printedAmounts: JSON.stringify(originalAmounts) }, checkedOcr.header);
+    const headerReview = confirmPurchaseChecks(currentHeaderFlags, reviewHeader, checkedOcr.header);
     const checks: Record<string, PurchaseCheckedFields> = { ...checkedOcr, header: headerReview.checked };
     const reviewedLines = lines.map((line, index) => {
       const review = confirmPurchaseChecks(currentLineFlags[index], line, checkedOcr[line.localId], index);
@@ -2506,7 +2510,7 @@ function PurchaseInvoiceEditor({
         checks[scope] = { ...checks[scope], [issue.key]: { flags: [flag], snapshot: purchaseCheckSnapshot(issue, values) } };
         return false;
       });
-      headerReview.flags = confirmTotals(headerReview.flags, { ...header, printedAmounts: JSON.stringify(originalAmounts) }, 'header');
+      headerReview.flags = confirmTotals(headerReview.flags, reviewHeader, 'header');
       reviewedLines.forEach((line, index) => { line.ocrFlags = confirmTotals(splitFlags(line.ocrFlags) || [], line, line.localId, index).join(', '); });
     }
     if (headerReview.flags.length || reviewedLines.some(line => splitFlags(line.ocrFlags)?.length)) errors.push('Resolve the remaining upload or invoice checks before confirming. Unknown checks require correction and another scan, or complete manual entry from the original.');
@@ -3101,7 +3105,7 @@ function PurchaseInvoiceEditor({
         if (invoice.unresolvedOcrFlags || purchaseBlockingIssues(invoice.ocrFlags || []).length ||
           invoice.items?.some(item => purchaseBlockingIssues(item.ocrFlags || []).length) ||
           !((invoice.status === "DRAFT" && issues.length === 0) || canResumeManualReview(invoice))) {
-          setError(`Invoice saved. Stock not added. ${issues.join(" ") || "Resolve the remaining invoice checks before adding stock."}`);
+          setError(`Invoice saved. Stock not added. ${issues.map(purchaseIssueText).join(" ") || "Resolve the remaining invoice checks before adding stock."}`);
           return;
         }
         phase = { kind: "reviewing", invoiceId: invoice.id };
@@ -3455,7 +3459,7 @@ function PurchaseInvoiceEditor({
   if (editingChecks && !stockStatusUnknown && !draftWriteBlocked) {
     Object.entries(checkedOcr).forEach(([scope, entries]) => {
       const index = scope === 'header' ? undefined : lines.findIndex(line => line.localId === scope);
-      const values = scope === 'header' ? { ...header, printedAmounts: JSON.stringify(originalAmounts) } : index !== undefined && index >= 0 ? lines[index] : null;
+      const values = scope === 'header' ? reviewHeader : index !== undefined && index >= 0 ? lines[index] : null;
       if (!values) return;
       Object.values(entries).forEach(entry => {
         const issue = purchaseReviewIssue(entry.flags[0], index);
@@ -3529,7 +3533,7 @@ function PurchaseInvoiceEditor({
       {agreedTerms.supplier && <AgreedTermsPanel supplierName={agreedTerms.supplier.name} terms={agreedTerms.terms} />}
       {editingChecks && (
         <>
-          <PurchaseOcrChecklist flags={currentHeaderFlags} values={header} />
+          <PurchaseOcrChecklist flags={currentHeaderFlags} values={reviewHeader} />
           {lines.map((line, index) => <PurchaseOcrChecklist key={line.localId} flags={currentLineFlags[index]} lineIndex={index} lineId={line.localId} values={line} />)}
         </>
       )}
@@ -3765,7 +3769,7 @@ function PurchaseInvoiceEditor({
 
   const invalidReviewValues = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts), ...draftWarnings(lines), ...missingStockFields];
   const hardOcrFlags = [
-    ...confirmPurchaseChecks(currentHeaderFlags, header, checkedOcr.header).flags,
+    ...confirmPurchaseChecks(currentHeaderFlags, reviewHeader, checkedOcr.header).flags,
     ...lines.flatMap((line, index) => confirmPurchaseChecks(currentLineFlags[index], line, checkedOcr[line.localId], index).flags),
   ].filter(flag => !(purchaseReviewIssue(flag).category === 'totals' && /^(?:(?:AUTO|OCR):\s*)*(?:uncertain|independent_read_disagrees)[_-]/i.test(flag)));
   const confirmLabel = access.commit ? postingLabel : "Confirm reviewed values & mark reviewed";

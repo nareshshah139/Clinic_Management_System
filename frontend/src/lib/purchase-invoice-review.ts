@@ -51,6 +51,12 @@ export function focusPurchaseField(id: string) {
   target.scrollIntoView?.({ block: 'center', behavior: 'instant' });
 }
 
+const SECOND_READ_VALUE = /(independent_read_disagrees_\w+)=[\w.!~*'()%-]*/gi;
+
+export function purchaseIssueText(raw: string) {
+  return raw.replace(SECOND_READ_VALUE, '$1');
+}
+
 export function purchaseBlockingIssues(issues: string[]) {
   return issues.filter(raw => {
     const body = raw.trim().replace(/^(?:(?:AUTO|OCR):\s*|Line \d+:\s*)+/i, '');
@@ -66,6 +72,7 @@ const fields = [
   ['invoiceNumber', 'invoice number', 'invoice-number', /invoice.?number/i],
   ['goodsReceivedDate', 'goods received date', 'goods-date', /goods.?received/i],
   ['dueDate', 'due date', 'due-date', /due.?date/i],
+  ['netPayable', 'net payable', 'invoice-reported-netPayable', /independent_read_disagrees_net.?payable/i],
   ['invoiceDate', 'invoice date', 'invoice-date', /invoice.?date/i],
   ['manufacturer', 'manufacturer', 'manufacturer', /manufacturer/i],
   ['packUnitType', 'stock unit', 'unit', /pack.?unit.?type|stock unit/i],
@@ -106,7 +113,7 @@ export function purchaseReviewField(field: string, lineIndex?: number) {
  * rather than attributing a combined validation failure to one field.
  */
 export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseReviewIssue {
-  const text = raw.trim().replace(/^(?:(?:AUTO|OCR):\s*)+/i, '');
+  const text = purchaseIssueText(raw).trim().replace(/^(?:(?:AUTO|OCR):\s*)+/i, '');
   const line = /^Line (\d+):\s*/i.exec(text);
   const index = line ? Number(line[1]) - 1 : lineIndex;
   const body = line ? text.slice(line[0].length) : text;

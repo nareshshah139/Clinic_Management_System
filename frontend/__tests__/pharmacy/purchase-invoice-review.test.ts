@@ -1,5 +1,5 @@
 import { purchaseInvoiceReviewTone } from '@/lib/purchase-invoice-review';
-import { focusPurchaseField, purchaseCheckStops, purchaseInvoiceStatusLabel, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
+import { focusPurchaseField, purchaseCheckStops, purchaseInvoiceStatusLabel, purchaseIssueText, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
 
 const confidence = 'AUTO: Line 1: OCR confidence must be at least 98% for automatic stock intake; review this line manually.';
 
@@ -99,6 +99,39 @@ describe('purchase failure explanations', () => {
   it('never lets old blockers override a posted outcome or imply another stock receipt', () => {
     expect(purchaseInvoiceStatusLabel({ status: 'STOCK_COMMITTED', reconciliationIssues: [confidence] })).toBe('Stock added');
     expect(purchaseInvoiceStatusLabel({ status: 'STOCK_COMMITTED', workflowReceiptId: 'receipt' })).toBe('Invoice posted');
+  });
+});
+
+describe('a second-read flag that carries the other value', () => {
+  const fields = ['distributorGstin', 'invoiceNumber', 'invoiceDate', 'productName', 'hsnCode', 'packSize', 'batchNumber', 'expiryMonth', 'expiryYear', 'quantityPurchased', 'freeQuantity', 'mrp', 'purchaseRate', 'netPayable'];
+
+  it.each(fields)('is the same check for %s with or without the value, whatever the value contains', field => {
+    const plain = purchaseReviewIssue(`independent_read_disagrees_${field}`, 0);
+    for (const value of ['B12A46', 'HSN%2012', 'MRP%20EXPIRY%20GST', 'Cream%20Plus%2010%25']) {
+      expect(purchaseReviewIssue(`independent_read_disagrees_${field}=${value}`, 0)).toEqual(plain);
+      expect(purchaseReviewIssue(`Line 1: OCR: independent_read_disagrees_${field}=${value}`)).toEqual(plain);
+    }
+  });
+
+  it('never puts the encoded value in a message, key or help text', () => {
+    const issue = purchaseReviewIssue('independent_read_disagrees_batchNumber=B12A%2C46', 2);
+    expect(JSON.stringify(issue)).not.toMatch(/B12A|%2C|=/);
+    expect(purchaseReviewIssue('independent_read_disagrees_netPayable=1698.5').message).toBe('Check net payable.');
+  });
+
+  it('keeps unknown flags with a value from becoming readable text that includes the value', () => {
+    expect(purchaseReviewIssue('independent_read_disagrees_somethingNew=abc%20def').message).not.toContain('abc');
+  });
+
+  it('routes a net payable disagreement to the reported net payable', () => {
+    expect(purchaseReviewIssue('independent_read_disagrees_netPayable=1698.5')).toMatchObject({ field: 'netPayable', target: 'invoice-reported-netPayable', message: 'Check net payable.' });
+    expect(purchaseReviewIssue('Header net payable mismatch: taxable+GST+TCS+rounding is 1000, supplied net payable is 1100')).toMatchObject({ category: 'totals' });
+  });
+
+  it('strips the value from issue text shown to a person', () => {
+    expect(purchaseIssueText('Line 2: independent_read_disagrees_batchNumber=B12A46 and OCR: independent_read_disagrees_hsnCode=3304; done'))
+      .toBe('Line 2: independent_read_disagrees_batchNumber and OCR: independent_read_disagrees_hsnCode; done');
+    expect(purchaseIssueText('missing_pages')).toBe('missing_pages');
   });
 });
 
