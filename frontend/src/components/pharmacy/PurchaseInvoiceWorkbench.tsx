@@ -1228,6 +1228,7 @@ function PurchaseInvoiceEditor({
   const [selectedSourceId, setSelectedSourceId] = useState("invoice-number");
   const [showIntakeHome, setShowIntakeHome] = useState(false);
   const [manualEntry, setManualEntry] = useState(false);
+  const [rowOpen, setRowOpen] = useState<Record<string, boolean>>({});
   const workbenchRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [reviewDate, setReviewDate] = useState(todayInput());
@@ -3385,6 +3386,10 @@ function PurchaseInvoiceEditor({
     currentLineFlags.forEach((flags, index) => flags.forEach(flag => markFlag(flag, lines[index], lines[index].localId, index)));
   }
   correctionIssues.forEach(issue => markField(issue, issue.category === "historical" || issue.category === "manual" ? "warning" : "error"));
+  const lineNeedsYou = (line: LineForm, index: number) =>
+    !line.productName.trim() || flagGroupsLeft(currentLineFlags[index], line.localId, index) > 0 ||
+    readLearnedCorrections(line.learnedCorrections).some(correction => !covered.learned.has(`${line.localId}:${correction.field}`)) ||
+    Object.entries(fieldTones).some(([id, tone]) => id.startsWith(`${line.localId}-`) && (tone === "error" || tone === "warning"));
   const checkSession = `${previewDocument?.id || "manual"}:${activeInvoice?.id || "new"}`;
   const checksRemaining = confirmationCount + correctionIssues.length + manualConfidenceLines.length + catalogueChecks;
   const reviewLeft = reviewLeftLabel(shownFixes.length, checksRemaining);
@@ -5014,11 +5019,11 @@ function PurchaseInvoiceEditor({
                         return (
                           <section
                             key={line.localId}
-                            id={`${line.localId}-review`}
                             className="rounded-lg border"
                             aria-label={`Product line ${index + 1}`}
                           >
-                            <div className="p-4">
+                            <details id={`${line.localId}-review`} open={rowOpen[line.localId] ?? lineNeedsYou(line, index)} onToggle={event => { const open = event.currentTarget.open; setRowOpen(rows => rows[line.localId] === open ? rows : { ...rows, [line.localId]: open }); }}>
+                            <summary className="cursor-pointer list-none p-4">
                               <span className="inline-flex w-full flex-wrap items-center justify-between gap-2 align-middle text-sm">
                                 <span className="min-w-0">
                                   <strong>
@@ -5045,7 +5050,7 @@ function PurchaseInvoiceEditor({
                                   </strong>
                                 </span>
                               </span>
-                            </div>
+                            </summary>
                                                           <div className="space-y-3 px-4 pb-4">
                                 <AgreedTermHint term={agreedTerms.termFor(index)} line={line} />
                                 <PurchaseLearnedChips corrections={readLearnedCorrections(line.learnedCorrections).filter(correction => !covered.learned.has(`${line.localId}:${correction.field}`))} label={`Line ${index + 1} learned corrections`} disabled={savedFormLocked || busy} onUndo={correction => undoLineLearning(line.localId, correction)} />
@@ -5084,6 +5089,7 @@ function PurchaseInvoiceEditor({
                                   <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => removeLine(line.localId)} disabled={lines.length === 1} aria-label={`Remove line ${index + 1}`}><Trash2 className="h-4 w-4" />Remove line</Button>
                                 </details>
                               </div>
+                            </details>
 </section>
                         );
                       })}

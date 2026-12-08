@@ -1348,7 +1348,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       it('counts only the fixes, and hides the navigation, when the panel covers every check', async () => {
         renderSavedInvoice(billOf(['independent_read_disagrees_batchNumber=AZT2402', 'independent_read_disagrees_mrp=125'])); await editSelectedInvoice();
         await panel();
-        expect(stepper()).toHaveTextContent(/^2 fixes to apply$/);
+        await waitFor(() => expect(stepper()).toHaveTextContent(/^2 fixes to apply$/));
         expect(await cue()).toHaveTextContent(/^2 fixes to apply$/);
         expect(screen.queryByRole('navigation', { name: 'Invoice checks' })).not.toBeInTheDocument();
         expect(screen.queryByText('No outstanding OCR checks — compare with the bill')).not.toBeInTheDocument();
@@ -1420,7 +1420,7 @@ describe('PurchaseInvoiceWorkbench', () => {
         api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(matches([[], 'missing']));
         renderSavedInvoice(linesOf('UNKNOWN CREAM')); await editSelectedInvoice();
         const box = within(await screen.findByRole('region', { name: 'Invoice product checks' }));
-        expect(box.getByText('Not in inventory. Search or create it below.')).toBeVisible();
+        expect(await box.findByText('Not in inventory. Search or create it below.')).toBeVisible();
         expect(box.queryByRole('button', { name: 'Retry product check' })).not.toBeInTheDocument();
       });
     });
@@ -2079,15 +2079,18 @@ describe('PurchaseInvoiceWorkbench', () => {
       target: { files: [new File(['synthetic'], 'twenty-items.pdf', { type: 'application/pdf' })] },
     });
     await act(async () => { fireEvent.click(extractButton); });
-    expect(container.querySelectorAll('section[id$="-review"]')).toHaveLength(20);
+    const rows = container.querySelectorAll<HTMLDetailsElement>('details[id$="-review"]');
+    expect(rows).toHaveLength(20);
+    rows.forEach((row, index) => { expect(row.open).toBe(false); expect(row.querySelector('summary')).toHaveTextContent(`BATCH-${index + 1}`); });
     // Select the batch inputs directly; scanning every label is slow in JSDOM.
     const batchInputs = container.querySelectorAll<HTMLInputElement>('input[id$="-batch"]');
     expect(batchInputs).toHaveLength(20);
-    batchInputs.forEach(input => expect(input).toBeVisible());
     expect(batchInputs[0]).toHaveAccessibleName('Batch');
     expect(batchInputs[0]).toHaveValue('BATCH-1');
     expect(batchInputs[19]).toHaveAccessibleName('Batch');
     expect(batchInputs[19]).toHaveValue('BATCH-20');
+    fireEvent.click(rows[19].querySelector('summary')!);
+    expect(batchInputs[19]).toBeVisible();
     fireEvent.change(batchInputs[19], { target: { value: 'CORRECTED-20' } });
     // A role query over twenty review rows costs seconds in JSDOM; find the button by its label.
     const saveDraft = screen.getByText('Save draft').closest('button')!;
@@ -2786,7 +2789,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.processPharmacyPurchaseInvoice).not.toHaveBeenCalled();
   });
 
-  it('keeps all product fields and confirmation controls visible in one review checklist', async () => {
+  it('opens only the product rows that still need a check, beside one review checklist', async () => {
     const invoice = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 2,
       ocrFlags: ['uncertain_bill_type'], items: [draftInvoice.items[0], { ...draftInvoice.items[0], id: 'line-2',
         lineNumber: 2, packUnitType: '', ocrFlags: ['missing_packUnitType'] }] };
@@ -2796,7 +2799,11 @@ describe('PurchaseInvoiceWorkbench', () => {
     const checklist = screen.getByRole('region', { name: 'Check before adding stock' });
     expect(within(checklist).getByRole('link', { name: 'Edit bill type' })).toBeVisible();
     expect(within(checklist).getByRole('link', { name: 'Edit line 2 stock unit' })).toBeVisible();
-    for (const product of screen.getAllByLabelText('Product')) expect(product).toBeVisible();
+    const [first, second] = screen.getAllByLabelText('Product');
+    expect(first).not.toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Product line 1' })).getByText(/Azithral 500 Tablet/)).toBeVisible();
+    expect(second).toBeVisible();
+    fireEvent.click(within(checklist).getByRole('link', { name: 'Edit line 2 stock unit' }));
     expect(screen.getByRole('status', { name: 'Stock status' })).toHaveTextContent('Stock not added');
   });
 
