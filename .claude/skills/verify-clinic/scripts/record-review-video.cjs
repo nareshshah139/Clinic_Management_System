@@ -61,13 +61,12 @@ async function glide(page, handle, to, ms) {
   const browser = await chromium.launch();
   const setup = await L.openPage(browser, state, "pharmacist", { viewport: { width: 1280, height: 800 } });
   await setup.page.goto(`${state.base}/dashboard/pharmacy/drugs`, { waitUntil: "domcontentloaded", timeout: 180000 });
-  for (const m of MEDS) {
-    // The first visit compiles the page; a click before hydration opens nothing, so retry until the form shows.
-    for (let tries = 0; !(await setup.page.locator("#name").isVisible()); tries++) {
-      if (tries > 30) throw Error("Add drug form never opened");
-      await setup.page.getByRole("button", { name: "Add drug" }).first().click({ timeout: 180000 });
-      await setup.page.locator("#name").waitFor({ timeout: 5000 }).catch(() => {});
-    }
+  const saved = new Set(L.sql(state, "SELECT name FROM drugs").map((row) => row.name));
+  for (const m of MEDS.filter((med) => !saved.has(med.name))) {
+    // The first visit compiles the page and the dialog; wait for both instead of clicking again.
+    await setup.page.waitForLoadState("networkidle", { timeout: 180000 }).catch(() => {});
+    await setup.page.getByRole("button", { name: "Add drug" }).first().click({ timeout: 180000 });
+    await setup.page.locator("#name").waitFor({ timeout: 180000 });
     for (const [id, v] of Object.entries(m)) await setup.page.locator(`#${id}`).fill(v);
     await Promise.all([setup.page.waitForResponse((r) => r.url().endsWith("/api/drugs") && r.request().method() === "POST"), setup.page.getByRole("button", { name: "Add Drug" }).click()]);
     await setup.page.getByRole("dialog").waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
@@ -141,4 +140,4 @@ async function glide(page, handle, to, ms) {
   fs.writeFileSync(path.join(out, `${path.basename(file, ".webm")}.json`), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
   await browser.close();
-})().catch((error) => { console.error(error); process.exit(1); });
+})().catch(async (error) => { console.error(error.message); process.exit(1); });
