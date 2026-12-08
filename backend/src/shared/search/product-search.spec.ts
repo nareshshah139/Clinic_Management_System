@@ -3,6 +3,7 @@ import {
   matchProductSearch as match,
   ocrProductSearchQuery,
   productEditDistance,
+  productStrengthConflict,
   searchPackKey,
 } from './product-search';
 
@@ -194,6 +195,21 @@ describe('shared product matching', () => {
     expect(partial.score).toBeLessThan(match('dolo', catalogue[1], 'name')!.score);
     expect(partial.score).toBeLessThan(match('dloo', catalogue[1], 'name')!.score);
     expect(match('XYZ 15S', catalogue[1], 'name', { partial: true })).toBeNull();
+    const partial = (q: string, names: string[], strength?: string) => match(q, { names, strength }, 'name', { partial: true });
+    expect(partial('Augmentin 625mg', ['Augmentin 375mg Tablet'])).toBeNull();
+    expect(partial('DOLO 650 TAB', ['Dolo 500 Tablet'])).toBeNull();
+    expect(partial('BETNOVATE N CREAM', ['Betnovate C Cream'])).toBeNull();
+    expect(partial('CANDID B CREAM 15G', ['Candid Cream'])).toBeNull();
+    expect(partial('CANDID CREAM 15G', ['Candid B Cream'])).toBeNull();
+    expect(partial('AUGMENTIN 625', ['Augmentin 625 Duo Tablet'])).toBeNull();
+    expect(partial('HIMALAYA BABY LOTION', ['Johnsons Baby Lotion'])).toBeNull();
+    expect(partial('AMOX 500 CAP', ['Ambroxol 30mg Syrup'])).toBeNull();
+    expect(partial('PAN-40 TAB 15S', ['Pan 20 Tablet'])).toBeNull();
+    expect(partial('PAN-40 TAB 15S', ['Pan 40 Tablet'])!.kind).toBe('partial');
+    expect(productStrengthConflict('DOLO-650 TAB 15S', { names: ['Dolo 650 Tablet'], strength: '650mg' })).toBe(false);
+    expect(productStrengthConflict('DOLO 500 TAB 15S', { names: ['Dolo 650 Tablet'], strength: '650mg' })).toBe(true);
+    const long = Array.from({ length: 23 }, (_, i) => `word${i}`).join(' ');
+    expect(partial(`dolo ${long}`, [`Dolo ${long}`])!.score).toBeLessThan(4000);
     expect(match('650 tablet', catalogue[1], 'name', { partial: true })).not.toBeNull();
   });
 });

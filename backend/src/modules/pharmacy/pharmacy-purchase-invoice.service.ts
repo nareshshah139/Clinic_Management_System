@@ -2431,6 +2431,8 @@ export class PharmacyPurchaseInvoiceService {
     if (purchaseFormsConflict(item.productName, drug)) return null;
     const mismatches = purchaseMatchMismatches(item, drug);
     if (mismatches.includes('Product kinds differ')) return null;
+    const pack = searchPackKey(item.packSize || ''), candidatePack = searchPackKey(drug.packSizeLabel || '');
+    if (pack && candidatePack && pack !== candidatePack) return null;
     // Only distinguishing words count, so a line reading just "Cream" or "50 ml" still suggests nothing.
     const name = partialProductMatch(identityWords(ocrProductSearchQuery(item.productName).query), { names: [identityWords(drug.name)], aliases: drug.aliases.map(identityWords) }, 'name');
     if (!name) return null;
