@@ -359,7 +359,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(cosgloMatches());
     renderSavedInvoice(cosgloInvoice);
     await screen.findByText('Missing composition, category, dosage form, strength.');
-    fireEvent.click(screen.getByRole('button', { name: 'Copy product handoff' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy handoff details' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Purchase SB-26-56319')));
     const text = writeText.mock.calls[0][0];
     expect(text).toContain('Supplier: Vasu Drugs'); expect(text).toContain('product ID cosglo'); expect(text).toContain('missing composition, category, dosage form, strength');
@@ -372,7 +372,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(cosgloMatches());
     renderSavedInvoice(cosgloInvoice);
     await screen.findByText('Missing composition, category, dosage form, strength.');
-    expect(screen.getByRole('button', { name: 'Copy product handoff' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Copy handoff details' })).toBeEnabled();
     expect(api.patch).not.toHaveBeenCalled();
   });
 
@@ -620,7 +620,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(cosgloMatches());
     render(<PurchaseInvoiceWorkbench importedDraft={{ draft: cosgloInvoice }} />);
     await screen.findByText('Missing composition, category, dosage form, strength.');
-    fireEvent.click(screen.getByRole('button', { name: 'Copy product handoff' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy handoff details' }));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
     expect(writeText.mock.calls[0][0]).toContain('product-edit permission');
     expect(writeText.mock.calls[0][0]).not.toContain('/dashboard/inventory');
@@ -703,7 +703,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(screen.getByLabelText('Invoice No.')).toHaveValue('EXISTING');
     expect(screen.getByLabelText('Notes')).toHaveValue('My correction');
     expect(screen.queryByRole('checkbox', { name: /I verified the invoice/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button',{name:'Save corrections and check again'}));
+    saveCurrentInvoice();
     await waitFor(()=>expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenLastCalledWith('existing-1',expect.objectContaining({expectedUpdatedAt:existing.updatedAt,invoiceNumber:'EXISTING',handwrittenNotes:'My correction'})));
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
@@ -724,10 +724,8 @@ describe('PurchaseInvoiceWorkbench', () => {
     await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches.mock.calls.length).toBeGreaterThan(checksBefore));
     expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
     expect(screen.getByRole('button',{name:'Save draft'})).toBeEnabled();
-    const saveCorrections = screen.getByRole('button',{name:'Save corrections and check again'});
-    expect(saveCorrections).toBeEnabled();
     api.updatePharmacyPurchaseInvoiceDraft.mockResolvedValueOnce({ ...existing, handwrittenNotes: 'My correction', updatedAt: '2026-10-19T00:00:01Z' });
-    fireEvent.click(saveCorrections);
+    saveCurrentInvoice();
     await waitFor(()=>expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenLastCalledWith('existing-1',expect.objectContaining({expectedUpdatedAt:existing.updatedAt,invoiceNumber:'EXISTING',handwrittenNotes:'My correction'})));
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
@@ -789,7 +787,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     await waitFor(()=>expect(screen.getByRole('status',{name:'Stock status'})).toHaveTextContent('Stock status unknown'));
     await waitFor(()=>expect(api.getPharmacyPurchaseInvoiceById).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole('button',{name:'Add stock'})).not.toBeInTheDocument();
-    expect(screen.queryByRole('button',{name:'Save corrections and check again'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('button',{name:'Save draft'})).not.toBeInTheDocument();
     expect(api.commitPharmacyPurchaseInvoiceStock).toHaveBeenCalledTimes(1);
   });
 

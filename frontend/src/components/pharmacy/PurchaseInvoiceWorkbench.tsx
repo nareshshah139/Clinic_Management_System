@@ -2939,7 +2939,7 @@ function PurchaseInvoiceEditor({
       setHeaderFlags(local.flags);
       setCheckedOcr({});
       setReviewDate(local.header.goodsReceivedDate);
-      setNotice('Your corrections are ready on the selected invoice. Save corrections and check again before completing review.');
+      setNotice('Your corrections are ready on the selected invoice. Save draft before completing review.');
     } else setNotice('Saved values selected. Check this invoice before making further changes.');
     setComparison(null);
     setRecovery(null);
@@ -3498,7 +3498,6 @@ function PurchaseInvoiceEditor({
         {catalogue.state !== 'pending' && !catalogueBlockers.length && <p>Check the saved products before final review. Your invoice entries are retained.</p>}
         <div className="flex flex-wrap gap-2">
           {(access.create || access.review) && <Button type="button" variant="outline" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => refreshMasterMatches()}>Retry product check</Button>}
-          <Button type="button" variant="outline" onClick={copyHandoff}>Copy product handoff</Button>
         </div>
       </section>}
       <PurchaseSupplierReview
@@ -3678,7 +3677,8 @@ function PurchaseInvoiceEditor({
   };
 
   const needsHandoff = !access.read || unknownStockInvoiceId === "unconfirmed-import" || recovery?.kind === 'permission' || recovery?.kind === 'locked' || !access.create || (activeInvoice?.status === 'REVIEWED' ? !access.commit : !access.review);
-  const recoveryPanel = !showIntakeHome && (recovery || comparison || pendingMismatch || unknownStockInvoiceId || sourceDocument || (activeInvoice && !stockAdded) || (needsHandoff && !!error)) && (
+  const productHandoff = !access.editProduct && catalogueBlockers.some(row => row.resolution.state === 'incomplete');
+  const recoveryPanel = !showIntakeHome && (recovery || comparison || pendingMismatch || unknownStockInvoiceId || sourceDocument || (activeInvoice && !stockAdded) || (needsHandoff && !!error) || productHandoff) && (
     <section id="purchase-recovery-panel" aria-labelledby="purchase-recovery-title" className="space-y-4 rounded-md border p-4">
       <h3 id="purchase-recovery-title" className="font-semibold">Finish this purchase</h3>
       {recovery && <p className="text-sm">{recovery.message}</p>}
@@ -3723,7 +3723,7 @@ function PurchaseInvoiceEditor({
         <h4 className="font-semibold">Compare with saved invoice</h4>
         <p className="text-sm">Your attempted entry is unchanged. Applying corrections keeps the saved invoice number, supplier identity, original documents and inward receipt link. Saved invoice {comparison.saved.invoiceNumber} is {purchaseInvoiceStatusLabel(comparison.saved).toLowerCase()}.</p>
         {comparison.saved.workflowReceiptId && <p className="text-sm">This bill belongs to an inward receipt. Its receipt link stays with this saved bill and stock must not be received again.</p>}
-        <p className="text-sm">This loads your corrections for review. Save corrections and check again to save them. Stock is unchanged.</p>
+        <p className="text-sm">This loads your corrections for review. Save draft to keep them. Stock is unchanged.</p>
         {comparisonDifferences.length ? <ul className="space-y-2 text-sm">{comparisonDifferences.map((difference, index) => <li key={index} className="grid gap-1 rounded-md border p-2 sm:grid-cols-3"><strong>{difference.label}</strong><span className="break-words">Your entry: {difference.local}</span><span className="break-words">Saved: {difference.saved}</span></li>)}</ul> : <p className="text-sm">The editable values match.</p>}
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={busy} onClick={() => adoptComparison(false)}>Use saved values</Button>
@@ -3751,16 +3751,13 @@ function PurchaseInvoiceEditor({
       {!comparison && !pendingMismatch && !unknownStockInvoiceId && recoveryIssues.length > 0 && <ul className="space-y-2">{recoveryIssues.map(issue => <li key={issue.key} className="space-y-1 text-sm">{recovery && <><p>{issue.message}</p><p className="text-muted-foreground">{issue.help}</p></>}{issue.category !== 'historical' && purchaseRecoveryTarget(issue, lines.map(line => line.localId)) && access.create && !savedFormLocked && <Button size="sm" variant="outline" disabled={busy} onClick={() => focusRecoveryIssue(issue)}>Correct {issue.lineIndex === undefined ? issue.label : `line ${issue.lineIndex + 1} ${issue.label}`}</Button>}</li>)}</ul>}
       <div className="flex flex-wrap gap-2">
         {catalogueIssue && !stockAdded && !stockStatusUnknown && !savedFormLocked && access.create && <Button variant="outline" onClick={openProductRecovery} disabled={busy || draftWriteBlocked}>Fix products on this invoice</Button>}
-        {canReview && !comparison && !pendingMismatch && !duplicateRefusal && <Button disabled={busy} onClick={() => focusPurchaseField("purchase-review-checklist")}>Continue to final review</Button>}
-        {access.create && !savedFormLocked && !draftWriteBlocked && !comparison && !duplicateRefusal && <Button variant="outline" disabled={editsLocked} onClick={() => saveDraft()}>Save corrections and check again</Button>}
-        {(needsHandoff || (recovery && (recovery.kind === 'duplicate' || recovery.kind === 'receipt') && !recovery.existingInvoiceId)) && <Button variant="outline" onClick={copyHandoff}>Copy handoff details</Button>}
+        {(needsHandoff || productHandoff || (recovery && (recovery.kind === 'duplicate' || recovery.kind === 'receipt') && !recovery.existingInvoiceId)) && <Button variant="outline" onClick={copyHandoff}>Copy handoff details</Button>}
       </div>
       {activeInvoice && !['STOCK_COMMITTED', 'CANCELLED'].includes(activeInvoice.status) && !activeInvoice.stockCommittedAt && access.create && access.review && !draftWriteBlocked && <Button variant="outline" disabled={busy} onClick={rejectSavedInvoice}>Reject invoice</Button>}
       {!unknownStockInvoiceId && sourceDocument && !stockAdded && !savedFormLocked && access.create && <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={enterCompleteInvoiceManually}>Enter complete invoice manually</Button>
         {!activeInvoice && <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={async () => { if (await confirm({ title: `Reject the upload ${sourceDocument.fileName}?`, description: 'No stock will be added. Its archived original will be retained.', confirmLabel: 'Reject upload', destructive: true })) { resetDraft(); setShowIntakeHome(true); setNotice('Upload rejected. No stock was added; the original remains in Saved uploads.'); } }}>Reject this upload</Button>}
       </div>}
-      {!comparison && !pendingMismatch && !unknownStockInvoiceId && !duplicateRefusal && recoveryIssues.length === 0 && activeInvoice?.status !== 'REVIEWED' && <p className="text-sm">Confirm the invoice against the original, then choose {postingLabel}. Use Save draft to keep corrections without posting.</p>}
     </section>
   );
 
