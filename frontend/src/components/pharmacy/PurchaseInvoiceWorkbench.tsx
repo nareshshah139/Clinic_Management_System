@@ -39,10 +39,13 @@ import {
   type PurchaseProductCatalog,
 } from "./PurchaseProductDetails";
 import { PurchaseManualMatchSearch } from "./PurchaseManualMatchSearch";
-import { PurchaseSuggestedMatches, type SuggestedMatch } from "./PurchaseSuggestedMatches";
+import { PurchaseSuggestedFixes } from "./PurchaseSuggestedFixes";
 import { PurchaseSupplierReview } from "./PurchaseSupplierReview";
+import { usePurchaseSuppliers } from "./usePurchaseSuppliers";
 import { PurchaseLearnedChips } from "./PurchaseLearnedChip";
-import { isLearnedFlag, parseLearnedCorrections, readLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, flagsAfterUndo, learnedFormKey, undoConflicts, type LearnedCorrection } from "@/lib/purchase-learning";
+import { parseLearnedCorrections, readLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, flagsAfterUndo, undoConflicts, type LearnedCorrection } from "@/lib/purchase-learning";
+import { applyFixPlan, withoutLearnedCheck } from "./purchase-fix-apply";
+import { appliedFixes, fixKey, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import { AgreedTermHint, AgreedTermsPanel, useAgreedTerms } from "./AgreedTerms";
 import { PurchaseOcrChecklist } from "./PurchaseOcrChecklist";
 import { PurchaseReviewSummary } from "./PurchaseReviewSummary";
@@ -58,6 +61,7 @@ import {
   purchaseInvoiceReviewTone,
   purchaseIssueText,
   purchaseReviewIssue,
+  splitFlags,
   uniquePurchaseReviewIssues,
 } from "@/lib/purchase-invoice-review";
 import { purchaseRecovery, purchaseRecoveryTarget, purchaseDifferences, isPurchaseReadback, canCorrectPurchase, type PurchaseAttempt, type PurchaseRecovery } from "@/lib/purchase-invoice-recovery";
@@ -348,14 +352,17 @@ function formString(value: unknown, fallback = "") {
   return String(value);
 }
 
-function splitFlags(value: string) {
-  const flags = purchaseBlockingIssues(
-    value
-      .split(",")
-      .map((flag) => flag.trim())
-      .filter(Boolean),
-  );
-  return flags.length ? flags : undefined;
+function patchedLine(line: LineForm, patch: NonNullable<MasterConfirmationResponse["linePatch"]>): LineForm {
+  return {
+    ...line,
+    productName: patch.productName !== undefined ? formString(patch.productName) : line.productName,
+    manufacturer: patch.manufacturer !== undefined ? formString(patch.manufacturer) : line.manufacturer,
+    packSize: patch.packSize !== undefined ? formString(patch.packSize) : line.packSize,
+    packUnitType: patch.packUnitType !== undefined ? formString(patch.packUnitType) : line.packUnitType,
+    recordPackOnProduct: patch.recordPackOnProduct ? formString(patch.recordPackOnProduct) : undefined,
+    mrp: patch.mrp !== undefined ? formString(patch.mrp) : line.mrp,
+    purchaseRate: patch.purchaseRate !== undefined ? formString(patch.purchaseRate) : line.purchaseRate,
+  };
 }
 
 function defaultHeader(): HeaderForm {
@@ -1050,6 +1057,7 @@ function PurchaseInvoiceEditor({
     loading: permissionsLoading,
     error: permissionsError,
   } = usePurchasePermissions(user?.id);
+  const supplierDirectory = usePurchaseSuppliers(access.create || access.read);
   const [savingSupplier, setSavingSupplier] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [batchOpen, setBatchOpen] = useState(false);
@@ -1139,7 +1147,7 @@ function PurchaseInvoiceEditor({
   >(null);
   const [masterMatches, setMasterMatches] = useState<MasterMatch[]>([]);
   const [masterConfirming, setMasterConfirming] = useState<string | null>(null);
-  const [suggestionTicks, setSuggestionTicks] = useState<Record<string, boolean>>({});
+  const [fixPicks, setFixPicks] = useState<FixPicks>({});
   const [masterRefreshing, setMasterRefreshing] = useState(false);
   const [reopeningReview, setReopeningReview] = useState(false);
   const [catalogueIssue, setCatalogueIssue] = useState(false);
@@ -1463,16 +1471,7 @@ function PurchaseInvoiceEditor({
   };
 
   const dropLearnedCheck = (scope: string, field: LearnedCorrection["field"]) => {
-    const key = learnedFormKey(field);
-    setCheckedOcr((current) => {
-      const entry = current[scope]?.[key];
-      if (!entry) return current;
-      const flags = entry.flags.filter((raw) => !isLearnedFlag(raw, field));
-      const rest = { ...current[scope] };
-      if (flags.length) rest[key] = { ...entry, flags };
-      else delete rest[key];
-      return { ...current, [scope]: rest };
-    });
+    setCheckedOcr((current) => withoutLearnedCheck(current, scope, field));
   };
 
   const confirmUndoOverEdits = (values: Record<string, unknown>, correction: LearnedCorrection) => {
@@ -1707,37 +1706,7 @@ function PurchaseInvoiceEditor({
     if (!patch) return;
     invalidatePending();
     setManualReviewCandidateId(null);
-
-    setLines((current) =>
-      current.map((line, index) => {
-        if (index !== lineIndex) return line;
-        return {
-          ...line,
-          productName:
-            patch.productName !== undefined
-              ? formString(patch.productName)
-              : line.productName,
-          manufacturer:
-            patch.manufacturer !== undefined
-              ? formString(patch.manufacturer)
-              : line.manufacturer,
-          packSize:
-            patch.packSize !== undefined
-              ? formString(patch.packSize)
-              : line.packSize,
-          packUnitType:
-            patch.packUnitType !== undefined
-              ? formString(patch.packUnitType)
-              : line.packUnitType,
-          recordPackOnProduct: patch.recordPackOnProduct ? formString(patch.recordPackOnProduct) : undefined,
-          mrp: patch.mrp !== undefined ? formString(patch.mrp) : line.mrp,
-          purchaseRate:
-            patch.purchaseRate !== undefined
-              ? formString(patch.purchaseRate)
-              : line.purchaseRate,
-        };
-      }),
-    );
+    setLines((current) => current.map((line, index) => index === lineIndex ? patchedLine(line, patch) : line));
   };
 
   /**
@@ -1887,33 +1856,63 @@ function PurchaseInvoiceEditor({
     }
   };
 
-  // One step for every ticked line: the reviewer has already seen each bill name beside its product and differences.
-  const confirmSuggestedMatches = async (lineIndexes: number[]) => {
+  // One step for every picked fix: the reviewer has already seen each bill value beside its suggestion.
+  const applySuggestedFixes = async (fixes: readonly SuggestedFix[]) => {
     if (!access.create) return;
+    const plan = planFixes(appliedFixes(fixes, fixPicks));
+    if (!plan.count) return;
+    const undos: typeof plan.undos = [];
+    for (const undo of plan.undos) {
+      const values = undo.scope === "header" ? header : lines.find(line => line.localId === undo.scope);
+      if (values && await confirmUndoOverEdits(values, undo.correction)) undos.push(undo);
+    }
     const attempt = captureAttempt();
     const request = ++matchRequest.current;
-    const chosen = masterMatches.filter(match => lineIndexes.includes(match.lineIndex) && match.candidates[0] && lines[match.lineIndex]);
     setMasterConfirming("suggested");
     setNotice(null);
     setError(null);
     const failures: string[] = [];
-    const confirmed: { lineIndex: number; response: MasterConfirmationResponse }[] = [];
+    const confirmed = new Map<number, MasterConfirmationResponse>();
     try {
       // Edits stay locked while these run. Patches apply together afterwards, because each patch starts a new editor generation.
-      for (const match of chosen) {
+      for (const { lineIndex, candidate } of plan.products) {
+        if (!lines[lineIndex]) continue;
         try {
-          confirmed.push({ lineIndex: match.lineIndex, response: await apiClient.confirmPharmacyPurchaseMaster<MasterConfirmationResponse>({
-            action: "MATCH_EXISTING", drugId: match.candidates[0].drug.id, item: linePayload(lines[match.lineIndex]), mismatchAcknowledged: true,
-          }) });
+          confirmed.set(lineIndex, await apiClient.confirmPharmacyPurchaseMaster<MasterConfirmationResponse>({
+            action: "MATCH_EXISTING", drugId: candidate.drug.id, item: linePayload(lines[lineIndex]), mismatchAcknowledged: true,
+          }));
         } catch (err) {
-          failures.push(`Line ${match.lineIndex + 1}: ${getErrorMessage(err)}`);
+          failures.push(`Line ${lineIndex + 1}: ${getErrorMessage(err)}`);
         }
         if (!attemptCurrent(attempt) || request !== matchRequest.current) return;
       }
-      for (const { lineIndex, response } of confirmed) applyLinePatch(lineIndex, response.linePatch);
-      setMasterStatuses(current => ({ ...current, ...Object.fromEntries(confirmed.map(({ lineIndex, response }) =>
-        [lineIndex, { action: response.action, drug: response.drug, message: response.message }])) }));
-      if (confirmed.length) setNotice(`${confirmed.length} ${confirmed.length === 1 ? "line uses its" : "lines use their"} suggested product. Stock has not changed.`);
+      if (plan.newSupplier) {
+        try {
+          await supplierDirectory.create(plan.newSupplier.name, plan.newSupplier.gstNumber);
+        } catch (err) {
+          failures.push(`Supplier: ${getErrorMessage(err)}`);
+        }
+        if (!attemptCurrent(attempt) || request !== matchRequest.current) return;
+      }
+      if (confirmed.size || undos.length || plan.confirms.length || [plan.header, plan.lines, plan.amounts].some(values => Object.keys(values).length)) {
+        const fixed = applyFixPlan(
+          { header, headerFlags, headerLearned, lines, amounts: originalAmounts, checked: checkedOcr }, plan, undos,
+          (line, index) => { const patch = confirmed.get(index)?.linePatch; return patch ? patchedLine(line, patch) : line; });
+        invalidatePending();
+        setManualReviewCandidateId(null);
+        setHeader(fixed.header);
+        setHeaderFlags(fixed.headerFlags);
+        setHeaderLearned(fixed.headerLearned);
+        setLines(fixed.lines);
+        setOriginalAmounts(fixed.amounts);
+        setCheckedOcr(fixed.checked);
+        if (plan.header.goodsReceivedDate) setReviewDate(plan.header.goodsReceivedDate);
+        setMasterMatches(current => fixed.clearMatches ? [] : current);
+        setMasterStatuses(current => fixed.clearMatches ? {} : { ...current, ...Object.fromEntries([...confirmed].map(([lineIndex, response]) =>
+          [lineIndex, { action: response.action, drug: response.drug, message: response.message }])) });
+      }
+      const done = plan.count - failures.length;
+      if (done > 0) setNotice(`${done} ${done === 1 ? "fix" : "fixes"} applied. Stock has not changed.`);
       if (failures.length) setError(failures.join(" "));
     } finally {
       if (attemptCurrent(attempt)) setMasterConfirming(null);
@@ -3115,23 +3114,6 @@ function PurchaseInvoiceEditor({
   }));
   const catalogueReady = catalogueRows.length === lines.length && catalogueRows.length > 0 && catalogueRows.every(row => row.resolution.state === 'ready');
   const catalogueBlockers = catalogueRows.filter(row => row.resolution.state !== 'ready');
-  const suggestionKey = (row: CatalogueRow, drugId: string) => `${row.localId}:${drugId}`;
-  const suggestedMatches: SuggestedMatch[] = catalogueBlockers.flatMap(row => {
-    if (row.resolution.state !== 'missing' || masterStatuses[row.lineIndex]) return [];
-    const match = masterMatches.find(entry => entry.lineIndex === row.lineIndex);
-    const candidate = match?.candidates[0];
-    if (!candidate) return [];
-    const differences = [...new Set([...(candidate.mismatches || []), ...(candidate.differences || [])])];
-    const spellingOnly = differences.every(difference => difference === 'Product names differ');
-    return [{ lineIndex: row.lineIndex, billName: row.name, product: candidate.drug, differences,
-      checked: suggestionTicks[suggestionKey(row, candidate.drug.id)] ?? spellingOnly }];
-  });
-  const toggleSuggestion = (lineIndex: number) => {
-    const row = catalogueRows.find(entry => entry.lineIndex === lineIndex);
-    const suggestion = suggestedMatches.find(entry => entry.lineIndex === lineIndex);
-    const drugId = masterMatches.find(entry => entry.lineIndex === lineIndex)?.candidates[0]?.drug.id;
-    if (row && suggestion && drugId) setSuggestionTicks(current => ({ ...current, [suggestionKey(row, drugId)]: !suggestion.checked }));
-  };
   const catalogueChecks = stockAdded || activeInvoice?.status === 'CANCELLED' ? 0 : catalogueReady ? 0 : Math.max(1, catalogueBlockers.length);
   const canReview =
     catalogueReady &&
@@ -3167,7 +3149,6 @@ function PurchaseInvoiceEditor({
       ["REVIEWED", "STOCK_COMMITTED", "CANCELLED"].includes(
         activeInvoice.status,
       ));
-  const showSuggestions = catalogue.state === 'assessed' && access.create && !savedFormLocked && !draftWriteBlocked && suggestedMatches.length > 0;
   const navigateIntake = (showHome: boolean) => {
     setShowIntakeHome(showHome);
     headingRef.current?.focus({ preventScroll: true });
@@ -3275,6 +3256,18 @@ function PurchaseInvoiceEditor({
     (!stockAdded && !["REVIEWED", "CANCELLED"].includes(activeInvoice.status));
   const editingChecks =
     !savedFormLocked && (!activeInvoice || editingSelectedInvoice);
+  const shownFixes = editingChecks && access.create && !draftWriteBlocked && !stockStatusUnknown
+    ? suggestedFixes({
+      header, headerFlags: currentHeaderFlags, headerLearned, lines: lines.map((line, index) => ({ line, flags: currentLineFlags[index] })),
+      printedAmounts: originalAmounts, totals, catalogue: catalogueRows, masterMatches, matchedLines: new Set(Object.keys(masterStatuses).map(Number)),
+      suppliers: supplierDirectory.loaded && !supplierDirectory.loading && !supplierDirectory.loadError ? supplierDirectory.suppliers : null,
+      canSaveSupplier: !!access.saveSupplier, today: todayInput(),
+    })
+    : [];
+  const fixedProductLines = new Set(shownFixes.flatMap(fix => { const patch = fix.choices[0]?.patch; return patch?.target === 'product' ? [patch.lineIndex] : []; }));
+  const fixedChecks = new Set(shownFixes.flatMap(fix => fix.check ? [`${fix.check.scope}:${fix.check.field}`] : []));
+  const unfixedFlags = (flags: string[], scope: string, lineIndex?: number) =>
+    flags.filter(flag => !fixedChecks.has(`${scope}:${purchaseReviewIssue(flag, lineIndex).field}`));
   const coveredOcrKeys = new Set([
     ...(editingChecks
       ? currentHeaderFlags.map((flag) => purchaseReviewIssue(flag).key)
@@ -3405,11 +3398,12 @@ function PurchaseInvoiceEditor({
           <PurchaseHelp label="Review checks">Correct any mistakes against the original. The final action confirms all current valid values together; missing or invalid values still need correction.</PurchaseHelp>
         </div>
       </div>
+      <PurchaseSuggestedFixes fixes={shownFixes} picks={fixPicks} disabled={busy || masterRefreshing || masterConfirming !== null}
+        onPick={(fix, index) => setFixPicks(current => ({ ...current, [fixKey(fix)]: index }))} onApply={() => void applySuggestedFixes(shownFixes)} onEdit={focusPurchaseField} />
       {catalogueChecks > 0 && <section aria-label="Invoice product checks" className="space-y-3 rounded-md border border-warning-border bg-warning-soft/40 p-4 text-sm">
         <h5 className="font-semibold">{catalogue.state === 'pending' ? 'Checking invoice products…' : 'Products need attention'}</h5>
-        {showSuggestions && <PurchaseSuggestedMatches rows={suggestedMatches} disabled={busy || masterRefreshing || masterConfirming !== null} onToggle={toggleSuggestion} onConfirm={lineIndexes => void confirmSuggestedMatches(lineIndexes)} onChooseOther={lineIndex => focusPurchaseField(`purchase-product-search-${lineIndex + 1}`)} />}
         {catalogue.state === 'failed' && <p role="alert">{catalogue.productSaved ? 'Product details saved. Invoice check could not finish. Retry the check without saving again.' : 'Invoice products could not be checked. Retry the check before final review.'}</p>}
-        {catalogueBlockers.filter(row => !showSuggestions || !suggestedMatches.some(suggested => suggested.lineIndex === row.lineIndex)).map(row => <div key={row.localId} className="space-y-2">
+        {catalogueBlockers.filter(row => !fixedProductLines.has(row.lineIndex)).map(row => <div key={row.localId} className="space-y-2">
           <p className="font-medium">Line {row.lineIndex + 1} · {row.resolution.state === 'incomplete' ? row.resolution.product.name : row.name}</p>
           {row.resolution.state === 'incomplete' ? <>
             <p>Missing {row.resolution.missingFields.map(field => catalogueFieldLabels[field]).join(', ')}.</p>
@@ -3429,6 +3423,7 @@ function PurchaseInvoiceEditor({
             : activeInvoice.distributorName
         }
         gstNumber={supplierGstin}
+        directory={supplierDirectory}
         canLoad={access.create || access.read}
         canSave={!!access.saveSupplier}
         canEdit={!!access.editSupplier}
@@ -3449,8 +3444,8 @@ function PurchaseInvoiceEditor({
       {agreedTerms.supplier && <AgreedTermsPanel supplierName={agreedTerms.supplier.name} terms={agreedTerms.terms} />}
       {editingChecks && (
         <>
-          <PurchaseOcrChecklist flags={currentHeaderFlags} values={reviewHeader} />
-          {lines.map((line, index) => <PurchaseOcrChecklist key={line.localId} flags={currentLineFlags[index]} lineIndex={index} lineId={line.localId} values={line} />)}
+          <PurchaseOcrChecklist flags={unfixedFlags(currentHeaderFlags, "header")} values={reviewHeader} />
+          {lines.map((line, index) => <PurchaseOcrChecklist key={line.localId} flags={unfixedFlags(currentLineFlags[index], line.localId, index)} lineIndex={index} lineId={line.localId} values={line} />)}
         </>
       )}
       {correctionIssues.length > 0 && (

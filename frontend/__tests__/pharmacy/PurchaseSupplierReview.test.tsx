@@ -1,10 +1,15 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { PurchaseSupplierReview } from '@/components/pharmacy/PurchaseSupplierReview';
+import { usePurchaseSuppliers } from '@/components/pharmacy/usePurchaseSuppliers';
 import { apiClient } from '@/lib/api';
 
 jest.mock('@/lib/api', () => ({ apiClient: { get: jest.fn(), post: jest.fn(), patch: jest.fn() } }));
 const api = apiClient as jest.Mocked<typeof apiClient>;
+const Review = (props: Omit<React.ComponentProps<typeof PurchaseSupplierReview>, 'directory'>) => {
+  const directory = usePurchaseSuppliers(props.canLoad);
+  return <PurchaseSupplierReview {...props} directory={directory} />;
+};
 const supplier = { id: 'supplier-1', name: 'Apex Distributors', gstNumber: '36ABCDE1234F1Z5' };
 const props = () => ({ name: supplier.name, gstNumber: supplier.gstNumber, canLoad: true, canSave: true,
   readOnly: false, disabled: false, onChange: jest.fn(), onSaved: jest.fn(), onBusy: jest.fn() });
@@ -16,7 +21,7 @@ it('requires verification, prevents rapid duplicate saves and confirms that stoc
   const callbacks = props();
   let finish!: (value: unknown) => void;
   api.post.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-  render(<PurchaseSupplierReview {...callbacks} />);
+  render(<Review {...callbacks} />);
   await waitFor(() => expect(confirmation()).toBeEnabled());
   expect(screen.getByRole('button', { name: 'Save verified supplier' })).toBeDisabled();
   fireEvent.click(confirmation());
@@ -33,13 +38,13 @@ it('requires verification, prevents rapid duplicate saves and confirms that stoc
 
 it('invalidates verification after changing either identity field', async () => {
   const callbacks = props();
-  const view = render(<PurchaseSupplierReview {...callbacks} />);
+  const view = render(<Review {...callbacks} />);
   await waitFor(() => expect(confirmation()).toBeEnabled());
   fireEvent.click(confirmation());
-  view.rerender(<PurchaseSupplierReview {...callbacks} gstNumber="36ABCDE1234F2Z5" />);
+  view.rerender(<Review {...callbacks} gstNumber="36ABCDE1234F2Z5" />);
   expect(confirmation()).not.toBeChecked();
   expect(screen.getByRole('button', { name: 'Save verified supplier' })).toBeDisabled();
-  view.rerender(<PurchaseSupplierReview {...callbacks} gstNumber="bad" />);
+  view.rerender(<Review {...callbacks} gstNumber="bad" />);
   expect(confirmation()).toBeDisabled();
   expect(api.post).not.toHaveBeenCalled();
 });
@@ -47,7 +52,7 @@ it('invalidates verification after changing either identity field', async () => 
 it('selects an existing supplier instead of creating a duplicate identity', async () => {
   api.get.mockResolvedValue([supplier]);
   const callbacks = props();
-  render(<PurchaseSupplierReview {...callbacks} name="OCR spelling" />);
+  render(<Review {...callbacks} name="OCR spelling" />);
   await screen.findByText(/A saved supplier has this name or GSTIN/);
   fireEvent.change(screen.getByLabelText('Saved supplier'), { target: { value: supplier.id } });
   expect(callbacks.onChange).toHaveBeenCalledWith(supplier.name, supplier.gstNumber);
@@ -57,7 +62,7 @@ it('selects an existing supplier instead of creating a duplicate identity', asyn
 
 it('distinguishes list failure from an empty directory and supports retry', async () => {
   api.get.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([supplier]);
-  render(<PurchaseSupplierReview {...props()} />);
+  render(<Review {...props()} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Retry supplier list' }));
   await screen.findByText(/Matching saved supplier found/);
   expect(screen.queryByText(/directory is empty/)).not.toBeInTheDocument();
@@ -65,7 +70,7 @@ it('distinguishes list failure from an empty directory and supports retry', asyn
 });
 
 it('keeps supplier creation unavailable without permission', async () => {
-  render(<PurchaseSupplierReview {...props()} canSave={false} />);
+  render(<Review {...props()} canSave={false} />);
   await screen.findByText(/directory is empty/);
   expect(screen.queryByRole('button', { name: 'Save verified supplier' })).not.toBeInTheDocument();
   expect(screen.getByText(/Your permissions allow invoice entry but not saving suppliers/)).toBeVisible();
@@ -73,7 +78,7 @@ it('keeps supplier creation unavailable without permission', async () => {
 
 it('keeps values and verification on a failed save so an idempotent retry is available', async () => {
   api.post.mockRejectedValueOnce(new Error('Connection interrupted')).mockResolvedValueOnce(supplier);
-  render(<PurchaseSupplierReview {...props()} />);
+  render(<Review {...props()} />);
   await waitFor(() => expect(confirmation()).toBeEnabled());
   fireEvent.click(confirmation()); fireEvent.click(screen.getByRole('button', { name: 'Save verified supplier' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Connection interrupted');
@@ -97,7 +102,7 @@ it('corrects a verified saved GSTIN once without changing invoice fields or stoc
   let finish!: (value: unknown) => void;
   api.patch.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   const callbacks = props();
-  render(<PurchaseSupplierReview {...callbacks} canEdit />);
+  render(<Review {...callbacks} canEdit />);
   await startCorrection();
   expect(screen.getByText(/Earlier invoices, payments and stock stay unchanged/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Update saved GSTIN' })).toBeDisabled();
@@ -119,7 +124,7 @@ it('corrects a verified saved GSTIN once without changing invoice fields or stoc
 
 it('keeps correction unavailable without update permission', async () => {
   api.get.mockResolvedValue([savedWrong]);
-  render(<PurchaseSupplierReview {...props()} />);
+  render(<Review {...props()} />);
   await screen.findByText('Supplier GSTIN differs');
   expect(screen.getByText(/requires supplier-update permission/)).toBeVisible();
   expect(screen.queryByRole('button', { name: /Correct saved GSTIN/ })).not.toBeInTheDocument();
@@ -128,11 +133,11 @@ it('keeps correction unavailable without update permission', async () => {
 it('invalidates confirmation when the reason or invoice GSTIN changes', async () => {
   api.get.mockResolvedValue([savedWrong]);
   const callbacks = props();
-  const view = render(<PurchaseSupplierReview {...callbacks} canEdit />);
+  const view = render(<Review {...callbacks} canEdit />);
   await startCorrection(); verifyCorrection();
   fireEvent.change(screen.getByLabelText('Reason for correction'), { target: { value: 'A different reason' } });
   expect(screen.getByRole('checkbox', { name: /I checked the new GSTIN/ })).not.toBeChecked();
-  view.rerender(<PurchaseSupplierReview {...callbacks} canEdit gstNumber="36ABCDE1234F3Z5" />);
+  view.rerender(<Review {...callbacks} canEdit gstNumber="36ABCDE1234F3Z5" />);
   expect(screen.queryByRole('button', { name: 'Update saved GSTIN' })).not.toBeInTheDocument();
   expect(api.patch).not.toHaveBeenCalled();
 });
@@ -141,7 +146,7 @@ it('preserves invoice details on conflict and requires fresh verification after 
   api.get.mockResolvedValue([savedWrong]);
   api.patch.mockRejectedValue(new Error('The saved supplier changed. Reload the supplier list and verify the correction again.'));
   const callbacks = props();
-  render(<PurchaseSupplierReview {...callbacks} canEdit />);
+  render(<Review {...callbacks} canEdit />);
   await startCorrection(); verifyCorrection();
   fireEvent.click(screen.getByRole('button', { name: 'Update saved GSTIN' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('saved supplier changed');
@@ -156,7 +161,7 @@ it('preserves invoice details on conflict and requires fresh verification after 
 it('does not accept an unconfirmed correction response', async () => {
   api.get.mockResolvedValue([savedWrong]); api.patch.mockResolvedValue(savedWrong);
   const callbacks = props();
-  render(<PurchaseSupplierReview {...callbacks} canEdit />);
+  render(<Review {...callbacks} canEdit />);
   await startCorrection(); verifyCorrection();
   fireEvent.click(screen.getByRole('button', { name: 'Update saved GSTIN' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('response could not be confirmed');

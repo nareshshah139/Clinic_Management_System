@@ -288,7 +288,8 @@ describe('suggested fixes: goods received date', () => {
   });
 
   it('offers one choice when the invoice is dated today', () => {
-    expect(only(dated({ invoiceDate: '2026-12-08', goodsReceivedDate: '2026-12-01' })).choices.map(choice => choice.source)).toEqual(['invoice date']);
+    const fix = only(dated({ invoiceDate: '2026-12-08', goodsReceivedDate: '2026-12-01' }));
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['invoice date', 'Invoice date 8 Dec 2026']]);
   });
 
   it.each([
@@ -351,7 +352,7 @@ describe('picks and the plan to apply them', () => {
     expect(plan.header).toEqual({ rounding: '0.4', invoiceNumber: 'APX-009' });
     expect(plan.lines).toEqual({ 'line-a': { batchNumber: 'B12A46' } });
     expect(plan.undos).toEqual([{ scope: 'header', correction: expect.objectContaining({ field: 'distributorName' }) }]);
-    expect(plan.confirms).toEqual([{ scope: 'header', field: 'distributorName' }, { scope: 'header', field: 'invoiceNumber' }, { scope: 'line-a', field: 'batchNumber' }]);
+    expect(plan.confirms).toEqual([{ scope: 'header', field: 'invoiceNumber' }, { scope: 'line-a', field: 'batchNumber' }]);
     expect(plan.products).toEqual([]);
     expect(plan.newSupplier).toBeNull();
   });

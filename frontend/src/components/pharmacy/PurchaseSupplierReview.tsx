@@ -2,17 +2,14 @@
 
 import { ReviewStatus, reviewColors } from '@/components/ui/ReviewStatus';
 import { PurchaseFieldStatus, usePurchaseFieldTone } from './PurchaseFieldReview';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api';
 import { SourceFieldLink } from './PurchaseSourcePreview';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NativeSelect } from '@/components/ui/native-select';
-
-type Supplier = { id: string; name: string; gstNumber: string | null; updatedAt?: string };
-const identity = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-const gstin = (value: string | null) => (value || '').trim().toUpperCase();
+import { supplierGstin as gstin, supplierIdentity as identity, type PurchaseSupplier as Supplier, type PurchaseSupplierDirectory } from './usePurchaseSuppliers';
 
 /**
  * @cc [owner:nareshshah139,label:product;target] purchase-supplier-inline-resolution
@@ -28,9 +25,10 @@ const gstin = (value: string | null) => (value || '').trim().toUpperCase();
  * invoice identity or reloading suppliers MUST invalidate confirmation; success MUST be verified
  * from the server response without silently changing invoice fields.
  */
-export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canEdit = false, readOnly, disabled, nextAction = 'Save & Process', onChange, onSaved, onBusy, onEdit }: {
+export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, canSave, canEdit = false, readOnly, disabled, nextAction = 'Save & Process', onChange, onSaved, onBusy, onEdit }: {
   name: string;
   gstNumber: string;
+  directory: PurchaseSupplierDirectory;
   canLoad: boolean;
   canSave: boolean;
   canEdit?: boolean;
@@ -44,9 +42,7 @@ export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canE
 }) {
   const nameTone = usePurchaseFieldTone('distributor-name');
   const gstinTone = usePurchaseFieldTone('distributor-gstin');
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  const { suppliers, loading, loadError, reload: load, setSuppliers } = directory;
   const [saving, setSaving] = useState(false);
   const [verified, setVerified] = useState(false);
   const [message, setMessage] = useState('');
@@ -56,21 +52,7 @@ export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canE
   const [correctionVerified, setCorrectionVerified] = useState(false);
   const saveLock = useRef(false);
   const mounted = useRef(false);
-  const load = useCallback(async () => {
-    if (!canLoad) return;
-    setLoading(true);
-    setLoadError(false);
-    try {
-      const rows = await apiClient.get<Supplier[]>('/pharmacy/purchase-invoices/suppliers');
-      if (!Array.isArray(rows)) throw new Error('Invalid supplier list');
-      if (mounted.current) setSuppliers(rows);
-    } catch {
-      if (mounted.current) setLoadError(true);
-    } finally {
-      if (mounted.current) setLoading(false);
-    }
-  }, [canLoad]);
-  useEffect(() => { mounted.current = true; void load(); return () => { mounted.current = false; }; }, [load]);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { setVerified(false); setMessage(''); setError(''); setCorrectionId(null); setCorrectionReason(''); setCorrectionVerified(false); }, [name, gstNumber]);
 
   const matches = suppliers.filter(supplier => identity(supplier.name) === identity(name) && gstin(supplier.gstNumber) === gstin(gstNumber));
@@ -107,10 +89,8 @@ export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canE
     saveLock.current = true;
     setSaving(true); onBusy(true); setMessage(''); setError('');
     try {
-      const saved = await apiClient.post<Supplier>('/pharmacy/purchase-invoices/suppliers', { name: name.trim(), gstNumber: gstin(gstNumber), verified: true });
-      if (!saved?.id || identity(saved.name) !== identity(name) || gstin(saved.gstNumber) !== gstin(gstNumber)) throw new Error('The save response could not be confirmed. Retry saving to retrieve the existing supplier.');
+      await directory.create(name, gstNumber);
       if (!mounted.current) return;
-      setSuppliers(current => [...current.filter(supplier => supplier.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name)));
       setMessage(`Supplier saved. Stock has not changed. Choose ${nextAction} to continue invoice review; other checks may remain.`);
       onSaved();
     } catch (failure) {

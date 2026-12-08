@@ -64,6 +64,11 @@ export function purchaseBlockingIssues(issues: string[]) {
   });
 }
 
+export function splitFlags(value: string) {
+  const flags = purchaseBlockingIssues(value.split(',').map(flag => flag.trim()).filter(Boolean));
+  return flags.length ? flags : undefined;
+}
+
 const fields = [
   ['billType', 'bill type', 'bill-type', /bill.?type|cash or credit/i],
   ['distributorGstin', 'supplier GSTIN', 'distributor-gstin', /distributor.?gstin|supplier.*gstin/i],

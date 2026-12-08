@@ -300,7 +300,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     header.push({
       id: 'header:goodsReceivedDate', where: 'Bill', what: 'Goods received date', notes: ['Received before the invoice date'], preselect: null,
       choices: [
-        { source: 'invoice date', text: formatFixDate(invoiceDate), patch: { target: 'header', values: { goodsReceivedDate: invoiceDate } } },
+        { source: 'invoice date', text: `${input.today === invoiceDate ? 'Invoice date ' : ''}${formatFixDate(invoiceDate)}`, patch: { target: 'header', values: { goodsReceivedDate: invoiceDate } } },
         ...(input.today === invoiceDate ? [] : [{ source: 'today' as const, text: formatFixDate(input.today), patch: { target: 'header' as const, values: { goodsReceivedDate: input.today } } }]),
       ],
       target: HEADER_SOURCE_IDS.goodsReceivedDate,
@@ -369,7 +369,7 @@ export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
   const plan: FixPlan = { count: applied.length, products: [], newSupplier: null, header: {}, lines: {}, amounts: {}, undos: [], confirms: [] };
   for (const { fix, choice } of applied) {
     const patch = choice.patch;
-    if (fix.check) plan.confirms.push(fix.check);
+    if (fix.check && patch?.target !== 'undo-learning') plan.confirms.push(fix.check);
     if (!patch) continue;
     switch (patch.target) {
       case 'header': Object.assign(plan.header, patch.values); break;
