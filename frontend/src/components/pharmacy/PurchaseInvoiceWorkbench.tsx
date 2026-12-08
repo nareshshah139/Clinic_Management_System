@@ -3193,10 +3193,6 @@ function PurchaseInvoiceEditor({
   }));
   const catalogueReady = catalogueRows.length === lines.length && catalogueRows.length > 0 && catalogueRows.every(row => row.resolution.state === 'ready');
   const catalogueBlockers = catalogueRows.filter(row => row.resolution.state !== 'ready');
-  const sameNameProducts = (row: CatalogueRow) => {
-    const match = row.resolution.state === 'missing' ? masterMatches.find(entry => entry.lineIndex === row.lineIndex) : undefined;
-    return match ? match.candidates.filter(candidate => candidate.sameName).map(candidate => ({ match, candidate })) : [];
-  };
   const suggestionKey = (row: CatalogueRow, drugId: string) => `${row.localId}:${drugId}`;
   const suggestedMatches: SuggestedMatch[] = catalogueBlockers.flatMap(row => {
     if (row.resolution.state !== 'missing' || masterStatuses[row.lineIndex]) return [];
@@ -3497,15 +3493,7 @@ function PurchaseInvoiceEditor({
             <p>Missing {row.resolution.missingFields.map(field => catalogueFieldLabels[field]).join(', ')}.</p>
             <p>Check the product type first. Enter verified details from the product label.</p>
             {access.editProduct && !savedFormLocked && !draftWriteBlocked ? <Button type="button" variant="outline" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => openCatalogueDetails(row)}>Complete {row.resolution.product.name} details</Button> : <p>A colleague with product-edit permission must complete this saved product.</p>}
-          </> : sameNameProducts(row).length ? <>
-            <p>A saved product with this name exists but is not an exact match for the bill. Use it to add stock without creating a duplicate, or correct the bill.</p>
-            {sameNameProducts(row).map(({ match, candidate }) => <div key={candidate.drug.id} role="group" aria-label={`Saved product ${candidate.drug.name}`} className="space-y-1 rounded-md border bg-background p-3">
-              <p className="font-medium">{[candidate.drug.name, candidate.drug.packSizeLabel, candidate.drug.manufacturerName].filter(Boolean).join(' · ')}</p>
-              {!!candidate.differences?.length && <ul className="list-disc pl-5">{candidate.differences.map(difference => <li key={difference}>{difference}</li>)}</ul>}
-              {access.create && !savedFormLocked && <Button type="button" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => confirmMasterLine(match, 'MATCH_EXISTING', candidate)}>Use this product</Button>}
-            </div>)}
-          </> : <p>{row.resolution.state === 'missing' ? 'No exact active product matches this name and pack. Correct the invoice identity or choose an existing product. Create a product only if none exists.' : row.resolution.state === 'ambiguous' ? 'More than one active product has this identity. Correct the manufacturer or pack, or ask a catalogue editor to resolve duplicate records.' : 'This product has not been checked. Retry before final review.'}</p>}
-          {row.resolution.state !== 'incomplete' && access.create && !savedFormLocked && <Button type="button" variant="outline" disabled={busy} onClick={() => focusPurchaseField('purchase-master-matching')}>Resolve line {row.lineIndex + 1} product</Button>}
+          </> : <p>{row.resolution.state === 'missing' ? 'Not in inventory. Search or create it below.' : row.resolution.state === 'ambiguous' ? 'More than one saved product matches. Ask a catalogue editor to resolve the duplicates.' : 'This product has not been checked.'}</p>}
         </div>)}
         {catalogue.state !== 'pending' && !catalogueBlockers.length && <p>Check the saved products before final review. Your invoice entries are retained.</p>}
         <div className="flex flex-wrap gap-2">

@@ -379,7 +379,7 @@ describe('PurchaseInvoiceWorkbench', () => {
   it('keeps a complete suggestion without exact metadata unchecked', async () => {
     api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({ matches: [{ lineIndex: 0, ocr: {}, candidates: [{ drug: { ...cosglo, catalogIssues: [] }, score: 99 }], matchLabel: 'Same product', recommendedAction: 'MATCH_EXISTING' }] });
     renderSavedInvoice(cosgloInvoice);
-    await screen.findByText('This product has not been checked. Retry before final review.');
+    await screen.findByText('This product has not been checked.');
     expect(screen.queryByRole('checkbox', { name: /I verified the invoice/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry product check' })).toBeEnabled();
   });
