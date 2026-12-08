@@ -21,7 +21,7 @@ const MEDS = [
 ];
 const BILL = ["DOLO-650 TAB 15S", "AUGMNTIN DUO 625MG TABS 10S", "BRUFEN 400MG TAB", "PAN-40 TAB 15S"];
 const header = "distributorName,distributorGstin,distributorDlNo,invoiceNumber,invoiceDate,goodsReceivedDate,billType,dueDate,productName,manufacturer,packSize,packUnitType,hsnCode,batchNumber,expiryMonth,expiryYear,quantityPurchased,freeQuantity,mrp,purchaseRate,discountPercent,specialDiscountPercent,schemeAmount,taxableAmount,cgstPercent,sgstPercent,igstPercent,gstAmount,lineTotal,rounding,netPayable";
-const csvRows = BILL.map((name, i) => ["Sri Sai Pharma", "36ABCDE1234F1Z5", "20B-TS/HYD/2023-1", `VID-${tag}`, today, today, "CASH", "", name, "", "15", "Strip", "30049099",
+const csvRows = BILL.map((name, i) => ["Sri Sai Pharma", "36ABCDE1234F1Z5", "20B-TS/HYD/2023-1", `VID-${tag}`, today, today, "CASH", "", name, "", /10S/.test(name) ? "10" : "15", "Strip", "30049099",
   `B${i}${tag}`.toUpperCase(), "12", "2028", "10", "0", "150", "100", "0", "0", "0", "1000", "6", "6", "0", "120", "1120", "0", "4480"].join(","));
 
 const overlay = () => {
@@ -101,15 +101,31 @@ async function glide(page, handle, to, ms) {
   const bulk = page.getByRole("button", { name: /^Use (all )?\d+ suggested products?$/ });
   let outcome;
   if (await bulk.isVisible().catch(() => false)) {
-    await caption(page, `${label}: match every line in one click`);
-    await bulk.scrollIntoViewIfNeeded();
+    const panel = page.getByRole("region", { name: "Suggested products" });
+    await panel.scrollIntoViewIfNeeded();
+    await caption(page, `${label}: read each difference, tick the right products`);
+    await page.waitForTimeout(2500);
+    const boxes = panel.getByRole("checkbox");
+    for (let i = 0; i < await boxes.count(); i++) {
+      if (await boxes.nth(i).isChecked()) continue;
+      await page.waitForTimeout(700);
+      await boxes.nth(i).click();
+    }
+    await caption(page, `${label}: use the ticked products in one click`);
     await page.waitForTimeout(1500);
     await bulk.click();
     await page.getByText(/lines? uses? (its|their) suggested product/).waitFor();
     await page.waitForTimeout(2500);
     const add = page.getByRole("button", { name: "Confirm reviewed values & add stock" });
     await add.waitFor();
-    await page.waitForFunction(() => !document.querySelector('button[aria-label="Confirm reviewed values & add stock"]')?.disabled, null, { timeout: 30000 });
+    for (let waited = 0; !(await add.isEnabled()); waited += 500) {
+      if (waited > 30000) {
+        await page.screenshot({ path: path.join(out, `${label.toLowerCase()}-blocked.png`), fullPage: false });
+        const why = await page.locator("#purchase-posting-guidance").innerText().catch(() => "");
+        throw new Error(`Add stock stayed disabled after matching: ${why}`);
+      }
+      await page.waitForTimeout(500);
+    }
     await caption(page, `${label}: add stock`);
     await page.waitForTimeout(1200);
     await add.click();
