@@ -3693,7 +3693,7 @@ function PurchaseInvoiceEditor({
         : !access.review || !access.create
           ? "Confirming this invoice requires create and review permissions."
           : !catalogueReady
-            ? `Resolve the product checks before adding stock.${confirmationCount ? ` Then choose ${confirmLabel} to confirm the invoice checks that match the original.` : ""}`
+            ? "Resolve the product checks before adding stock."
             : invalidReviewValues.length > 0
               ? invalidReviewValues[0]
               : hardOcrFlags.length > 0

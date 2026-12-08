@@ -30,8 +30,8 @@ export function PurchaseSuggestedFixes({ fixes, picks, disabled, onPick, onApply
       {fixes.map(fix => {
         const picked = pickedIndex(fix, picks);
         const single = fix.choices.length === 1;
-        return <li key={fix.id} className="flex flex-wrap items-start justify-between gap-2">
-          <fieldset className="min-w-0 space-y-1" disabled={disabled}>
+        return <li key={fix.id} className="flex items-start justify-between gap-2">
+          <fieldset className="min-w-0 flex-1 space-y-1" disabled={disabled}>
             <legend className="break-words text-sm text-muted-foreground">{fix.where} · {fix.what}</legend>
             {fix.choices.map((choice, index) => <label key={choice.source} className="flex min-w-0 items-start gap-2">
               <input type={single ? 'checkbox' : 'radio'} name={fix.id} className="mt-1 shrink-0" checked={picked === index}
