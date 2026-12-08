@@ -1,0 +1,367 @@
+import { appliedFixes, fixKey, formatFixDate, pickedIndex, planFixes, suggestedFixes, type SuggestedFix, type SuggestedFixInput } from '@/lib/purchase-suggested-fixes';
+import type { HeaderForm, LineForm, MasterCandidate, MasterMatch } from '@/lib/purchase-invoice-types';
+import type { LearnedCorrection } from '@/lib/purchase-learning';
+
+const GSTIN = '36ABCDE1234F1Z5';
+const OTHER_GSTIN = '36ABCDE1234F1Z6';
+
+const header = (overrides: Partial<HeaderForm> = {}): HeaderForm => ({
+  distributorName: 'Apex Distributors', distributorAddress: '', distributorGstin: GSTIN, distributorDlNo: 'DL-1', distributorFoodLicense: '',
+  invoiceNumber: 'APX-001', invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', billType: 'CASH', dueDate: '', eWayBillNo: '', casesTransport: '',
+  lrNo: '', salesmanName: '', salesmanContact: '', buyerCode: '', doctorNameOrRegNo: '', urcCode: '', handwrittenNotes: '', source: 'OCR',
+  tradeDiscount: '0', specialDiscount: '0', cashDiscount: '0', damageAdjustment: '0', visibilityAmount: '0', creditDebitAdjustment: '0', tcsAmount: '0', rounding: '0',
+  ...overrides,
+});
+
+const line = (overrides: Partial<LineForm> = {}): LineForm => ({
+  localId: 'line-a', serialNumber: '1', productName: 'Azithral 500 Tablet', manufacturer: 'Alembic', packSize: 'Strip of 3', packUnitType: 'Strip',
+  hsnCode: '3004', batchNumber: 'B12A45', expiryMonth: '12', expiryYear: '2027', quantityPurchased: '10', freeQuantity: '0', mrp: '120', oldMrp: '',
+  discountPercent: '0', specialDiscountPercent: '0', schemeAmount: '0', purchaseRate: '100', cgstPercent: '6', sgstPercent: '6', igstPercent: '0',
+  ocrConfidence: '', ocrFlags: '', ...overrides,
+});
+
+const input = (overrides: Partial<SuggestedFixInput> = {}): SuggestedFixInput => ({
+  header: header(), headerFlags: [], headerLearned: [], lines: [{ line: line(), flags: [] }], printedAmounts: null,
+  totals: { taxableAmount: 1000, totalGst: 120, tcsAmount: 0, rounding: 0 }, catalogue: [], masterMatches: [], matchedLines: new Set(),
+  suppliers: null, canSaveSupplier: true, today: '2026-12-08', ...overrides,
+});
+
+const only = (fixes: SuggestedFix[]) => { expect(fixes).toHaveLength(1); return fixes[0]; };
+const patchOf = (fix: SuggestedFix, index: number) => fix.choices[index].patch;
+const learnedCorrection = (overrides: Partial<LearnedCorrection> = {}): LearnedCorrection => ({
+  field: 'product', from: 'AZITHRAL 500', to: 'Azithral 500 Tablet', support: 3, tier: 'APPLY',
+  restore: { productName: 'AZITHRAL 500', manufacturer: '', packSize: '3' }, applied: { productName: 'Azithral 500 Tablet' }, restoreFlags: [], ...overrides,
+});
+
+describe('suggested fixes: second read', () => {
+  const read = (flag: string, overrides: Partial<LineForm> = {}) => suggestedFixes(input({ lines: [{ line: line(overrides), flags: [flag] }] }));
+
+  it('offers the bill value and the second read for a line field, and starts with neither picked', () => {
+    const fix = only(read('independent_read_disagrees_batchNumber=B12A46'));
+    expect(fix).toMatchObject({ id: 'line-a:batchNumber', where: 'Line 1', what: 'Batch', preselect: null, target: 'line-a-batch', check: { scope: 'line-a', field: 'batchNumber' } });
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'B12A45'], ['second read', 'B12A46']]);
+    expect(patchOf(fix, 0)).toBeNull();
+    expect(patchOf(fix, 1)).toEqual({ target: 'line', localId: 'line-a', values: { batchNumber: 'B12A46' } });
+  });
+
+  it.each([
+    ['productName', 'Azithral%20250%20Tablet', 'Azithral 250 Tablet'], ['hsnCode', '3005', '3005'], ['packSize', 'Strip%20of%2010', 'Strip of 10'],
+    ['expiryMonth', '11', '11'], ['expiryYear', '2028', '2028'], ['quantityPurchased', '12', '12'], ['freeQuantity', '2', '2'], ['mrp', '121.5', '121.5'], ['purchaseRate', '99', '99'],
+  ])('offers the second read of %s', (field, encoded, value) => {
+    const fix = only(read(`independent_read_disagrees_${field}=${encoded}`));
+    expect(fix.preselect).toBeNull();
+    expect(patchOf(fix, 1)).toEqual({ target: 'line', localId: 'line-a', values: { [field]: value } });
+  });
+
+  it('resolves an expiry year check through the expiry check, since year and month share one', () => {
+    expect(only(read('independent_read_disagrees_expiryYear=2028')).check).toEqual({ scope: 'line-a', field: 'expiryMonth' });
+  });
+
+  it('offers header identity second reads, and the printed total as a reported amount', () => {
+    const fixes = suggestedFixes(input({
+      headerFlags: ['independent_read_disagrees_distributorGstin=' + OTHER_GSTIN, 'independent_read_disagrees_invoiceNumber=APX-002', 'independent_read_disagrees_invoiceDate=2026-05-03', 'independent_read_disagrees_netPayable=1122.5'],
+      printedAmounts: { netPayable: 1120 },
+    }));
+    expect(fixes.map(fix => [fix.id, fix.what, fix.preselect])).toEqual([
+      ['header:distributorGstin', 'Supplier GSTIN', null], ['header:invoiceNumber', 'Invoice number', null], ['header:invoiceDate', 'Invoice date', null], ['header:netPayable', 'Net payable', null],
+    ]);
+    expect(fixes.map(fix => fix.choices[1].patch)).toEqual([
+      { target: 'header', values: { distributorGstin: OTHER_GSTIN } }, { target: 'header', values: { invoiceNumber: 'APX-002' } },
+      { target: 'header', values: { invoiceDate: '2026-05-03' } }, { target: 'amounts', values: { netPayable: '1122.5' } },
+    ]);
+    expect(fixes[3].check).toEqual({ scope: 'header', field: 'netPayable' });
+    expect(fixes[3].choices[0].text).toBe('1120');
+  });
+
+  it.each([
+    ['a plain flag with no second value', 'independent_read_disagrees_batchNumber', {}],
+    ['a second read equal to the bill', 'independent_read_disagrees_batchNumber=B12A45', {}],
+    ['an expiry month that is not a month', 'independent_read_disagrees_expiryMonth=13', {}],
+    ['a quantity that is not a whole number', 'independent_read_disagrees_quantityPurchased=1.5', {}],
+    ['a negative rate', 'independent_read_disagrees_purchaseRate=-4', {}],
+    ['a value that does not decode', 'independent_read_disagrees_batchNumber=%E0%A4%A', {}],
+    ['a field with no second-read fix', 'independent_read_disagrees_row_count', {}],
+    ['a field that is not on the line', 'independent_read_disagrees_manufacturer=Cipla', {}],
+  ])('offers no fix for %s', (_label, flag, overrides) => {
+    expect(read(flag, overrides)).toEqual([]);
+  });
+
+  it('offers no header fix for a GSTIN that is not valid or a date that is not a date', () => {
+    expect(suggestedFixes(input({ headerFlags: ['independent_read_disagrees_distributorGstin=NOT-A-GSTIN', 'independent_read_disagrees_invoiceDate=12/05/2026'] }))).toEqual([]);
+  });
+
+  it('keeps one fix per field and prefers the flag that carries a value', () => {
+    const fixes = suggestedFixes(input({ lines: [{ line: line(), flags: ['independent_read_disagrees_batchNumber', 'OCR: independent_read_disagrees_batchNumber=B12A46', 'Line 1: independent_read_disagrees_batchNumber=B12A47'] }] }));
+    expect(only(fixes).choices[1].text).toBe('B12A46');
+  });
+
+  it('shows a blank bill value as blank', () => {
+    expect(only(read('independent_read_disagrees_hsnCode=3004', { hsnCode: '' })).choices[0].text).toBe('(blank)');
+  });
+
+  it('does not offer a line amount that the lines disagree with, only second reads', () => {
+    const fixes = suggestedFixes(input({ lines: [{ line: line(), flags: ['uncertain_taxableAmount', 'Line 1: printed taxable differs from the calculated amount'] }], printedAmounts: { items: [{ taxableAmount: 900 }] } }));
+    expect(fixes).toEqual([]);
+  });
+});
+
+describe('suggested fixes: learned corrections', () => {
+  const learned = (correction: LearnedCorrection, flag: string, overrides: Partial<LineForm> = {}) =>
+    suggestedFixes(input({ lines: [{ line: line({ learnedCorrections: JSON.stringify([correction]), ...overrides }), flags: [flag] }] }));
+
+  it('offers the learned value and the first read, and picks a learned product that is at APPLY tier', () => {
+    const fix = only(learned(learnedCorrection(), 'learned_product_needs_confirmation'));
+    expect(fix).toMatchObject({ id: 'line-a:productName:learned', where: 'Line 1', what: 'Product', preselect: 0, check: { scope: 'line-a', field: 'productName' } });
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['learned', 'Azithral 500 Tablet'], ['first read', 'AZITHRAL 500']]);
+    expect(patchOf(fix, 0)).toBeNull();
+    expect(patchOf(fix, 1)).toMatchObject({ target: 'undo-learning', scope: 'line-a', correction: expect.objectContaining({ field: 'product', from: 'AZITHRAL 500' }) });
+  });
+
+  it('picks a trusted learned product and a learned supplier name', () => {
+    expect(only(learned(learnedCorrection({ tier: 'TRUSTED' }), 'learned_product_needs_confirmation')).preselect).toBe(0);
+    const supplier = suggestedFixes(input({
+      headerFlags: ['learned_distributor_needs_confirmation'],
+      headerLearned: [learnedCorrection({ field: 'distributorName', from: 'APEX DIST', to: 'Apex Distributors', restore: { distributorName: 'APEX DIST' }, applied: { distributorName: 'Apex Distributors' } })],
+    }));
+    expect(only(supplier)).toMatchObject({ id: 'header:distributorName:learned', where: 'Bill', what: 'Supplier', preselect: 0, check: { scope: 'header', field: 'distributorName' } });
+  });
+
+  it('leaves a learned manufacturer unpicked', () => {
+    const fix = only(learned(learnedCorrection({ field: 'manufacturer', from: '', to: 'Alembic', restore: { manufacturer: '' }, applied: { manufacturer: 'Alembic' } }), 'learned_manufacturer_needs_confirmation'));
+    expect(fix).toMatchObject({ what: 'Manufacturer', preselect: null });
+    expect(fix.choices[1].text).toBe('(blank)');
+  });
+
+  it('offers nothing for a suggestion that was never applied or a lesson with no pending check', () => {
+    expect(learned(learnedCorrection({ tier: 'SUGGEST' }), 'learned_product_needs_confirmation')).toEqual([]);
+    expect(learned(learnedCorrection(), 'uncertain_batchNumber')).toEqual([]);
+  });
+
+  it('shows the learned choice instead of a second read of the same field', () => {
+    const fixes = suggestedFixes(input({ lines: [{ line: line({ learnedCorrections: JSON.stringify([learnedCorrection()]) }), flags: ['learned_product_needs_confirmation', 'independent_read_disagrees_productName=AZITHRAL%20500'] }] }));
+    expect(only(fixes).id).toBe('line-a:productName:learned');
+  });
+});
+
+describe('suggested fixes: product', () => {
+  const candidate = (overrides: Partial<MasterCandidate> = {}): MasterCandidate => ({
+    drug: { id: 'rega', name: 'REGA-NP SERUM', price: 559, manufacturerName: 'Rega Pharma', packSizeLabel: '60 ml' }, score: 40, confidence: 'LOW', sameName: false, differences: [], mismatches: ['Product names differ'], ...overrides,
+  });
+  const match = (lineIndex: number, ...candidates: MasterCandidate[]): MasterMatch => ({ lineIndex, ocr: {}, candidates, recommendedAction: 'REVIEW_MATCHES', catalogueResolution: { state: 'missing' } });
+  const row = (lineIndex: number, localId = 'line-a', state: 'missing' | 'ready' = 'missing') => ({ localId, lineIndex, name: 'REGA NP SERUM', resolution: state === 'missing' ? { state } as const : { state, product: { id: 'x', name: 'x', price: 0, manufacturerName: '', packSizeLabel: '' } } });
+
+  it('picks a match that differs only in the spelling of its name', () => {
+    const fix = only(suggestedFixes(input({ catalogue: [row(0)], masterMatches: [match(0, candidate())] })));
+    expect(fix).toMatchObject({ id: 'line-a:product', where: 'Line 1', what: 'Product', preselect: 0, notes: ['Product names differ'], target: 'purchase-product-search-1' });
+    expect(fix.choices).toHaveLength(1);
+    expect(fix.choices[0]).toMatchObject({ source: 'saved product', text: 'REGA NP SERUM → REGA-NP SERUM · 60 ml · Rega Pharma' });
+    expect(patchOf(fix, 0)).toMatchObject({ target: 'product', lineIndex: 0, candidate: { drug: { id: 'rega' } } });
+  });
+
+  it.each([
+    [{ mismatches: [], differences: ['Pack: bill 30ML, saved 60 ml'] }],
+    [{ mismatches: ['Pack sizes or types differ'], differences: ['Pack: bill 30ML, saved 60 ml'] }],
+    [{ mismatches: ['Product names differ', 'Product kinds differ'], differences: [] }],
+  ])('starts a match with any difference beyond the name unpicked: %j', overrides => {
+    const fix = only(suggestedFixes(input({ catalogue: [row(0)], masterMatches: [match(0, candidate(overrides))] })));
+    expect(fix.preselect).toBeNull();
+    expect(fix.notes.length).toBeGreaterThan(0);
+  });
+
+  it('skips lines that are ready, already matched, or have no candidate', () => {
+    expect(suggestedFixes(input({ catalogue: [row(0, 'line-a', 'ready')], masterMatches: [match(0, candidate())] }))).toEqual([]);
+    expect(suggestedFixes(input({ catalogue: [row(0)], masterMatches: [match(0, candidate())], matchedLines: new Set([0]) }))).toEqual([]);
+    expect(suggestedFixes(input({ catalogue: [row(0)], masterMatches: [match(0)] }))).toEqual([]);
+  });
+
+  it('leaves the other fields of a matched line to the product', () => {
+    const fixes = suggestedFixes(input({
+      catalogue: [row(0)], masterMatches: [match(0, candidate())],
+      lines: [{ line: line(), flags: ['independent_read_disagrees_productName=AZITHRAL', 'independent_read_disagrees_packSize=30', 'independent_read_disagrees_batchNumber=B12A46'] }],
+    }));
+    expect(fixes.map(fix => fix.id)).toEqual(['line-a:product', 'line-a:batchNumber']);
+  });
+});
+
+describe('suggested fixes: supplier', () => {
+  const saved = [{ id: 's1', name: 'Apex Distributors Pvt Ltd', gstNumber: GSTIN }, { id: 's2', name: 'Zenith Pharma', gstNumber: '36ZZZZZ9999Z1Z1' }];
+  const supplierFixes = (overrides: Partial<SuggestedFixInput>) => suggestedFixes(input(overrides));
+
+  it('offers nothing when the bill already resolves to one saved supplier, or the list is not loaded', () => {
+    expect(supplierFixes({ suppliers: [{ id: 's1', name: 'APEX DISTRIBUTORS', gstNumber: GSTIN.toLowerCase() }] })).toEqual([]);
+    expect(supplierFixes({ suppliers: null })).toEqual([]);
+  });
+
+  it('picks the saved supplier with the identical GSTIN when only the name is spelled differently', () => {
+    const fix = only(supplierFixes({ suppliers: saved }));
+    expect(fix).toMatchObject({ id: 'header:supplier', where: 'Bill', what: 'Supplier', preselect: 1, notes: [], target: 'distributor-name' });
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', `Apex Distributors · ${GSTIN}`], ['saved supplier', `Apex Distributors Pvt Ltd · ${GSTIN}`]]);
+    expect(patchOf(fix, 1)).toEqual({ target: 'header', values: { distributorName: 'Apex Distributors Pvt Ltd', distributorGstin: GSTIN } });
+    expect(patchOf(fix, 0)).toBeNull();
+  });
+
+  it('leaves a saved supplier unpicked when the GSTIN differs, whether found by name or by closeness', () => {
+    const byName = only(supplierFixes({ suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: OTHER_GSTIN }] }));
+    expect(byName).toMatchObject({ preselect: null, notes: ['GSTIN differs from the saved supplier'] });
+    expect(patchOf(byName, 1)).toMatchObject({ values: { distributorName: 'Apex Distributors', distributorGstin: OTHER_GSTIN } });
+    const close = only(supplierFixes({ header: header({ distributorName: 'Apex Distribtors' }), suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: OTHER_GSTIN }, saved[1]] }));
+    expect(close.preselect).toBeNull();
+    expect(close.choices[1].text).toContain('Apex Distributors');
+  });
+
+  it('says so when the bill has no GSTIN', () => {
+    const fix = only(supplierFixes({ header: header({ distributorGstin: '' }), suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN }] }));
+    expect(fix).toMatchObject({ preselect: null, notes: ['Bill has no GSTIN'] });
+  });
+
+  it('offers to save a new supplier when none is saved or close, and leaves it unpicked', () => {
+    const fix = only(supplierFixes({ suppliers: [saved[1]] }));
+    expect(fix).toMatchObject({ id: 'header:new-supplier', preselect: null, notes: ['Not in saved suppliers'] });
+    expect(fix.choices).toHaveLength(1);
+    expect(fix.choices[0]).toMatchObject({ source: 'new supplier', text: `Save Apex Distributors · ${GSTIN} as a new supplier`, patch: { target: 'new-supplier', name: 'Apex Distributors', gstNumber: GSTIN } });
+  });
+
+  it.each([
+    ['without permission to save suppliers', { canSaveSupplier: false }],
+    ['with a GSTIN that is not valid', { header: header({ distributorGstin: 'UNREADABLE' }) }],
+    ['with no supplier name', { header: header({ distributorName: ' ' }) }],
+  ])('does not offer a new supplier %s', (_label, overrides) => {
+    expect(supplierFixes({ suppliers: [saved[1]], ...overrides })).toEqual([]);
+  });
+
+  it('offers nothing when two saved suppliers match equally', () => {
+    expect(supplierFixes({ suppliers: [{ id: 'a', name: 'Apex Distributors', gstNumber: null }, { id: 'b', name: 'APEX DISTRIBUTORS', gstNumber: null }] })).toEqual([]);
+    expect(supplierFixes({ suppliers: [{ id: 'a', name: 'Other', gstNumber: GSTIN }, { id: 'b', name: 'Another', gstNumber: GSTIN }] })).toEqual([]);
+  });
+
+  it('settles a GSTIN second read before suggesting a supplier built on that GSTIN', () => {
+    const fixes = supplierFixes({ suppliers: saved, headerFlags: [`independent_read_disagrees_distributorGstin=${OTHER_GSTIN}`] });
+    expect(fixes.map(fix => fix.id)).toEqual(['header:distributorGstin']);
+  });
+});
+
+describe('suggested fixes: rounding', () => {
+  const rounded = (printedNet: unknown, totals: Partial<SuggestedFixInput['totals']> = {}) =>
+    suggestedFixes(input({ printedAmounts: { netPayable: printedNet }, totals: { taxableAmount: 1000, totalGst: 120, tcsAmount: 0, rounding: 0, ...totals } }));
+
+  it('picks the round-off that makes the total equal the printed bill', () => {
+    const fix = only(rounded(1120.4));
+    expect(fix).toMatchObject({ id: 'header:rounding', where: 'Bill', what: 'Rounding', preselect: 0, target: 'rounding' });
+    expect(fix.choices).toHaveLength(1);
+    expect(fix.choices[0]).toMatchObject({ source: 'calculated', text: 'Rounding 0.40', patch: { target: 'header', values: { rounding: '0.4' } } });
+    expect(fix.notes).toEqual(['Printed total Rs 1120.40, lines add up to Rs 1120.00']);
+    expect(only(rounded(1119.6)).choices[0].patch).toEqual({ target: 'header', values: { rounding: '-0.4' } });
+  });
+
+  it('accepts a round-off of exactly one rupee, and no more', () => {
+    expect(only(rounded(1121)).choices[0].patch).toEqual({ target: 'header', values: { rounding: '1' } });
+    expect(rounded(1121.01)).toEqual([]);
+    expect(rounded(1000)).toEqual([]);
+  });
+
+  it('offers nothing when the total already equals the printed bill or no total was printed', () => {
+    expect(rounded(1120)).toEqual([]);
+    expect(rounded(1120.4, { rounding: 0.4 })).toEqual([]);
+    expect(rounded(undefined)).toEqual([]);
+    expect(rounded('')).toEqual([]);
+    expect(suggestedFixes(input({ printedAmounts: null }))).toEqual([]);
+  });
+
+  it('counts tax collected at source before the gap', () => {
+    expect(only(rounded(1130.3, { tcsAmount: 10 })).choices[0].patch).toEqual({ target: 'header', values: { rounding: '0.3' } });
+  });
+
+  it('leaves the printed total alone while a second read of it is pending', () => {
+    const fixes = suggestedFixes(input({ printedAmounts: { netPayable: 1120.4 }, headerFlags: ['independent_read_disagrees_netPayable=1150'] }));
+    expect(fixes.map(fix => fix.id)).toEqual(['header:netPayable']);
+  });
+});
+
+describe('suggested fixes: goods received date', () => {
+  const dated = (overrides: Partial<HeaderForm>, today = '2026-12-08') => suggestedFixes(input({ header: header(overrides), today }));
+
+  it('offers the invoice date or today when goods arrived before the invoice, and picks neither', () => {
+    const fix = only(dated({ invoiceDate: '2026-05-10', goodsReceivedDate: '2026-05-02' }));
+    expect(fix).toMatchObject({ id: 'header:goodsReceivedDate', what: 'Goods received date', preselect: null, target: 'goods-date' });
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['invoice date', '10 May 2026'], ['today', '8 Dec 2026']]);
+    expect(patchOf(fix, 1)).toEqual({ target: 'header', values: { goodsReceivedDate: '2026-12-08' } });
+  });
+
+  it('offers one choice when the invoice is dated today', () => {
+    expect(only(dated({ invoiceDate: '2026-12-08', goodsReceivedDate: '2026-12-01' })).choices.map(choice => choice.source)).toEqual(['invoice date']);
+  });
+
+  it.each([
+    ['received on the invoice date', { invoiceDate: '2026-05-02', goodsReceivedDate: '2026-05-02' }],
+    ['received after the invoice', { invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02' }],
+    ['an invoice dated in the future', { invoiceDate: '2026-12-20', goodsReceivedDate: '2026-12-01' }],
+    ['no received date', { invoiceDate: '2026-05-01', goodsReceivedDate: '' }],
+  ])('offers nothing for %s', (_label, overrides) => {
+    expect(dated(overrides)).toEqual([]);
+  });
+
+  it('formats a date without a time zone shift', () => {
+    expect(formatFixDate('2026-01-01')).toBe('1 Jan 2026');
+    expect(formatFixDate('2026-12-31')).toBe('31 Dec 2026');
+  });
+});
+
+describe('picks and the plan to apply them', () => {
+  const batch = () => only(suggestedFixes(input({ lines: [{ line: line(), flags: ['independent_read_disagrees_batchNumber=B12A46'] }] })));
+  const rounding = () => only(suggestedFixes(input({ printedAmounts: { netPayable: 1120.4 } })));
+
+  it('starts from the preselect and lets a pick override it, including picking nothing', () => {
+    const fix = rounding();
+    expect(pickedIndex(fix, {})).toBe(0);
+    expect(pickedIndex(fix, { [fixKey(fix)]: null })).toBeNull();
+    expect(pickedIndex(batch(), {})).toBeNull();
+    expect(pickedIndex(batch(), { [fixKey(batch())]: 1 })).toBe(1);
+  });
+
+  it('forgets a pick once the values it was made against change', () => {
+    const picks = { [fixKey(batch())]: 1 };
+    const edited = only(suggestedFixes(input({ lines: [{ line: line({ batchNumber: 'B99' }), flags: ['independent_read_disagrees_batchNumber=B12A46'] }] })));
+    expect(pickedIndex(edited, picks)).toBeNull();
+    const reread = only(suggestedFixes(input({ lines: [{ line: line(), flags: ['independent_read_disagrees_batchNumber=B12A47'] }] })));
+    expect(pickedIndex(reread, picks)).toBeNull();
+  });
+
+  it('ignores a pick that points at no choice', () => {
+    expect(pickedIndex(batch(), { [fixKey(batch())]: 5 })).toBeNull();
+  });
+
+  it('counts a confirmed bill value as applied, but not a pick that changes and confirms nothing', () => {
+    const bill = { [fixKey(batch())]: 0 };
+    expect(appliedFixes([batch()], bill)).toHaveLength(1);
+    const supplier = only(suggestedFixes(input({ suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: OTHER_GSTIN }] })));
+    expect(appliedFixes([supplier], { [fixKey(supplier)]: 0 })).toEqual([]);
+    expect(appliedFixes([supplier], { [fixKey(supplier)]: 1 })).toHaveLength(1);
+  });
+
+  it('merges every picked patch by where it lands', () => {
+    const second = batch();
+    const fixes = [
+      ...suggestedFixes(input({ printedAmounts: { netPayable: 1120.4 }, headerFlags: ['independent_read_disagrees_invoiceNumber=APX-009', 'learned_distributor_needs_confirmation'],
+        headerLearned: [learnedCorrection({ field: 'distributorName', from: 'APEX', to: 'Apex Distributors', restore: { distributorName: 'APEX' }, applied: { distributorName: 'Apex Distributors' } })] })),
+      second,
+    ];
+    const picks = Object.fromEntries(fixes.map(fix => [fixKey(fix), fix.choices.length - 1]));
+    const plan = planFixes(appliedFixes(fixes, picks));
+    expect(plan.count).toBe(4);
+    expect(plan.header).toEqual({ rounding: '0.4', invoiceNumber: 'APX-009' });
+    expect(plan.lines).toEqual({ 'line-a': { batchNumber: 'B12A46' } });
+    expect(plan.undos).toEqual([{ scope: 'header', correction: expect.objectContaining({ field: 'distributorName' }) }]);
+    expect(plan.confirms).toEqual([{ scope: 'header', field: 'distributorName' }, { scope: 'header', field: 'invoiceNumber' }, { scope: 'line-a', field: 'batchNumber' }]);
+    expect(plan.products).toEqual([]);
+    expect(plan.newSupplier).toBeNull();
+  });
+
+  it('plans a net payable second read as a reported amount and a new supplier as a save', () => {
+    const fixes = suggestedFixes(input({ printedAmounts: { netPayable: 1120 }, headerFlags: ['independent_read_disagrees_netPayable=1150'], suppliers: [] }));
+    expect(fixes.map(fix => fix.id)).toEqual(['header:netPayable', 'header:new-supplier']);
+    const plan = planFixes(appliedFixes(fixes, Object.fromEntries(fixes.map(fix => [fixKey(fix), fix.choices.length - 1]))));
+    expect(plan.amounts).toEqual({ netPayable: '1150' });
+    expect(plan.newSupplier).toEqual({ name: 'Apex Distributors', gstNumber: GSTIN });
+    expect(plan.header).toEqual({});
+  });
+});

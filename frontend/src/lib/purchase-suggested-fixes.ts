@@ -1,0 +1,384 @@
+import type { CatalogueRow } from './purchase-invoice-catalogue';
+import { purchaseReviewIssue } from './purchase-invoice-review';
+import type { HeaderField, HeaderForm, LineField, LineForm, MasterCandidate, MasterMatch } from './purchase-invoice-types';
+import type { ReportedAmountKey } from './purchase-invoice-totals';
+import { HEADER_SOURCE_IDS, LINE_SOURCE_IDS } from './purchase-invoice-source';
+import { isLearnedFlag, learnedFormKey, readLearnedCorrections, type LearnedCorrection } from './purchase-learning';
+
+export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier';
+
+export type FixPatch =
+  | { target: 'header'; values: Partial<Record<HeaderField, string>> }
+  | { target: 'line'; localId: string; values: Partial<Record<LineField, string>> }
+  | { target: 'amounts'; values: Partial<Record<ReportedAmountKey, string>> }
+  | { target: 'product'; lineIndex: number; match: MasterMatch; candidate: MasterCandidate }
+  | { target: 'new-supplier'; name: string; gstNumber: string }
+  | { target: 'undo-learning'; scope: string; correction: LearnedCorrection };
+
+export type FixChoice = { source: FixSource; text: string; patch: FixPatch | null };
+
+export type SuggestedFix = {
+  id: string;
+  where: string;
+  what: string;
+  choices: readonly FixChoice[];
+  preselect: number | null;
+  notes: readonly string[];
+  check?: { scope: 'header' | string; field: string };
+  target?: string;
+};
+
+export type SavedSupplier = { id: string; name: string; gstNumber: string | null };
+
+export type SuggestedFixInput = {
+  header: HeaderForm;
+  headerFlags: readonly string[];
+  headerLearned: readonly LearnedCorrection[];
+  lines: readonly { line: LineForm; flags: readonly string[] }[];
+  printedAmounts: Record<string, unknown> | null;
+  totals: { taxableAmount: number; totalGst: number; tcsAmount: number; rounding: number };
+  catalogue: readonly CatalogueRow[];
+  masterMatches: readonly MasterMatch[];
+  matchedLines: ReadonlySet<number>;
+  suppliers: readonly SavedSupplier[] | null;
+  canSaveSupplier: boolean;
+  today: string;
+};
+
+type ValueKind = 'text' | 'gstin' | 'date' | 'count' | 'amount' | 'month' | 'year';
+
+const GSTIN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const SECOND_READ = /^(?:(?:AUTO|OCR):\s*)*(?:Line \d+:\s*)?independent_read_disagrees_([A-Za-z]+)(?:=([\w.!~*'()%-]*))?$/;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const HEADER_READS: Record<string, { field: HeaderField; what: string; kind: ValueKind }> = {
+  distributorGstin: { field: 'distributorGstin', what: 'Supplier GSTIN', kind: 'gstin' },
+  invoiceNumber: { field: 'invoiceNumber', what: 'Invoice number', kind: 'text' },
+  invoiceDate: { field: 'invoiceDate', what: 'Invoice date', kind: 'date' },
+};
+
+const LINE_READS: Record<string, { field: LineField; what: string; kind: ValueKind }> = {
+  productName: { field: 'productName', what: 'Product', kind: 'text' },
+  hsnCode: { field: 'hsnCode', what: 'HSN', kind: 'text' },
+  packSize: { field: 'packSize', what: 'Pack size', kind: 'text' },
+  batchNumber: { field: 'batchNumber', what: 'Batch', kind: 'text' },
+  expiryMonth: { field: 'expiryMonth', what: 'Expiry month', kind: 'month' },
+  expiryYear: { field: 'expiryYear', what: 'Expiry year', kind: 'year' },
+  quantityPurchased: { field: 'quantityPurchased', what: 'Quantity', kind: 'count' },
+  freeQuantity: { field: 'freeQuantity', what: 'Free quantity', kind: 'count' },
+  mrp: { field: 'mrp', what: 'MRP', kind: 'amount' },
+  purchaseRate: { field: 'purchaseRate', what: 'Rate', kind: 'amount' },
+};
+
+const identity = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+const gstinOf = (value: string | null | undefined) => (value || '').replace(/\s+/g, '').toUpperCase();
+const round2 = (value: number) => Math.round(value * 100) / 100;
+const finite = (value: unknown) => {
+  if (value === null || value === undefined || value === '') return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+function decoded(value: string | undefined) {
+  if (value === undefined) return undefined;
+  try {
+    return decodeURIComponent(value).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function secondReads(flags: readonly string[]) {
+  const reads = new Map<string, { value?: string; flag: string }>();
+  for (const flag of flags) {
+    const parsed = SECOND_READ.exec(flag.trim());
+    if (!parsed) continue;
+    const value = decoded(parsed[2]);
+    const previous = reads.get(parsed[1]);
+    if (!previous || (value !== undefined && previous.value === undefined)) reads.set(parsed[1], { value, flag });
+  }
+  return reads;
+}
+
+function usable(kind: ValueKind, value: string): string | undefined {
+  const number = Number(value);
+  switch (kind) {
+    case 'gstin': return GSTIN.test(gstinOf(value)) ? gstinOf(value) : undefined;
+    case 'date': return ISO_DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) ? value : undefined;
+    case 'count': return /^\d+$/.test(value) ? String(number) : undefined;
+    case 'amount': return value !== '' && Number.isFinite(number) && number >= 0 ? String(number) : undefined;
+    case 'month': return Number.isInteger(number) && number >= 1 && number <= 12 ? String(number) : undefined;
+    case 'year': return Number.isInteger(number) && number >= 2020 && number <= 2100 ? String(number) : undefined;
+    default: return value || undefined;
+  }
+}
+
+function sameValue(kind: ValueKind, a: string, b: string) {
+  if (['count', 'amount', 'month', 'year'].includes(kind)) return a.trim() !== '' && Number(a) === Number(b);
+  return kind === 'gstin' ? gstinOf(a) === gstinOf(b) : a.trim() === b.trim();
+}
+
+const shown = (value: string) => value.trim() || '(blank)';
+
+export function formatFixDate(iso: string) {
+  const [year, month, day] = iso.split('-').map(Number);
+  return `${day} ${MONTHS[month - 1] ?? ''} ${year}`;
+}
+
+const distance = (a: string, b: string) => {
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    previous = row;
+  }
+  return previous[b.length];
+};
+
+function nameSimilarity(a: string, b: string) {
+  const [x, y] = [identity(a), identity(b)];
+  if (!x || !y) return 0;
+  if (Math.min(x.length, y.length) >= 5 && (x.includes(y) || y.includes(x))) return 0.9;
+  return 1 - distance(x, y) / Math.max(x.length, y.length);
+}
+
+const SUPPLIER_NAME_THRESHOLD = 0.75;
+
+function supplierText(name: string, gstin: string) {
+  return `${name.trim() || '(no name)'} · ${gstin || 'no GSTIN'}`;
+}
+
+type Candidate = { supplier: SavedSupplier; sameGstin: boolean };
+
+function savedSupplierFor(name: string, gstin: string, suppliers: readonly SavedSupplier[]): Candidate | 'ambiguous' | null {
+  const byGstin = gstin ? suppliers.filter(supplier => gstinOf(supplier.gstNumber) === gstin) : [];
+  if (byGstin.length > 1) return 'ambiguous';
+  if (byGstin.length === 1) return { supplier: byGstin[0], sameGstin: true };
+  const byName = suppliers.filter(supplier => identity(supplier.name) === identity(name));
+  if (byName.length > 1) return 'ambiguous';
+  if (byName.length === 1) return { supplier: byName[0], sameGstin: false };
+  const ranked = suppliers.map(supplier => ({ supplier, score: nameSimilarity(name, supplier.name) })).filter(entry => entry.score >= SUPPLIER_NAME_THRESHOLD).sort((a, b) => b.score - a.score);
+  if (!ranked.length) return null;
+  if (ranked[1] && ranked[1].score === ranked[0].score) return 'ambiguous';
+  return { supplier: ranked[0].supplier, sameGstin: false };
+}
+
+const LEARNED_WHAT: Record<LearnedCorrection['field'], string> = { product: 'Product', manufacturer: 'Manufacturer', distributorName: 'Supplier' };
+const LEARNED_TARGET: Record<LearnedCorrection['field'], string> = { product: 'product', manufacturer: 'manufacturer', distributorName: 'distributor-name' };
+const PRODUCT_FIELDS: readonly LineField[] = ['productName', 'manufacturer', 'packSize', 'packUnitType'];
+
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-suggested-fix-safety
+ * A suggested fix MUST start picked only for a spelling-only product match, a learned product or supplier name at
+ * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, or a round-off of at most Rs 1. A second read, any
+ * amount, identity or stock change, and any date MUST start unpicked. Applying fixes MUST NOT save the invoice for
+ * review or add stock.
+ */
+export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
+  const claimed = new Set<string>();
+  const claim = (...keys: string[]) => {
+    if (keys.some(key => claimed.has(key))) return false;
+    keys.forEach(key => claimed.add(key));
+    return true;
+  };
+  const header: SuggestedFix[] = [];
+  const perLine: SuggestedFix[][] = input.lines.map(() => []);
+  const { lines } = input;
+
+  for (const row of input.catalogue) {
+    const line = lines[row.lineIndex]?.line;
+    if (row.resolution.state !== 'missing' || input.matchedLines.has(row.lineIndex) || !line || line.localId !== row.localId) continue;
+    const match = input.masterMatches.find(entry => entry.lineIndex === row.lineIndex);
+    const candidate = match?.candidates[0];
+    if (!match || !candidate) continue;
+    claim(...PRODUCT_FIELDS.map(field => `${line.localId}:${field}`));
+    const differences = [...new Set([...(candidate.mismatches || []), ...(candidate.differences || [])])];
+    const spellingOnly = differences.every(difference => difference === 'Product names differ');
+    const product = [candidate.drug.name, candidate.drug.packSizeLabel, candidate.drug.manufacturerName].filter(Boolean).join(' · ');
+    perLine[row.lineIndex].push({
+      id: `${line.localId}:product`, where: `Line ${row.lineIndex + 1}`, what: 'Product', notes: differences,
+      choices: [{ source: 'saved product', text: `${row.name} → ${product}`, patch: { target: 'product', lineIndex: row.lineIndex, match, candidate } }],
+      preselect: spellingOnly ? 0 : null, target: `purchase-product-search-${row.lineIndex + 1}`,
+    });
+  }
+
+  const learned = (scope: string, flags: readonly string[], corrections: readonly LearnedCorrection[], push: (fix: SuggestedFix) => void, where: string) => {
+    for (const correction of corrections) {
+      if (correction.tier === 'SUGGEST' || !flags.some(flag => isLearnedFlag(flag, correction.field))) continue;
+      const key = learnedFormKey(correction.field);
+      if (!claim(...[key, ...Object.keys(correction.restore)].map(field => `${scope}:${field}`))) continue;
+      const trusted = correction.field !== 'manufacturer' && ['APPLY', 'TRUSTED'].includes(correction.tier);
+      push({
+        id: `${scope}:${key}:learned`, where, what: LEARNED_WHAT[correction.field], notes: [], preselect: trusted ? 0 : null,
+        choices: [
+          { source: 'learned', text: shown(correction.to), patch: null },
+          { source: 'first read', text: shown(correction.from), patch: { target: 'undo-learning', scope, correction } },
+        ],
+        check: { scope, field: key },
+        target: scope === 'header' ? LEARNED_TARGET[correction.field] : `${scope}-${LEARNED_TARGET[correction.field]}`,
+      });
+    }
+  };
+  learned('header', input.headerFlags, input.headerLearned, fix => header.push(fix), 'Bill');
+  lines.forEach(({ line, flags }, index) =>
+    learned(line.localId, flags, readLearnedCorrections(line.learnedCorrections), fix => perLine[index].push(fix), `Line ${index + 1}`));
+
+  const headerReads = secondReads(input.headerFlags);
+  for (const [name, spec] of Object.entries(HEADER_READS)) {
+    const read = headerReads.get(name);
+    const other = read?.value === undefined ? undefined : usable(spec.kind, read.value);
+    const current = input.header[spec.field];
+    if (!read || other === undefined || sameValue(spec.kind, current, other) || !claim(`header:${spec.field}`)) continue;
+    header.push({
+      id: `header:${spec.field}`, where: 'Bill', what: spec.what, notes: [], preselect: null,
+      choices: [
+        { source: 'bill', text: shown(current), patch: null },
+        { source: 'second read', text: other, patch: { target: 'header', values: { [spec.field]: other } } },
+      ],
+      check: { scope: 'header', field: purchaseReviewIssue(read.flag).field || spec.field }, target: HEADER_SOURCE_IDS[spec.field],
+    });
+  }
+  const net = headerReads.get('netPayable');
+  const printedNet = input.printedAmounts?.netPayable;
+  const otherNet = net?.value === undefined ? undefined : usable('amount', net.value);
+  if (net && otherNet !== undefined && finite(printedNet) !== undefined && !sameValue('amount', String(printedNet), otherNet) && claim('header:netPayable')) {
+    header.push({
+      id: 'header:netPayable', where: 'Bill', what: 'Net payable', notes: [], preselect: null,
+      choices: [
+        { source: 'bill', text: shown(String(printedNet)), patch: null },
+        { source: 'second read', text: otherNet, patch: { target: 'amounts', values: { netPayable: otherNet } } },
+      ],
+      check: { scope: 'header', field: 'netPayable' }, target: 'invoice-reported-netPayable',
+    });
+  }
+  lines.forEach(({ line, flags }, index) => {
+    const reads = secondReads(flags);
+    for (const [name, spec] of Object.entries(LINE_READS)) {
+      const read = reads.get(name);
+      const other = read?.value === undefined ? undefined : usable(spec.kind, read.value);
+      const current = line[spec.field];
+      if (!read || other === undefined || sameValue(spec.kind, current, other) || !claim(`${line.localId}:${spec.field}`)) continue;
+      perLine[index].push({
+        id: `${line.localId}:${spec.field}`, where: `Line ${index + 1}`, what: spec.what, notes: [], preselect: null,
+        choices: [
+          { source: 'bill', text: shown(current), patch: null },
+          { source: 'second read', text: other, patch: { target: 'line', localId: line.localId, values: { [spec.field]: other } } },
+        ],
+        check: { scope: line.localId, field: purchaseReviewIssue(read.flag, index).field || spec.field }, target: `${line.localId}-${LINE_SOURCE_IDS[spec.field]}`,
+      });
+    }
+  });
+
+  const name = input.header.distributorName.trim();
+  const gstin = gstinOf(input.header.distributorGstin);
+  const resolved = !!input.suppliers?.some(supplier => identity(supplier.name) === identity(name) && gstinOf(supplier.gstNumber) === gstin);
+  if (input.suppliers && (name || gstin) && !resolved) {
+    const found = savedSupplierFor(name, gstin, input.suppliers);
+    if (found && found !== 'ambiguous' && claim('header:distributorName', 'header:distributorGstin')) {
+      const { supplier, sameGstin } = found;
+      header.push({
+        id: 'header:supplier', where: 'Bill', what: 'Supplier', preselect: sameGstin ? 1 : null,
+        notes: sameGstin ? [] : [!gstin ? 'Bill has no GSTIN' : gstinOf(supplier.gstNumber) ? 'GSTIN differs from the saved supplier' : 'Saved supplier has no GSTIN'],
+        choices: [
+          { source: 'bill', text: supplierText(name, gstin), patch: null },
+          { source: 'saved supplier', text: supplierText(supplier.name, gstinOf(supplier.gstNumber)), patch: { target: 'header', values: { distributorName: supplier.name, distributorGstin: gstinOf(supplier.gstNumber) } } },
+        ],
+        target: HEADER_SOURCE_IDS.distributorName,
+      });
+    } else if (!found && input.canSaveSupplier && name.length >= 2 && GSTIN.test(gstin) && claim('header:distributorName', 'header:distributorGstin')) {
+      header.push({
+        id: 'header:new-supplier', where: 'Bill', what: 'Supplier', notes: ['Not in saved suppliers'], preselect: null,
+        choices: [{ source: 'new supplier', text: `Save ${supplierText(name, gstin)} as a new supplier`, patch: { target: 'new-supplier', name, gstNumber: gstin } }],
+        target: HEADER_SOURCE_IDS.distributorName,
+      });
+    }
+  }
+
+  const { invoiceDate, goodsReceivedDate } = input.header;
+  if (ISO_DATE.test(invoiceDate) && ISO_DATE.test(goodsReceivedDate) && goodsReceivedDate < invoiceDate && invoiceDate <= input.today && claim('header:goodsReceivedDate')) {
+    header.push({
+      id: 'header:goodsReceivedDate', where: 'Bill', what: 'Goods received date', notes: ['Received before the invoice date'], preselect: null,
+      choices: [
+        { source: 'invoice date', text: formatFixDate(invoiceDate), patch: { target: 'header', values: { goodsReceivedDate: invoiceDate } } },
+        ...(input.today === invoiceDate ? [] : [{ source: 'today' as const, text: formatFixDate(input.today), patch: { target: 'header' as const, values: { goodsReceivedDate: input.today } } }]),
+      ],
+      target: HEADER_SOURCE_IDS.goodsReceivedDate,
+    });
+  }
+
+  const printed = finite(input.printedAmounts?.netPayable);
+  if (printed !== undefined) {
+    const { taxableAmount, totalGst, tcsAmount, rounding } = input.totals;
+    const before = round2(taxableAmount + totalGst + tcsAmount);
+    const gap = round2(printed - before);
+    if (Math.abs(gap) <= 1 && gap !== round2(rounding) && claim('header:rounding', 'header:netPayable')) {
+      header.push({
+        id: 'header:rounding', where: 'Bill', what: 'Rounding', preselect: 0, target: HEADER_SOURCE_IDS.rounding,
+        notes: [`Printed total Rs ${printed.toFixed(2)}, lines add up to Rs ${round2(before + rounding).toFixed(2)}`],
+        choices: [{ source: 'calculated', text: `Rounding ${gap.toFixed(2)}`, patch: { target: 'header', values: { rounding: String(gap) } } }],
+      });
+    }
+  }
+
+  return [...header, ...perLine.flat()];
+}
+
+function patchSignature(patch: FixPatch | null): unknown {
+  if (!patch) return null;
+  switch (patch.target) {
+    case 'product': return [patch.lineIndex, patch.candidate.drug.id];
+    case 'undo-learning': return [patch.scope, patch.correction.field, patch.correction.from, patch.correction.to];
+    case 'new-supplier': return [patch.name, patch.gstNumber];
+    default: return patch;
+  }
+}
+
+export function fixKey(fix: SuggestedFix) {
+  return `${fix.id}#${JSON.stringify(fix.choices.map(choice => [choice.source, choice.text, patchSignature(choice.patch)]))}`;
+}
+
+export type FixPicks = Record<string, number | null>;
+
+export function pickedIndex(fix: SuggestedFix, picks: FixPicks) {
+  const key = fixKey(fix);
+  const picked = Object.hasOwn(picks, key) ? picks[key] : fix.preselect;
+  return picked !== null && picked >= 0 && picked < fix.choices.length ? picked : null;
+}
+
+export function appliedFixes(fixes: readonly SuggestedFix[], picks: FixPicks) {
+  return fixes.flatMap(fix => {
+    const index = pickedIndex(fix, picks);
+    const choice = index === null ? undefined : fix.choices[index];
+    return choice && (choice.patch || fix.check) ? [{ fix, choice }] : [];
+  });
+}
+
+export type FixPlan = {
+  count: number;
+  products: { lineIndex: number; match: MasterMatch; candidate: MasterCandidate }[];
+  newSupplier: { name: string; gstNumber: string } | null;
+  header: Partial<Record<HeaderField, string>>;
+  lines: Record<string, Partial<Record<LineField, string>>>;
+  amounts: Partial<Record<ReportedAmountKey, string>>;
+  undos: { scope: string; correction: LearnedCorrection }[];
+  confirms: { scope: string; field: string }[];
+};
+
+export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
+  const plan: FixPlan = { count: applied.length, products: [], newSupplier: null, header: {}, lines: {}, amounts: {}, undos: [], confirms: [] };
+  for (const { fix, choice } of applied) {
+    const patch = choice.patch;
+    if (fix.check) plan.confirms.push(fix.check);
+    if (!patch) continue;
+    switch (patch.target) {
+      case 'header': Object.assign(plan.header, patch.values); break;
+      case 'line': plan.lines[patch.localId] = { ...plan.lines[patch.localId], ...patch.values }; break;
+      case 'amounts': Object.assign(plan.amounts, patch.values); break;
+      case 'product': plan.products.push({ lineIndex: patch.lineIndex, match: patch.match, candidate: patch.candidate }); break;
+      case 'new-supplier': plan.newSupplier = { name: patch.name, gstNumber: patch.gstNumber }; break;
+      case 'undo-learning': plan.undos.push({ scope: patch.scope, correction: patch.correction }); break;
+    }
+  }
+  return plan;
+}

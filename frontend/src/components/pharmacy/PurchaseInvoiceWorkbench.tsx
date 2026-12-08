@@ -2,7 +2,7 @@
 
 import { displayUtcDate, displayClinicDate } from '@/lib/date-display';
 import { Spinner } from '@/components/ui/spinner';
-import { assessCatalogue, catalogueFieldLabels, catalogueFingerprint, sameCatalogueRequest, type CatalogueAssessment, type CatalogueProduct, type CatalogueRequest, type CatalogueResolution, type CatalogueRow } from '@/lib/purchase-invoice-catalogue';
+import { assessCatalogue, catalogueFieldLabels, catalogueFingerprint, sameCatalogueRequest, type CatalogueAssessment, type CatalogueRequest, type CatalogueRow } from '@/lib/purchase-invoice-catalogue';
 import { PurchaseDocumentActions } from "@/components/inventory/PurchaseDocumentActions";
 import {
   useCallback,
@@ -105,9 +105,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { useConfirm, usePrompt } from "@/components/ui/confirm-dialog";
 import { NativeSelect } from '@/components/ui/native-select';
 import { STOCK_UNITS, stockUnitFor, stockUnitLabel } from '@/lib/stock-unit';
+import type { BillType, HeaderForm, LineForm, MasterCandidate, MasterDrug, MasterMatch, SourceType } from '@/lib/purchase-invoice-types';
 
-type BillType = "CASH" | "CREDIT" | "";
-type SourceType = "MANUAL" | "OCR" | "CSV" | "GMAIL";
 type PurchaseStatus =
   | "DRAFT"
   | "OCR_REVIEW_REQUIRED"
@@ -115,68 +114,6 @@ type PurchaseStatus =
   | "REVIEWED"
   | "STOCK_COMMITTED"
   | "CANCELLED";
-
-type HeaderForm = {
-  distributorName: string;
-  distributorAddress: string;
-  distributorGstin: string;
-  distributorDlNo: string;
-  distributorFoodLicense: string;
-  invoiceNumber: string;
-  invoiceDate: string;
-  goodsReceivedDate: string;
-  billType: BillType;
-  dueDate: string;
-  eWayBillNo: string;
-  casesTransport: string;
-  lrNo: string;
-  salesmanName: string;
-  salesmanContact: string;
-  buyerCode: string;
-  doctorNameOrRegNo: string;
-  urcCode: string;
-  handwrittenNotes: string;
-  source: SourceType;
-  tradeDiscount: string;
-  specialDiscount: string;
-  cashDiscount: string;
-  damageAdjustment: string;
-  visibilityAmount: string;
-  creditDebitAdjustment: string;
-  tcsAmount: string;
-  rounding: string;
-};
-
-type LineForm = {
-  productKind?: PurchaseProductCatalog["productKind"];
-  recordPackOnProduct?: string;
-  ocrSourceRef?: string;
-  ocrLineKey?: string;
-  learnedCorrections?: string;
-  localId: string;
-  serialNumber: string;
-  productName: string;
-  manufacturer: string;
-  packSize: string;
-  packUnitType: string;
-  hsnCode: string;
-  batchNumber: string;
-  expiryMonth: string;
-  expiryYear: string;
-  quantityPurchased: string;
-  freeQuantity: string;
-  mrp: string;
-  oldMrp: string;
-  discountPercent: string;
-  specialDiscountPercent: string;
-  schemeAmount: string;
-  purchaseRate: string;
-  cgstPercent: string;
-  sgstPercent: string;
-  igstPercent: string;
-  ocrConfidence: string;
-  ocrFlags: string;
-};
 
 type PurchaseInvoiceItem = {
   ocrSourceRef?: string;
@@ -311,27 +248,6 @@ type OcrExtractionResponse = {
     flags?: string[];
     extractedAt?: string;
   };
-};
-
-type MasterDrug = CatalogueProduct;
-
-type MasterCandidate = {
-  drug: MasterDrug;
-  score: number;
-  confidence: "HIGH" | "MEDIUM" | "LOW";
-  reasons?: string[];
-  sameName?: boolean;
-  differences?: string[];
-  mismatches?: string[];
-};
-
-type MasterMatch = {
-  catalogueResolution?: CatalogueResolution;
-  matchLabel?: "Same product" | "Possible match" | "Not in inventory";
-  lineIndex: number;
-  ocr: Record<string, unknown>;
-  candidates: MasterCandidate[];
-  recommendedAction: "MATCH_EXISTING" | "REVIEW_MATCHES" | "CREATE_NEW";
 };
 
 type MasterMatchResponse = {
