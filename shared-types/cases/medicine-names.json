@@ -63,7 +63,22 @@
     { "recorded": "Cap. Antoxid-HC", "printed": "Cap. Antoxid-HC" },
     { "recorded": "Tacroz 0.1% ointment", "printed": "Tacroz 0.1% Ointment" },
     { "recorded": "Protar-K scalp solution", "printed": "Protar-K Scalp Solution" },
-    { "recorded": "Vitamin D3 60000 IU", "printed": "Vitamin D3 60000 IU" }
+    { "recorded": "Vitamin D3 60000 IU", "printed": "Vitamin D3 60000 IU" },
+    { "recorded": "HALONEXT 3S LOTION", "printed": "Halonext 3S Lotion" },
+    { "recorded": "HALONEXT 3S LOTION 30S", "printed": "Halonext 3S Lotion" },
+    { "recorded": "TOFATAS 5MG TAB 14S", "printed": "Tofatas 5 mg Tab" },
+    { "recorded": "APREZO 10 TABLET", "printed": "Aprezo 10 Tablet" },
+    { "recorded": "APREZO 20 TABLET", "printed": "Aprezo 20 Tablet" },
+    { "recorded": "LECAL NANO 60K UNITS VITAMIN D SYRUP", "printed": "Lecal Nano 60K Units Vitamin D Syrup" },
+    { "recorded": "SUNSTOP SPF 50 GEL", "printed": "Sunstop SPF 50 Gel" },
+    { "recorded": "TACROZ 0.05% OINTMENT", "printed": "Tacroz 0.05% Ointment" },
+    { "recorded": "ABZORB 1% CREAM", "printed": "Abzorb 1% Cream" },
+    { "recorded": "BENZOYL PEROXIDE 2.5% GEL", "printed": "Benzoyl Peroxide 2.5% Gel" },
+    { "recorded": "NUROKIND B12 TABLET", "printed": "Nurokind B12 Tablet" },
+    { "recorded": "METFORMIN XL TABLET", "printed": "Metformin XL Tablet" },
+    { "recorded": "METFORMIN SR TABLET", "printed": "Metformin SR Tablet" },
+    { "recorded": "ETORICOXIB MR TABLET", "printed": "Etoricoxib MR Tablet" },
+    { "recorded": "ATORVASTATIN OD TABLET", "printed": "Atorvastatin OD Tablet" }
   ],
   "display": [
     { "text": "Ahaglo facewash", "display": "Ahaglo Facewash" },
@@ -172,6 +187,8 @@
     { "recorded": "Ultrasound Gel 250ml", "hints": {}, "fields": { "form": "GEL", "name": "Ultrasound", "strength": "", "isCombination": false, "itemCode": "" }, "name": "Ultrasound gel" },
     { "recorded": "Flucort-C Cream 20 gm", "hints": { "genericName": "Fluocinolone + Clioquinol" }, "fields": { "form": "CREAM", "name": "Flucort-C", "strength": "", "isCombination": true, "itemCode": "" }, "name": "Flucort-C cream" },
     { "recorded": "Tab. Flutas 150 mg", "hints": {}, "fields": { "form": "TABLET", "name": "Flutas", "strength": "150 mg", "isCombination": false, "itemCode": "" }, "name": "Tab. Flutas 150 mg" },
+    { "recorded": "HALONEXT 3S LOTION", "hints": {}, "fields": { "form": "LOTION", "name": "Halonext 3S", "strength": "", "isCombination": false, "itemCode": "" }, "name": "Halonext 3S lotion" },
+    { "recorded": "TOFATAS 5MG TAB 14S", "hints": {}, "fields": { "form": "TABLET", "name": "Tofatas", "strength": "5 mg", "isCombination": false, "itemCode": "" }, "name": "Tab. Tofatas 5 mg" },
     { "recorded": "Flutas 150Mg(Pc)", "hints": {}, "unparsed": "form" },
     { "recorded": "Augmentin 500mg 125mg Tab", "hints": {}, "unparsed": "strength" },
     { "recorded": "293 | 30Ml Lotion", "hints": {}, "unparsed": "name" }
