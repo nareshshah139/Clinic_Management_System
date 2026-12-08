@@ -172,4 +172,28 @@ describe('shared product matching', () => {
       match('Tyrodin ESR Tab.', { names: ['Tyrodin FSR Tablet'] }),
     ).toBeNull();
   });
+  it('finds a partial match for noisy bill names only when asked, ranked below every strict match', () => {
+    const catalogue = [
+      { names: ['Cetaphil Gentle Skin Cleanser 125ml'] },
+      { names: ['Dolo 650 Tablet'] },
+      { names: ['Augmentin 625 Duo Tablet'] },
+      { names: ['Brufen 400 Tablet'] },
+    ];
+    const best = (q: string) =>
+      catalogue
+        .map((p) => ({ p, m: match(q, p, 'name', { partial: true }) }))
+        .filter((r) => r.m)
+        .sort((a, b) => b.m!.score - a.m!.score)[0]?.p.names[0];
+    expect(match('CETAPHIL GNTL SKN CLNSR 125ML 1S', catalogue[0], 'name')).toBeNull();
+    expect(best('CETAPHIL GNTL SKN CLNSR 125ML 1S')).toBe('Cetaphil Gentle Skin Cleanser 125ml');
+    expect(best('DOLO-650 TAB 15S')).toBe('Dolo 650 Tablet');
+    expect(best('AUGMNTIN DUO 625MG TABS 10S')).toBe('Augmentin 625 Duo Tablet');
+    const partial = match('DOLO 650 TAB 15S', catalogue[1], 'name', { partial: true })!;
+    expect(partial.kind).toBe('partial');
+    expect(partial.corrections).toEqual(['not on product: 15 s']);
+    expect(partial.score).toBeLessThan(match('dolo', catalogue[1], 'name')!.score);
+    expect(partial.score).toBeLessThan(match('dloo', catalogue[1], 'name')!.score);
+    expect(match('XYZ 15S', catalogue[1], 'name', { partial: true })).toBeNull();
+    expect(match('650 tablet', catalogue[1], 'name', { partial: true })).not.toBeNull();
+  });
 });

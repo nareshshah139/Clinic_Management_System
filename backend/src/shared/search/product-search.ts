@@ -8,7 +8,9 @@ export type ProductSearchKind =
   | 'prefix'
   | 'phrase'
   | 'words'
-  | 'fuzzy';
+  | 'fuzzy'
+  | 'partial'
+  | 'nearest';
 export type ProductSearchMatch = {
   score: number;
   quality: number;
@@ -206,6 +208,68 @@ export function matchProductSearch(
   rawQuery: string,
   product: SearchableProduct,
   mode: ProductSearchMode = 'all',
+  options: { partial?: boolean } = {},
+): ProductSearchMatch | null {
+  const strict = strictProductMatch(rawQuery, product, mode);
+  if (strict || !options.partial) return strict;
+  return partialProductMatch(rawQuery, product, mode);
+}
+
+const isSubsequence = (short: string, long: string) => {
+  let i = 0;
+  for (const c of long) if (c === short[i]) i++;
+  return i === short.length;
+};
+// An OCR word stands for a product word when it is the same word, a prefix ("susp"), an abbreviation that keeps the
+// first letter and the letters in order ("clnsr" for "cleanser"), or a small misread. Numbers match only themselves.
+function ocrWordMatches(token: string, target: string): boolean {
+  if (token === target) return true;
+  if (numeric(token) || numeric(target)) return false;
+  if (token.length < 3 || target.length < 3) return false;
+  if (target.startsWith(token) || (token.length >= 4 && token.startsWith(target) && target.length >= 4)) return true;
+  if (token[0] === target[0] && token.length < target.length && isSubsequence(token, target)) return true;
+  const maxEdits = token.length >= 7 ? 2 : 1;
+  return token.length >= 4 && Math.abs(token.length - target.length) <= maxEdits && productEditDistance(token, target) <= maxEdits;
+}
+
+/**
+ * @cc [owner:nareshshah139,label:product] product-search-partial-tier
+ * Partial matching is opt-in for purchase-bill lookup only. It MUST rank below every strict match, MUST need at least one
+ * shared name word of three or more letters, and MUST report the query words it could not place. A partial match is a
+ * suggestion: it MUST NOT satisfy purchase name evidence, skip a mismatch acknowledgement or post stock by itself.
+ */
+export function partialProductMatch(
+  rawQuery: string,
+  product: SearchableProduct,
+  mode: ProductSearchMode = 'all',
+): ProductSearchMatch | null {
+  const queryTokens = normalizeProductSearch(rawQuery).split(' ').filter(Boolean);
+  const words = (mode === 'ingredient' ? product.ingredients || [] : [...product.names, ...(product.aliases || [])])
+    .flatMap((value) => normalizeProductSearch(value).split(' '))
+    .filter(Boolean);
+  const nameWords = queryTokens.filter((t) => /\p{L}/u.test(t) && t.length >= 3 && !protectedWords.has(t));
+  if (!nameWords.length || !words.length) return null;
+  const placed = (t: string) => words.some((w) => ocrWordMatches(t, w));
+  const matchedNames = nameWords.filter(placed);
+  if (!matchedNames.length) return null;
+  const others = queryTokens.filter((t) => !nameWords.includes(t));
+  const matchedOthers = others.filter(placed);
+  const share = matchedNames.length / nameWords.length;
+  const leads = placed(nameWords[0]);
+  const unplaced = queryTokens.filter((t) => !matchedNames.includes(t) && !matchedOthers.includes(t));
+  return {
+    score: 1000 + Math.round(share * 2000) + (leads ? 500 : 0) + matchedOthers.length * 50,
+    quality: Math.min(0.7, share * 0.6 + (leads ? 0.1 : 0)),
+    kind: 'partial',
+    matchedText: product.names[0] || '',
+    corrections: unplaced.length ? [`not on product: ${unplaced.join(' ')}`] : [],
+  };
+}
+
+function strictProductMatch(
+  rawQuery: string,
+  product: SearchableProduct,
+  mode: ProductSearchMode,
 ): ProductSearchMatch | null {
   const query = normalizeProductSearch(rawQuery);
   if (!query) return null;

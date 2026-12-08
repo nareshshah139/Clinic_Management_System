@@ -1,7 +1,7 @@
 import { PurchaseImportRecovery, PurchaseImportFence, claimPurchaseImport, bindPurchaseImport, preparePurchaseWrite } from './purchase-import-recovery';
-import { checkedProductQuery, matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, searchPackKey } from '../../shared/search/product-search';
+import { checkedProductQuery, matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, partialProductMatch, searchPackKey } from '../../shared/search/product-search';
 import { autocompleteDrugCatalog, findDrugSearchCandidates, loadReviewedProductAliases, searchableDrug, DrugSearchCandidate } from '../../shared/search/drug-search';
-import { hasPurchaseNameEvidence, purchaseFormsConflict, purchaseFormsShared, purchaseMatchMismatches } from './purchase-match-safety';
+import { hasPurchaseNameEvidence, identityWords, purchaseFormsConflict, purchaseFormsShared, purchaseMatchMismatches } from './purchase-match-safety';
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
@@ -809,7 +809,7 @@ export class PharmacyPurchaseInvoiceService {
    */
   async searchMasterProducts(q: string, branchId: string) {
     if (!checkedProductQuery(q).trim()) return [];
-    return (await autocompleteDrugCatalog(this.prisma, { q, mode: 'name', limit: 10 }, branchId)).map(drug => this.masterDrugSummary(drug));
+    return (await autocompleteDrugCatalog(this.prisma, { q, mode: 'name', limit: 10, partial: true }, branchId)).map(drug => this.masterDrugSummary(drug));
   }
 
   async suggestMasterMatches(
@@ -2393,8 +2393,11 @@ export class PharmacyPurchaseInvoiceService {
    * alone MUST produce no candidates, regardless of manufacturer, price or combined score.
    */
   private rankMasterMatchCandidates(item: CreatePharmacyPurchaseInvoiceItemDto, candidates: DrugSearchCandidate[], chosen?: Map<string, number>) {
-    const scored = candidates.map(drug => this.scoreMasterCandidate(item, drug, chosen?.get(drug.id) || 0))
+    const strict = candidates.map(drug => this.scoreMasterCandidate(item, drug, chosen?.get(drug.id) || 0))
       .filter((c): c is NonNullable<typeof c> => !!c && c.score >= 35);
+    // A bill line always gets its closest saved products, so the reviewer picks instead of searching.
+    const scored = strict.length ? strict : candidates.map(drug => this.scorePartialMasterCandidate(item, drug))
+      .filter((c): c is NonNullable<typeof c> => !!c);
     const packDiffers = (c: typeof scored[number]) => c.sameName && c.differences.some(difference => difference.startsWith('Pack:'));
     const makerDiffers = (c: typeof scored[number]) => c.differences.some(difference => difference.startsWith('Maker:'));
     const fitting = scored.filter(c => c.sameName && !packDiffers(c));
@@ -2422,6 +2425,19 @@ export class PharmacyPurchaseInvoiceService {
     if (pack && pack===candidatePack) reasons.push('pack size match');
     if (chosen) reasons.push(`chosen ${chosen}× for this supplier`);
     return { drug:this.masterDrugSummary(drug), score, confidence:score>=85?'HIGH':score>=65?'MEDIUM':'LOW', reasons, searchMatch:name, mismatches, sameName, differences: sameName ? sameNameDifferences(item, drug) : [] };
+  }
+
+  private scorePartialMasterCandidate(item: CreatePharmacyPurchaseInvoiceItemDto, drug: DrugSearchCandidate) {
+    if (purchaseFormsConflict(item.productName, drug)) return null;
+    const mismatches = purchaseMatchMismatches(item, drug);
+    if (mismatches.includes('Product kinds differ')) return null;
+    // Only distinguishing words count, so a line reading just "Cream" or "50 ml" still suggests nothing.
+    const name = partialProductMatch(identityWords(ocrProductSearchQuery(item.productName).query), { names: [identityWords(drug.name)], aliases: drug.aliases.map(identityWords) }, 'name');
+    if (!name) return null;
+    // Below the 65 that recommends a match, so a partial name is always the reviewer's pick.
+    const score = this.money(Math.min(60, name.quality * 64 + (item.manufacturer && drug.manufacturerName && matchProductSearch(item.manufacturer, { names: [drug.manufacturerName] }, 'name') ? 10 : 0)));
+    return { drug: this.masterDrugSummary(drug), score, confidence: 'LOW' as const, reasons: ['part of the name matches', ...name.corrections],
+      searchMatch: name, mismatches, sameName: false, differences: [] as string[] };
   }
 
   private masterLineSummary(item: CreatePharmacyPurchaseInvoiceItemDto) {

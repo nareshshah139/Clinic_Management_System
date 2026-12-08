@@ -628,6 +628,14 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.inventoryItem.update).not.toHaveBeenCalled();
   });
 
+  it('suggests the closest saved product for a noisy bill name, below the match recommendation', async () => {
+    prisma.drug.findMany.mockResolvedValue([completeDrug({ name: 'Cetaphil Gentle Skin Cleanser', manufacturerName: 'Galderma', packSizeLabel: '125 ml', dosageForm: 'Lotion', strength: null, price: 699, type: 'cosmetic' })]);
+    const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName: 'CETAPHIL GNTL SKN CLNSR 125ML 1S', manufacturer: 'Galderma', packSize: '125 ml', mrp: 699 }], branchId);
+    expect(result.matches[0]).toMatchObject({ recommendedAction: 'REVIEW_MATCHES', matchLabel: 'Possible match',
+      candidates: [expect.objectContaining({ drug: expect.objectContaining({ name: 'Cetaphil Gentle Skin Cleanser' }), confidence: 'LOW' })] });
+    expect(result.matches[0].candidates[0].score).toBeLessThan(65);
+  });
+
   it('CR-15: rejects Moisturex to Abzorb confirmation before any catalogue or stock writes', async () => {
     prisma.drug.findFirst.mockResolvedValue(completeDrug({ name: 'Abzorb 1% Cream', packSizeLabel: 'tube of 15 gm Cream', type: 'allopathy', dosageForm: 'Cream', strength: '1%' }));
     prisma.drug.update.mockResolvedValue(completeDrug({ name: 'Abzorb 1% Cream' }));

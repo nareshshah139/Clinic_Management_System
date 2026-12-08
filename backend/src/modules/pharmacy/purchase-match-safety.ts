@@ -5,7 +5,7 @@ import { purchaseProductKind } from './purchase-product-catalog';
 type PurchaseLineIdentity = { productName: string; packSize?: string; packUnitType?: string; productKind?: string };
 type SavedProductIdentity = { name: string; packSizeLabel?: string | null; type?: string | null; strength?: string | null; aliases?: string[] };
 const genericNameWords = new Set('tablet capsule cream ointment gel lotion solution syrup suspension injection drops powder soap wash oil spray foam shampoo serum moisturizer moisturiser of pack strip tube bottle box kit vial ampoule piece ml g mg mcg iu w v'.split(' '));
-const identityWords = (value: string) => normalizeProductSearch(value).split(' ').filter(token => /\p{L}/u.test(token) && !genericNameWords.has(token)).join(' ');
+export const identityWords = (value: string) => normalizeProductSearch(value).split(' ').filter(token => /\p{L}/u.test(token) && !genericNameWords.has(token)).join(' ');
 
 /**
  * @cc [owner:nareshshah139,label:product] purchase-name-evidence-required
