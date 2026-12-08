@@ -1,28 +1,19 @@
 #!/usr/bin/env node
 // Records one purchase-bill review run as video, for before/after comparisons. It saves four medicines through the
-// "Add drug" dialog (not recorded), then records: import a 4-line CSV with OCR-style names, scroll the review screen,
-// resolve the products the fastest way the screen offers, and add stock. A badge counts real clicks.
+// "Add drug" dialog and one bill that raises every kind of suggested fix (see review-bill.cjs; neither is recorded), then
+// records: open the review, scroll it, resolve the mismatches the fastest way the screen offers, and add stock. A badge
+// counts real clicks.
 // Usage: node .claude/skills/verify-clinic/scripts/record-review-video.cjs --instance NAME --out DIR --label TEXT
-const fs = require("node:fs");
 const path = require("node:path");
+const fs = require("node:fs");
 const { chromium } = require("playwright");
 const L = require("./lib.cjs");
+const { ensureDrugs, seedBill } = require("./review-bill.cjs");
 
 const state = L.loadState();
 const out = L.arg("out");
 const label = L.arg("label", "run");
-const tag = Date.now().toString(36);
-const today = new Date().toISOString().slice(0, 10);
-const MEDS = [
-  { name: "Dolo 650 Tablet", price: "30", manufacturerName: "Micro Labs", packSizeLabel: "strip of 15 tablets", composition1: "Paracetamol (650mg)", category: "Analgesics", dosageForm: "Tablet", strength: "650mg" },
-  { name: "Augmentin 625 Duo Tablet", price: "200", manufacturerName: "GlaxoSmithKline", packSizeLabel: "strip of 10 tablets", composition1: "Amoxicillin (500mg) + Clavulanic Acid (125mg)", category: "Antibiotics", dosageForm: "Tablet", strength: "625mg" },
-  { name: "Brufen 400 Tablet", price: "25", manufacturerName: "Abbott", packSizeLabel: "strip of 15 tablets", composition1: "Ibuprofen (400mg)", category: "Analgesics", dosageForm: "Tablet", strength: "400mg" },
-  { name: "Pan 40 Tablet", price: "150", manufacturerName: "Alkem", packSizeLabel: "strip of 15 tablets", composition1: "Pantoprazole (40mg)", category: "Antacids", dosageForm: "Tablet", strength: "40mg" },
-];
-const BILL = ["DOLO-650 TAB 15S", "AUGMNTIN DUO 625MG TABS 10S", "BRUFEN 400MG TAB", "PAN-40 TAB 15S"];
-const header = "distributorName,distributorGstin,distributorDlNo,invoiceNumber,invoiceDate,goodsReceivedDate,billType,dueDate,productName,manufacturer,packSize,packUnitType,hsnCode,batchNumber,expiryMonth,expiryYear,quantityPurchased,freeQuantity,mrp,purchaseRate,discountPercent,specialDiscountPercent,schemeAmount,taxableAmount,cgstPercent,sgstPercent,igstPercent,gstAmount,lineTotal,rounding,netPayable";
-const csvRows = BILL.map((name, i) => ["Sri Sai Pharma", "36ABCDE1234F1Z5", "20B-TS/HYD/2023-1", `VID-${tag}`, today, today, "CASH", "", name, "", /10S/.test(name) ? "10" : "15", "Strip", "30049099",
-  `B${i}${tag}`.toUpperCase(), "12", "2028", "10", "0", "150", "100", "0", "0", "0", "1000", "6", "6", "0", "120", "1120", "0", "4480"].join(","));
+const tag = Date.now().toString(36).toUpperCase();
 
 const overlay = () => {
   const draw = () => {
@@ -59,35 +50,22 @@ async function glide(page, handle, to, ms) {
 (async () => {
   fs.mkdirSync(out, { recursive: true });
   const browser = await chromium.launch();
-  const setup = await L.openPage(browser, state, "pharmacist", { viewport: { width: 1280, height: 800 } });
-  await setup.page.goto(`${state.base}/dashboard/pharmacy/drugs`, { waitUntil: "domcontentloaded", timeout: 180000 });
-  const saved = new Set(L.sql(state, "SELECT name FROM drugs").map((row) => row.name));
-  for (const m of MEDS.filter((med) => !saved.has(med.name))) {
-    // The first visit compiles the page and the dialog; wait for both instead of clicking again.
-    await setup.page.waitForLoadState("networkidle", { timeout: 180000 }).catch(() => {});
-    await setup.page.getByRole("button", { name: "Add drug" }).first().click({ timeout: 180000 });
-    await setup.page.locator("#name").waitFor({ timeout: 180000 });
-    for (const [id, v] of Object.entries(m)) await setup.page.locator(`#${id}`).fill(v);
-    await Promise.all([setup.page.waitForResponse((r) => r.url().endsWith("/api/drugs") && r.request().method() === "POST"), setup.page.getByRole("button", { name: "Add Drug" }).click()]);
-    await setup.page.getByRole("dialog").waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
-  }
-  await setup.context.close();
+  await ensureDrugs(browser, state);
+  const seeder = await L.openPage(browser, state, "pharmacist", { viewport: { width: 1280, height: 800 } });
+  await seeder.page.goto(`${state.base}/dashboard/inventory?area=purchases&view=intake`, { waitUntil: "domcontentloaded", timeout: 180000 });
+  const bill = await seedBill(seeder.page, state, tag);
+  await seeder.context.close();
 
-  const csv = path.join(out, "bill.csv");
-  fs.writeFileSync(csv, [header, ...csvRows].join("\n") + "\n");
   const { context, page } = await L.openPage(browser, state, "pharmacist", { viewport: { width: 1280, height: 800 }, recordVideo: { dir: out, size: { width: 1280, height: 800 } } });
   await page.addInitScript(overlay);
   const log = L.recorder(page, state);
   const started = Date.now();
   const marks = [];
   const mark = (what) => marks.push({ at: (Date.now() - started) / 1000, what });
-  await page.goto(`${state.base}/dashboard/inventory?area=purchases&view=intake&method=csv`);
-  await caption(page, `${label}: import the scanned bill`);
-  await page.getByLabel("Purchase invoice CSV").setInputFiles(csv);
-  await page.waitForTimeout(800);
-  await page.getByRole("button", { name: "Open review draft" }).click();
+  await page.goto(bill.url);
+  await caption(page, `${label}: open the scanned bill`);
   await page.locator("#invoice-number").waitFor();
-  await page.getByText(/Products need attention|Closest saved products/).first().waitFor();
+  await page.getByText(/Products need attention|Suggested fixes/).first().waitFor();
   await page.waitForTimeout(1500);
   mark("review open");
   const words = await page.evaluate(() => (document.querySelector("main") || document.body).innerText.split(/\s+/).filter(Boolean).length);
@@ -98,23 +76,26 @@ async function glide(page, handle, to, ms) {
   await glide(page, scroll, 0, 2500);
   mark("scrolled");
 
-  const bulk = page.getByRole("button", { name: /^Use (all )?\d+ suggested products?$/ });
+  const panel = page.getByRole("region", { name: "Suggested fixes" });
   let outcome;
-  if (await bulk.isVisible().catch(() => false)) {
-    const panel = page.getByRole("region", { name: "Suggested products" });
+  if (await panel.isVisible().catch(() => false)) {
     await panel.scrollIntoViewIfNeeded();
-    await caption(page, `${label}: read each difference, tick the right products`);
-    await page.waitForTimeout(2500);
-    const boxes = panel.getByRole("checkbox");
-    for (let i = 0; i < await boxes.count(); i++) {
-      if (await boxes.nth(i).isChecked()) continue;
-      await page.waitForTimeout(700);
-      await boxes.nth(i).click();
+    await caption(page, `${label}: one row for every mismatch, the safe ones already picked`);
+    await page.waitForTimeout(3000);
+    const picks = [
+      [panel.getByRole("radio", { name: /^Second read: B1/ }), "the second read of the batch is right"],
+      [panel.getByRole("radio", { name: "Second read: 160" }), "the second read of the MRP is right"],
+      [panel.getByRole("checkbox", { name: /^Invoice date / }), "the goods arrived on the invoice date"],
+    ];
+    for (const [choice, why] of picks) {
+      await caption(page, `${label}: ${why}`);
+      await page.waitForTimeout(1000);
+      await choice.click();
     }
-    await caption(page, `${label}: use the ticked products in one click`);
+    await caption(page, `${label}: apply every picked fix in one click`);
     await page.waitForTimeout(1500);
-    await bulk.click();
-    await page.getByText(/lines? uses? (its|their) suggested product/).waitFor();
+    await panel.getByRole("button", { name: /^Apply \d+ fixes?$/ }).click();
+    await page.getByText(/\d+ fixes? applied/).waitFor();
     await page.waitForTimeout(2500);
     const add = page.getByRole("button", { name: "Confirm reviewed values & add stock" });
     await add.waitFor();
@@ -122,7 +103,7 @@ async function glide(page, handle, to, ms) {
       if (waited > 30000) {
         await page.screenshot({ path: path.join(out, `${label.toLowerCase()}-blocked.png`), fullPage: false });
         const why = await page.locator("#purchase-posting-guidance").innerText().catch(() => "");
-        throw new Error(`Add stock stayed disabled after matching: ${why}`);
+        throw new Error(`Add stock stayed disabled after applying the fixes: ${why}`);
       }
       await page.waitForTimeout(500);
     }
@@ -137,7 +118,7 @@ async function glide(page, handle, to, ms) {
     await search.scrollIntoViewIfNeeded();
     await page.waitForTimeout(1000);
     await search.click();
-    await search.pressSequentially(BILL[0].toLowerCase(), { delay: 90 });
+    await search.pressSequentially("dolo-650 tab 15s", { delay: 90 });
     await page.waitForTimeout(3000);
     const found = await page.getByRole("button", { name: /Match Dolo 650 Tablet/i }).isVisible().catch(() => false);
     outcome = found ? "search found Dolo 650 Tablet" : "search found nothing";
@@ -151,7 +132,7 @@ async function glide(page, handle, to, ms) {
   const file = path.join(out, `${label.replace(/\W+/g, "-").toLowerCase()}.webm`);
   await video.saveAs(file);
   await video.delete();
-  const db = L.sql(state, `SELECT status FROM pharmacy_purchase_invoices WHERE "invoiceNumber" = 'VID-${tag}'`);
+  const db = L.sql(state, `SELECT status FROM pharmacy_purchase_invoices WHERE "invoiceNumber" = '${bill.invoiceNumber}'`);
   const result = { label, file, words, clicks, outcome, marks, invoice: db, failures: log.failures, consoleErrors: log.consoleErrors, pageErrors: log.pageErrors };
   fs.writeFileSync(path.join(out, `${path.basename(file, ".webm")}.json`), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));

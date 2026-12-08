@@ -27,7 +27,7 @@ const rows = names.map((name, i) => [`Audit Pharma ${tag}`, "36ABCDE1234F1Z5", "
   await page.getByLabel("Purchase invoice CSV").setInputFiles(csv);
   await page.getByRole("button", { name: "Open review draft" }).click();
   await page.locator("#invoice-number").waitFor();
-  await page.getByText(/Products need attention|Closest saved products/).first().waitFor();
+  await page.getByText(/Products need attention|Suggested fixes/).first().waitFor();
   await page.waitForTimeout(1500);
   const audit = await page.evaluate(() => {
     const root = document.querySelector("main") || document.body;
