@@ -791,6 +791,19 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).toHaveBeenCalledTimes(1);
   });
 
+  it('says stock is being added, not interrupted, while the stock request runs', async () => {
+    renderSavedInvoice(); await editSelectedInvoice();
+    let finish: (value: unknown) => void = () => {};
+    api.processPharmacyPurchaseInvoice.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    processCurrentInvoice();
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Stock status' })).toHaveTextContent('Adding stock…'));
+    expect(screen.queryByText(/request was interrupted/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Stock status unknown/)).not.toBeInTheDocument();
+    api.getPharmacyPurchaseInvoiceById.mockResolvedValue(draftInvoice);
+    await act(async () => { finish({ invoice: draftInvoice, automation: { status: 'SAVED_FOR_REVIEW', issues: [] } }); });
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Stock status' })).not.toHaveTextContent('Adding stock…'));
+  });
+
   it('does not show automatic stock success when saved readback remains uncommitted', async () => {
     renderSavedInvoice(); await editSelectedInvoice();
     api.processPharmacyPurchaseInvoice.mockResolvedValue({invoice:{...draftInvoice,status:'STOCK_COMMITTED',stockCommittedAt:'2026-10-19T00:00:00Z'},automation:{status:'STOCK_COMMITTED',issues:[]}});

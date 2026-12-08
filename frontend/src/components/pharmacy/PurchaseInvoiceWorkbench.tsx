@@ -3168,6 +3168,8 @@ function PurchaseInvoiceEditor({
     masterConfirming !== null;
   const busy = editsLocked || masterRefreshing;
   const stockStatusUnknown = !!unknownStockInvoiceId;
+  // Marked unknown before the request so a crash stays recoverable; while it runs, it is not interrupted.
+  const stockInFlight = stockStatusUnknown && (processing || committing);
   const stockAdded = !stockStatusUnknown &&
     (activeInvoice?.status === "STOCK_COMMITTED" || !!activeInvoice?.stockCommittedAt);
   const linkedReceipt = !!(activeInvoice?.workflowReceiptId || workflowReceiptId);
@@ -3706,7 +3708,7 @@ function PurchaseInvoiceEditor({
           <Button variant="outline" onClick={copyHandoff}>Copy historical stock handoff</Button>
         </div>
       </section>}
-      {unknownStockInvoiceId && !rejectedImportId && <div className="space-y-2">
+      {unknownStockInvoiceId && !rejectedImportId && !stockInFlight && <div className="space-y-2">
         <p role="status">Stock status unknown. Check the saved purchase before trying another stock operation.</p>
         {sourceDocument && access.read && <OriginalDocumentLink document={sourceDocument} />}
         {access.create && access.read && access.review && <Button variant="outline" disabled={resolvingImport || extracting} onClick={recoverUnlinkedImport}>Recover legacy or missing invoice</Button>}
@@ -4074,10 +4076,12 @@ function PurchaseInvoiceEditor({
             <div
               role="status"
               aria-label="Stock status"
-              className={`min-w-0 rounded-md border px-3 py-2 text-sm ${reviewColors[stockStatusUnknown ? "warning" : stockAdded ? "success" : "neutral"]}`}
+              className={`min-w-0 rounded-md border px-3 py-2 text-sm ${reviewColors[stockStatusUnknown && !stockInFlight ? "warning" : stockAdded ? "success" : "neutral"]}`}
             >
               <p className="font-semibold">
-                {stockStatusUnknown
+                {stockInFlight
+                  ? "Adding stock…"
+                  : stockStatusUnknown
                   ? "Stock status unknown"
                   : committing
                     ? "Adding stock…"
@@ -4331,7 +4335,7 @@ function PurchaseInvoiceEditor({
                       {activeInvoice.distributorName}
                     </p>
                   </div>
-                  <ReviewStatus tone={stockStatusUnknown ? "warning" : purchaseInvoiceReviewTone(activeInvoice)}>{(stockStatusUnknown ? "Stock status unknown" : purchaseInvoiceStatusLabel(activeInvoice))}</ReviewStatus>
+                  <ReviewStatus tone={stockInFlight ? "neutral" : stockStatusUnknown ? "warning" : purchaseInvoiceReviewTone(activeInvoice)}>{(stockInFlight ? "Adding stock…" : stockStatusUnknown ? "Stock status unknown" : purchaseInvoiceStatusLabel(activeInvoice))}</ReviewStatus>
                 </div>
                 {activeInvoice.status === "STOCK_COMMITTED" ? (
                   <p className="text-sm">
@@ -4344,7 +4348,9 @@ function PurchaseInvoiceEditor({
                 ) : (
                   <>
                     <p className="text-sm font-medium empty:hidden">
-                      {stockStatusUnknown
+                      {stockInFlight
+                        ? ""
+                        : stockStatusUnknown
                         ? "The request was interrupted. Refresh stock status to confirm the saved outcome before continuing."
                         : activeInvoice.status === "REVIEWED"
                           ? linkedReceipt
