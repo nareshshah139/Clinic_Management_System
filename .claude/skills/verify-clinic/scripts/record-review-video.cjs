@@ -112,6 +112,49 @@ async function glide(page, handle, to, ms) {
     await add.click();
     await page.getByText(/^Stock added$/).first().waitFor({ timeout: 60000 });
     outcome = "Stock added";
+  } else if (await page.getByRole("region", { name: "Suggested products" }).isVisible().catch(() => false)) {
+    const products = page.getByRole("region", { name: "Suggested products" });
+    await products.scrollIntoViewIfNeeded();
+    await caption(page, `${label}: products have a panel; tick each one`);
+    await page.waitForTimeout(2000);
+    const boxes = products.getByRole("checkbox");
+    for (let i = 0; i < await boxes.count(); i++) if (!(await boxes.nth(i).isChecked())) { await page.waitForTimeout(600); await boxes.nth(i).click(); }
+    await products.getByRole("button", { name: /^Use (all )?\d+ suggested products?$/ }).click();
+    await page.getByText(/lines? uses? (its|their) suggested product/).waitFor();
+    let typed = 0;
+    const type = async (locator, value, why) => {
+      await caption(page, `${label}: ${why}`);
+      if (!(await locator.isVisible())) await locator.locator("xpath=ancestor::details[1]/summary").click();
+      await locator.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(800);
+      await locator.click();
+      await locator.fill(value);
+      typed += 1;
+    };
+    await type(page.locator(`[id="${bill.lines[0].localId}-batch"]`), `${bill.lines[0].batchNumber}0`, "type the batch from the bill");
+    await type(page.locator(`[id="${bill.lines[1].localId}-mrp"]`), "160", "type the MRP from the bill");
+    await type(page.locator("#goods-date"), bill.header.invoiceDate, "type the received date");
+    await type(page.locator("#rounding"), "0.4", "work out and type the round-off");
+    await caption(page, `${label}: pick the saved supplier`);
+    const supplier = page.getByLabel("Saved supplier");
+    await supplier.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(800);
+    await supplier.click();
+    const option = await supplier.evaluate((el) => [...el.options].find((o) => /Sri Sai Pharma Distributors/.test(o.text))?.value);
+    await supplier.selectOption(option);
+    const add = page.getByRole("button", { name: "Confirm reviewed values & add stock" });
+    for (let waited = 0; !(await add.isEnabled()); waited += 500) {
+      if (waited > 30000) {
+        await page.screenshot({ path: path.join(out, `${label.toLowerCase()}-blocked.png`) });
+        throw new Error(`Add stock stayed disabled after the manual fixes: ${await page.locator("#purchase-posting-guidance").innerText().catch(() => "")}`);
+      }
+      await page.waitForTimeout(500);
+    }
+    await caption(page, `${label}: add stock`);
+    await page.waitForTimeout(1200);
+    await add.click();
+    await page.getByText(/^Stock added$/).first().waitFor({ timeout: 60000 });
+    outcome = `Stock added after typing ${typed} fields`;
   } else {
     await caption(page, `${label}: search for the bill's product name`);
     const search = page.getByLabel(/Search saved products/).first();
