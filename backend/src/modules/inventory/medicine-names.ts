@@ -125,6 +125,8 @@ export function medicineNameProblems(fields: MedicineNameFields & { type?: strin
   return problems;
 }
 
+export const PACK_SIZE = /(?<![\w./])\d+\s*(?:['’]s\b|s\b(?=[\s,|]*$))/gi;
+
 /**
  * Cleans a saved prescription line for printing: removes a leading catalogue code, pack sizes and
  * dispensing notes, then writes it in title case. It never changes the strength or the words of the name.
@@ -135,7 +137,7 @@ export function printedMedicineName(drugName: unknown): string {
       .replace(/^\s*\d[\d ]*\|\s*/, '')
       .replace(/^\s*\d{1,4}\s+(?=[A-Za-z][A-Za-z-]{2,})/, '')
       .replace(/\s*\((?:loose\s+[a-z]+|pc|pcs|strip|strips)\)/gi, ' ')
-      .replace(/(?<![\w./])\d+\s*['’]?s\b/gi, ' ')
+      .replace(PACK_SIZE, ' ')
       .replace(/(?<![\w./])\d+\s*[x×]\s*\d+\b/gi, ' ')
       .replace(/(?<![\w./])\d+(?:\.\d+)?\s*(?:ml|gm)\b/gi, ' ')
       .replace(/[\s,|]+$/, ''),
