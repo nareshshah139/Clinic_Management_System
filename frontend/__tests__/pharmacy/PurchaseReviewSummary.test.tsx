@@ -28,7 +28,7 @@ it.each([0.01, -0.01, 0.04, -0.04, 1, -1])(
     const status = screen.getByText(/within ₹1.00 tolerance/);
     expect(status.closest("[data-review-state]")).toHaveAttribute("data-review-state", "neutral");
     expect(status).toHaveTextContent(new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(difference));
-    expect(screen.getByText("You can proceed with review. Other checks still apply.")).toBeVisible();
+    expect(screen.queryByText(/You can proceed/)).not.toBeInTheDocument();
     expect(screen.getByText("2 checks left")).toBeVisible();
     expect(screen.queryByText("Totals match")).not.toBeInTheDocument();
     expect(screen.queryByText(/Verified|Add stock complete/)).not.toBeInTheDocument();

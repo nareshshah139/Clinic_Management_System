@@ -28,8 +28,7 @@ const money = (value: number) =>
  * @cc [owner:nareshshah139,label:product] invoice-total-tolerance
  * Nonzero differences up to and including INR 1 MUST show their amount and tolerance as
  * informational, not as an error or human verification. Larger differences MUST request correction.
- * Proceed guidance applies only to this comparison and MUST be absent for posted, cancelled or
- * unknown outcomes; other invoice checks and final approval remain required.
+ * Other invoice checks and final approval remain required whatever the difference.
  */
 export function PurchaseReviewSummary({
   hasContent,
@@ -152,11 +151,6 @@ export function PurchaseReviewSummary({
                       ? `${money(difference)} — within ${money(reconciliationTolerance)} tolerance`
                       : `${money(difference)} — check amounts`}
               </ReviewStatus>
-              {withinTolerance && difference !== 0 && !paused && !committed && (
-                <p className="mt-1 text-muted-foreground">
-                  You can proceed with review. Other checks still apply.
-                </p>
-              )}
             </dd>
           </div>
         </dl>

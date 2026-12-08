@@ -2771,9 +2771,7 @@ function PurchaseInvoiceEditor({
     setServerDraft(saved);
     draftRequestKey.current = saved.requestKey;
     setShowIntakeHome(false);
-    setNotice(
-      "Restored the saved invoice intake. Complete the highlighted checks before adding stock.",
-    );
+    setNotice("Restored the saved intake.");
   };
   useEffect(() => {
     if (!access.read || !recoveryReady) return;
@@ -4417,7 +4415,7 @@ function PurchaseInvoiceEditor({
                 <details
                   hidden={savedFormLocked}
                   className="rounded-lg border p-4"
-                  open={showIntakeHome || !editingSelectedInvoice}
+                  open={showIntakeHome || (!editingSelectedInvoice && !hasDraftContent && !manualEntry)}
                 >
                   <summary className="cursor-pointer text-sm font-medium">
                     {editingSelectedInvoice && !showIntakeHome
@@ -4477,44 +4475,44 @@ function PurchaseInvoiceEditor({
                         </details>}
                       </div>
                     </div>
-
-                    {sourceDocument && !showIntakeHome && (
-                      <div className="rounded-md border p-3 text-sm">
-                        <p className="mb-1 font-medium">Original file saved</p>
-                        {access.read && (
-                          <OriginalDocumentLink document={sourceDocument} />
-                        )}
-                      </div>
-                    )}
-                    {ocrSummary && !showIntakeHome && (
-                      <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
-                        <span className="font-medium">
-                          {ocrSummary.fileName || "Invoice"}
-                        </span>
-                        <span className="text-muted-foreground">
-                          {" "}
-                          extracted from {ocrSummary.includedPageCount || 1}
-                          {ocrSummary.pageCount &&
-                          ocrSummary.pageCount !== ocrSummary.includedPageCount
-                            ? ` of ${ocrSummary.pageCount}`
-                            : ""}{" "}
-                          page
-                          {(ocrSummary.includedPageCount || 1) === 1 ? "" : "s"}
-                          .
-                        </span>
-                        {currentHeaderFlags.length ? (
-                          <div className="mt-2 flex flex-wrap gap-2">
-                            {currentHeaderFlags.map((flag) => (
-                              <Badge key={flag} variant="destructive">
-                                {flag.replaceAll("_", " ")}
-                              </Badge>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-                    )}
                   </div>
                 </details>
+
+                {sourceDocument && !showIntakeHome && !savedFormLocked && (
+                  <div className="rounded-md border p-3 text-sm">
+                    <p className="mb-1 font-medium">Original file saved</p>
+                    {access.read && (
+                      <OriginalDocumentLink document={sourceDocument} />
+                    )}
+                  </div>
+                )}
+                {ocrSummary && !showIntakeHome && !savedFormLocked && (
+                  <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+                    <span className="font-medium">
+                      {ocrSummary.fileName || "Invoice"}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {" "}
+                      extracted from {ocrSummary.includedPageCount || 1}
+                      {ocrSummary.pageCount &&
+                      ocrSummary.pageCount !== ocrSummary.includedPageCount
+                        ? ` of ${ocrSummary.pageCount}`
+                        : ""}{" "}
+                      page
+                      {(ocrSummary.includedPageCount || 1) === 1 ? "" : "s"}
+                      .
+                    </span>
+                    {currentHeaderFlags.length ? (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {currentHeaderFlags.map((flag) => (
+                          <Badge key={flag} variant="destructive">
+                            {flag.replaceAll("_", " ")}
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                )}
 
                 {showIntakeHome && recentInvoices}
 
@@ -5527,10 +5525,7 @@ function ReportedAmountsEditor({
       <summary className="cursor-pointer text-sm font-medium">
         Amounts read from invoice
       </summary>
-      <p className="my-3 text-xs text-muted-foreground">
-        Check these amounts against the invoice and correct any reading errors.
-      </p>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
         {fields.map(([key, label]) => (
           <Field
             key={key}
