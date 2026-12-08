@@ -123,7 +123,6 @@ export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canE
 
   return <section aria-labelledby="purchase-supplier-title" className="space-y-3 border-b pb-4">
     <h5 id="purchase-supplier-title" className="font-semibold">Supplier</h5>
-    <p className="text-sm text-muted-foreground">Match the supplier by name and GSTIN, or save verified details here.</p>
     <div className="grid gap-3 md:grid-cols-2">
       <div><div className="flex items-center"><Label htmlFor="distributor-name">Distributor</Label><SourceFieldLink id="distributor-name" label="Distributor"/><PurchaseFieldStatus id="distributor-name"/></div><Input id="distributor-name" className={nameTone ? reviewColors[nameTone] : undefined} aria-invalid={nameTone === 'error' || undefined} aria-describedby={nameTone ? 'distributor-name-review-state' : undefined} value={name} disabled={locked} onChange={event => onChange(event.target.value, gstNumber)} /></div>
       <div><div className="flex items-center"><Label htmlFor="distributor-gstin">GSTIN</Label><SourceFieldLink id="distributor-gstin" label="GSTIN"/><PurchaseFieldStatus id="distributor-gstin"/></div><Input id="distributor-gstin" className={gstinTone ? reviewColors[gstinTone] : undefined} aria-invalid={gstinTone === 'error' || undefined} aria-describedby={gstinTone ? 'distributor-gstin-review-state' : undefined} value={gstNumber} disabled={locked} onChange={event => onChange(name, event.target.value.toUpperCase())} placeholder="36ABCDE1234F1Z5" /></div>
@@ -168,7 +167,6 @@ export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canE
     </div>}
     {!readOnly && !canSave && <p className="text-sm text-muted-foreground">Your permissions allow invoice entry but not saving suppliers. A staff member with supplier creation permission can save it here.</p>}
     {readOnly && onEdit && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onEdit}>Edit supplier details</Button>}
-    {matches.length !== 1 && differentGstins.length === 0 && !loading && !loadError && <p className="text-sm text-muted-foreground">You can also continue without saving a supplier: verify these details, resolve the other checks, then confirm your review and choose Save &amp; Process.</p>}
     {message && <p role="status"><ReviewStatus tone="success">{message}</ReviewStatus></p>}
     {error && <p role="alert"><ReviewStatus tone="error">{error}</ReviewStatus></p>}
   </section>;

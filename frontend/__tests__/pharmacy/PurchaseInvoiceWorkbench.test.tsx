@@ -964,7 +964,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(screen.queryByText(/LOW|36.79/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create new item' })).toHaveClass('bg-primary');
     fireEvent.change(screen.getByLabelText('Product kind'), { target: { value: 'COSMETIC' } });
-    fireEvent.change(screen.getByLabelText('Search saved products manually'), { target: { value: 'Abzorb' } });
+    fireEvent.change(screen.getByLabelText('Search saved products'), { target: { value: 'Abzorb' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Match Abzorb 1% Cream' }));
     const comparison = await screen.findByRole('region', { name: 'Compare products' });
     expect(within(comparison).getByText('Moisturex Hydra Gel Cream')).toBeVisible();
@@ -1096,7 +1096,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Fix products on this invoice' }));
     expect(await screen.findByText('Create new item', { selector: 'summary' })).toBeVisible();
-    expect(screen.getByLabelText('Search saved products manually')).toBeVisible();
+    expect(screen.getByLabelText('Search saved products')).toBeVisible();
     fireEvent.change(screen.getByLabelText('Product'), { target: { value: 'Corrected tablet' } });
     await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenLastCalledWith({ items: [expect.objectContaining({ productName: 'Corrected tablet', batchNumber: 'AZT2401', quantityPurchased: 1, taxableAmount: 100 })], supplierGstin: '36ABCDE1234F1Z5' }));
     expect(api.confirmPharmacyPurchaseMaster).not.toHaveBeenCalled();
@@ -1117,7 +1117,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(await screen.findByText('Create new item', { selector: 'summary' })).toBeVisible();
     expect(api.reopenPharmacyPurchaseInvoiceReview).toHaveBeenCalledWith('pinv-1', draftInvoice.updatedAt, 'Correct product identity against invoice');
     expect(screen.getByLabelText('Product')).toBeEnabled();
-    expect(screen.getByLabelText('Search saved products manually')).toBeVisible();
+    expect(screen.getByLabelText('Search saved products')).toBeVisible();
     expect(screen.queryByRole('checkbox', { name: /I verified the invoice/ })).not.toBeInTheDocument();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
     expect(api.createPharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();

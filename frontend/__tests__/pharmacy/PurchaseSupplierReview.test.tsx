@@ -64,12 +64,11 @@ it('distinguishes list failure from an empty directory and supports retry', asyn
   expect(api.get).toHaveBeenCalledTimes(2);
 });
 
-it('keeps supplier creation unavailable without permission and explains the manual route', async () => {
+it('keeps supplier creation unavailable without permission', async () => {
   render(<PurchaseSupplierReview {...props()} canSave={false} />);
   await screen.findByText(/directory is empty/);
   expect(screen.queryByRole('button', { name: 'Save verified supplier' })).not.toBeInTheDocument();
   expect(screen.getByText(/Your permissions allow invoice entry but not saving suppliers/)).toBeVisible();
-  expect(screen.getByText(/continue without saving a supplier/)).toBeVisible();
 });
 
 it('keeps values and verification on a failed save so an idempotent retry is available', async () => {

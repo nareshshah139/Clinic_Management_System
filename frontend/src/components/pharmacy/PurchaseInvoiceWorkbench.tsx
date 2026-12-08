@@ -3527,8 +3527,8 @@ function PurchaseInvoiceEditor({
       {agreedTerms.supplier && <AgreedTermsPanel supplierName={agreedTerms.supplier.name} terms={agreedTerms.terms} />}
       {editingChecks && (
         <>
-          <PurchaseOcrChecklist flags={currentHeaderFlags} checked={checkedOcr.header} values={header} />
-          {lines.map((line, index) => <PurchaseOcrChecklist key={line.localId} flags={currentLineFlags[index]} checked={checkedOcr[line.localId]} lineIndex={index} lineId={line.localId} values={line} />)}
+          <PurchaseOcrChecklist flags={currentHeaderFlags} values={header} />
+          {lines.map((line, index) => <PurchaseOcrChecklist key={line.localId} flags={currentLineFlags[index]} lineIndex={index} lineId={line.localId} values={line} />)}
         </>
       )}
       {correctionIssues.length > 0 && (
@@ -4172,9 +4172,9 @@ function PurchaseInvoiceEditor({
             >
               Scan or enter bill
             </h3>
-            <p className="text-sm text-muted-foreground">
+            {showIntakeHome && <p className="text-sm text-muted-foreground">
               Upload every page. Check the reading. Add stock when ready.
-            </p>
+            </p>}
           </div>
           <div hidden={!hasDraftContent && !manualEntry} className="flex flex-wrap gap-2">
             <Button
@@ -4602,10 +4602,6 @@ function PurchaseInvoiceEditor({
                           <Truck className="h-5 w-5" />
                           Distributor Bill
                         </CardTitle>
-                        <CardDescription>
-                          Review extracted values or enter the distributor bill
-                          manually.
-                        </CardDescription>
                       </CardHeader>
                       <CardContent className="space-y-5">
                         {headerFlags && (
@@ -4892,11 +4888,6 @@ function PurchaseInvoiceEditor({
                               <FileSearch className="h-5 w-5" />
                               Product matching and details
                             </CardTitle>
-                            <CardDescription>
-                              Match each invoice line to the correct saved
-                              product and pack before adding stock.
-                              Manufacturer is optional.
-                            </CardDescription>
                           </CardHeader>
                           <CardContent className="space-y-3">
                             {masterMatches.map((match) => {
@@ -5345,14 +5336,16 @@ function PurchaseInvoiceEditor({
                             }
                           />
                         </div>
-                        <p className="text-sm text-muted-foreground">
-                          Quantities count each line’s declared stock units,
-                          including free units, without multiplying by pack
-                          contents. Margin is a percentage of sales at each
-                          unit’s MRP before selling discounts: GST is excluded
-                          from sales and purchase cost; TCS and rounding are
-                          excluded. Missing MRP makes margin unknown.
-                        </p>
+                        <div className="flex justify-end">
+                          <PurchaseHelp label="Quantities and margin">
+                            Quantities count each line’s declared stock units,
+                            including free units, without multiplying by pack
+                            contents. Margin is a percentage of sales at each
+                            unit’s MRP before selling discounts: GST is excluded
+                            from sales and purchase cost; TCS and rounding are
+                            excluded. Missing MRP makes margin unknown.
+                          </PurchaseHelp>
+                        </div>
                         <ReportedAmountsEditor
                           id="invoice"
                           values={originalAmounts}
@@ -5612,8 +5605,6 @@ function ReportedAmountsEditor({
       </summary>
       <p className="my-3 text-xs text-muted-foreground">
         Check these amounts against the invoice and correct any reading errors.
-        Printed amounts stay unchanged when quantities, rates or taxes change.
-        Correct these fields only against the original invoice.
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {fields.map(([key, label]) => (

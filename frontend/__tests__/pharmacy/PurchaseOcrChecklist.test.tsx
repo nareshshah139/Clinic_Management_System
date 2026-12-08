@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { PurchaseOcrChecklist } from '@/components/pharmacy/PurchaseOcrChecklist';
 import { confirmPurchaseChecks, pendingPurchaseOcrFlags } from '@/components/pharmacy/PurchaseFieldReview';
 import { uniquePurchaseReviewIssues, groupPurchaseOcrFlags } from '@/lib/purchase-invoice-review';
@@ -90,11 +90,13 @@ it.each([['1', '2020'], ['12', '2100']])('allows valid expiry boundary %s/%s to 
   expect(confirmPurchaseChecks(['uncertain_expiry'], { expiryMonth, expiryYear }).flags).toEqual([]);
 });
 
-it('tells a valid uncertain value how it is settled, and gives an invalid one only its correction route', () => {
+it('marks a valid uncertain value as a warning and an invalid one as an error, each with its correction route', () => {
   render(<PurchaseOcrChecklist flags={['independent_read_disagrees_invoiceNumber', 'independent_read_disagrees_distributorGstin']} values={{ invoiceNumber: 'LSS7809', distributorGstin: 'UNREADABLE' }} />);
   const [invoice, gstin] = screen.getAllByRole('listitem');
-  expect(invoice).toHaveTextContent('Correct it if wrong, or confirm the invoice if it is right.');
-  expect(gstin).not.toHaveTextContent('confirm the invoice');
+  expect(invoice).toHaveAttribute('data-review-state', 'warning');
+  expect(gstin).toHaveAttribute('data-review-state', 'error');
+  expect(within(invoice).getByRole('link', { name: /^Edit/ })).toBeInTheDocument();
+  expect(within(gstin).getByRole('link', { name: /^Edit/ })).toBeInTheDocument();
 });
 
 it('directs the wrong document to the correct invoice upload without confirming it', () => {
@@ -113,7 +115,6 @@ describe('GST rate taken from the bill total', () => {
     render(<PurchaseOcrChecklist flags={[flag]} values={values} />);
     const check = screen.getByRole('listitem');
     expect(check).toHaveTextContent('The GST rate was taken from the bill total, not read from each product.');
-    expect(check).toHaveTextContent('Correct it if wrong, or confirm the invoice if it is right.');
     expect(check).toHaveAttribute('data-review-state', 'warning');
     expect(screen.getByRole('link', { name: 'Edit GST rates' })).toHaveAttribute('href', '#purchase-line-items');
   });

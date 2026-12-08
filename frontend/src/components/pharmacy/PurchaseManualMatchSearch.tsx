@@ -37,7 +37,7 @@ export function PurchaseManualMatchSearch({ lineNumber, disabled, onSelect }: {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [query]);
   return <section className="mt-4 space-y-2 border-t pt-3" aria-label={`Manual product matching for line ${lineNumber}`}>
-    <label htmlFor={`purchase-product-search-${lineNumber}`} className="text-sm font-medium">Search saved products manually</label>
+    <label htmlFor={`purchase-product-search-${lineNumber}`} className="text-sm font-medium">Search saved products</label>
     <Input id={`purchase-product-search-${lineNumber}`} value={query} disabled={disabled} placeholder="Search by product name" onChange={event => {
       setQuery(event.target.value); setResults([]); setError(''); setSearching(!!event.target.value.trim());
     }} />
