@@ -7,7 +7,7 @@ import { focusPurchaseField, groupPurchaseOcrFlags, purchaseBlockingIssues, purc
 /**
  * @cc [owner:nareshshah139,label:product] ocr-check-color-evidence
  * Invalid or upload-only values MUST retain their correction route. Valid uncertainty is confirmed
- * by the final whole-invoice action; only explicit corrections with matching dependencies appear checked.
+ * by the final whole-invoice action; a value checked with matching dependencies leaves the list.
  */
 export function PurchaseOcrChecklist({ flags, lineIndex, lineId, values }: {
   flags: string[]; lineIndex?: number; lineId?: string; values: Record<string, string>;
