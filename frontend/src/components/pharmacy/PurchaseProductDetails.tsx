@@ -35,11 +35,12 @@ const kindDefaults = (kind: ProductKind) => ({ category: kind === 'COSMETIC' ? '
  * Failed saves MUST retain entered values. A null save outcome denotes an obsolete editor request
  * and MUST NOT display success or error feedback. The form MUST never submit an invoice or stock action.
  */
-export function PurchaseProductDetails({ id, product, invoiceKind, disabled, onSave, createLabel = 'Save new product', onKindChange, missingFields = [], saveLabel, savedMessage = 'Product details saved.' }: {
+export function PurchaseProductDetails({ id, product, invoiceKind, disabled, saveDisabled = false, onSave, createLabel = 'Save new product', onKindChange, missingFields = [], saveLabel, savedMessage = 'Product details saved.' }: {
   id: string;
   product?: CatalogProduct;
   invoiceKind?: ProductKind;
   disabled: boolean;
+  saveDisabled?: boolean;
   createLabel?: string;
   saveLabel?: string;
   savedMessage?: string;
@@ -61,7 +62,7 @@ export function PurchaseProductDetails({ id, product, invoiceKind, disabled, onS
   const validValue = (value: string) => !!value.trim() && !/^(?:review\b.*|unknown|unspecified|uncategorized|not specified|not available|n\/?a|none|[-?]+)$/i.test(value.trim());
   const ready = !!kind && (!medicine || Object.values(fields).every(validValue) && prescription !== '');
   const save = async () => {
-    if (!ready || disabled || lock.current) return;
+    if (!ready || disabled || saveDisabled || lock.current) return;
     lock.current = true; setSaving(true); setError(''); setSaved(false);
     try {
       const message = await onSave({ ...fields, productKind: kind as PurchaseProductCatalog['productKind'], requiresPrescription: medicine ? prescription === 'true' : false });
@@ -101,7 +102,7 @@ export function PurchaseProductDetails({ id, product, invoiceKind, disabled, onS
         </div>}
       </>}
       {!ready && <p className="text-muted-foreground">{!kind ? 'Choose a product kind to continue.' : 'Enter the required medicine details and prescription requirement. Placeholder values cannot be used.'}</p>}
-      <Button type="button" disabled={!ready || saved} onClick={save}>{saving ? 'Saving product…' : product ? saveLabel || 'Save product details' : createLabel}</Button>
+      <Button type="button" disabled={!ready || saved || saveDisabled} onClick={save}>{saving ? 'Saving product…' : product ? saveLabel || 'Save product details' : createLabel}</Button>
     </fieldset>
     {error && <p role="alert" className="text-destructive">{error}</p>}
     {saved && <p role="status">{savedMessage}</p>}

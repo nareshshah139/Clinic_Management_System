@@ -418,7 +418,8 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   }, 20000);
 
-  it('keeps the invoice product kind choice usable while the automatic product check runs', async () => {
+  it('keeps the product kind choice usable while the automatic product check runs', async () => {
+    mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true } as typeof mockPurchaseAccess;
     renderSavedInvoice(cosgloInvoice);
     await editSelectedInvoice();
     await reviewConfirmation();
@@ -427,7 +428,8 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.suggestPharmacyPurchaseMasterMatches.mockImplementation((request: any) => new Promise(resolve => { releases.push(() => resolve(checkWith(request))); }));
     const checksBefore = api.suggestPharmacyPurchaseMasterMatches.mock.calls.length;
     const user = userEvent.setup();
-    const kind = await screen.findByLabelText('Invoice product kind');
+    await user.click(await screen.findByText('Create new item', { selector: 'summary' }));
+    const kind = within(screen.getByRole('region', { name: 'New product details' })).getByLabelText('Product kind');
     await user.selectOptions(kind, 'MEDICINE');
     await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenCalledTimes(checksBefore + 1));
     expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
@@ -436,32 +438,6 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(kind).toHaveValue('COSMETIC');
     await act(async () => { releases.splice(0).forEach(release => release()); });
     await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenCalledTimes(checksBefore + 2));
-    await act(async () => { releases.splice(0).forEach(release => release()); });
-  }, 20000);
-
-  it('lets a corrected invoice name be typed in one go without rechecking the bill until it is applied', async () => {
-    renderSavedInvoice(cosgloInvoice);
-    await editSelectedInvoice();
-    await reviewConfirmation();
-    const checkWith = api.suggestPharmacyPurchaseMasterMatches.getMockImplementation()!;
-    const releases: Array<() => void> = [];
-    api.suggestPharmacyPurchaseMasterMatches.mockImplementation((request: any) => new Promise(resolve => { releases.push(() => resolve(checkWith(request))); }));
-    const checksBefore = api.suggestPharmacyPurchaseMasterMatches.mock.calls.length;
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Correct invoice name' }));
-    const name = screen.getByLabelText('Corrected name for line 1');
-    await user.click(name);
-    await user.keyboard('A');
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)); });
-    expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenCalledTimes(checksBefore);
-    expect(name).toBeEnabled();
-    expect(name).toHaveFocus();
-    await user.keyboard('bc');
-    expect(name).toHaveValue('Cosglo New CreamAbc');
-    expect(screen.getByLabelText('Product')).toHaveValue('Cosglo New Cream');
-    await user.click(screen.getByRole('button', { name: 'Apply name' }));
-    expect(screen.getByLabelText('Product')).toHaveValue('Cosglo New CreamAbc');
-    await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenCalledTimes(checksBefore + 1));
     await act(async () => { releases.splice(0).forEach(release => release()); });
   }, 20000);
 
@@ -833,12 +809,11 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({matches:[{lineIndex:0,ocr:{},candidates:[{drug,score:50,confidence:'LOW'}],recommendedAction:'REVIEW_MATCHES'}]});
     api.confirmPharmacyPurchaseMaster.mockRejectedValue(Object.assign(new Error('Different products'),{status:409,body:{code:'PURCHASE_PRODUCT_MISMATCH',mismatches:['Names differ']}}));
     renderSavedInvoice({...draftInvoice,items:[...draftInvoice.items,{...draftInvoice.items[0],id:'line-2',lineNumber:2}]}); await editSelectedInvoice();
-    fireEvent.click(screen.getByRole('button',{name:'Refresh Matches'}));
     fireEvent.click(await screen.findByRole('button',{name:'Confirm Match'}));
     await screen.findByRole('button',{name:'Confirm this match'});
     if(action==='edit') fireEvent.change(screen.getAllByLabelText('Product')[0],{target:{value:'Corrected cream'}});
     else if(action==='remove') fireEvent.click(screen.getByRole('button',{name:'Remove line 1'}));
-    else fireEvent.click(screen.getByRole('button',{name:'Refresh Matches'}));
+    else fireEvent.click(screen.getByRole('button',{name:'Retry product check'}));
     expect(screen.queryByRole('button',{name:'Confirm this match'})).not.toBeInTheDocument();
     expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledTimes(1);
   });
@@ -985,13 +960,12 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.confirmPharmacyPurchaseMaster.mockRejectedValueOnce(mismatch).mockResolvedValueOnce({ action: 'MATCH_EXISTING', drug, linePatch: { productName: drug.name } });
     window.confirm = jest.fn(() => acknowledge);
     renderSavedInvoice(invoice); await editSelectedInvoice();
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh Matches' }));
     expect(await screen.findByText('Not in inventory')).toBeInTheDocument();
     expect(screen.queryByText('Abzorb 1% Cream')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Confirm Match' })).not.toBeInTheDocument();
     expect(screen.queryByText(/LOW|36.79/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create new item' })).toHaveClass('bg-primary');
-    fireEvent.change(screen.getByLabelText('Invoice product kind'), { target: { value: 'COSMETIC' } });
+    fireEvent.change(screen.getByLabelText('Product kind'), { target: { value: 'COSMETIC' } });
     fireEvent.change(screen.getByLabelText('Search saved products manually'), { target: { value: 'Abzorb' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Match Abzorb 1% Cream' }));
     const comparison = await screen.findByRole('region', { name: 'Compare products' });
@@ -1123,11 +1097,9 @@ describe('PurchaseInvoiceWorkbench', () => {
     await reviewConfirmation();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Fix products on this invoice' }));
-    expect(await screen.findByRole('button', { name: 'Create new item' })).toBeVisible();
+    expect(await screen.findByText('Create new item', { selector: 'summary' })).toBeVisible();
     expect(screen.getByLabelText('Search saved products manually')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Correct invoice name' }));
-    fireEvent.change(screen.getByLabelText('Corrected name for line 1'), { target: { value: 'Corrected tablet' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply name' }));
+    fireEvent.change(screen.getByLabelText('Product'), { target: { value: 'Corrected tablet' } });
     await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenLastCalledWith({ items: [expect.objectContaining({ productName: 'Corrected tablet', batchNumber: 'AZT2401', quantityPurchased: 1, taxableAmount: 100 })], supplierGstin: '36ABCDE1234F1Z5' }));
     expect(api.confirmPharmacyPurchaseMaster).not.toHaveBeenCalled();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
@@ -1144,9 +1116,9 @@ describe('PurchaseInvoiceWorkbench', () => {
     renderSavedInvoice({ ...draftInvoice, status: 'REVIEWED' });
     fireEvent.change(await screen.findByLabelText('Reason to reopen review'), { target: { value: 'Correct product identity against invoice' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Reopen review and fix products' }));
-    expect(await screen.findByRole('button', { name: 'Create new item' })).toBeVisible();
+    expect(await screen.findByText('Create new item', { selector: 'summary' })).toBeVisible();
     expect(api.reopenPharmacyPurchaseInvoiceReview).toHaveBeenCalledWith('pinv-1', draftInvoice.updatedAt, 'Correct product identity against invoice');
-    expect(screen.getByRole('button', { name: 'Correct invoice name' })).toBeVisible();
+    expect(screen.getByLabelText('Product')).toBeEnabled();
     expect(screen.getByLabelText('Search saved products manually')).toBeVisible();
     expect(screen.queryByRole('checkbox', { name: /I verified the invoice/ })).not.toBeInTheDocument();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
@@ -1198,26 +1170,24 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({ matches: [{ lineIndex: 0, ocr: {}, candidates: [], recommendedAction: 'CREATE_NEW' }] });
     api.confirmPharmacyPurchaseMaster.mockResolvedValue({ action: 'CREATE_NEW', drug: { id: 'cosmetic', name: 'Example cosmetic', productKind: 'COSMETIC', requiresPrescription: false, catalogIssues: [] }, linePatch: {} });
     renderSavedInvoice(draftInvoice); await editSelectedInvoice();
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh Matches' }));
-    fireEvent.change(await screen.findByLabelText('Product kind'), { target: { value: 'COSMETIC' } });
-    expect(screen.getByLabelText('Invoice product kind')).toHaveValue('COSMETIC');
+    fireEvent.click(await screen.findByText('Create new item', { selector: 'summary' }));
+    fireEvent.change(screen.getByLabelText('Product kind'), { target: { value: 'COSMETIC' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create new item' }));
     await waitFor(() => expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledWith(expect.objectContaining({ action: 'CREATE_NEW', catalog: { productKind: 'COSMETIC', category: 'Cosmetic', composition1: '', dosageForm: '', strength: '', requiresPrescription: false } })));
-    expect(await screen.findByText('COSMETIC')).toBeInTheDocument();
+    expect(await screen.findByText('Created Example cosmetic')).toBeInTheDocument();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
-  it('starts the new product form from the invoice product kind so staff choose it once', async () => {
+  it('starts the new product form with no kind chosen and blocks creation until staff choose one', async () => {
     mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true } as typeof mockPurchaseAccess;
     api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [draftInvoice] });
     api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({ matches: [{ lineIndex: 0, ocr: {}, candidates: [], recommendedAction: 'CREATE_NEW' }] });
     api.confirmPharmacyPurchaseMaster.mockResolvedValue({ action: 'CREATE_NEW', drug: { id: 'cosmetic', name: 'Example cosmetic', productKind: 'COSMETIC', requiresPrescription: false, catalogIssues: [] }, linePatch: {} });
     renderSavedInvoice(draftInvoice); await editSelectedInvoice();
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh Matches' }));
-    expect(await screen.findByLabelText('Product kind')).toHaveValue('');
+    fireEvent.click(await screen.findByText('Create new item', { selector: 'summary' }));
+    expect(screen.getByLabelText('Product kind')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Create new item' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Invoice product kind'), { target: { value: 'COSMETIC' } });
-    expect(screen.getByLabelText('Product kind')).toHaveValue('COSMETIC');
+    fireEvent.change(screen.getByLabelText('Product kind'), { target: { value: 'COSMETIC' } });
     expect(screen.getByLabelText('Category (required)')).toHaveValue('Cosmetic');
     fireEvent.click(screen.getByRole('button', { name: 'Create new item' }));
     await waitFor(() => expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledWith(expect.objectContaining({ action: 'CREATE_NEW', catalog: { productKind: 'COSMETIC', category: 'Cosmetic', composition1: '', dosageForm: '', strength: '', requiresPrescription: false } })));
@@ -1229,13 +1199,12 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [draftInvoice] });
     api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({ matches: [{ lineIndex: 0, ocr: {}, candidates: [], recommendedAction: 'CREATE_NEW' }] });
     renderSavedInvoice(draftInvoice); await editSelectedInvoice();
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh Matches' }));
-    fireEvent.change(await screen.findByLabelText('Invoice product kind'), { target: { value: 'COSMETIC' } });
+    fireEvent.click(await screen.findByText('Create new item', { selector: 'summary' }));
+    fireEvent.change(screen.getByLabelText('Product kind'), { target: { value: 'COSMETIC' } });
     expect(screen.getByRole('button', { name: 'Create new item' })).toBeEnabled();
     fireEvent.change(screen.getByLabelText('Product kind'), { target: { value: 'CONSUMABLE' } });
-    expect(screen.getByLabelText('Invoice product kind')).toHaveValue('CONSUMABLE');
     expect(screen.getByLabelText('Product kind')).toHaveValue('CONSUMABLE');
-    fireEvent.change(screen.getByLabelText('Invoice product kind'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Product kind'), { target: { value: '' } });
     expect(screen.getByLabelText('Product kind')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Create new item' })).toBeDisabled();
     expect(api.confirmPharmacyPurchaseMaster).not.toHaveBeenCalled();
@@ -1248,7 +1217,6 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({ matches: [{ lineIndex: 0, ocr: {}, candidates: [{ drug, score: 99, confidence: 'HIGH' }], recommendedAction: 'MATCH_EXISTING' }] });
     api.patch.mockResolvedValue({ ...drug, productKind: 'COSMETIC', type: 'cosmetic', category: 'Cosmetic', composition1: null, dosageForm: null, strength: null, requiresPrescription: false, catalogIssues: [] });
     renderSavedInvoice(draftInvoice); await editSelectedInvoice();
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh Matches' }));
     await screen.findByText('Check or correct saved product details');
     if (!editProduct) {
       expect(screen.queryByRole('button', { name: 'Save details and recheck invoice' })).not.toBeInTheDocument();
@@ -1899,7 +1867,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     importAutomatically();
     expect(await screen.findByText(/saved for correction/)).toBeInTheDocument();
     expect(screen.getByText('Check supplier details.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Refresh Matches' })).toBeInTheDocument();
+    expect(screen.getByText('Product matching and details')).toBeInTheDocument();
     saveCurrentInvoice();
     await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledWith('pinv-1', expect.any(Object)));
     expect(api.createPharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
@@ -2338,8 +2306,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(await screen.findByDisplayValue('Apex Distributors')).toBeInTheDocument();
     expect(screen.getByDisplayValue('APX-001')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Azithral 500 Tablet')).toBeInTheDocument();
-    expect(screen.getByText('Saved product')).toBeInTheDocument();
-    expect(screen.getByText('Azithral 500mg Tablet')).toBeInTheDocument();
+    expect(screen.getByText('Azithral 500mg Tablet · Strip of 3 · Alembic Pharmaceuticals')).toBeInTheDocument();
     expect(screen.getByText(/Extracted 1 line item/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Match' }));

@@ -4903,48 +4903,17 @@ function PurchaseInvoiceEditor({
                       !savedFormLocked && (
                         <details open={!catalogueReady || undefined} className="border-y py-2"><summary className="cursor-pointer py-1 text-sm font-medium">Product matching and catalogue details</summary><Card id="purchase-master-matching" tabIndex={-1}>
                           <CardHeader>
-                            <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                              <div>
-                                <CardTitle className="flex items-center gap-2">
-                                  <FileSearch className="h-5 w-5" />
-                                  Product matching and details
-                                </CardTitle>
-                                <CardDescription>
-                                  Match each invoice line to the correct saved
-                                  product and pack before adding stock.
-                                  Manufacturer is optional.
-                                </CardDescription>
-                              </div>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => refreshMasterMatches()}
-                                disabled={
-                                  !access.create ||
-                                  busy ||
-                                  masterRefreshing ||
-                                  masterConfirming !== null
-                                }
-                              >
-                                {masterRefreshing ? (
-                                  <Spinner className="h-4 w-4 mr-2 " />
-                                ) : (
-                                  <RefreshCw className="h-4 w-4 mr-2" />
-                                )}
-                                Refresh Matches
-                              </Button>
-                            </div>
+                            <CardTitle className="flex items-center gap-2">
+                              <FileSearch className="h-5 w-5" />
+                              Product matching and details
+                            </CardTitle>
+                            <CardDescription>
+                              Match each invoice line to the correct saved
+                              product and pack before adding stock.
+                              Manufacturer is optional.
+                            </CardDescription>
                           </CardHeader>
                           <CardContent className="space-y-3">
-                            {masterMatches.length === 0 && (
-                              <p className="text-sm text-muted-foreground">
-                                Choose Refresh Matches to find saved products.
-                                Confirm a match to fill its manufacturer and
-                                pack details, then enter the stock unit (Bottle,
-                                Tube or Strip) if it is still missing.
-                              </p>
-                            )}
                             {masterMatches.map((match) => {
                               if (!access.create) return;
                               const line = lines[match.lineIndex];
@@ -4982,156 +4951,25 @@ function PurchaseInvoiceEditor({
                                     )}
                                   </div>
 
-                                  {line && <PurchaseLineNameCorrection
-                                    key={`name-correction:${line.localId}`}
-                                    lineNumber={match.lineIndex + 1}
-                                    name={line.productName}
-                                    disabled={editsLocked || draftWriteBlocked}
-                                    onCorrect={async (name) => {
-                                      const corrected = lines.map(current => current.localId === line.localId ? { ...current, productName: name } : current);
-                                      updateLine(line.localId, "productName", name);
-                                      setCatalogueIssue(false);
-                                      await refreshMasterMatches(corrected);
-                                      focusProductMatching();
-                                    }}
-                                  />}
-                                  <div className="grid grid-cols-1 gap-3">
-                                    <div className="rounded-md bg-muted/40 p-3">
-                                      <p className="mb-2 text-xs font-medium uppercase text-muted-foreground">
-                                        OCR / Draft Line
+                                  {savedProduct && !status && (
+                                    <div className="rounded-md bg-muted/40 p-3 text-sm">
+                                      <p className="font-medium">
+                                        {[savedProduct.name, savedProduct.packSizeLabel, savedProduct.manufacturerName].filter(Boolean).join(" · ")}
                                       </p>
-                                      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-                                        <Detail
-                                          label="Product"
-                                          value={
-                                            line?.productName ||
-                                            match.ocr?.productName
-                                          }
-                                        />
-                                        <Detail
-                                          label="Manufacturer"
-                                          value={
-                                            line?.manufacturer ||
-                                            match.ocr?.manufacturer
-                                          }
-                                        />
-                                        <Detail
-                                          label="Pack"
-                                          value={
-                                            line?.packSize ||
-                                            match.ocr?.packSize
-                                          }
-                                        />
-                                        <Detail
-                                          label="MRP"
-                                          value={line?.mrp || match.ocr?.mrp}
-                                          currencyValue
-                                        />
-                                        <Detail
-                                          label="Rate"
-                                          value={
-                                            line?.purchaseRate ||
-                                            match.ocr?.purchaseRate
-                                          }
-                                          currencyValue
-                                        />
-                                        <Detail
-                                          label="Batch"
-                                          value={
-                                            line?.batchNumber ||
-                                            match.ocr?.batchNumber
-                                          }
-                                        />
-                                      </dl>
+                                      {best?.reasons?.length ? (
+                                        <div className="mt-3 flex flex-wrap gap-2">
+                                          {best.reasons.map((reason) => (
+                                            <Badge key={reason} variant="outline">
+                                              {reason}
+                                            </Badge>
+                                          ))}
+                                        </div>
+                                      ) : null}
                                     </div>
+                                  )}
 
-                                    <div className="rounded-md bg-muted/40 p-3">
-                                      <p className="mb-2 text-xs font-medium uppercase text-muted-foreground">
-                                        Saved product
-                                      </p>
-                                      {savedProduct ? (
-                                        <>
-                                          <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-                                            <Detail
-                                              label="Product"
-                                              value={savedProduct.name}
-                                            />
-                                            <Detail
-                                              label="Manufacturer"
-                                              value={
-                                                savedProduct.manufacturerName
-                                              }
-                                            />
-                                            <Detail
-                                              label="Pack"
-                                              value={savedProduct.packSizeLabel}
-                                            />
-                                            <Detail
-                                              label="MRP"
-                                              value={savedProduct.price}
-                                              currencyValue
-                                            />
-                                            <Detail
-                                              label="Product kind"
-                                              value={
-                                                savedProduct.productKind ||
-                                                savedProduct.type
-                                              }
-                                            />
-                                            <Detail
-                                              label="Prescription required"
-                                              value={
-                                                savedProduct.requiresPrescription ==
-                                                null
-                                                  ? "Not recorded"
-                                                  : savedProduct.requiresPrescription
-                                                    ? "Yes"
-                                                    : "No"
-                                              }
-                                            />
-                                            <Detail
-                                              label="Composition"
-                                              value={savedProduct.composition1}
-                                            />
-                                            <Detail
-                                              label="Strength"
-                                              value={savedProduct.strength}
-                                            />
-                                          </dl>
-                                          {!status && best?.reasons?.length ? (
-                                            <div className="mt-3 flex flex-wrap gap-2">
-                                              {best.reasons.map((reason) => (
-                                                <Badge
-                                                  key={reason}
-                                                  variant="outline"
-                                                >
-                                                  {reason}
-                                                </Badge>
-                                              ))}
-                                            </div>
-                                          ) : null}
-                                        </>
-                                      ) : (
-                                        <p className="text-sm text-muted-foreground">
-                                          Choose a product kind below and save
-                                          its known details. Clinical fields are
-                                          optional for cosmetics and
-                                          consumables.
-                                        </p>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {!status && <label className="mt-3 block text-sm">
-                                    Invoice product kind
-                                    <NativeSelect className="mt-1 block w-full" value={line?.productKind || ""} disabled={editsLocked} onChange={event => {
-                                      if (line) updateLine(line.localId, "productKind", event.target.value);
-                                    }}>
-                                      <option value="">Not recorded</option><option value="MEDICINE">Medicine</option><option value="COSMETIC">Cosmetic / skin care</option><option value="CONSUMABLE">Other consumable</option>
-                                    </NativeSelect>
-                                  </label>}
-                                  <div className="mt-3 flex flex-col gap-2 md:flex-row md:justify-end">
-                                    {best && !status && (
+                                  {best && !status && (
+                                    <div className="mt-3 flex flex-col gap-2 md:flex-row md:justify-end">
                                       <Button
                                         type="button"
                                         variant="outline"
@@ -5154,8 +4992,8 @@ function PurchaseInvoiceEditor({
                                         )}
                                         Confirm Match
                                       </Button>
-                                    )}
-                                  </div>
+                                    </div>
+                                  )}
                                   {savedProduct && access.catalogDetails && (
                                     <details
                                       className="mt-3"
@@ -5212,57 +5050,27 @@ function PurchaseInvoiceEditor({
                                   )}
                                   {!status &&
                                     (access.catalogDetails ? (
-                                      best ? (
-                                        <details
-                                          className="mt-3"
-                                          open={
-                                            match.recommendedAction ===
-                                              "CREATE_NEW" || undefined
+                                      <details className="mt-3">
+                                        <summary className="cursor-pointer text-sm">
+                                          Create new item
+                                        </summary>
+                                        <PurchaseProductDetails
+                                          id={`product-${match.lineIndex}-new`}
+                                          createLabel="Create new item"
+                                          invoiceKind={line?.productKind || ""}
+                                          onKindChange={kind => { if (line) updateLine(line.localId, "productKind", kind); }}
+                                          disabled={editsLocked}
+                                          saveDisabled={masterRefreshing}
+                                          onSave={(catalog) =>
+                                            confirmMasterLine(
+                                              match,
+                                              "CREATE_NEW",
+                                              undefined,
+                                              catalog,
+                                            )
                                           }
-                                        >
-                                          <summary className="cursor-pointer text-sm">
-                                            This is a different product: create
-                                            a new record
-                                          </summary>
-                                          <PurchaseProductDetails
-                                            id={`product-${match.lineIndex}-new`}
-                                            createLabel="Create new item"
-                                            invoiceKind={line?.productKind || ""}
-                                            onKindChange={kind => { if (line) updateLine(line.localId, "productKind", kind); }}
-                                            disabled={
-                                              busy || masterConfirming !== null
-                                            }
-                                            onSave={(catalog) =>
-                                              confirmMasterLine(
-                                                match,
-                                                "CREATE_NEW",
-                                                undefined,
-                                                catalog,
-                                              )
-                                            }
-                                          />
-                                        </details>
-                                      ) : (
-                                        <div className="mt-3">
-                                          <PurchaseProductDetails
-                                            id={`product-${match.lineIndex}-new`}
-                                            createLabel="Create new item"
-                                            invoiceKind={line?.productKind || ""}
-                                            onKindChange={kind => { if (line) updateLine(line.localId, "productKind", kind); }}
-                                            disabled={
-                                              busy || masterConfirming !== null
-                                            }
-                                            onSave={(catalog) =>
-                                              confirmMasterLine(
-                                                match,
-                                                "CREATE_NEW",
-                                                undefined,
-                                                catalog,
-                                              )
-                                            }
-                                          />
-                                        </div>
-                                      )
+                                        />
+                                      </details>
                                     ) : (
                                       <p className="mt-3 text-sm">
                                         Product creation requires the updated
@@ -5926,59 +5734,6 @@ function SummaryValue({
       >
         {value}
       </p>
-    </div>
-  );
-}
-
-function Detail({
-  label,
-  value,
-  currencyValue,
-}: {
-  label: string;
-  value: unknown;
-  currencyValue?: boolean;
-}) {
-  const hasValue = value !== null && value !== undefined && value !== "";
-  const display =
-    currencyValue && hasValue
-      ? currency.format(numeric(value as string | number))
-      : fieldValue(value);
-  return (
-    <div>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="break-words font-medium">{display}</dd>
-    </div>
-  );
-}
-
-/**
- * @cc [owner:nareshshah139,label:product] invoice-name-correction-explicit
- * Typing or cancelling a name correction MUST leave the invoice untouched; applying a nonblank
- * name MUST change only that invoice line through the parent and MUST NOT rename a catalogue record.
- */
-function PurchaseLineNameCorrection({ lineNumber, name, disabled, onCorrect }: {
-  lineNumber: number;
-  name: string;
-  disabled: boolean;
-  onCorrect: (name: string) => Promise<void>;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(name);
-  if (!editing) return (
-    <Button type="button" variant="outline" size="sm" className="mb-3" disabled={disabled}
-      onClick={() => { setValue(name); setEditing(true); }}>Correct invoice name</Button>
-  );
-  return (
-    <div className="mb-4 space-y-2">
-      <Label htmlFor={`purchase-correct-name-${lineNumber}`}>Corrected name for line {lineNumber}</Label>
-      <p id={`purchase-correct-name-help-${lineNumber}`} className="text-sm text-muted-foreground">Correct the name read from this bill. Existing catalogue names stay unchanged.</p>
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Input data-purchase-local-controls id={`purchase-correct-name-${lineNumber}`} aria-describedby={`purchase-correct-name-help-${lineNumber}`}
-          value={value} disabled={disabled} onChange={event => setValue(event.target.value)} className="min-w-0 flex-1" />
-        <Button type="button" disabled={disabled || !value.trim()} onClick={() => { void onCorrect(value.trim()); setEditing(false); }}>Apply name</Button>
-        <Button type="button" variant="outline" disabled={disabled} onClick={() => setEditing(false)}>Cancel</Button>
-      </div>
     </div>
   );
 }
