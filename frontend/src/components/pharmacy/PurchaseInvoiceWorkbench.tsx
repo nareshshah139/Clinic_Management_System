@@ -39,6 +39,7 @@ import {
   type PurchaseProductCatalog,
 } from "./PurchaseProductDetails";
 import { PurchaseManualMatchSearch } from "./PurchaseManualMatchSearch";
+import { PurchaseSuggestedMatches, type SuggestedMatch } from "./PurchaseSuggestedMatches";
 import { PurchaseSupplierReview } from "./PurchaseSupplierReview";
 import { PurchaseLearnedChips } from "./PurchaseLearnedChip";
 import { isLearnedFlag, parseLearnedCorrections, readLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, flagsAfterUndo, learnedFormKey, undoConflicts, type LearnedCorrection } from "@/lib/purchase-learning";
@@ -319,6 +320,7 @@ type MasterCandidate = {
   reasons?: string[];
   sameName?: boolean;
   differences?: string[];
+  mismatches?: string[];
 };
 
 type MasterMatch = {
@@ -1964,6 +1966,39 @@ function PurchaseInvoiceEditor({
     }
   };
 
+  // One step for every ticked line: the reviewer has already seen each bill name beside its product and differences.
+  const confirmSuggestedMatches = async (lineIndexes: number[]) => {
+    if (!access.create) return;
+    const attempt = captureAttempt();
+    const request = ++matchRequest.current;
+    const chosen = masterMatches.filter(match => lineIndexes.includes(match.lineIndex) && match.candidates[0] && lines[match.lineIndex]);
+    setMasterConfirming("suggested");
+    setNotice(null);
+    setError(null);
+    const failures: string[] = [];
+    const confirmed: { lineIndex: number; response: MasterConfirmationResponse }[] = [];
+    try {
+      // Edits stay locked while these run. Patches apply together afterwards, because each patch starts a new editor generation.
+      for (const match of chosen) {
+        try {
+          confirmed.push({ lineIndex: match.lineIndex, response: await apiClient.confirmPharmacyPurchaseMaster<MasterConfirmationResponse>({
+            action: "MATCH_EXISTING", drugId: match.candidates[0].drug.id, item: linePayload(lines[match.lineIndex]), mismatchAcknowledged: true,
+          }) });
+        } catch (err) {
+          failures.push(`Line ${match.lineIndex + 1}: ${getErrorMessage(err)}`);
+        }
+        if (!attemptCurrent(attempt) || request !== matchRequest.current) return;
+      }
+      for (const { lineIndex, response } of confirmed) applyLinePatch(lineIndex, response.linePatch);
+      setMasterStatuses(current => ({ ...current, ...Object.fromEntries(confirmed.map(({ lineIndex, response }) =>
+        [lineIndex, { action: response.action, drug: response.drug, message: response.message }])) }));
+      setNotice(`${confirmed.length} ${confirmed.length === 1 ? "line uses its" : "lines use their"} suggested product. Stock has not changed.`);
+      if (failures.length) setError(failures.join(" "));
+    } finally {
+      if (attemptCurrent(attempt)) setMasterConfirming(null);
+    }
+  };
+
   /**
    * @cc [owner:nareshshah139,label:product;state] catalogue-save-and-recheck
    * Saving details MUST invalidate approval before PATCH, refresh every occurrence of the saved
@@ -3161,6 +3196,13 @@ function PurchaseInvoiceEditor({
     const match = row.resolution.state === 'missing' ? masterMatches.find(entry => entry.lineIndex === row.lineIndex) : undefined;
     return match ? match.candidates.filter(candidate => candidate.sameName).map(candidate => ({ match, candidate })) : [];
   };
+  const suggestedMatches: SuggestedMatch[] = catalogueBlockers.flatMap(row => {
+    if (row.resolution.state !== 'missing' || masterStatuses[row.lineIndex]) return [];
+    const match = masterMatches.find(entry => entry.lineIndex === row.lineIndex);
+    const candidate = match?.candidates[0];
+    return candidate ? [{ lineIndex: row.lineIndex, billName: row.name, product: candidate.drug,
+      differences: [...new Set([...(candidate.mismatches || []), ...(candidate.differences || [])])] }] : [];
+  });
   const catalogueChecks = stockAdded || activeInvoice?.status === 'CANCELLED' ? 0 : catalogueReady ? 0 : Math.max(1, catalogueBlockers.length);
   const canReview =
     catalogueReady &&
@@ -3435,8 +3477,9 @@ function PurchaseInvoiceEditor({
       </div>
       {catalogueChecks > 0 && <section aria-label="Invoice product checks" className="space-y-3 rounded-md border border-warning-border bg-warning-soft/40 p-4 text-sm">
         <h5 className="font-semibold">{catalogue.state === 'pending' ? 'Checking invoice products…' : 'Products need attention'}</h5>
+        {catalogue.state === 'assessed' && access.create && !savedFormLocked && !draftWriteBlocked && <PurchaseSuggestedMatches key={suggestedMatches.map(row => `${row.lineIndex}:${row.product.name}`).join('|')} rows={suggestedMatches} disabled={busy || masterRefreshing || masterConfirming !== null} onConfirm={lineIndexes => void confirmSuggestedMatches(lineIndexes)} onChooseOther={() => focusPurchaseField('purchase-master-matching')} />}
         {catalogue.state === 'failed' && <p role="alert">{catalogue.productSaved ? 'Product details saved. Invoice check could not finish. Retry the check without saving again.' : 'Invoice products could not be checked. Retry the check before final review.'}</p>}
-        {catalogueBlockers.map(row => <div key={row.localId} className="space-y-2">
+        {catalogueBlockers.filter(row => !suggestedMatches.some(suggested => suggested.lineIndex === row.lineIndex)).map(row => <div key={row.localId} className="space-y-2">
           <p className="font-medium">Line {row.lineIndex + 1} · {row.resolution.state === 'incomplete' ? row.resolution.product.name : row.name}</p>
           {row.resolution.state === 'incomplete' ? <>
             <p>Missing {row.resolution.missingFields.map(field => catalogueFieldLabels[field]).join(', ')}.</p>
