@@ -2797,7 +2797,6 @@ function PurchaseInvoiceEditor({
     setServerDraft(saved);
     draftRequestKey.current = saved.requestKey;
     setShowIntakeHome(false);
-    setNotice("Restored the saved intake.");
   };
   useEffect(() => {
     if (!access.read || !recoveryReady) return;
@@ -3208,6 +3207,7 @@ function PurchaseInvoiceEditor({
     !!access.read &&
     !!access.sourceHighlights &&
     !showIntakeHome;
+  const pagesExcluded = !!ocrSummary?.pageCount && ocrSummary.pageCount !== (ocrSummary.includedPageCount || 1);
   const sourceTargets: SourceTarget[] = [
     ...Object.entries(HEADER_SOURCE_IDS).map(([field, id]) => ({
       id,
@@ -3425,6 +3425,9 @@ function PurchaseInvoiceEditor({
   const checkSession = `${previewDocument?.id || "manual"}:${activeInvoice?.id || "new"}`;
   const checksRemaining = confirmationCount + correctionIssues.length + manualConfidenceLines.length + catalogueChecks;
   const reviewLeft = reviewLeftLabel(shownFixes.length, checksRemaining);
+  const checklistCueTone = Object.values(fieldTones).includes("error") || correctionIssues.some(issue => issue.category !== "historical") ? "error" : confirmationCount || otherReviewIssues.length || !invoiceVerified ? "warning" : "success";
+  const cueRestatesFixes = editingChecks && shownFixes.length > 0 && checksRemaining === 0 && checklistCueTone !== "error";
+  const reviewHelp = <PurchaseHelp label="Review checks">Correct any mistakes against the original. The final action confirms all current valid values together; missing or invalid values still need correction.</PurchaseHelp>;
   const reviewChecklist = (
     <section
       id="purchase-review-checklist"
@@ -3432,15 +3435,18 @@ function PurchaseInvoiceEditor({
       className="space-y-4 border-t pt-4"
     >
       <div>
-        <h4 id="purchase-review-checklist-title" className="font-semibold">
-          Check before adding stock
-        </h4>
-        <div className="mt-1 flex items-center gap-1">
-          <PurchaseStatusCue tone={Object.values(fieldTones).includes("error") || correctionIssues.some(issue => issue.category !== "historical") ? "error" : confirmationCount || otherReviewIssues.length || !invoiceVerified ? "warning" : "success"}>
+        <div className="flex items-center gap-1">
+          <h4 id="purchase-review-checklist-title" className="font-semibold">
+            Check before adding stock
+          </h4>
+          {cueRestatesFixes && reviewHelp}
+        </div>
+        {!cueRestatesFixes && <div className="mt-1 flex items-center gap-1">
+          <PurchaseStatusCue tone={checklistCueTone}>
             {editingChecks ? reviewLeft || (invoiceVerified ? "Review confirmed" : "Ready for your final check") : "Open Review issues to continue"}
           </PurchaseStatusCue>
-          <PurchaseHelp label="Review checks">Correct any mistakes against the original. The final action confirms all current valid values together; missing or invalid values still need correction.</PurchaseHelp>
-        </div>
+          {reviewHelp}
+        </div>}
       </div>
       <PurchaseSuggestedFixes fixes={shownFixes} picks={fixPicks} disabled={busy || masterRefreshing || masterConfirming !== null}
         onPick={(fix, index) => setFixPicks(current => pickFix(current, fix, index))} onApply={() => void applySuggestedFixes(shownFixes)} onEdit={focusPurchaseField} />
@@ -4530,7 +4536,7 @@ function PurchaseInvoiceEditor({
 
                 {scanId && <PurchaseScanProgress scanId={scanId} />}
 
-                {sourceDocument && !showIntakeHome && !savedFormLocked && (
+                {sourceDocument && !showIntakeHome && !savedFormLocked && !(showSourcePreview && previewDocument?.id === sourceDocument.id) && (
                   <div className="rounded-md border p-3 text-sm">
                     <p className="mb-1 font-medium">Original file saved</p>
                     {access.read && (
@@ -4538,8 +4544,9 @@ function PurchaseInvoiceEditor({
                     )}
                   </div>
                 )}
-                {ocrSummary && !showIntakeHome && !savedFormLocked && (
+                {ocrSummary && !showIntakeHome && !savedFormLocked && (pagesExcluded || currentHeaderFlags.length > 0) && (
                   <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+                    {pagesExcluded && <>
                     <span className="font-medium">
                       {ocrSummary.fileName || "Invoice"}
                     </span>
@@ -4553,7 +4560,7 @@ function PurchaseInvoiceEditor({
                       page
                       {(ocrSummary.includedPageCount || 1) === 1 ? "" : "s"}
                       .
-                    </span>
+                    </span></>}
                     {currentHeaderFlags.length ? (
                       <div className="mt-2 flex flex-wrap gap-2">
                         {currentHeaderFlags.map((flag) => (

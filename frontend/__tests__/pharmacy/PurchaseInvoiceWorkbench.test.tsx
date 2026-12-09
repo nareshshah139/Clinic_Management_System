@@ -1201,7 +1201,8 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(within(panel).getByRole('radio', { name: 'Bill: AZT2401' })).not.toBeChecked();
       expect(within(panel).getByRole('radio', { name: 'Second read: AZT2402' })).not.toBeChecked();
       expect(within(panel).getByRole('button', { name: 'Pick the fixes to apply' })).toBeDisabled();
-      expect(within(await checklist()).getByText('1 fix to apply')).toBeVisible();
+      expect(within(await checklist()).queryByText('1 fix to apply')).not.toBeInTheDocument();
+      expect(within(screen.getByRole('region', { name: 'Invoice progress' })).getByRole('link', { name: '1 fix to apply' })).toBeVisible();
       fireEvent.click(within(panel).getByRole('radio', { name: 'Second read: AZT2402' }));
       apply(panel, 1);
       expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
@@ -1425,7 +1426,8 @@ describe('PurchaseInvoiceWorkbench', () => {
         renderSavedInvoice(billOf(['independent_read_disagrees_batchNumber=AZT2402', 'independent_read_disagrees_mrp=125'])); await editSelectedInvoice();
         await panel();
         await waitFor(() => expect(stepper()).toHaveTextContent(/^2 fixes to apply$/));
-        expect(await cue()).toHaveTextContent(/^2 fixes to apply$/);
+        expect(await checklist()).toBeVisible();
+        expect(within(await checklist()).queryByText(/^\d+ fixes? to apply$/, { selector: 'span' })).not.toBeInTheDocument();
         expect(screen.queryByRole('navigation', { name: 'Invoice checks' })).not.toBeInTheDocument();
         expect(screen.queryByText('No outstanding OCR checks — compare with the bill')).not.toBeInTheDocument();
       });
@@ -1475,7 +1477,8 @@ describe('PurchaseInvoiceWorkbench', () => {
         expect(section().getByLabelText('Search saved products')).toBeInTheDocument();
         expect(section().getByText('Create new item', { selector: 'summary' })).toBeInTheDocument();
         expect(detailsOf().open).toBe(false);
-        expect(await cue()).toHaveTextContent(/^1 fix to apply$/);
+        expect(within(await checklist()).queryByText(/^\d+ fixes? to apply$/, { selector: 'span' })).not.toBeInTheDocument();
+        expect(stepper()).toHaveTextContent(/^1 fix to apply$/);
       });
 
       it('lands the panel\'s Edit link on the search box, opening the section', async () => {
