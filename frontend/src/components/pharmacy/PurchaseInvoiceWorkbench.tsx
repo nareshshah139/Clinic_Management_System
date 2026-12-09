@@ -3629,10 +3629,7 @@ function PurchaseInvoiceEditor({
   };
   const focusSuggestedFixes = () => {
     setOffered(current => new Set([...current, ...shownFixes.map(fix => `fix:${fix.id}`)]));
-    const heading = document.querySelector<HTMLElement>('section[aria-label="Suggested fixes"] > h6');
-    if (!heading) return;
-    heading.id ||= 'purchase-suggested-fixes-heading';
-    focusPurchaseField(heading.id);
+    focusPurchaseField('purchase-suggested-fixes-heading');
   };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -3892,11 +3889,12 @@ function PurchaseInvoiceEditor({
    * @cc [owner:nareshshah139,label:product] purchase-primary-names-next-step
    * While a bill is edited the actions bar MUST stay in reach. Its main button MUST name and perform the
    * next step: apply picked fixes, go to suggested fixes, go to the next check, then the existing final
-   * action. Only the final action may save for review or post. One activation MUST NOT run two steps.
+   * action. Only the final action may save for review or post. One activation MUST NOT run two steps,
+   * and a press on the bar straight after a step changes MUST NOT take focus from where that step put it.
    * J and K MUST only move between checks, and never inside an editable field.
    */
   const invoiceActions = (
-    <section aria-label="Invoice actions" className="sticky bottom-0 z-20 space-y-2 border-t bg-background py-2 sm:py-3">
+    <section aria-label="Invoice actions" className="sticky bottom-0 z-20 space-y-2 border-t bg-background py-2 sm:py-3" onMouseDown={event => { if (stepSettling) event.preventDefault(); }}>
       {duplicateRefusal && <div role="alert" className="flex flex-wrap items-center gap-2">
         <ReviewStatus tone="error">Nothing added</ReviewStatus>
         <span className="text-sm">{duplicateRefusal.existingInvoice ? `Already on ${duplicateRefusal.existingInvoice.invoiceNumber} · ${purchaseInvoiceStatusLabel(duplicateRefusal.existingInvoice)}` : 'Already on a saved invoice'}</span>

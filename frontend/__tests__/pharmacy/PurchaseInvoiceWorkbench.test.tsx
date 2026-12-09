@@ -3759,6 +3759,22 @@ describe('PurchaseInvoiceWorkbench', () => {
       });
     });
 
+    it('keeps focus on the Suggested fixes heading when the bar is pressed again straight after going there', async () => {
+      const user = userEvent.setup();
+      renderSavedInvoice(scannedWithChecks(['independent_read_disagrees_batchNumber=AZT2402'])); await editSelectedInvoice();
+      const fixes = await screen.findByRole('region', { name: 'Suggested fixes' });
+      await settled();
+      await user.click(mainButton());
+      const heading = within(fixes).getByRole('heading', { name: 'Suggested fixes' });
+      expect(heading).toHaveFocus();
+      await user.click(mainButton());
+      expect(heading).toHaveFocus();
+      await user.click(bar());
+      expect(heading).toHaveFocus();
+      expect(heading).toHaveAttribute('id', 'purchase-suggested-fixes-heading');
+      noWrites();
+    });
+
     it('walks every open check without confirming any, then offers the final action under its own label', async () => {
       renderSavedInvoice(scannedWithChecks(['uncertain_batchNumber', 'uncertain_hsnCode'])); await editSelectedInvoice();
       const checks = screen.getByRole('navigation', { name: 'Invoice checks' });
