@@ -27,6 +27,8 @@ const evidenceTarget = (fix: SuggestedFix) => fix.id.endsWith(':product') && fix
  * Applying several suggested fixes at once MUST show each bill value beside its suggested value and the known
  * differences before the single confirmation, and MUST apply only the rows left picked. A saved product that differs
  * in anything but the spelling of its name MUST start unpicked. It MUST NOT save, review or post the invoice or change stock.
+ * A fix with no choice only advises: it shows its note and Edit, and when no shown fix offers a choice the panel MUST
+ * show no apply control.
  */
 export function PurchaseSuggestedFixes({ fixes, picks, disabled, onPick, onApply, onEdit }: {
   fixes: readonly SuggestedFix[];
@@ -64,8 +66,8 @@ export function PurchaseSuggestedFixes({ fixes, picks, disabled, onPick, onApply
         </li>;
       })}
     </ul>
-    <Button type="button" disabled={disabled || !count} onClick={onApply}>
+    {fixes.some(fix => fix.choices.length > 0) && <Button type="button" disabled={disabled || !count} onClick={onApply}>
       {count ? `Apply ${count} ${count === 1 ? 'fix' : 'fixes'}` : 'Pick the fixes to apply'}
-    </Button>
+    </Button>}
   </section>;
 }

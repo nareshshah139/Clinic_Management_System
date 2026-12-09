@@ -17,7 +17,7 @@ databaseTests('Supplier GSTIN correction transactions', () => {
   let branchId: string;
   let schemaCreated = false;
   const oldGstin = '36ABCDE1234F1Z5';
-  const newGstin = '36ABCDE1234F2Z5';
+  const newGstin = '36ABCDE1234F2Z0';
 
   beforeAll(async () => {
     const url = new URL(process.env.PURCHASE_AUTOMATION_TEST_DATABASE_URL!);
@@ -88,7 +88,7 @@ databaseTests('Supplier GSTIN correction transactions', () => {
   });
 
   it('rejects conflicting simultaneous corrections instead of overwriting the first one', async () => {
-    const results = await Promise.allSettled([correct(), correct('36ABCDE1234F3Z5')]);
+    const results = await Promise.allSettled([correct(), correct('36ABCDE1234F3ZZ')]);
     expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
     expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
     expect(await db.auditLog.count({ where: { entityId: supplier.id, action: 'GSTIN_CORRECTED' } })).toBe(1);

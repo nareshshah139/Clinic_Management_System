@@ -220,6 +220,7 @@ const LEARNED_TARGET: Record<LearnedCorrection['field'], string> = { product: 'p
 const PRODUCT_FIELDS: readonly LineField[] = ['productName', 'manufacturer', 'packSize', 'packUnitType'];
 const SUPPLIER_FIX = 'header:supplier';
 const NEW_SUPPLIER_FIX = 'header:new-supplier';
+const GSTIN_CHECK_FIX = 'header:gstin-check';
 
 /**
  * @cc [owner:nareshshah139,label:product] purchase-suggested-fix-safety
@@ -229,7 +230,8 @@ const NEW_SUPPLIER_FIX = 'header:new-supplier';
  * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed), or the stock unit the scan
  * judged most likely for a line whose bill prints no unit and whose pack size names no package or only that one,
  * while its product and pack have no open second read. A pick on a row that groups lines MUST NOT reach a line that joined it later. A supplier saved from the bill MUST
- * carry the GSTIN its row shows. A second read, any amount, identity or other stock change, and any other date MUST start
+ * carry the GSTIN its row shows, and that GSTIN MUST pass its check digit: a bill GSTIN that fails it with no single look-alike
+ * repair MUST be shown as failing the GSTIN check, with nothing to pick, instead of offered as a new supplier. A second read, any amount, identity or other stock change, and any other date MUST start
  * unpicked. A round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be
  * offered. Applying fixes MUST NOT save the invoice for review or add stock.
  */
@@ -401,10 +403,14 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
         target: HEADER_SOURCE_IDS.distributorName,
       });
     } else if (!found && input.canSaveSupplier && name.length >= 2 && gstinFormatOk(gstin) && claim('header:distributorName', 'header:distributorGstin')) {
-      header.push({
+      header.push(gstinValid(gstin) ? {
         id: NEW_SUPPLIER_FIX, where: 'Bill', what: 'Supplier', notes: ['Not in saved suppliers', ...lookAlikeNotes], preselect: null,
         choices: [{ source: 'new supplier', text: `Save ${supplierText(name, gstin)} as a new supplier`, patch: { target: 'new-supplier', name, gstNumber: gstin } }],
         target: HEADER_SOURCE_IDS.distributorName,
+      } : {
+        id: GSTIN_CHECK_FIX, where: 'Bill', what: 'Supplier GSTIN', preselect: null, choices: [],
+        notes: [`Bill reads ${gstin}, which fails the GSTIN check`, 'Correct it against the bill to save this supplier'],
+        target: HEADER_SOURCE_IDS.distributorGstin,
       });
     }
   }

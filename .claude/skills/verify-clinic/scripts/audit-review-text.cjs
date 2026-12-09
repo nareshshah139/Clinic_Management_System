@@ -13,7 +13,7 @@ const tag = Date.now().toString(36);
 const header = "distributorName,distributorGstin,distributorDlNo,invoiceNumber,invoiceDate,goodsReceivedDate,billType,dueDate,productName,manufacturer,packSize,packUnitType,hsnCode,batchNumber,expiryMonth,expiryYear,quantityPurchased,freeQuantity,mrp,purchaseRate,discountPercent,specialDiscountPercent,schemeAmount,taxableAmount,cgstPercent,sgstPercent,igstPercent,gstAmount,lineTotal,rounding,netPayable";
 const names = ["DOLO-650 TAB 15S", "CETAPHIL GNTL SKN CLNSR 125ML", "AUGMNTIN DUO 625MG TABS 10S", "BRUFEN 400MG TAB"];
 const today = new Date().toISOString().slice(0, 10);
-const rows = names.map((name, i) => [`Audit Pharma ${tag}`, "36ABCDE1234F1Z5", "20B-TS/HYD/2023-1", `AUD-${tag}`, today, today, "CASH", "",
+const rows = names.map((name, i) => [`Audit Pharma ${tag}`, "36ABCDE1234F1Z1", "20B-TS/HYD/2023-1", `AUD-${tag}`, today, today, "CASH", "",
   `${name} ${tag}`, "Audit Labs", "10", "Strip", "30049099", `B${i}${tag}`, "12", "2028", "10", "0", "150", "100", "0", "0", "0", "1000", "6", "6", "0", "120", "1120", "0", "4480"].join(","));
 
 (async () => {
