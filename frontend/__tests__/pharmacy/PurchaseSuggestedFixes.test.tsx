@@ -102,6 +102,27 @@ describe('suggested fixes: where the scan read the value', () => {
     expect(onApply).not.toHaveBeenCalled();
   });
 
+  it('crops from the page the field sits on', async () => {
+    const map = sourceMap();
+    map.pages.push({ page: 2, width: 800, height: 1000, rotation: 0 });
+    map.rows[2].regions.purchaseRate = box(2, 700, 400, 780, 420);
+    (apiClient.get as jest.Mock).mockResolvedValue({ sourceMap: map });
+    renderFixes([rateFix()]);
+    const crop = await screen.findByRole('img', { name: 'Where the scan read Line 3 Rate' });
+    expect(crop).toHaveAttribute('viewBox', '496 360 192 100');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith('/api/pharmacy/purchase-invoices/documents/doc/pages/2', expect.anything());
+  });
+
+  it('turns the crop with its page the way the preview does', async () => {
+    const map = sourceMap();
+    map.pages[0].rotation = 270;
+    (apiClient.get as jest.Mock).mockResolvedValue({ sourceMap: map });
+    const { container } = renderFixes([rateFix()]);
+    await screen.findByRole('img', { name: 'Where the scan read Line 3 Rate' });
+    expect(container.querySelector('svg image')?.parentElement).toHaveAttribute('transform', 'translate(0 1000) rotate(270)');
+  });
+
   it('selects the field in the full preview when the crop is clicked, and nothing else', async () => {
     renderFixes([rateFix()]);
     fireEvent.click(await screen.findByRole('img', { name: 'Where the scan read Line 3 Rate' }));
