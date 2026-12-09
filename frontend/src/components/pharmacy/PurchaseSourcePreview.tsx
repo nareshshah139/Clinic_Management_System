@@ -2,18 +2,19 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ScanLine, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { apiClient } from "@/lib/api";
-import { getErrorMessage } from "@/lib/utils";
 import {
+  pageTransform,
   sourceRegion,
   sourceValueChanged,
-  type PurchaseSourceMap,
   type SourceTarget,
 } from "@/lib/purchase-invoice-source";
 import { NativeSelect } from '@/components/ui/native-select';
+import { usePurchaseSource } from "./usePurchaseSource";
 
 export const PurchaseSourceContext = createContext<{
   enabled: boolean;
+  documentId?: string;
+  targets?: SourceTarget[];
   fieldIds?: string[];
   selectedId?: string;
   select: (id: string) => void;
@@ -67,24 +68,29 @@ export function PurchaseSourcePreview({
   onSelect: (id: string) => void;
   canLocate: boolean;
 }) {
-  const [map, setMap] = useState<PurchaseSourceMap | null>(null);
-  const [pageCount, setPageCount] = useState(1),
-    [locateFailed, setLocateFailed] = useState(false);
-  const [loading, setLoading] = useState(true),
-    [locating, setLocating] = useState(false),
-    [error, setError] = useState("");
+  const {
+    map,
+    pageCount,
+    loading,
+    locating,
+    error,
+    locateFailed,
+    pages,
+    loadPage,
+    locate,
+    retry,
+  } = usePurchaseSource(doc.id);
   const [page, setPage] = useState(1),
     [rotation, setRotation] = useState(0),
     [zoom, setZoom] = useState(1),
     [showAll, setShowAll] = useState(false);
-  const [imageUrl, setImageUrl] = useState(""),
-    [imageError, setImageError] = useState(""),
-    [dimensions, setDimensions] = useState({ width: 1000, height: 1400 });
-  const [retry, setRetry] = useState(0);
+  const [dimensions, setDimensions] = useState({ width: 1000, height: 1400 });
   const mounted = useRef(true),
-    job = useRef(false),
     viewport = useRef<HTMLDivElement>(null),
     selectedBox = useRef<SVGRectElement>(null);
+  const image = pages[page],
+    imageUrl = image?.status === "ready" ? image.url : "",
+    imageError = image?.status === "error" ? image.message : "";
   const selected = targets.find((target) => target.id === selectedId),
     region = sourceRegion(map, selected, doc.id);
   const pageInfo = map?.pages.find((item) => item.page === page);
@@ -93,52 +99,13 @@ export function PurchaseSourcePreview({
   const rotated = rotation === 90 || rotation === 270,
     viewWidth = rotated ? height : width,
     viewHeight = rotated ? width : height;
-  const transform =
-    rotation === 90
-      ? `translate(${height} 0) rotate(90)`
-      : rotation === 180
-        ? `translate(${width} ${height}) rotate(180)`
-        : rotation === 270
-          ? `translate(0 ${width}) rotate(270)`
-          : undefined;
+  const transform = pageTransform(rotation, width, height);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
     };
   }, []);
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError("");
-    apiClient
-      .get<{ sourceMap: PurchaseSourceMap | null; pageCount?: number }>(
-        `/pharmacy/purchase-invoices/documents/${doc.id}/source-map`,
-      )
-      .then((result) => {
-        if (active) {
-          setMap(result?.sourceMap?.version === 1 ? result.sourceMap : null);
-          setPageCount(
-            Math.min(
-              50,
-              Math.max(
-                1,
-                result?.pageCount || result?.sourceMap?.pages.length || 1,
-              ),
-            ),
-          );
-        }
-      })
-      .catch((err) => {
-        if (active) setError(getErrorMessage(err));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [doc.id, retry]);
   useEffect(() => {
     if (region) setPage(region.box[0]);
   }, [region?.box[0], selectedId]);
@@ -147,34 +114,8 @@ export function PurchaseSourcePreview({
     setZoom(1);
   }, [page, pageInfo?.rotation]);
   useEffect(() => {
-    let active = true,
-      url = "";
-    const controller = new AbortController();
-    setImageUrl("");
-    setImageError("");
-    fetch(`/api/pharmacy/purchase-invoices/documents/${doc.id}/pages/${page}`, {
-      credentials: "include",
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok)
-          throw new Error(
-            "Could not load this invoice page. Retry or download the original.",
-          );
-        const blob = await response.blob();
-        if (!active) return;
-        url = URL.createObjectURL(blob);
-        setImageUrl(url);
-      })
-      .catch((err) => {
-        if (active) setImageError(getErrorMessage(err));
-      });
-    return () => {
-      active = false;
-      controller.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [doc.id, page, retry]);
+    loadPage(page);
+  }, [loadPage, page]);
   useEffect(() => {
     if (!viewport.current || !selectedBox.current) return;
     const box = selectedBox.current.getBoundingClientRect(),
@@ -184,28 +125,6 @@ export function PurchaseSourcePreview({
     viewport.current.scrollLeft +=
       box.left - frame.left - frame.width / 2 + box.width / 2;
   }, [selectedId, imageUrl, rotation, zoom]);
-  const locate = async () => {
-    if (job.current) return;
-    job.current = true;
-    setLocating(true);
-    setError("");
-    setLocateFailed(false);
-    try {
-      const result = await apiClient.post<PurchaseSourceMap>(
-        `/pharmacy/purchase-invoices/documents/${doc.id}/source-map`,
-        {},
-      );
-      if (mounted.current) setMap(result);
-    } catch (err) {
-      if (mounted.current) {
-        setError(getErrorMessage(err));
-        setLocateFailed(true);
-      }
-    } finally {
-      job.current = false;
-      if (mounted.current) setLocating(false);
-    }
-  };
   const visible = targets.flatMap((target) => {
     const evidence = sourceRegion(map, target, doc.id);
     return evidence?.box[0] === page && (showAll || target.id === selectedId)
@@ -268,7 +187,7 @@ export function PurchaseSourcePreview({
             variant="outline"
             disabled={locating}
             onClick={() =>
-              locateFailed ? locate() : setRetry((value) => value + 1)
+              locateFailed ? locate() : retry()
             }
           >
             {locating ? "Locating fields…" : "Retry source locations"}
@@ -388,7 +307,7 @@ export function PurchaseSourcePreview({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setRetry((value) => value + 1)}
+              onClick={retry}
             >
               Retry image
             </Button>
