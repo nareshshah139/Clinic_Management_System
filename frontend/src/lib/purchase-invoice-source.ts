@@ -53,7 +53,114 @@ export function sourceRegion(
     }
   }
   const box = row?.regions[target.field];
-  return box ? { box, value: row!.values[target.field] } : undefined;
+  return box
+    ? { box, value: row!.values[target.field], rowIndex: row!.index }
+    : undefined;
+}
+type Rect = { x: number; y: number; width: number; height: number };
+export type SourceCrop = {
+  page: number;
+  rotation: 0 | 90 | 180 | 270;
+  width: number;
+  height: number;
+  box: Rect;
+  view: Rect;
+};
+const CROP_MARGIN = { across: 1, down: 2 };
+const OVERLAP_LIMIT = 0.25;
+function overlapsNeighbour(
+  map: PurchaseSourceMap,
+  rowIndex: number,
+  field: string,
+  box: SourceBox,
+  sideways: boolean,
+) {
+  const [downFrom, downTo, acrossFrom, acrossTo] = sideways ? [1, 3, 2, 4] : [2, 4, 1, 3];
+  return [rowIndex - 1, rowIndex + 1].some((index) => {
+    const other = map.rows.find((row) => row.index === index)?.regions[field];
+    if (!other || other[0] !== box[0]) return false;
+    const across = Math.min(box[acrossTo], other[acrossTo]) - Math.max(box[acrossFrom], other[acrossFrom]);
+    const down = Math.min(box[downTo], other[downTo]) - Math.max(box[downFrom], other[downFrom]);
+    const shorter = Math.min(box[downTo] - box[downFrom], other[downTo] - other[downFrom]);
+    return across > 0 && down > OVERLAP_LIMIT * shorter;
+  });
+}
+export function pageTransform(
+  rotation: number,
+  width: number,
+  height: number,
+) {
+  return rotation === 90
+    ? `translate(${height} 0) rotate(90)`
+    : rotation === 180
+      ? `translate(${width} ${height}) rotate(180)`
+      : rotation === 270
+        ? `translate(0 ${width}) rotate(270)`
+        : undefined;
+}
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-source-crop-unambiguous
+ * A crop MUST be offered only for a region that `sourceRegion` resolves on a page the map describes, with a box
+ * that has area. For a line field it MUST NOT be offered when the same field's box on the previous or next row,
+ * on the same page, shares its column and overlaps it by more than a quarter of the shorter box's height as the
+ * page is displayed. Boxes keep the supplied image orientation, so on a page turned 90 or 270 degrees that height
+ * is the box's x extent and the column is its y extent. It MUST return nothing, never a guessed box, when any of
+ * that fails.
+ */
+export function sourceCrop(
+  map: PurchaseSourceMap | null,
+  target: SourceTarget | undefined,
+  documentId: string,
+): SourceCrop | undefined {
+  const region = sourceRegion(map, target, documentId);
+  if (!map || !target || !region) return;
+  const [pageNumber, x1, y1, x2, y2] = region.box;
+  const page = map.pages.find((item) => item.page === pageNumber);
+  if (!page || ![x1, y1, x2, y2].every(Number.isFinite) || x2 <= x1 || y2 <= y1)
+    return;
+  const rotation = ([90, 180, 270] as const).find((turn) => turn === page.rotation) ?? 0;
+  if (
+    "rowIndex" in region &&
+    overlapsNeighbour(map, region.rowIndex, target.field, region.box, rotation === 90 || rotation === 270)
+  )
+    return;
+  const { width, height } = page;
+  const box = {
+    x: (x1 * width) / 1000,
+    y: (y1 * height) / 1000,
+    width: ((x2 - x1) * width) / 1000,
+    height: ((y2 - y1) * height) / 1000,
+  };
+  const turn = (x: number, y: number): [number, number] =>
+    rotation === 90
+      ? [height - y, x]
+      : rotation === 180
+        ? [width - x, height - y]
+        : rotation === 270
+          ? [y, width - x]
+          : [x, y];
+  const [ax, ay] = turn(box.x, box.y),
+    [bx, by] = turn(box.x + box.width, box.y + box.height);
+  const shown = {
+    x: Math.min(ax, bx),
+    y: Math.min(ay, by),
+    width: Math.abs(bx - ax),
+    height: Math.abs(by - ay),
+  };
+  const [shownWidth, shownHeight] =
+    rotation === 90 || rotation === 270 ? [height, width] : [width, height];
+  const left = Math.max(0, shown.x - CROP_MARGIN.across * shown.width),
+    right = Math.min(shownWidth, shown.x + (1 + CROP_MARGIN.across) * shown.width),
+    top = Math.max(0, shown.y - CROP_MARGIN.down * shown.height),
+    bottom = Math.min(shownHeight, shown.y + (1 + CROP_MARGIN.down) * shown.height);
+  return {
+    page: pageNumber,
+    rotation,
+    width,
+    height,
+    box,
+    view: { x: left, y: top, width: right - left, height: bottom - top },
+  };
 }
 export function sourceValueChanged(captured: string, current: string) {
   const a = captured.replace(/,/g, "").trim(),
