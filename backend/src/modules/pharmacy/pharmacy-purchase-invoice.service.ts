@@ -810,7 +810,7 @@ export class PharmacyPurchaseInvoiceService {
    */
   async searchMasterProducts(q: string, branchId: string, userId?: string) {
     if (!checkedProductQuery(q).trim()) return [];
-    return (await autocompleteDrugCatalog(this.prisma, { q, mode: 'name', limit: 10, partial: true }, branchId, recentViewer(userId, branchId))).map(drug => this.masterDrugSummary(drug));
+    return (await autocompleteDrugCatalog(this.prisma, { q, mode: 'name', limit: 10, partial: true }, branchId, recentViewer(userId, branchId))).map(drug => ({ ...this.masterDrugSummary(drug), closestOnly: drug.searchMatch?.kind === 'nearest' }));
   }
 
   async suggestMasterMatches(

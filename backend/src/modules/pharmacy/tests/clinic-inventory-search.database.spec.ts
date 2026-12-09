@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { localDatabase } from '../../../shared/testing/local-database';
 import { searchClinicInventory } from '../pharmacy-stock-identity';
 import { seedClinicInventory } from './clinic-inventory-search.fixture';
+import { autocompleteDrugCatalog } from '../../../shared/search/drug-search';
 
 const databaseTests = process.env.QUEUE_COVERAGE_TEST_DATABASE_URL ? describe : describe.skip;
 
@@ -482,5 +483,16 @@ databaseTests('Clinic inventory search over a realistic branch', () => {
   ])('%s', async (query, expected) => {
     const rows = await searchClinicInventory(db, query, 'clinic', 30);
     expect(rows.map((row: any) => `${row.name} | ${row.inventoryItemId} | ${row.id ?? '-'} | ${row.totalStock} | ${row.searchMatch.kind} ${row.searchMatch.score}`)).toEqual(expected);
+  });
+
+  it('lists the closest product names for purchase lookup only when nothing matches, and says so', async () => {
+    const lookup = (q: string, partial?: boolean) => autocompleteDrugCatalog(db, { q, mode: 'name', limit: 5, partial }, 'clinic');
+    const dolo = await lookup('DOLO-650 TAB 15S', true);
+    expect(dolo[0].name).toBe('Dolo 650mg Tablet');
+    expect(dolo.map((row) => row.searchMatch.kind)).not.toContain('nearest');
+    const nonsense = await lookup('zzzzqq', true);
+    expect(nonsense.length).toBeGreaterThan(0);
+    expect(nonsense.every((row) => row.searchMatch.kind === 'nearest')).toBe(true);
+    expect(await lookup('zzzzqq')).toEqual([]);
   });
 });

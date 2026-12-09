@@ -23,6 +23,14 @@ describe('PurchaseManualMatchSearch', () => {
     await waitFor(() => expect(post.mock.calls).toEqual([['/prescriptions/drugs/recent-views', { id: 'abzorb' }]]));
   });
 
+  it('says when the products listed are only the closest names', async () => {
+    get.mockResolvedValue([{ ...product, closestOnly: true }]);
+    render(<PurchaseManualMatchSearch lineNumber={1} disabled={false} onSelect={jest.fn()} />);
+    fireEvent.change(screen.getByLabelText('Search saved products'), { target: { value: 'zzzzqq' } });
+    expect(await screen.findByText('No product matches. These are the closest names.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Match Abzorb 1% Cream' })).toBeEnabled();
+  });
+
   it('discards a late result after clearing the search and never selects it', async () => {
     let resolve!: (value: unknown) => void;
     get.mockReturnValue(new Promise(done => { resolve = done; }));

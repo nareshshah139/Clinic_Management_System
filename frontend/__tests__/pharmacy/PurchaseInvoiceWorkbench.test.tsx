@@ -1093,7 +1093,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       api.confirmPharmacyPurchaseMaster.mockResolvedValue({ action: 'MATCH_EXISTING', drug: plus, linePatch: { productName: 'REGA-NP SERUM PLUS', manufacturer: 'Rega Pharma', packSize: '60 ml' } });
       renderSavedInvoice(invoice); await editSelectedInvoice();
       const panel = await productChecks();
-      expect(within(panel).getByRole('button', { name: 'Apply 1 fix' })).toBeEnabled();
+      expect(await within(panel).findByRole('button', { name: 'Apply 1 fix' })).toBeEnabled();
       fireEvent.click(within(panel).getByRole('radio', { name: 'Second read: AZT2402' }));
       fireEvent.click(within(panel).getByRole('button', { name: 'Apply 2 fixes' }));
       expect(await screen.findByText('2 fixes applied. Stock has not changed.')).toBeInTheDocument();
