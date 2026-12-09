@@ -16,6 +16,9 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   FileSearch,
   Plus,
   RefreshCw,
@@ -47,6 +50,7 @@ import { parseLearnedCorrections, readLearnedCorrections, serializeLearnedCorrec
 import { applyFixPlan, withoutLearnedCheck, withoutStaleScanUnit } from "./purchase-fix-apply";
 import { PurchaseScanProgress } from "./PurchaseScanProgress";
 import { appliedFixes, fixCoverage, pickFix, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
+import { nextStep } from "@/lib/purchase-next-step";
 import { AgreedTermHint, AgreedTermsPanel, useAgreedTerms } from "./AgreedTerms";
 import { PurchaseOcrChecklist } from "./PurchaseOcrChecklist";
 import { PurchaseReviewSummary, checksLeftLabel, invoiceTotalState, reviewLeftLabel } from "./PurchaseReviewSummary";
@@ -1085,6 +1089,7 @@ function PurchaseInvoiceEditor({
   const [batchOpen, setBatchOpen] = useState(false);
   const [selectedRows, setSelectedRows] = useState<string[]>([]);
   const [checkCursor, setCheckCursor] = useState<{ id: string; order: string[] } | null>(null);
+  const [offered, setOffered] = useState<ReadonlySet<string>>(() => new Set());
   const [sharedTerms, setSharedTerms] = useState<SharedTerms>({ kind: 'gst', mode: 'split', rate: '' });
   const [batchState, setBatchState] = useState<{ kind: 'idle' } | { kind: 'preview' | 'applied'; proposal: SharedTermPreview; invoiceId: string | null }>({ kind: 'idle' });
   const [checkedOcr, setCheckedOcr] = useState<Record<string, PurchaseCheckedFields>>({});
@@ -1584,7 +1589,7 @@ function PurchaseInvoiceEditor({
   };
 
   const resetDraft = () => {
-    setBatchState({ kind: 'idle' }); setSelectedRows([]); setBatchOpen(false); setCheckCursor(null);
+    setBatchState({ kind: 'idle' }); setSelectedRows([]); setBatchOpen(false); setCheckCursor(null); setOffered(new Set());
     invalidatePending();
     setCheckedOcr({});
     setShowIntakeHome(false);
@@ -2651,7 +2656,7 @@ function PurchaseInvoiceEditor({
   };
 
   const editSavedDraft = (invoice: PurchaseInvoice) => {
-    setBatchState({ kind: 'idle' }); setSelectedRows([]); setCheckCursor(null);
+    setBatchState({ kind: 'idle' }); setSelectedRows([]); setCheckCursor(null); setOffered(new Set());
     invalidatePending();
     setCatalogueIssue(false);
     applyExtractedDraft({
@@ -3595,6 +3600,7 @@ function PurchaseInvoiceEditor({
       return;
     }
     setCheckCursor({ id: stop.id, order: checkStops.map(item => item.id) });
+    setOffered(current => new Set(current).add(`check:${stop.id}`));
     if (stop.issue.category === 'product') focusRecoveryIssue(stop.issue);
     else {
       const target = purchaseRecoveryTarget(stop.issue, lines.map(line => line.localId));
@@ -3603,6 +3609,26 @@ function PurchaseInvoiceEditor({
       focusPurchaseField(rowTarget && document.getElementById(rowTarget) ? rowTarget : target && document.getElementById(target) ? target : 'purchase-review-checklist');
     }
   };
+  const focusSuggestedFixes = () => {
+    setOffered(current => new Set([...current, ...shownFixes.map(fix => `fix:${fix.id}`)]));
+    const heading = document.querySelector<HTMLElement>('section[aria-label="Suggested fixes"] > h6');
+    if (!heading) return;
+    heading.id ||= 'purchase-suggested-fixes-heading';
+    focusPurchaseField(heading.id);
+  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const direction = event.key === 'j' || event.key === 'J' ? 1 : event.key === 'k' || event.key === 'K' ? -1 : 0;
+      if (!direction || event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || busy) return;
+      if (event.target instanceof Element && event.target.closest(TYPING_TARGET)) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) return;
+      if (!adjacentCheck(direction)) return;
+      event.preventDefault();
+      navigateCheck(direction);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
   const rejectSavedInvoice = async () => {
     if (!activeInvoice?.updatedAt || !access.create || !access.review || busy || draftWriteBlocked) return;
     const reason = await askReason({
@@ -3808,7 +3834,25 @@ function PurchaseInvoiceEditor({
       {batchState.kind === 'applied' && <Button type="button" variant="outline" disabled={batchDisabled || batchState.invoiceId !== editingId} onClick={undoShared}>Undo shared terms</Button>}
     </div>
   </details>;
-  const actionsWait = editingChecks && shownFixes.length > 0;
+  const step = nextStep({
+    fixes: shownFixes.length, picked: appliedFixes(shownFixes, fixPicks).length, fixesSeen: shownFixes.every(fix => offered.has(`fix:${fix.id}`)),
+    checks: checkStops.length, checksAhead: checkStops.some(stop => !offered.has(`check:${stop.id}`)), finalLabel: confirmLabel,
+  });
+  const [settled, setSettled] = useState({ kind: step.kind, locked: false });
+  if (settled.kind !== step.kind) setSettled({ kind: step.kind, locked: true });
+  useEffect(() => {
+    if (!settled.locked) return;
+    const timer = setTimeout(() => setSettled(current => ({ ...current, locked: false })), STEP_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [settled]);
+  const stepSettling = settled.locked;
+  const runStep = () => {
+    if (stepSettling) return;
+    if (step.kind === 'apply-fixes') void applySuggestedFixes(shownFixes);
+    else if (step.kind === 'go-to-fixes') focusSuggestedFixes();
+    else if (step.kind === 'next-check') navigateCheck(1);
+    else void saveAndPostInvoice(access.commit);
+  };
   const actionsShown = (!showIntakeHome || !activeInvoice) && (hasDraftContent || manualEntry);
   const importInterrupted = !!(importAttemptId || recoveryAttemptId || unknownStockInvoiceId || rejectedImportId);
   const recoverButtonInline = importInterrupted || !actionsShown;
@@ -3821,60 +3865,78 @@ function PurchaseInvoiceEditor({
   }}>Recover interrupted import</Button>;
   const processOption = access.automate && !stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice);
   const moreOptionsHeld = [...heldFallbackActions, ...(!recoverButtonInline && !showDelegatedRecovery ? [recoverImportButton] : [])];
+  /**
+   * @cc [owner:nareshshah139,label:product] purchase-primary-names-next-step
+   * While a bill is edited the actions bar MUST stay in reach. Its main button MUST name and perform the
+   * next step: apply picked fixes, go to suggested fixes, go to the next check, then the existing final
+   * action. Only the final action may save for review or post. One activation MUST NOT run two steps.
+   * J and K MUST only move between checks, and never inside an editable field.
+   */
   const invoiceActions = (
-    <section aria-label="Invoice actions" className={`${actionsWait ? "" : "sticky bottom-0 z-20 "}space-y-2 border-t bg-background py-3`}>
-      {duplicateRefusal ? <div role="alert" className="flex flex-wrap items-center gap-2">
+    <section aria-label="Invoice actions" className="sticky bottom-0 z-20 space-y-2 border-t bg-background py-2 sm:py-3">
+      {duplicateRefusal && <div role="alert" className="flex flex-wrap items-center gap-2">
         <ReviewStatus tone="error">Nothing added</ReviewStatus>
         <span className="text-sm">{duplicateRefusal.existingInvoice ? `Already on ${duplicateRefusal.existingInvoice.invoiceNumber} · ${purchaseInvoiceStatusLabel(duplicateRefusal.existingInvoice)}` : 'Already on a saved invoice'}</span>
-      </div> : !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden">{editingChecks && postingBlocker ? <>{postingBlocker}{!checkStops.length && !shownFixes.length && <> <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusPurchaseField('purchase-review-checklist'); }}>Review checks</a></>}</> : <>{!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : ''}</>}</p>}
-      <div className="flex flex-wrap items-center gap-2">
-        {stockStatusUnknown ? (
-          <Button variant="outline" onClick={() => unknownStockInvoiceId && refreshStockStatus(unknownStockInvoiceId)} disabled={busy}>Refresh stock status</Button>
-        ) : duplicateRefusal ? (
-          duplicateRefusal.existingInvoiceId && access.read && !comparison && <Button disabled={busy} onClick={() => compareSavedInvoice(duplicateRefusal.existingInvoiceId!, 'duplicate')}>Open existing invoice</Button>
-        ) : stockAdded || activeInvoice?.status === "CANCELLED" ? null : activeInvoice?.status === "REVIEWED" ? (
-          <>
-            <Button onClick={() => saveAndPostInvoice()} disabled={!canCommit || busy}>
-              {committing && <Spinner className="h-4 w-4 " />}
-              {activeInvoice.workflowReceiptId ? "Post bill" : "Add stock"}
-            </Button>
-            {canReopenReview && <><label className="text-sm">Reason to reopen review<Input data-purchase-local-controls aria-label="Reason to reopen review" value={reopenReason} onChange={event => setReopenReason(event.target.value)} disabled={busy} /></label><Button variant="outline" onClick={reopenReviewedInvoice} disabled={busy || !reopenReason.trim()}>{reopeningReview ? "Reopening review…" : "Reopen review and fix products"}</Button></>}
-          </>
-        ) : canReview && !access.commit && !access.create ? (
-          <Button onClick={reviewInvoice} disabled={busy}>Mark Reviewed</Button>
-        ) : !activeInvoice || editingSelectedInvoice ? (
-          <Button className="h-auto min-h-10 max-w-full whitespace-normal text-left" onClick={() => saveAndPostInvoice(access.commit)} disabled={busy || !!postingBlocker} aria-busy={busy} aria-label={confirmLabel} aria-describedby="purchase-posting-guidance">
-            {busy && <Spinner className="h-4 w-4 " />}
-            {confirmLabel}
-          </Button>
-        ) : (
-          <Button disabled={!access.create || busy} onClick={() => editSavedDraft(activeInvoice)}>Review issues</Button>
-        )}
-        {!stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice) && (
-          <>
+      </div>}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="min-w-0 flex-1 basis-24 space-y-1 empty:hidden sm:basis-48">
+          {!duplicateRefusal && !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden">{editingChecks && postingBlocker ? <>{postingBlocker}{!checkStops.length && !shownFixes.length && <> <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusPurchaseField('purchase-review-checklist'); }}>Review checks</a></>}</> : <>{!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : ''}</>}</p>}
+          {checkStops.length > 0 && <nav aria-label="Invoice checks" className="flex items-center gap-x-1 sm:flex-wrap sm:gap-x-2 sm:gap-y-1">
+            <span className="mr-auto min-w-0 text-sm text-muted-foreground" aria-live="polite">{!activeCheck ? checksLeftLabel(checkStops.length) : `Check ${activeCheckIndex + 1} of ${checkStops.length} · ${activeCheck.lineIndex === undefined ? '' : `Line ${activeCheck.lineIndex + 1} `}${activeCheck.label}`}</span>
+            <Button type="button" size="sm" variant="ghost" aria-label="Previous check" aria-keyshortcuts="K" className="max-sm:size-8 max-sm:px-0" disabled={busy || !adjacentCheck(-1)} onClick={() => navigateCheck(-1)}><ChevronLeft aria-hidden="true" className="sm:hidden" /><span className="max-sm:sr-only">Previous</span></Button>
+            {step.kind !== 'next-check' && <Button type="button" size="sm" variant="outline" className="max-sm:size-8 max-sm:px-0" disabled={busy} onClick={() => navigateCheck(1)}>{adjacentCheck(1) ? <><ChevronRight aria-hidden="true" className="sm:hidden" /><span className="max-sm:sr-only">Next check</span></> : <><ChevronUp aria-hidden="true" className="sm:hidden" /><span className="max-sm:sr-only">Back to review</span></>}</Button>}
+          </nav>}
+        </div>
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 empty:hidden">
+          {stockStatusUnknown ? (
+            <Button variant="outline" onClick={() => unknownStockInvoiceId && refreshStockStatus(unknownStockInvoiceId)} disabled={busy}>Refresh stock status</Button>
+          ) : duplicateRefusal ? (
+            duplicateRefusal.existingInvoiceId && access.read && !comparison && <Button disabled={busy} onClick={() => compareSavedInvoice(duplicateRefusal.existingInvoiceId!, 'duplicate')}>Open existing invoice</Button>
+          ) : stockAdded || activeInvoice?.status === "CANCELLED" ? null : activeInvoice?.status === "REVIEWED" ? (
+            <>
+              <Button onClick={() => saveAndPostInvoice()} disabled={!canCommit || busy}>
+                {committing && <Spinner className="h-4 w-4 " />}
+                {activeInvoice.workflowReceiptId ? "Post bill" : "Add stock"}
+              </Button>
+              {canReopenReview && <><label className="text-sm">Reason to reopen review<Input data-purchase-local-controls aria-label="Reason to reopen review" value={reopenReason} onChange={event => setReopenReason(event.target.value)} disabled={busy} /></label><Button variant="outline" onClick={reopenReviewedInvoice} disabled={busy || !reopenReason.trim()}>{reopeningReview ? "Reopening review…" : "Reopen review and fix products"}</Button></>}
+            </>
+          ) : canReview && !access.commit && !access.create ? (
+            <Button onClick={reviewInvoice} disabled={busy}>Mark Reviewed</Button>
+          ) : !activeInvoice || editingSelectedInvoice ? (
+            <>
+              <span className="sr-only" role="status">{step.label}</span>
+              <Button key={step.kind} data-purchase-next-step={step.kind} className="h-auto min-h-10 max-w-full whitespace-normal text-left aria-disabled:opacity-50 max-sm:max-w-[13rem]"
+                onClick={runStep} disabled={busy || (step.kind === 'final' && !!postingBlocker)} aria-disabled={stepSettling || undefined}
+                aria-busy={step.kind === 'final' ? busy : undefined} aria-label={step.kind === 'final' ? confirmLabel : undefined}
+                aria-describedby={step.kind === 'final' ? 'purchase-posting-guidance' : undefined} aria-keyshortcuts={step.kind === 'next-check' ? 'J' : undefined}>
+                {busy && step.kind === 'final' && <Spinner className="h-4 w-4 " />}
+                {step.label}
+              </Button>
+            </>
+          ) : (
+            <Button disabled={!access.create || busy} onClick={() => editSavedDraft(activeInvoice)}>Review issues</Button>
+          )}
+        </div>
+        <div className="flex basis-full flex-wrap items-center gap-2 empty:hidden sm:contents">
+          {!stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice) && (
             <Button variant="outline" disabled={editsLocked || draftWriteBlocked} onClick={() => {
               const errors = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts)];
               setValidationErrors(errors);
               return errors.length ? saveIncompleteDraft() : saveDraft();
             }}>Save draft</Button>
-          </>
-        )}
-        {(processOption || moreOptionsHeld.length > 0) && <details className="relative text-sm">
-          <summary className="cursor-pointer py-2">More options</summary>
-          <div className="absolute bottom-full left-0 z-10 w-72 space-y-2 rounded-md border bg-background p-3">
-            {processOption && <>
-              <p className="text-muted-foreground">Automatic processing saves corrections and adds stock if every check passes.</p>
-              <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={processSavedInvoice}>{saving ? "Saving…" : processing ? "Checking invoice…" : "Save & Process"}</Button>
-            </>}
-            {moreOptionsHeld.length > 0 && <div className="flex flex-col items-start gap-2">{moreOptionsHeld}</div>}
-          </div>
-        </details>}
+          )}
+          {(processOption || moreOptionsHeld.length > 0) && <details className="relative text-sm">
+            <summary className="cursor-pointer py-2">More options</summary>
+            <div className="absolute bottom-full left-0 z-10 w-72 space-y-2 rounded-md border bg-background p-3">
+              {processOption && <>
+                <p className="text-muted-foreground">Automatic processing saves corrections and adds stock if every check passes.</p>
+                <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={processSavedInvoice}>{saving ? "Saving…" : processing ? "Checking invoice…" : "Save & Process"}</Button>
+              </>}
+              {moreOptionsHeld.length > 0 && <div className="flex flex-col items-start gap-2">{moreOptionsHeld}</div>}
+            </div>
+          </details>}
+        </div>
       </div>
-      {checkStops.length > 0 && <nav aria-label="Invoice checks" className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="mr-auto text-sm text-muted-foreground" aria-live="polite">{!activeCheck ? checksLeftLabel(checkStops.length) : `Check ${activeCheckIndex + 1} of ${checkStops.length} · ${activeCheck.lineIndex === undefined ? '' : `Line ${activeCheck.lineIndex + 1} `}${activeCheck.label}`}</span>
-        <Button type="button" size="sm" variant="ghost" aria-label="Previous check" disabled={busy || !adjacentCheck(-1)} onClick={() => navigateCheck(-1)}>Previous</Button>
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => navigateCheck(1)}>{adjacentCheck(1) ? 'Next check' : 'Back to review'}</Button>
-      </nav>}
     </section>
   );
 
@@ -5541,6 +5603,9 @@ function PurchaseInvoiceEditor({
     </PurchaseFieldReviewContext.Provider>
   );
 }
+
+const STEP_SETTLE_MS = 700;
+const TYPING_TARGET = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"], [role="listbox"], [role="menu"]';
 
 const TOTALS_FIELD_ID = /^(?:invoice-reported-|(?:purchase-totals|trade-discount|special-discount|cash-discount|damage-adjustment|visibility-amount|credit-debit-adjustment|tcs-amount|rounding)$)/;
 
