@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api';
 
-export type PurchaseSupplier = { id: string; name: string; gstNumber: string | null; updatedAt?: string };
+export type PurchaseSupplier = { id: string; name: string; gstNumber: string | null; creditDays?: number | null; updatedAt?: string };
 
 export const supplierIdentity = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
 export const supplierGstin = (value: string | null) => (value || '').trim().toUpperCase();

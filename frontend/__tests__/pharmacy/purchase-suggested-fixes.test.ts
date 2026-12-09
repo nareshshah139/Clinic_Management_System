@@ -1,4 +1,4 @@
-import { appliedFixes, fixCoverage, fixKey, formatFixDate, pickedIndex, planFixes, suggestedFixes, type SuggestedFix, type SuggestedFixInput } from '@/lib/purchase-suggested-fixes';
+import { appliedFixes, fixCoverage, fixKey, formatFixDate, pickedIndex, planFixes, suggestedFixes, type SavedSupplier, type SuggestedFix, type SuggestedFixInput } from '@/lib/purchase-suggested-fixes';
 import type { HeaderForm, LineForm, MasterCandidate, MasterMatch } from '@/lib/purchase-invoice-types';
 import type { LearnedCorrection } from '@/lib/purchase-learning';
 
@@ -498,18 +498,40 @@ describe('suggested fixes: stock unit', () => {
 });
 
 describe('suggested fixes: payment terms', () => {
-  it('offers credit due 30 days after the invoice, or cash, when a credit bill has no due date', () => {
-    const fix = only(suggestedFixes(input({ header: header({ billType: 'CREDIT', invoiceDate: '2026-12-03', goodsReceivedDate: '2026-12-04' }) })));
-    expect(fix).toMatchObject({ id: 'header:dueDate', what: 'Payment', preselect: null, covers: ['header:dueDate'], target: 'due-date' });
+  const credit = (supplier: Partial<SavedSupplier> | null, overrides: Partial<HeaderForm> = {}) => suggestedFixes(input({
+    header: header({ billType: 'CREDIT', invoiceDate: '2026-12-03', goodsReceivedDate: '2026-12-04', ...overrides }),
+    suppliers: supplier ? [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, ...supplier }] : [],
+    canSaveSupplier: false,
+  })).find(fix => fix.id === 'header:dueDate');
+
+  it('picks the due date from the credit days of the saved supplier on the bill', () => {
+    const fix = credit({ creditDays: 45 })!;
+    expect(fix).toMatchObject({ what: 'Payment', preselect: 0, notes: ['Apex Distributors: 45 days credit'], covers: ['header:dueDate'], target: 'due-date' });
     expect(fix.choices.map(choice => [choice.source, choice.text, choice.patch])).toEqual([
-      ['credit', 'Due 2 Jan 2027', { target: 'header', values: { dueDate: '2027-01-02' } }],
+      ['credit', 'Due 17 Jan 2027', { target: 'header', values: { dueDate: '2027-01-17' } }],
       ['cash', 'No due date', { target: 'header', values: { billType: 'CASH', dueDate: '' } }],
     ]);
   });
 
-  it.each([
-    ['a cash bill', { billType: 'CASH' }], ['a credit bill with a due date', { billType: 'CREDIT', dueDate: '2027-01-02' }], ['a credit bill with no invoice date', { billType: 'CREDIT', invoiceDate: '' }],
+  it('uses the invoice date for a supplier with no credit', () => {
+    expect(credit({ creditDays: 0 })!.choices[0].patch).toEqual({ target: 'header', values: { dueDate: '2026-12-03' } });
+  });
+
+  it('suggests the credit days of a saved supplier matched by name alone, unpicked', () => {
+    const fix = credit({ creditDays: 30, gstNumber: OTHER_GSTIN })!;
+    expect(fix).toMatchObject({ preselect: null, notes: ['Apex Distributors: 30 days credit'] });
+    expect(fix.choices[0].text).toBe('Due 2 Jan 2027');
+  });
+
+  it.each([['a supplier with no credit days saved', {}], ['a supplier not saved yet', null]])('offers only cash for %s, and guesses no due date', (_, supplier) => {
+    const fix = credit(supplier)!;
+    expect(fix).toMatchObject({ preselect: null, notes: ['No credit days saved for this supplier'] });
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['cash', 'Cash bill, no due date']]);
+  });
+
+  it.each<[string, Partial<HeaderForm>]>([
+    ['a cash bill', { billType: 'CASH' }], ['a credit bill with a due date', { dueDate: '2027-01-02' }], ['a credit bill with no invoice date', { invoiceDate: '' }],
   ])('offers nothing for %s', (_, overrides) => {
-    expect(suggestedFixes(input({ header: header(overrides) }))).toEqual([]);
+    expect(credit({ creditDays: 30 }, overrides)).toBeUndefined();
   });
 });

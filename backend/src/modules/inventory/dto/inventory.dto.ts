@@ -704,6 +704,12 @@ export class CreateSupplierDto {
   @IsOptional()
   paymentTerms?: string;
 
+  @IsInt()
+  @Min(0)
+  @Max(365)
+  @IsOptional()
+  creditDays?: number;
+
   @IsString()
   @IsOptional()
   notes?: string;
@@ -763,6 +769,12 @@ export class UpdateSupplierDto {
   @IsString()
   @IsOptional()
   paymentTerms?: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(365)
+  @IsOptional()
+  creditDays?: number;
 
   @IsString()
   @IsOptional()

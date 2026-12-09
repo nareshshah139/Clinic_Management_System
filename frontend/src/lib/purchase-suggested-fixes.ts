@@ -32,7 +32,7 @@ export type SuggestedFix = {
   target?: string;
 };
 
-export type SavedSupplier = { id: string; name: string; gstNumber: string | null };
+export type SavedSupplier = { id: string; name: string; gstNumber: string | null; creditDays?: number | null };
 
 export type SuggestedFixInput = {
   header: HeaderForm;
@@ -53,7 +53,6 @@ type ValueKind = 'text' | 'gstin' | 'date' | 'count' | 'amount' | 'month' | 'yea
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const SECOND_READ = /^(?:(?:AUTO|OCR):\s*)*(?:Line \d+:\s*)?independent_read_disagrees_([A-Za-z]+)(?:=([\w.!~*'()%-]*))?$/;
-const CREDIT_DAYS = 30;
 const UNIT_HINTS: readonly [RegExp, string][] = [
   [/\b(?:INJ|INJECTION|VIALS?|AMPS?|AMPOULES?)\b/, ''],
   [/\b(?:TABS?|TABLETS?|CAPS?|CAPSULES?)\b|\b\d+\s*'?S\b/, 'Strip'],
@@ -200,11 +199,11 @@ const NEW_SUPPLIER_FIX = 'header:new-supplier';
 /**
  * @cc [owner:nareshshah139,label:product] purchase-suggested-fix-safety
  * A suggested fix MUST start picked only for a spelling-only product match, a learned product or supplier name at
- * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, a round-off of at most Rs 1, or the one GSTIN whose
- * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap). A
- * supplier saved from the bill MUST carry the GSTIN its row shows. A second read, any
- * amount, identity or stock change, and any date MUST start unpicked. Applying fixes MUST NOT save the invoice for
- * review or add stock.
+ * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, a round-off of at most Rs 1, the one GSTIN whose
+ * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
+ * date from the credit days of the saved supplier whose GSTIN matches the bill. A supplier saved from the bill MUST
+ * carry the GSTIN its row shows. A second read, any amount, identity or stock change, and any other date MUST start
+ * unpicked. Applying fixes MUST NOT save the invoice for review or add stock.
  */
 export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const claimed = new Set<string>();
@@ -322,26 +321,17 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     });
   }
 
-  const { billType, dueDate } = input.header;
-  if (billType === 'CREDIT' && !dueDate && ISO_DATE.test(input.header.invoiceDate) && claim('header:dueDate', 'header:billType')) {
-    header.push({
-      id: 'header:dueDate', where: 'Bill', what: 'Payment', notes: [], preselect: null, covers: ['header:dueDate'], target: HEADER_SOURCE_IDS.dueDate,
-      choices: [
-        { source: 'credit', text: `Due ${formatFixDate(addDays(input.header.invoiceDate, CREDIT_DAYS))}`, patch: { target: 'header', values: { dueDate: addDays(input.header.invoiceDate, CREDIT_DAYS) } } },
-        { source: 'cash', text: 'No due date', patch: { target: 'header', values: { billType: 'CASH', dueDate: '' } } },
-      ],
-    });
-  }
-
   const name = input.header.distributorName.trim();
   const readGstin = gstinOf(input.header.distributorGstin);
   const lookAlike = claimed.has('header:distributorGstin') ? undefined : gstinLookAlike(readGstin);
   const gstin = lookAlike || readGstin;
   const lookAlikeNotes = lookAlike ? [`Bill reads ${readGstin}, which fails the GSTIN check`] : [];
-  const resolved = !!input.suppliers?.some(supplier => identity(supplier.name) === identity(name) && gstinOf(supplier.gstNumber) === gstin);
+  const resolved = input.suppliers?.find(supplier => identity(supplier.name) === identity(name) && gstinOf(supplier.gstNumber) === gstin);
+  let billSupplier = resolved && { supplier: resolved, sameGstin: true };
   if (input.suppliers && (name || gstin) && !resolved) {
     const found = savedSupplierFor(name, gstin, input.suppliers);
     if (found && found !== 'ambiguous' && claim('header:distributorName', 'header:distributorGstin')) {
+      billSupplier = found;
       const { supplier, sameGstin } = found;
       header.push({
         id: SUPPLIER_FIX, where: 'Bill', what: 'Supplier', preselect: sameGstin ? 1 : null,
@@ -369,7 +359,21 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     });
   }
 
-  const { invoiceDate, goodsReceivedDate } = input.header;
+  const { invoiceDate, goodsReceivedDate, billType, dueDate } = input.header;
+  if (billType === 'CREDIT' && !dueDate && ISO_DATE.test(invoiceDate) && claim('header:dueDate', 'header:billType')) {
+    const days = billSupplier?.supplier.creditDays;
+    const due = typeof days === 'number' && days >= 0 ? addDays(invoiceDate, days) : undefined;
+    header.push({
+      id: 'header:dueDate', where: 'Bill', what: 'Payment', covers: ['header:dueDate'], target: HEADER_SOURCE_IDS.dueDate,
+      preselect: due && billSupplier?.sameGstin ? 0 : null,
+      notes: [due ? `${billSupplier!.supplier.name}: ${days} days credit` : 'No credit days saved for this supplier'],
+      choices: [
+        ...(due ? [{ source: 'credit' as const, text: `Due ${formatFixDate(due)}`, patch: { target: 'header' as const, values: { dueDate: due } } }] : []),
+        { source: 'cash', text: due ? 'No due date' : 'Cash bill, no due date', patch: { target: 'header', values: { billType: 'CASH', dueDate: '' } } },
+      ],
+    });
+  }
+
   if (ISO_DATE.test(invoiceDate) && ISO_DATE.test(goodsReceivedDate) && goodsReceivedDate < invoiceDate && invoiceDate <= input.today && claim('header:goodsReceivedDate')) {
     header.push({
       id: 'header:goodsReceivedDate', where: 'Bill', what: 'Goods received date', notes: ['Received before the invoice date'], preselect: null, covers: ['header:goodsReceivedDate'],
