@@ -1,9 +1,12 @@
 import { appliedFixes, fixCoverage, fixKey, formatFixDate, pickedIndex, pickFix, planFixes, suggestedFixes, type SavedSupplier, type SuggestedFix, type SuggestedFixInput } from '@/lib/purchase-suggested-fixes';
 import type { HeaderForm, LineForm, MasterCandidate, MasterMatch } from '@/lib/purchase-invoice-types';
 import type { LearnedCorrection } from '@/lib/purchase-learning';
+import { gstinValid } from '@/lib/gstin';
 
-const GSTIN = '36ABCDE1234F1Z5';
-const OTHER_GSTIN = '36ABCDE1234F1Z6';
+const GSTIN = '36ABCDE1234F1Z1';
+const OTHER_GSTIN = '36ABCDE1234F2Z0';
+const FAILS_CHECK = '36ABCDE1234F1Z5';
+const ALSO_FAILS_CHECK = '36ABCDE1234F1Z6';
 
 const header = (overrides: Partial<HeaderForm> = {}): HeaderForm => ({
   distributorName: 'Apex Distributors', distributorAddress: '', distributorGstin: GSTIN, distributorDlNo: 'DL-1', distributorFoodLicense: '',
@@ -455,6 +458,7 @@ describe('suggested fixes: GSTIN check digit', () => {
 
   it('picks neither when both or neither pass', () => {
     expect(only(gstinRead(GSTIN, OTHER_GSTIN)).preselect).toBeNull();
+    expect(gstinRead(FAILS_CHECK, ALSO_FAILS_CHECK).find(fix => fix.id === 'header:distributorGstin')?.preselect).toBeNull();
   });
 
   it('saves a new supplier under the one look-alike GSTIN that passes, when both reads fail the check', () => {
@@ -477,8 +481,53 @@ describe('suggested fixes: GSTIN check digit', () => {
     expect(fix.choices).toEqual([{ source: 'check digit', text: VALID, patch: { target: 'header', values: { distributorGstin: VALID } } }]);
   });
 
+  describe('a supplier whose GSTIN fails the check digit', () => {
+    const billed = (gstin: string, overrides: Partial<SuggestedFixInput> = {}) =>
+      suggestedFixes(input({ header: header({ distributorName: 'Maruthi Agencies', distributorGstin: gstin }), suppliers: [], ...overrides }));
+
+    it('is not offered as a new supplier, and the review says the GSTIN fails the check', () => {
+      const fix = only(billed(FAILS_CHECK));
+      expect(fix).toMatchObject({
+        id: 'header:gstin-check', where: 'Bill', what: 'Supplier GSTIN', preselect: null, choices: [], target: 'distributor-gstin',
+        notes: [`Bill reads ${FAILS_CHECK}, which fails the GSTIN check`, 'Correct it against the bill to save this supplier'],
+      });
+      expect(planFixes(appliedFixes([fix], Object.fromEntries([[fixKey(fix), 0]]))).newSupplier).toBeNull();
+      expect(fixCoverage([fix]).supplier).toBe(false);
+    });
+
+    it('is offered again once the GSTIN passes the check', () => {
+      expect(only(billed(GSTIN)).id).toBe('header:new-supplier');
+      expect(billed(FAILS_CHECK).map(fix => fix.id)).not.toContain('header:new-supplier');
+    });
+
+    it('is not flagged for a GSTIN that is not even in the GSTIN format, or when saving a supplier is not allowed', () => {
+      expect(billed('UNREADABLE')).toEqual([]);
+      expect(billed(FAILS_CHECK, { canSaveSupplier: false })).toEqual([]);
+      expect(billed(FAILS_CHECK, { suppliers: null })).toEqual([]);
+    });
+
+    it('offers the printed GSTIN of the bill whose O was scanned for a Q, never the misread one', () => {
+      const fix = only(billed('36AAOFM1085K1ZT'));
+      expect(fix).toMatchObject({ id: 'header:new-supplier', notes: ['Not in saved suppliers', 'Bill reads 36AAOFM1085K1ZT, which fails the GSTIN check'] });
+      expect(fix.choices[0]).toMatchObject({ text: 'Save Maruthi Agencies · 36AAQFM1085K1ZT as a new supplier', patch: { target: 'new-supplier', name: 'Maruthi Agencies', gstNumber: '36AAQFM1085K1ZT' } });
+    });
+
+    it('offers nothing to save when two look-alike swaps both pass the check', () => {
+      const fixes = billed('36BBQQN7788D8ZQ');
+      expect(fixes.map(fix => fix.id)).toEqual(['header:gstin-check']);
+    });
+
+    it('never plans a new supplier whose GSTIN fails the check, whatever is picked', () => {
+      for (const gstin of [FAILS_CHECK, '36AAOFM1085K1ZT', '36BBQQN7788D8ZQ', GSTIN]) {
+        const fixes = billed(gstin);
+        const plan = planFixes(appliedFixes(fixes, Object.fromEntries(fixes.map(fix => [fixKey(fix), fix.choices.length - 1]))));
+        if (plan.newSupplier) expect(gstinValid(plan.newSupplier.gstNumber)).toBe(true);
+      }
+    });
+  });
+
   it('suggests nothing for a GSTIN no single look-alike swap fixes', () => {
-    expect(suggestedFixes(input({ header: header({ distributorGstin: GSTIN }), suppliers: null }))).toEqual([]);
+    expect(suggestedFixes(input({ header: header({ distributorGstin: FAILS_CHECK }), suppliers: null }))).toEqual([]);
   });
 });
 
