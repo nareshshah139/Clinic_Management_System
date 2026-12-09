@@ -1,0 +1,100 @@
+import { NotFoundException } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
+import { ProductSearchMatch } from './product-search';
+
+type RecentViewDatabase = Pick<PrismaClient, 'recentProductView' | 'drug' | 'inventoryItem'>;
+
+export const RECENT_VIEW_LIMIT = 50;
+export const RECENTLY_UPDATED_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Product id (Drug or InventoryItem) → when this user last picked, opened or edited it. */
+export type RecentViews = Map<string, Date>;
+export type RecentViewer = { userId: string; branchId: string };
+
+export async function loadRecentViews(
+  prisma: Pick<PrismaClient, 'recentProductView'>,
+  viewer: RecentViewer | undefined,
+): Promise<RecentViews> {
+  if (!viewer?.userId) return new Map();
+  const rows = await prisma.recentProductView.findMany({
+    where: { userId: viewer.userId, branchId: viewer.branchId },
+    orderBy: { viewedAt: 'desc' },
+    take: RECENT_VIEW_LIMIT,
+    select: { productId: true, viewedAt: true },
+  });
+  return new Map(rows.map((row) => [row.productId, row.viewedAt]));
+}
+
+/**
+ * @cc [owner:nareshshah139,label:product] recent-product-views-branch-scoped
+ * A recent view MUST name a Drug or InventoryItem of the viewer's branch, and recording one again
+ * MUST only move its time forward. Views MUST only reorder that user's own searches.
+ */
+export async function recordRecentView(
+  prisma: RecentViewDatabase,
+  viewer: RecentViewer,
+  productId: string,
+  viewedAt = new Date(),
+): Promise<void> {
+  const id = String(productId ?? '').trim();
+  const known =
+    !!id &&
+    ((await prisma.drug.count({ where: { id, branchId: viewer.branchId } })) > 0 ||
+      (await prisma.inventoryItem.count({ where: { id, branchId: viewer.branchId } })) > 0);
+  if (!known) throw new NotFoundException('Product not found in this branch');
+  await prisma.recentProductView.upsert({
+    where: {
+      userId_branchId_productId: { userId: viewer.userId, branchId: viewer.branchId, productId: id },
+    },
+    create: { userId: viewer.userId, branchId: viewer.branchId, productId: id, viewedAt },
+    update: { viewedAt },
+  });
+}
+
+export type RankedHit<T> = {
+  row: T;
+  name: string;
+  match: ProductSearchMatch;
+  /** Every id a recent view may name for this hit: its own, its batches', its linked drug's. */
+  ids: string[];
+  updatedAt?: Date | null;
+};
+
+const Tier = { Identity: 0, Viewed: 1, Updated: 2, Rest: 3 } as const;
+
+/**
+ * @cc [owner:nareshshah139,label:product] search-recent-first
+ * Drug search MUST list, in order: exact code/name/alias matches; then products the user recently
+ * picked, opened or edited, latest first; then products changed in the last seven days; then the
+ * rest. Within the last two groups the best match comes first. Recency MUST only reorder matches,
+ * never add a product the query did not match.
+ */
+export function rankRecentFirst<T>(
+  hits: RankedHit<T>[],
+  views: RecentViews,
+  now = Date.now(),
+): T[] {
+  const keyed = hits.map((hit) => {
+    const viewedAt = Math.max(0, ...hit.ids.map((id) => views.get(id)?.getTime() ?? 0));
+    const updatedAt = hit.updatedAt?.getTime() ?? 0;
+    const tier =
+      hit.match.kind === 'exact' || hit.match.kind === 'alias' || hit.match.score >= 10000
+        ? Tier.Identity
+        : viewedAt
+          ? Tier.Viewed
+          : now - updatedAt <= RECENTLY_UPDATED_MS
+            ? Tier.Updated
+            : Tier.Rest;
+    return { hit, tier, viewedAt };
+  });
+  return keyed
+    .sort(
+      (a, b) =>
+        a.tier - b.tier ||
+        (a.tier === Tier.Viewed ? b.viewedAt - a.viewedAt : 0) ||
+        b.hit.match.score - a.hit.match.score ||
+        b.viewedAt - a.viewedAt ||
+        a.hit.name.localeCompare(b.hit.name),
+    )
+    .map(({ hit }) => hit.row);
+}
