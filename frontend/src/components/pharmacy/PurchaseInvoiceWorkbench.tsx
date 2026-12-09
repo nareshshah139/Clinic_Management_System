@@ -49,7 +49,8 @@ import { PurchaseScanProgress } from "./PurchaseScanProgress";
 import { appliedFixes, fixCoverage, pickFix, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import { AgreedTermHint, AgreedTermsPanel, useAgreedTerms } from "./AgreedTerms";
 import { PurchaseOcrChecklist } from "./PurchaseOcrChecklist";
-import { PurchaseReviewSummary, checksLeftLabel, reviewLeftLabel } from "./PurchaseReviewSummary";
+import { PurchaseReviewSummary, checksLeftLabel, invoiceTotalState, reviewLeftLabel } from "./PurchaseReviewSummary";
+import { PurchaseReviewSection, useReviewDisclosure } from "./PurchaseReviewSection";
 import { ReviewStatus, ReviewLegend, reviewColors, type ReviewTone } from "@/components/ui/ReviewStatus";
 import { PurchaseFieldReviewContext, PurchaseFieldStatus, usePurchaseFieldTone, purchaseCheckInvalid, purchaseExpiryInvalid, pendingPurchaseOcrFlags, purchaseCheckSnapshot, confirmPurchaseChecks, type PurchaseCheckedFields } from "./PurchaseFieldReview";
 import { PurchaseHelp, PurchaseStatusCue } from "./PurchaseHelp";
@@ -887,7 +888,8 @@ const importAttemptIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab]
 /**
  * @cc [owner:nareshshah139,label:product] purchase-recovery-entry-and-handoff
  * Missing-invoice read failures and fresh intake MUST expose a visible recovery control that opens
- * the reference form in one action. A malformed attempt reference MUST NOT skip exact invoice
+ * the reference form in one action. A review in progress with no known interrupted import MAY hold
+ * that control under More options instead. A malformed attempt reference MUST NOT skip exact invoice
  * readback or unlock its stock outcome. Handoffs MUST
  * retain exact attempt, original-operator, invoice and original-document references when known;
  * denied access or clipboard failure MUST leave a usable, copyable recovery route.
@@ -1030,6 +1032,15 @@ export function PurchaseInvoiceWorkbench({
  * @cc [owner:nareshshah139,label:state] purchase-explicit-batch-scope
  * Select all MUST snapshot current row IDs without selecting future rows. Scope changes MUST
  * discard unapplied previews while retaining applied undo and making no network writes.
+ */
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-fallback-actions-stay-reachable
+ * Finish this purchase MUST render only while it has a recovery, comparison, product-mismatch,
+ * unknown-stock, historical-hold, handoff-error or correction message to show. When it does not,
+ * Fix products on this invoice, Copy handoff details, Reject invoice, Enter complete invoice manually
+ * and Reject this upload MUST stay reachable under More options, each under its same permission and
+ * state condition; Recover interrupted import MUST sit inline when an interruption is known or no
+ * actions bar is shown, and under More options otherwise.
  */
 function PurchaseInvoiceEditor({
   recoveryKey,
@@ -2786,7 +2797,6 @@ function PurchaseInvoiceEditor({
     setServerDraft(saved);
     draftRequestKey.current = saved.requestKey;
     setShowIntakeHome(false);
-    setNotice("Restored the saved intake.");
   };
   useEffect(() => {
     if (!access.read || !recoveryReady) return;
@@ -3197,6 +3207,7 @@ function PurchaseInvoiceEditor({
     !!access.read &&
     !!access.sourceHighlights &&
     !showIntakeHome;
+  const pagesExcluded = !!ocrSummary?.pageCount && ocrSummary.pageCount !== (ocrSummary.includedPageCount || 1);
   const sourceTargets: SourceTarget[] = [
     ...Object.entries(HEADER_SOURCE_IDS).map(([field, id]) => ({
       id,
@@ -3400,6 +3411,13 @@ function PurchaseInvoiceEditor({
     currentLineFlags.forEach((flags, index) => flags.forEach(flag => markFlag(flag, lines[index], lines[index].localId, index)));
   }
   correctionIssues.forEach(issue => markField(issue, issue.category === "historical" || issue.category === "manual" ? "warning" : "error"));
+  const calculatedNet = viewingSavedInvoice ? calculateTotals(sourceHeader as HeaderForm, sourceLines).netPayable : totals.netPayable;
+  const totalsComparison = invoiceTotalState(calculatedNet, sourceAmounts?.netPayable);
+  const totalsFlagged = Object.entries(fieldTones).some(([id, tone]) => (tone === "error" || tone === "warning") && TOTALS_FIELD_ID.test(id));
+  const totalsStatus = totalsFlagged ? { tone: Object.entries(fieldTones).some(([id, tone]) => tone === "error" && TOTALS_FIELD_ID.test(id)) ? "error" as const : "warning" as const, label: "Amounts need checking" } : totalsComparison;
+  const reviewIsPopulated = !showIntakeHome && (hasDraftContent || manualEntry);
+  const totalsNeedReview = reviewIsPopulated &&
+    (!totalsComparison.withinTolerance || totalsFlagged || reportedAmountErrors(originalAmounts).length > 0);
   const lineNeedsYou = (line: LineForm, index: number) =>
     !line.productName.trim() || flagGroupsLeft(currentLineFlags[index], line.localId, index) > 0 ||
     readLearnedCorrections(line.learnedCorrections).some(correction => !covered.learned.has(`${line.localId}:${correction.field}`)) ||
@@ -3408,6 +3426,9 @@ function PurchaseInvoiceEditor({
   const checkSession = `${previewDocument?.id || "manual"}:${activeInvoice?.id || "new"}`;
   const checksRemaining = confirmationCount + correctionIssues.length + manualConfidenceLines.length + catalogueChecks;
   const reviewLeft = reviewLeftLabel(shownFixes.length, checksRemaining);
+  const checklistCueTone = Object.values(fieldTones).includes("error") || correctionIssues.some(issue => issue.category !== "historical") ? "error" : confirmationCount || otherReviewIssues.length || !invoiceVerified ? "warning" : "success";
+  const cueRestatesFixes = editingChecks && shownFixes.length > 0 && checksRemaining === 0 && checklistCueTone !== "error";
+  const reviewHelp = <PurchaseHelp label="Review checks">Correct any mistakes against the original. The final action confirms all current valid values together; missing or invalid values still need correction.</PurchaseHelp>;
   const reviewChecklist = (
     <section
       id="purchase-review-checklist"
@@ -3415,15 +3436,18 @@ function PurchaseInvoiceEditor({
       className="space-y-4 border-t pt-4"
     >
       <div>
-        <h4 id="purchase-review-checklist-title" className="font-semibold">
-          Check before adding stock
-        </h4>
-        <div className="mt-1 flex items-center gap-1">
-          <PurchaseStatusCue tone={Object.values(fieldTones).includes("error") || correctionIssues.some(issue => issue.category !== "historical") ? "error" : confirmationCount || otherReviewIssues.length || !invoiceVerified ? "warning" : "success"}>
+        <div className="flex items-center gap-1">
+          <h4 id="purchase-review-checklist-title" className="font-semibold">
+            Check before adding stock
+          </h4>
+          {cueRestatesFixes && reviewHelp}
+        </div>
+        {!cueRestatesFixes && <div className="mt-1 flex items-center gap-1">
+          <PurchaseStatusCue tone={checklistCueTone}>
             {editingChecks ? reviewLeft || (invoiceVerified ? "Review confirmed" : "Ready for your final check") : "Open Review issues to continue"}
           </PurchaseStatusCue>
-          <PurchaseHelp label="Review checks">Correct any mistakes against the original. The final action confirms all current valid values together; missing or invalid values still need correction.</PurchaseHelp>
-        </div>
+          {reviewHelp}
+        </div>}
       </div>
       <PurchaseSuggestedFixes fixes={shownFixes} picks={fixPicks} disabled={busy || masterRefreshing || masterConfirming !== null}
         onPick={(fix, index) => setFixPicks(current => pickFix(current, fix, index))} onApply={() => void applySuggestedFixes(shownFixes)} onEdit={focusPurchaseField} />
@@ -3625,7 +3649,18 @@ function PurchaseInvoiceEditor({
 
   const needsHandoff = !access.read || unknownStockInvoiceId === "unconfirmed-import" || recovery?.kind === 'permission' || recovery?.kind === 'locked' || !access.create || (activeInvoice?.status === 'REVIEWED' ? !access.commit : !access.review);
   const productHandoff = !access.editProduct && catalogueBlockers.some(row => row.resolution.state === 'incomplete');
-  const recoveryPanel = !showIntakeHome && (recovery || comparison || pendingMismatch || unknownStockInvoiceId || sourceDocument || (activeInvoice && !stockAdded) || (needsHandoff && !!error) || productHandoff) && (
+  const panelEligible = !showIntakeHome && !!(recovery || comparison || pendingMismatch || unknownStockInvoiceId || sourceDocument || (activeInvoice && !stockAdded) || (needsHandoff && !!error) || productHandoff);
+  const panelHasMessage = !!(recovery || comparison || pendingMismatch || unknownStockInvoiceId || (needsHandoff && !!error) || productHandoff || rejectedImportId
+    || (historicalStockHold && !stockAdded && !stockStatusUnknown) || (catalogueIssue && !stockAdded && !stockStatusUnknown) || recoveryIssues.length > 0);
+  const fallbackActions = !panelEligible ? [] : [
+    catalogueIssue && !stockAdded && !stockStatusUnknown && !savedFormLocked && access.create && <Button key="fix-products" variant="outline" onClick={openProductRecovery} disabled={busy || draftWriteBlocked}>Fix products on this invoice</Button>,
+    (needsHandoff || productHandoff || (recovery && (recovery.kind === 'duplicate' || recovery.kind === 'receipt') && !recovery.existingInvoiceId)) && <Button key="handoff" variant="outline" onClick={copyHandoff}>Copy handoff details</Button>,
+    activeInvoice && !['STOCK_COMMITTED', 'CANCELLED'].includes(activeInvoice.status) && !activeInvoice.stockCommittedAt && access.create && access.review && !draftWriteBlocked && <Button key="reject-invoice" variant="outline" disabled={busy} onClick={rejectSavedInvoice}>Reject invoice</Button>,
+    !unknownStockInvoiceId && sourceDocument && !stockAdded && !savedFormLocked && access.create && <Button key="enter-manually" variant="outline" disabled={busy || draftWriteBlocked} onClick={enterCompleteInvoiceManually}>Enter complete invoice manually</Button>,
+    !unknownStockInvoiceId && sourceDocument && !stockAdded && !savedFormLocked && access.create && !activeInvoice && <Button key="reject-upload" variant="outline" disabled={busy || draftWriteBlocked} onClick={async () => { if (await confirm({ title: `Reject the upload ${sourceDocument.fileName}?`, description: 'No stock will be added. Its archived original will be retained.', confirmLabel: 'Reject upload', destructive: true })) { resetDraft(); setShowIntakeHome(true); setNotice('Upload rejected. No stock was added; the original remains in Saved uploads.'); } }}>Reject this upload</Button>,
+  ].filter(Boolean);
+  const heldFallbackActions = panelHasMessage ? [] : fallbackActions;
+  const recoveryPanel = panelEligible && panelHasMessage && (
     <section id="purchase-recovery-panel" aria-labelledby="purchase-recovery-title" className="space-y-4 rounded-md border p-4">
       <h3 id="purchase-recovery-title" className="font-semibold">Finish this purchase</h3>
       {recovery && <p className="text-sm">{recovery.message}</p>}
@@ -3696,15 +3731,7 @@ function PurchaseInvoiceEditor({
         <p className="text-sm text-muted-foreground">Confirm only after checking both products and pack details against the original invoice.</p>
       </div>}
       {!comparison && !pendingMismatch && !unknownStockInvoiceId && recoveryIssues.length > 0 && <ul className="space-y-2">{recoveryIssues.map(issue => <li key={issue.key} className="space-y-1 text-sm">{recovery && <><p>{issue.message}</p><p className="text-muted-foreground">{issue.help}</p></>}{issue.category !== 'historical' && purchaseRecoveryTarget(issue, lines.map(line => line.localId)) && access.create && !savedFormLocked && <Button size="sm" variant="outline" disabled={busy} onClick={() => focusRecoveryIssue(issue)}>Correct {issue.lineIndex === undefined ? issue.label : `line ${issue.lineIndex + 1} ${issue.label}`}</Button>}</li>)}</ul>}
-      <div className="flex flex-wrap gap-2">
-        {catalogueIssue && !stockAdded && !stockStatusUnknown && !savedFormLocked && access.create && <Button variant="outline" onClick={openProductRecovery} disabled={busy || draftWriteBlocked}>Fix products on this invoice</Button>}
-        {(needsHandoff || productHandoff || (recovery && (recovery.kind === 'duplicate' || recovery.kind === 'receipt') && !recovery.existingInvoiceId)) && <Button variant="outline" onClick={copyHandoff}>Copy handoff details</Button>}
-      </div>
-      {activeInvoice && !['STOCK_COMMITTED', 'CANCELLED'].includes(activeInvoice.status) && !activeInvoice.stockCommittedAt && access.create && access.review && !draftWriteBlocked && <Button variant="outline" disabled={busy} onClick={rejectSavedInvoice}>Reject invoice</Button>}
-      {!unknownStockInvoiceId && sourceDocument && !stockAdded && !savedFormLocked && access.create && <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={enterCompleteInvoiceManually}>Enter complete invoice manually</Button>
-        {!activeInvoice && <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={async () => { if (await confirm({ title: `Reject the upload ${sourceDocument.fileName}?`, description: 'No stock will be added. Its archived original will be retained.', confirmLabel: 'Reject upload', destructive: true })) { resetDraft(); setShowIntakeHome(true); setNotice('Upload rejected. No stock was added; the original remains in Saved uploads.'); } }}>Reject this upload</Button>}
-      </div>}
+      {fallbackActions.length > 0 && <div className="flex flex-wrap gap-2">{fallbackActions}</div>}
     </section>
   );
 
@@ -3782,6 +3809,18 @@ function PurchaseInvoiceEditor({
     </div>
   </details>;
   const actionsWait = editingChecks && shownFixes.length > 0;
+  const actionsShown = (!showIntakeHome || !activeInvoice) && (hasDraftContent || manualEntry);
+  const importInterrupted = !!(importAttemptId || recoveryAttemptId || unknownStockInvoiceId || rejectedImportId);
+  const recoverButtonInline = importInterrupted || !actionsShown;
+  const recoverImportButton = <Button key="recover-import" type="button" variant="outline" disabled={resolvingImport} onClick={() => {
+    setDelegatedRecovery(current => ({ ...current, attemptId: importAttemptId || current.attemptId,
+      originalActorId: current.originalActorId || (!recoveryAttemptId && importAttemptId ? user?.id || '' : ''),
+      invoiceId: unknownStockInvoiceId && unknownStockInvoiceId !== 'unconfirmed-import' ? unknownStockInvoiceId : current.invoiceId }));
+    setShowDelegatedRecovery(true);
+    if (!recoverButtonInline) focusActionFeedback();
+  }}>Recover interrupted import</Button>;
+  const processOption = access.automate && !stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice);
+  const moreOptionsHeld = [...heldFallbackActions, ...(!recoverButtonInline && !showDelegatedRecovery ? [recoverImportButton] : [])];
   const invoiceActions = (
     <section aria-label="Invoice actions" className={`${actionsWait ? "" : "sticky bottom-0 z-20 "}space-y-2 border-t bg-background py-3`}>
       {duplicateRefusal ? <div role="alert" className="flex flex-wrap items-center gap-2">
@@ -3818,15 +3857,18 @@ function PurchaseInvoiceEditor({
               setValidationErrors(errors);
               return errors.length ? saveIncompleteDraft() : saveDraft();
             }}>Save draft</Button>
-            {access.automate && <details className="relative text-sm">
-              <summary className="cursor-pointer py-2">More options</summary>
-              <div className="absolute bottom-full left-0 w-64 space-y-2 rounded-md border bg-background p-3">
-                <p className="text-muted-foreground">Automatic processing saves corrections and adds stock if every check passes.</p>
-                <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={processSavedInvoice}>{saving ? "Saving…" : processing ? "Checking invoice…" : "Save & Process"}</Button>
-              </div>
-            </details>}
           </>
         )}
+        {(processOption || moreOptionsHeld.length > 0) && <details className="relative text-sm">
+          <summary className="cursor-pointer py-2">More options</summary>
+          <div className="absolute bottom-full left-0 z-10 w-72 space-y-2 rounded-md border bg-background p-3">
+            {processOption && <>
+              <p className="text-muted-foreground">Automatic processing saves corrections and adds stock if every check passes.</p>
+              <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={processSavedInvoice}>{saving ? "Saving…" : processing ? "Checking invoice…" : "Save & Process"}</Button>
+            </>}
+            {moreOptionsHeld.length > 0 && <div className="flex flex-col items-start gap-2">{moreOptionsHeld}</div>}
+          </div>
+        </details>}
       </div>
       {checkStops.length > 0 && <nav aria-label="Invoice checks" className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="mr-auto text-sm text-muted-foreground" aria-live="polite">{!activeCheck ? checksLeftLabel(checkStops.length) : `Check ${activeCheckIndex + 1} of ${checkStops.length} · ${activeCheck.lineIndex === undefined ? '' : `Line ${activeCheck.lineIndex + 1} `}${activeCheck.label}`}</span>
@@ -4167,7 +4209,7 @@ function PurchaseInvoiceEditor({
           stockReceivedEarlier={linkedReceipt}
           saved={activeInvoice?.status === "REVIEWED"} committed={stockAdded} cancelled={activeInvoice?.status === "CANCELLED"} unknown={stockStatusUnknown}
           fixes={shownFixes.length} checks={checksRemaining} lines={sourceLines.length}
-          calculated={viewingSavedInvoice ? calculateTotals(sourceHeader as HeaderForm, sourceLines).netPayable : totals.netPayable}
+          calculated={calculatedNet}
           printed={sourceAmounts?.netPayable} />}
 
 
@@ -4177,13 +4219,8 @@ function PurchaseInvoiceEditor({
           tabIndex={-1}
           className="space-y-3"
         >
-          <div aria-label="Interrupted import recovery" className="space-y-3 border-b pb-2">
-            <Button type="button" variant="outline" disabled={resolvingImport} onClick={() => {
-              setDelegatedRecovery(current => ({ ...current, attemptId: importAttemptId || current.attemptId,
-                originalActorId: current.originalActorId || (!recoveryAttemptId && importAttemptId ? user?.id || '' : ''),
-                invoiceId: unknownStockInvoiceId && unknownStockInvoiceId !== 'unconfirmed-import' ? unknownStockInvoiceId : current.invoiceId }));
-              setShowDelegatedRecovery(true);
-            }}>Recover interrupted import</Button>
+          {(recoverButtonInline || showDelegatedRecovery) && <div aria-label="Interrupted import recovery" className="space-y-3 border-b pb-2">
+            {recoverButtonInline && recoverImportButton}
             {showDelegatedRecovery && <div className="space-y-3">
               <p className="text-sm">Use the reference from the original operator's handoff. Recovery checks the exact invoice or stops unfinished work. Unknown historical stock stays locked for physical reconciliation.</p>
               <label className="block">Import attempt ID
@@ -4201,7 +4238,7 @@ function PurchaseInvoiceEditor({
               <Button type="button" variant="outline" onClick={copyHandoff}>Copy recovery handoff</Button>
               {rejectedRecoveryReference && <p className="text-sm">This recovery reference was not accepted. This tab keeps the original reference and its stock lock. <a className="text-primary underline" target="_blank" rel="noopener noreferrer" href={`/dashboard/inventory?area=purchases&view=intake&new=recovery-${encodeURIComponent(rejectedRecoveryReference)}`}>Open another recovery page</a> to enter a corrected reference separately.</p>}
             </div>}
-          </div>
+          </div>}
           {recoveryPanel}
           {notice && !(stockAdded && notice.startsWith("Restored")) && (
             <p role="status" className="flex items-start gap-2 text-sm">
@@ -4501,7 +4538,7 @@ function PurchaseInvoiceEditor({
 
                 {scanId && <PurchaseScanProgress scanId={scanId} />}
 
-                {sourceDocument && !showIntakeHome && !savedFormLocked && (
+                {sourceDocument && !showIntakeHome && !savedFormLocked && !(showSourcePreview && previewDocument?.id === sourceDocument.id) && (
                   <div className="rounded-md border p-3 text-sm">
                     <p className="mb-1 font-medium">Original file saved</p>
                     {access.read && (
@@ -4509,8 +4546,9 @@ function PurchaseInvoiceEditor({
                     )}
                   </div>
                 )}
-                {ocrSummary && !showIntakeHome && !savedFormLocked && (
+                {ocrSummary && !showIntakeHome && !savedFormLocked && (pagesExcluded || currentHeaderFlags.length > 0) && (
                   <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+                    {pagesExcluded && <>
                     <span className="font-medium">
                       {ocrSummary.fileName || "Invoice"}
                     </span>
@@ -4524,7 +4562,7 @@ function PurchaseInvoiceEditor({
                       page
                       {(ocrSummary.includedPageCount || 1) === 1 ? "" : "s"}
                       .
-                    </span>
+                    </span></>}
                     {currentHeaderFlags.length ? (
                       <div className="mt-2 flex flex-wrap gap-2">
                         {currentHeaderFlags.map((flag) => (
@@ -4546,16 +4584,13 @@ function PurchaseInvoiceEditor({
                   {!activeInvoice && (hasDraftContent || manualEntry) && reviewChecklist}
                   <fieldset
                     disabled={savedFormLocked || editsLocked}
-                    className="mt-4 space-y-5 min-w-0"
+                    className="mt-3 space-y-3 min-w-0"
                   >
-                    <Card>
-                      <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                          <Truck className="h-5 w-5" />
+                    <section aria-labelledby="purchase-bill-details-title" className="space-y-2 border-t pt-3">
+                        <h4 id="purchase-bill-details-title" className="flex items-center gap-2 text-base font-semibold">
+                          <Truck className="h-4 w-4" />
                           Distributor Bill
-                        </CardTitle>
-                      </CardHeader>
-                      <CardContent className="space-y-5">
+                        </h4>
                         {headerFlags && (
                           <section
                             id="purchase-header-checks"
@@ -4586,7 +4621,7 @@ function PurchaseInvoiceEditor({
                           </section>
                         )}
                         <PurchaseLearnedChips corrections={headerLearned.filter(correction => !covered.learned.has(`header:${correction.field}`))} label="Supplier learned corrections" disabled={savedFormLocked || busy} onUndo={undoHeaderLearning} />
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-3">
                           {!showSupplierReview && (
                             <>
                               <Field
@@ -4627,9 +4662,6 @@ function PurchaseInvoiceEditor({
                             }
                             placeholder="Drug license number"
                           />
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <Field
                             id="invoice-number"
                             label="Invoice No."
@@ -4682,9 +4714,6 @@ function PurchaseInvoiceEditor({
                               </SelectContent>
                             </Select>
                           </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <Field
                             id="due-date"
                             label="Due Date"
@@ -4696,7 +4725,7 @@ function PurchaseInvoiceEditor({
                             disabled={header.billType === "CASH"}
                           />
                         </div>
-                        <details className="border-t pt-3">
+                        <details className="border-t pt-2">
                           <summary className="cursor-pointer text-sm font-medium">
                             Additional invoice details
                           </summary>
@@ -4829,8 +4858,7 @@ function PurchaseInvoiceEditor({
                             </div>
                           </div>
                         </details>
-                      </CardContent>
-                    </Card>
+                    </section>
 
                     {lines.some((line) => line.productName.trim()) &&
                       !savedFormLocked && (
@@ -5116,13 +5144,12 @@ function PurchaseInvoiceEditor({
                       })}
                     </section>
 
-                    <Card>
-                      <CardHeader>
-                        <CardTitle id="purchase-totals" className="text-base">
-                          Check bill total
-                        </CardTitle>
-                      </CardHeader>
-                      <CardContent className="space-y-4">
+                    <PurchaseReviewSection id="purchase-totals" needsReview={totalsNeedReview} className="rounded-lg border px-3 py-1" summary={<>
+                      <span className="text-base font-semibold">Check bill total</span>
+                      <ReviewStatus tone={totalsStatus.tone}>{totalsStatus.label}</ReviewStatus>
+                      <span className="tabular-nums">{currency.format(totalsComparison.hasPrinted ? Number(sourceAmounts?.netPayable) : calculatedNet)}</span>
+                    </>}>
+                      <div className="space-y-4 pb-2 pt-3">
                         <details>
                           <summary className="cursor-pointer text-sm font-medium">
                             Reported discounts, TCS &amp; rounding
@@ -5297,6 +5324,7 @@ function PurchaseInvoiceEditor({
                         </div>
                         <ReportedAmountsEditor
                           id="invoice"
+                          needsReview={totalsNeedReview}
                           values={originalAmounts}
                           labels={reportedHeaderAmounts}
                           disabled={
@@ -5309,8 +5337,8 @@ function PurchaseInvoiceEditor({
                             updateReportedAmount(key, value)
                           }
                         />
-                      </CardContent>
-                    </Card>
+                      </div>
+                    </PurchaseReviewSection>
 
                     {warnings.length > 0 && (
                       <div className="space-y-3">
@@ -5505,12 +5533,14 @@ function PurchaseInvoiceEditor({
           )}
         </div>
         {activeInvoice && !showIntakeHome && <details className="border-t pt-4"><summary className="cursor-pointer py-2 font-medium">Invoice history and documents</summary><PurchaseDocumentActions invoice={activeInvoice} onRefresh={async () => { await refreshStockStatus(activeInvoice.id); }} onEdit={!savedFormLocked ? () => editSavedDraft(activeInvoice) : undefined} /></details>}
-        {(!showIntakeHome || !activeInvoice) && (hasDraftContent || manualEntry) && invoiceActions}
+        {actionsShown && invoiceActions}
       </div>
     </PurchaseSourceContext.Provider>
     </PurchaseFieldReviewContext.Provider>
   );
 }
+
+const TOTALS_FIELD_ID = /^(?:invoice-reported-|(?:purchase-totals|trade-discount|special-discount|cash-discount|damage-adjustment|visibility-amount|credit-debit-adjustment|tcs-amount|rounding)$)/;
 
 type FieldProps = React.InputHTMLAttributes<HTMLInputElement> & {
   id: string;
@@ -5532,23 +5562,26 @@ function OriginalDocumentLink({ document }: { document: OriginalDocument }) {
 
 function ReportedAmountsEditor({
   id,
+  needsReview = true,
   values,
   labels,
   disabled,
   onChange,
 }: {
   id: string;
+  needsReview?: boolean;
   values: Record<string, unknown> | null | undefined;
   labels: Record<string, string>;
   disabled: boolean;
   onChange: (key: string, value: string) => void;
 }) {
+  const disclosure = useReviewDisclosure(needsReview);
   const fields = Object.entries(labels).filter(
     ([key]) => values?.[key] !== undefined && values?.[key] !== null,
   );
   if (!fields.length) return null;
   return (
-    <details open className="rounded-md border p-3">
+    <details {...disclosure} className="rounded-md border p-3">
       <summary className="cursor-pointer text-sm font-medium">
         Amounts read from invoice
       </summary>
