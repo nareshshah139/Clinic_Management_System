@@ -5,6 +5,7 @@ import {
   normalizePurchaseSource,
 } from '../purchase-invoice-source';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
+import { scanProgress, trackScan } from '../purchase-scan-progress';
 
 jest.mock('../../../shared/codex/codex-oauth', () => ({
   extractWithCodexOAuth: jest.fn(),
@@ -107,6 +108,22 @@ describe('Invoice source evidence', () => {
       [{ width: 100, height: 100 }],
     );
     expect(ambiguous.rows.map((row) => row.regions)).toEqual([{}, {}]);
+  });
+  it('shows product matching as its own step once both reads are in', async () => {
+    const id = '0b6f3c4e-9d1a-4f2b-8c7e-123456789abc';
+    const db: any = { auditLog: { create: jest.fn().mockResolvedValue({}) } };
+    const service = new PharmacyPurchaseInvoiceService(db);
+    jest.spyOn(service, 'extractDocumentDraft').mockImplementation(async () => {
+      expect(scanProgress(id, 'branch', 'user')?.stage).toBe('reading');
+      return { draft: { items: [] } } as any;
+    });
+    let stage: string | undefined;
+    jest.spyOn(service as any, 'enrichKnownProducts').mockImplementation(async (draft) => {
+      stage = scanProgress(id, 'branch', 'user')?.stage;
+      return draft;
+    });
+    await trackScan(id, 'branch', 'user', () => (service as any).extractArchivedDocument({ buffer: Buffer.from('test') }, 'branch', { id: 'doc' }));
+    expect(stage).toBe('matching');
   });
   it('keeps persisted row references when the same image is extracted again in a different order', async () => {
     const map = normalizePurchaseSource(
