@@ -3,12 +3,25 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { PurchaseManualMatchSearch } from '@/components/pharmacy/PurchaseManualMatchSearch';
 import { apiClient } from '@/lib/api';
 
-jest.mock('@/lib/api', () => ({ apiClient: { get: jest.fn() } }));
+jest.mock('@/lib/api', () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 const get = apiClient.get as jest.Mock;
+const post = apiClient.post as jest.Mock;
 const product = { id: 'abzorb', name: 'Abzorb 1% Cream', manufacturerName: 'Sun Pharma', packSizeLabel: '15 gm', price: 429 };
 
 describe('PurchaseManualMatchSearch', () => {
-  beforeEach(() => get.mockReset());
+  beforeEach(() => { get.mockReset(); post.mockReset(); });
+
+  it('records the product staff match as a recent pick, once they choose it', async () => {
+    get.mockResolvedValue([product]);
+    const onSelect = jest.fn();
+    render(<PurchaseManualMatchSearch lineNumber={1} disabled={false} onSelect={onSelect} />);
+    fireEvent.change(screen.getByLabelText('Search saved products manually'), { target: { value: 'Abzorb' } });
+    const match = await screen.findByRole('button', { name: 'Match Abzorb 1% Cream' });
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(match);
+    expect(onSelect).toHaveBeenCalledWith(product);
+    await waitFor(() => expect(post.mock.calls).toEqual([['/prescriptions/drugs/recent-views', { id: 'abzorb' }]]));
+  });
 
   it('discards a late result after clearing the search and never selects it', async () => {
     let resolve!: (value: unknown) => void;

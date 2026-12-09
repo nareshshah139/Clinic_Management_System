@@ -11,7 +11,7 @@ import { resetVoiceFillStatusForTests, type VoiceBarApplyResult, type VoiceFillF
 
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock('@/lib/api', () => ({ apiClient: {
-  get: jest.fn(), getPatient: jest.fn().mockResolvedValue({}),
+  get: jest.fn(), post: jest.fn().mockResolvedValue({}), getPatient: jest.fn().mockResolvedValue({}),
   getClinicAssets: jest.fn().mockResolvedValue([]), getPrinterProfiles: jest.fn().mockResolvedValue([]),
   getAllPatientVisitHistory: jest.fn().mockResolvedValue([]), getPatientVisitHistory: jest.fn().mockResolvedValue({ visits: [] }),
   getPrescriptions: jest.fn().mockResolvedValue({ prescriptions: [] }),
@@ -22,6 +22,7 @@ jest.mock('@/lib/api', () => ({ apiClient: {
 jest.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: jest.fn() }) }));
 
 const get = apiClient.get as jest.Mock;
+const post = apiClient.post as jest.Mock;
 const user = { id: 'u1', role: UserRole.DOCTOR } as User;
 
 let bar: ReturnType<typeof useVoiceBar>;
@@ -87,6 +88,7 @@ it('adds spoken medicines before the blank row, keeps spoken values over usual o
   const instructions = screen.getAllByPlaceholderText('e.g., Avoid alcohol').map((input) => (input as HTMLInputElement).value);
   expect(instructions).toEqual(['on the rash', 'wash face twice daily', '']);
   expect(get.mock.calls.filter(([url]) => url.endsWith('/regimen-defaults')).map(([url]) => url)).toEqual(['/prescriptions/drugs/fucibet/regimen-defaults']);
+  expect(post).not.toHaveBeenCalled();
 
   const diagnosis = () => (document.getElementById('visit-diagnosis') as HTMLInputElement).value;
   expect(diagnosis()).toBe('Impetigo');

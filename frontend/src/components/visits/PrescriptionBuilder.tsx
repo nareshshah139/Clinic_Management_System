@@ -7,6 +7,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { placeDrugDropdown, samePlacement, type DropdownPlacement } from './drug-dropdown-position';
 import type { VisitDetails } from '@/lib/types';
 import { encounterTime } from '@/lib/patient-history';
+import { recordDrugView } from '@/lib/drug-views';
 import { PRESCRIPTION_LETTERHEAD_URL, prescriptionLetterheadUrl, prescriptionPageMargin } from '@/lib/prescription-letterhead';
 import { compactClinicalPatch, useClinicalState, acknowledgedVisitVersion } from '@/lib/clinical-patch';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -2489,6 +2490,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     showToast?: boolean;
   }) => {
     const selection = nextRegimenSelection();
+    recordDrugView(drug?.inventoryItemId ?? drug?.id);
     recordHistory();
     setItems(prev => {
       const next = rowIdx < prev.length
@@ -3135,6 +3137,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
       return;
     }
     lastNewTplAddRef.current = { key, at: now };
+    recordDrugView(drug?.inventoryItemId ?? drug?.id);
     const base: PrescriptionItemForm = {
       drugName: drug.name,
       genericName: drug.genericName,

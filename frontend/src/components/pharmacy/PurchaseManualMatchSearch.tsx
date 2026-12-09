@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { apiClient } from '@/lib/api';
+import { recordDrugView } from '@/lib/drug-views';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
@@ -46,7 +47,7 @@ export function PurchaseManualMatchSearch({ lineNumber, disabled, onSelect }: {
     {!!query.trim() && !searching && !error && !results.length && <p className="text-sm text-muted-foreground">No saved products found.</p>}
     {results.map(product => <div key={product.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
       <div><p className="font-medium">{product.name}</p><p className="text-muted-foreground">{[product.manufacturerName, product.packSizeLabel, product.productKind].filter(Boolean).join(' · ')}</p></div>
-      <Button type="button" variant="outline" disabled={disabled || searching} onClick={() => onSelect(product)}>Match {product.name}</Button>
+      <Button type="button" variant="outline" disabled={disabled || searching} onClick={() => { recordDrugView(product.id); onSelect(product); }}>Match {product.name}</Button>
     </div>)}
   </section>;
 }

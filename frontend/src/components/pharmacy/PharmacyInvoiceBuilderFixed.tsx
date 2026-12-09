@@ -48,6 +48,7 @@ import {
 } from 'lucide-react';
 import { PrescriptionInventoryLink } from './PrescriptionInventoryLink';
 import { apiClient } from '@/lib/api';
+import { recordDrugView } from '@/lib/drug-views';
 import { cn, getErrorMessage } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { billLineName, prescribedNameShown } from '@/lib/bill-line-name';
@@ -1141,6 +1142,7 @@ export function PharmacyInvoiceBuilderFixed({
    * unit; if the recount fails the line MUST be flagged, never billed at the old count unflagged.
    */
   const addDrugToInvoice = (drug: Drug) => {
+    recordDrugView(drug.id);
     if (substitutingItemId) {
       const replaced = items.find(item => item.id === substitutingItemId);
       if (replaced && !replaced.quantityConfirmed && replaced.prescriptionLineIndex !== undefined && prescriptionData?.id)

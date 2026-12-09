@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { FREQUENCY_OPTIONS, DOSE_PATTERN_OPTIONS, inferFrequencyFromDosePattern, inferTimingFromDosePattern } from '@/lib/frequency';
 import { apiClient } from '@/lib/api';
+import { recordDrugView } from '@/lib/drug-views';
 import { useToast } from '@/hooks/use-toast';
 import { Plus, Search, Trash2 } from 'lucide-react';
 import { prescriptionLabel } from '@/lib/prescription-labels';
@@ -69,7 +70,7 @@ export function PharmacyPackageCreator({ onCreated, onCancel }: PharmacyPackageC
       }
       try {
         setSearching(true);
-        const res: any = await apiClient.get('/drugs', { search: drugQuery, limit: 10, isActive: true });
+        const res: any = await apiClient.get('/drugs', { search: drugQuery, limit: 10, isActive: true, sortBy: 'recent' });
         const list: Drug[] = Array.isArray(res?.data) ? res.data : [];
         setDrugResults(list);
       } catch (e) {
@@ -92,6 +93,7 @@ export function PharmacyPackageCreator({ onCreated, onCancel }: PharmacyPackageC
   }, [originalPrice, packagePrice]);
 
   const addItem = (drug: Drug) => {
+    recordDrugView(drug.id);
     setItems(prev => [...prev, { drug, drugId: drug.id, quantity: 1 }]);
     setDrugQuery('');
     setDrugResults([]);

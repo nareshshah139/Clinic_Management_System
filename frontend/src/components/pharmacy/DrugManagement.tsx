@@ -112,7 +112,7 @@ export function DrugManagement() {
       const params: Record<string, any> = {
         page: Math.max(1, pagination.page), // Ensure page is at least 1
         limit: Math.min(100, Math.max(1, pagination.limit)), // Ensure limit is between 1 and 100
-        sortBy: 'name',
+        sortBy: 'recent',
         sortOrder: 'asc' as const,
       };
 

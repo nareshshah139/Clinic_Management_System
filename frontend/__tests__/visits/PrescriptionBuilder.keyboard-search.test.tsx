@@ -3,7 +3,7 @@ import PrescriptionBuilder from '@/components/visits/PrescriptionBuilder';
 import { apiClient } from '@/lib/api';
 
 jest.mock('@/lib/api', () => ({ apiClient: {
-  get: jest.fn(), getPatient: jest.fn().mockResolvedValue({}),
+  get: jest.fn(), post: jest.fn().mockResolvedValue({}), getPatient: jest.fn().mockResolvedValue({}),
   getClinicAssets: jest.fn().mockResolvedValue([]), getPrinterProfiles: jest.fn().mockResolvedValue([]),
   getAllPatientVisitHistory: jest.fn().mockResolvedValue([]), getPatientVisitHistory: jest.fn().mockResolvedValue({ visits: [] }),
   getPrescriptionTemplates: jest.fn().mockResolvedValue({ templates: [] }),
@@ -12,6 +12,7 @@ jest.mock('@/lib/api', () => ({ apiClient: {
 } }));
 jest.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: jest.fn() }) }));
 const get = apiClient.get as jest.Mock;
+const post = apiClient.post as jest.Mock;
 
 async function tick(ms = 300) { await act(async () => { jest.advanceTimersByTime(ms); }); }
 const medicineInputs = () => screen.getAllByPlaceholderText('Search medicine name...') as HTMLInputElement[];
@@ -32,12 +33,39 @@ beforeEach(() => {
   localStorage.clear();
   jest.clearAllMocks();
   get.mockImplementation((url: string) => Promise.resolve(url === '/prescriptions/drugs/autocomplete'
-    ? [{ id: 'amox', name: 'Amoxicillin 500', dosageForm: 'CAPSULE' }, { id: 'clav', name: 'Amoxiclav 625', dosageForm: 'TABLET' }]
+    ? [{ id: 'amox', name: 'Amoxicillin 500', dosageForm: 'CAPSULE' }, { id: 'clav', inventoryItemId: 'inv-clav', name: 'Amoxiclav 625', dosageForm: 'TABLET' }]
     : []));
 });
 afterEach(() => { jest.useRealTimers(); });
 
 describe('medicine search keyboard', () => {
+  it('records only the medicine the doctor picks, by the id the search returned', async () => {
+    const input = await typeMedicine('amo');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await tick();
+
+    expect(post.mock.calls).toEqual([['/prescriptions/drugs/recent-views', { id: 'inv-clav' }]]);
+  });
+
+  it('records a picked medicine that has no stock item under its drug id', async () => {
+    const input = await typeMedicine('amo');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await tick();
+
+    expect(post.mock.calls).toEqual([['/prescriptions/drugs/recent-views', { id: 'amox' }]]);
+  });
+
+  it('still adds the medicine when recording the pick fails', async () => {
+    post.mockRejectedValueOnce(new Error('offline'));
+    const input = await typeMedicine('amo');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await tick();
+
+    expect(medicineInputs().map((el) => el.value)).toEqual(['Amoxicillin 500', '']);
+  });
+
   it('ArrowDown then Enter puts the highlighted medicine in the row instead of adding a row', async () => {
     const input = await typeMedicine('amo');
 

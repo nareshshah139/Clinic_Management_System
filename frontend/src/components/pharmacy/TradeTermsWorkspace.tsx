@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api';
+import { recordDrugView } from '@/lib/drug-views';
 import { displayClinicDate } from '@/lib/date-display';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -178,7 +179,7 @@ function ProductSearch({ onAdd }: { onAdd: (pick: { drugId?: string; productName
             return (
               <li key={hit.id} className="flex items-center justify-between gap-2 rounded-md border px-3 py-2">
                 <span><span className="font-medium">{hit.name}</span>{detail && <span className="block text-sm text-muted-foreground">{detail}</span>}</span>
-                <Button type="button" size="sm" variant="outline" onClick={() => { onAdd({ drugId: hit.id, productName: hit.name, detail }); setQuery(''); }}>Add</Button>
+                <Button type="button" size="sm" variant="outline" onClick={() => { recordDrugView(hit.id); onAdd({ drugId: hit.id, productName: hit.name, detail }); setQuery(''); }}>Add</Button>
               </li>
             );
           })}
