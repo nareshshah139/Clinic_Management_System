@@ -34,29 +34,38 @@ describe('stock unit the scan judges most likely', () => {
 
 describe('stock unit of a saved product the bill names without one', () => {
   const lotion = { id: 'drug-lotion', name: 'Calamine Lotion', packSizeLabel: '120 ML', manufacturerName: 'Example Pharma' };
-  const enriched = async (batches: { unit: string }[], packUnitType = '') => {
+  const batch = (unit: string, batchNumber = 'OLD-1', expiryDate = new Date('2027-06-30'), mrp = 150) => ({ unit, batchNumber, expiryDate, mrp });
+  const enriched = async (batches: ReturnType<typeof batch>[], packUnitType = '') => {
     const prisma = { drug: { findMany: jest.fn(async () => [lotion]) }, inventoryItem: { findMany: jest.fn(async () => batches) } };
     const service = new PharmacyPurchaseInvoiceService(prisma as any) as any;
     const draft = { items: [{ productName: 'Calamine Lotion', manufacturer: '', packSize: '120 ML', packUnitType, likelyPackUnitType: 'Bottle',
-      ocrFlags: ['missing_manufacturer', 'missing_packUnitType'] }] };
+      batchNumber: 'LC-42', expiryMonth: 6, expiryYear: 2028, mrp: 160, ocrFlags: ['missing_manufacturer', 'missing_packUnitType'] }] };
     await service.enrichKnownProducts(draft, 'branch-1');
     return { item: draft.items[0], prisma };
   };
 
-  it('takes the unit its stock was last received in', async () => {
-    const { item, prisma } = await enriched([{ unit: 'BOTTLES' }]);
+  it('takes the unit every batch of it was stocked in', async () => {
+    const { item, prisma } = await enriched([batch('BOTTLES'), batch('BOTTLES', 'OLD-2')]);
     expect(item).toMatchObject({ packUnitType: 'Bottle', manufacturer: 'Example Pharma', ocrFlags: [] });
-    expect(prisma.inventoryItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { branchId: 'branch-1', drugs: { some: { id: 'drug-lotion' } } }, orderBy: { createdAt: 'desc' }, take: 1 }));
+    expect(prisma.inventoryItem.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { branchId: 'branch-1', drugs: { some: { id: 'drug-lotion' } } } }));
   });
 
-  it('leaves the unit for review, never Pack or the scan judgement, when the product has no stock yet', async () => {
-    const { item } = await enriched([]);
+  it('takes the unit of the batch the bill receives when batches differ', async () => {
+    const { item } = await enriched([batch('PACKS'), batch('PIECES', 'LC-42', new Date('2028-06-30'), 160)]);
+    expect(item.packUnitType).toBe('Piece');
+  });
+
+  it.each([
+    ['no stock yet', []],
+    ['batches stocked in different units, none of them this one', [batch('PACKS'), batch('PIECES', 'OLD-2')]],
+    ['the same batch number at another expiry or MRP, beside a differing batch', [batch('PACKS', 'LC-42'), batch('PIECES', 'OLD-2')]],
+  ])('leaves the unit for review, never Pack or the scan judgement, with %s', async (_case, batches) => {
+    const { item } = await enriched(batches);
     expect(item).toMatchObject({ packUnitType: '', manufacturer: 'Example Pharma', ocrFlags: ['missing_packUnitType'] });
   });
 
   it('keeps a unit the bill prints', async () => {
-    const { item, prisma } = await enriched([{ unit: 'BOXES' }], 'Bottle');
+    const { item, prisma } = await enriched([batch('BOXES')], 'Bottle');
     expect(item.packUnitType).toBe('Bottle');
     expect(prisma.inventoryItem.findMany).not.toHaveBeenCalled();
   });

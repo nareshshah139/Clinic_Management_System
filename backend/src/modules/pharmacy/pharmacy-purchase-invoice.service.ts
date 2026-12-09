@@ -260,17 +260,21 @@ export class PharmacyPurchaseInvoiceService {
       const drug = exact[0];
       item.manufacturer = drug.manufacturerName || '';
       item.packSize = drug.packSizeLabel!;
-      if (!item.packUnitType) item.packUnitType = await this.lastStockedUnit(drug.id, branchId) ?? '';
+      if (!item.packUnitType) item.packUnitType = await this.stockedUnit(drug.id, branchId, item) ?? '';
       const settled = ['missing_manufacturer', 'missing_packSize', ...(item.packUnitType ? ['missing_packUnitType'] : [])];
       item.ocrFlags = (item.ocrFlags || []).filter(flag => !settled.includes(flag));
     }
     return draft;
   }
 
-  private async lastStockedUnit(drugId: string, branchId: string) {
-    const [batch] = await this.prisma.inventoryItem.findMany({ where: { branchId, drugs: { some: { id: drugId } } },
-      orderBy: { createdAt: 'desc' }, take: 1, select: { unit: true } }) ?? [];
-    return STOCK_UNITS.find(unit => unit.stored === batch?.unit)?.label;
+  private async stockedUnit(drugId: string, branchId: string, item: CreatePharmacyPurchaseInvoiceItemDto) {
+    const batches: { unit: string; batchNumber: string | null; expiryDate: Date | null; mrp: number | null }[] = await this.prisma.inventoryItem.findMany({
+      where: { branchId, drugs: { some: { id: drugId } } }, select: { unit: true, batchNumber: true, expiryDate: true, mrp: true } }) ?? [];
+    let expiryDate: Date | undefined;
+    try { expiryDate = this.getExpiryDate(item); } catch { expiryDate = undefined; }
+    const sameBatch = batches.filter(batch => batch.batchNumber?.trim() === item.batchNumber?.trim() && expiryDate && this.isSamePurchaseBatch(batch, item, expiryDate));
+    const units = new Set((sameBatch.length ? sameBatch : batches).map(batch => batch.unit));
+    return units.size === 1 ? STOCK_UNITS.find(unit => units.has(unit.stored))?.label : undefined;
   }
 
   /**
