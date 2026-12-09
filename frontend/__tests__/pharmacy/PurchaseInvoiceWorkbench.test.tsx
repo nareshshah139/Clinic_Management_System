@@ -1358,6 +1358,17 @@ describe('PurchaseInvoiceWorkbench', () => {
         expect(screen.queryByText('No outstanding OCR checks — compare with the bill')).not.toBeInTheDocument();
       });
 
+      it('keeps the actions in the page while fixes wait, and pins them once the fixes are applied', async () => {
+        renderSavedInvoice(billOf(['independent_read_disagrees_batchNumber=AZT2402'])); await editSelectedInvoice();
+        const view = await panel();
+        const actions = screen.getByRole('region', { name: 'Invoice actions' });
+        expect(actions).not.toHaveClass('sticky');
+        expect(within(actions).queryByRole('link', { name: 'Review checks' })).not.toBeInTheDocument();
+        pickAndApply(view, 'Second read: AZT2402', 1);
+        await waitFor(() => expect(actions).toHaveClass('sticky'));
+        expect(screen.queryByRole('region', { name: 'Suggested fixes' })).not.toBeInTheDocument();
+      });
+
       it('walks only the checks the panel does not cover', async () => {
         renderSavedInvoice(billOf(['independent_read_disagrees_batchNumber=AZT2402', 'uncertain_hsnCode'])); await editSelectedInvoice();
         await panel();
