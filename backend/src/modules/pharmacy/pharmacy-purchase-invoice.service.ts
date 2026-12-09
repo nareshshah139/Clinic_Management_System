@@ -1,6 +1,7 @@
 import { PurchaseImportRecovery, PurchaseImportFence, claimPurchaseImport, bindPurchaseImport, preparePurchaseWrite } from './purchase-import-recovery';
 import { checkedProductQuery, matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, searchPackKey } from '../../shared/search/product-search';
 import { autocompleteDrugCatalog, findDrugSearchCandidates, loadReviewedProductAliases, searchableDrug, DrugSearchCandidate } from '../../shared/search/drug-search';
+import { recentViewer } from '../../shared/search/recent-views';
 import { hasPurchaseNameEvidence, purchaseFormsConflict, purchaseFormsShared, purchaseMatchMismatches } from './purchase-match-safety';
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
@@ -807,9 +808,9 @@ export class PharmacyPurchaseInvoiceService {
    * Manual selection search MUST return only active products in the caller's branch and MUST NOT
    * mutate catalogue or stock. An empty query MUST return no products.
    */
-  async searchMasterProducts(q: string, branchId: string) {
+  async searchMasterProducts(q: string, branchId: string, userId?: string) {
     if (!checkedProductQuery(q).trim()) return [];
-    return (await autocompleteDrugCatalog(this.prisma, { q, mode: 'name', limit: 10 }, branchId)).map(drug => this.masterDrugSummary(drug));
+    return (await autocompleteDrugCatalog(this.prisma, { q, mode: 'name', limit: 10 }, branchId, recentViewer(userId, branchId))).map(drug => this.masterDrugSummary(drug));
   }
 
   async suggestMasterMatches(

@@ -48,6 +48,8 @@ import {
 } from 'lucide-react';
 import { PrescriptionInventoryLink } from './PrescriptionInventoryLink';
 import { apiClient } from '@/lib/api';
+import { matchBadge } from '@/lib/search-badge';
+import { recordDrugView } from '@/lib/drug-views';
 import { cn, getErrorMessage } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { billLineName, prescribedNameShown } from '@/lib/bill-line-name';
@@ -72,6 +74,7 @@ import {
 interface Drug {
   id: string;
   name: string;
+  searchMatch?: { score: number; quality: number } | null;
   price: number;
   sellingPrice?: number | null;
   mrp?: number | null;
@@ -1078,8 +1081,18 @@ export function PharmacyInvoiceBuilderFixed({
   };
 
   // Get relevance badge for search results
-  const getRelevanceBadge = (drug: any, query: string, index: number) => {
-    if (index === 0)
+  const getRelevanceBadge = (index: number) => {
+    const badge = matchBadge(searchResults, index);
+    if (badge === 'recent')
+      return (
+        <Badge
+          variant="secondary"
+          className="text-xs ml-2 whitespace-nowrap bg-muted text-muted-foreground"
+        >
+          Recent
+        </Badge>
+      );
+    if (badge === 'best')
       return (
         <Badge
           variant="default"
@@ -1088,7 +1101,7 @@ export function PharmacyInvoiceBuilderFixed({
           Best Match
         </Badge>
       );
-    if (index < 3)
+    if (badge === 'high')
       return (
         <Badge
           variant="secondary"
@@ -1141,6 +1154,7 @@ export function PharmacyInvoiceBuilderFixed({
    * unit; if the recount fails the line MUST be flagged, never billed at the old count unflagged.
    */
   const addDrugToInvoice = (drug: Drug) => {
+    recordDrugView(drug.id);
     if (substitutingItemId) {
       const replaced = items.find(item => item.id === substitutingItemId);
       if (replaced && !replaced.quantityConfirmed && replaced.prescriptionLineIndex !== undefined && prescriptionData?.id)
@@ -2219,11 +2233,7 @@ export function PharmacyInvoiceBuilderFixed({
                                     drugSearchQuery
                                   )}
                                 </h4>
-                                {getRelevanceBadge(
-                                  drug,
-                                  drugSearchQuery,
-                                  index
-                                )}
+                                {getRelevanceBadge(index)}
                               </div>
                               <p className="text-xs text-muted-foreground">
                                 {highlightMatch(

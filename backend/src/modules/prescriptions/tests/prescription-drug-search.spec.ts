@@ -32,10 +32,45 @@ it('handles blank queries and rejects invalid scope/input', async () => {
   await expect(searchPrescriptionDrugs(db as any, 'x'.repeat(201), 30, 'clinic')).rejects.toThrow('200 characters');
   expect(db.$queryRaw).not.toHaveBeenCalled();
 });
-it('passes the authenticated branch to the prescription service', async () => {
+it('passes the authenticated branch and user to the prescription service', async () => {
   const service = { autocompleteDrugs: jest.fn().mockResolvedValue([]) };
   await new PrescriptionsController(service as any).autocompleteDrugs('tyrodin', { user: { id: 'doctor', branchId: 'clinic', role: 'DOCTOR' } }, 30);
-  expect(service.autocompleteDrugs).toHaveBeenCalledWith('tyrodin', 30, 'clinic');
+  expect(service.autocompleteDrugs).toHaveBeenCalledWith('tyrodin', 30, 'clinic', 'doctor');
+});
+describe('recently picked medicines in the picker', () => {
+  const viewer = { userId: 'doctor', branchId: 'clinic' };
+  const tyrobin = { ...item, id: 'inv-tyrobin', name: 'Tyrobin Cream', drugs: [{ ...drug, id: 'drug-tyrobin', name: 'Tyrobin Cream' }] };
+  const tyrodin = { ...item, id: 'inv-tyrodin', name: 'Tyrodin Cream', drugs: [{ ...drug, id: 'drug-tyrodin' }] };
+  const withViews = (rows: any[], viewed: string[]) => ({
+    ...database(rows),
+    recentProductView: { findMany: jest.fn().mockResolvedValue(viewed.map((productId, i) => ({ productId, viewedAt: new Date(2026, 11, 9 - i) }))) },
+  });
+  const order = async (db: any, who?: typeof viewer) => (await searchPrescriptionDrugs(db, 'tyro', 30, 'clinic', who)).map((r: any) => r.inventoryItemId);
+
+  it('lists the medicine the doctor picked before better-named matches', async () => {
+    expect(await order(withViews([tyrobin, tyrodin], []), viewer)).toEqual(['inv-tyrobin', 'inv-tyrodin']);
+    expect(await order(withViews([tyrobin, tyrodin], ['inv-tyrodin']), viewer)).toEqual(['inv-tyrodin', 'inv-tyrobin']);
+  });
+  it('counts a view recorded on the linked drug, as the pharmacy catalogue records it', async () => {
+    expect(await order(withViews([tyrobin, tyrodin], ['drug-tyrodin']), viewer)).toEqual(['inv-tyrodin', 'inv-tyrobin']);
+  });
+  it('counts a view of any batch in a product group once', async () => {
+    const sibling = { ...tyrodin, id: 'inv-tyrodin-2' };
+    const rows = await searchPrescriptionDrugs(withViews([tyrobin, tyrodin, sibling], ['inv-tyrodin-2']) as any, 'tyro', 30, 'clinic', viewer);
+    expect(rows.map((r: any) => r.inventoryItemId)).toEqual(['inv-tyrodin', 'inv-tyrobin']);
+  });
+  it('ranks recent picks before limiting and reads only this user and branch', async () => {
+    const db = withViews([tyrobin, tyrodin], ['inv-tyrodin']);
+    expect((await searchPrescriptionDrugs(db as any, 'tyro', 1, 'clinic', viewer)).map((r: any) => r.inventoryItemId)).toEqual(['inv-tyrodin']);
+    expect(db.recentProductView.findMany.mock.calls[0][0].where).toEqual(viewer);
+  });
+  it('keeps an exact name first and ignores views without a user', async () => {
+    const exact = await searchPrescriptionDrugs(withViews([tyrobin, tyrodin], ['inv-tyrobin']) as any, 'tyrodin cream', 30, 'clinic', viewer);
+    expect(exact[0].inventoryItemId).toBe('inv-tyrodin');
+    const db = withViews([tyrobin, tyrodin], ['inv-tyrodin']);
+    expect(await order(db)).toEqual(['inv-tyrobin', 'inv-tyrodin']);
+    expect(db.recentProductView.findMany).not.toHaveBeenCalled();
+  });
 });
 describe('standard medicine names in the picker', () => {
   const flutas = {

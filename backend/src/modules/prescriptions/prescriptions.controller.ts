@@ -24,6 +24,7 @@ import {
   ApproveRefillDto,
   PrescriptionTemplateDto,
   CreatePrescriptionPadDto,
+  RecordDrugViewDto,
   } from './dto/prescription.dto';
 import { 
   QueryPrescriptionsDto, 
@@ -182,6 +183,12 @@ export class PrescriptionsController {
     return this.prescriptionsService.importDrugs(body?.drugs || [], req.user.branchId);
   }
 
+  @Post('drugs/recent-views')
+  async recordDrugView(@Body() body: RecordDrugViewDto, @Request() req: AuthenticatedRequest) {
+    await this.prescriptionsService.recordDrugView(body.id, req.user.branchId, req.user.id);
+    return { recorded: true };
+  }
+
   // Drug autocomplete optimized for UI
   @Get('drugs/autocomplete')
   autocompleteDrugs(
@@ -189,7 +196,7 @@ export class PrescriptionsController {
     @Request() req: AuthenticatedRequest,
     @Query('limit') limit?: number,
   ) {
-    return this.prescriptionsService.autocompleteDrugs(q || '', Number(limit) || 15, req.user.branchId);
+    return this.prescriptionsService.autocompleteDrugs(q || '', Number(limit) || 15, req.user.branchId, req.user.id);
   }
 
   @Get('drugs/:drugId/regimen-defaults')

@@ -1,11 +1,11 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TradeTermsWorkspace } from '@/components/pharmacy/TradeTermsWorkspace';
 import { AgreedTermHint } from '@/components/pharmacy/AgreedTerms';
 import { apiClient } from '@/lib/api';
 
-jest.mock('@/lib/api', () => ({ apiClient: { get: jest.fn(), put: jest.fn(), delete: jest.fn() } }));
+jest.mock('@/lib/api', () => ({ apiClient: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() } }));
 const api = apiClient as jest.Mocked<typeof apiClient>;
 
 const apex = { id: 'sup-apex', name: 'Apex Pharma', gstNumber: '36ABCDE1234F1Z5', termCount: 1 };
@@ -20,6 +20,7 @@ function serve(edit: boolean) {
   api.get.mockImplementation(async (endpoint: string) => {
     if (endpoint === '/pharmacy/trade-terms/distributors') return { access: { read: true, edit }, results: [apex], recent: [apex] } as any;
     if (endpoint === '/pharmacy/trade-terms') return { supplier: apex, terms: [term] } as any;
+    if (endpoint === '/drugs/autocomplete') return [{ id: 'drug-dolo', name: 'Dolo 650 Tablet', manufacturerName: 'Micro Labs', packSizeLabel: '15 tablets' }] as any;
     throw new Error(`unexpected ${endpoint}`);
   });
 }
@@ -50,6 +51,25 @@ describe('TradeTermsWorkspace', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add terms' }));
     expect(screen.getByRole('listitem', { current: 'step' }).textContent).toBe('2. Items');
     expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+  });
+});
+
+describe('TradeTermsWorkspace product search', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('records the product staff pick from the product list, not one typed by hand', async () => {
+    serve(true);
+    render(<TradeTermsWorkspace />);
+    await userEvent.click(await screen.findByRole('button', { name: /Apex Pharma.*36ABCDE1234F1Z5/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add terms' }));
+    await userEvent.type(screen.getByLabelText('Find product'), 'dolo');
+    const matches = await screen.findByRole('list', { name: 'Matching products' });
+    await userEvent.click(within(matches).getByRole('button', { name: 'Add' }));
+
+    expect(api.post.mock.calls).toEqual([['/prescriptions/drugs/recent-views', { id: 'drug-dolo' }]]);
+    await userEvent.type(screen.getByLabelText('Find product'), 'Custom ointment');
+    await userEvent.click(await screen.findByRole('button', { name: /Add “Custom ointment” as typed/ }));
+    expect(api.post).toHaveBeenCalledTimes(1);
   });
 });
 

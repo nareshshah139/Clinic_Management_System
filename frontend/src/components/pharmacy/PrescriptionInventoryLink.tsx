@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { apiClient } from "@/lib/api";
+import { recordDrugView } from "@/lib/drug-views";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -146,7 +147,10 @@ export function PrescriptionInventoryLink({
                   type="radio"
                   name="inventory-match"
                   checked={selected === item.inventoryItemId}
-                  onChange={() => setSelected(item.inventoryItemId)}
+                  onChange={() => {
+                    recordDrugView(item.inventoryItemId);
+                    setSelected(item.inventoryItemId);
+                  }}
                 />
                 <span>
                   <strong>{item.name}</strong>

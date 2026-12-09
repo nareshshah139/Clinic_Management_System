@@ -246,6 +246,15 @@ describe('the bill follows the selected patient', () => {
     expect(screen.getByText(/3 pending prescriptions found/)).toBeInTheDocument();
   });
 
+  const draftSaves = () => api.post.mock.calls.filter(([url]) => url === '/pharmacy/invoices');
+
+  it('records the product staff add by hand as a recent pick', async () => {
+    stockWith({});
+    render(<PharmacyInvoiceBuilderFixed canLinkInventory />);
+    await addCrocinByHand();
+    expect(api.post).toHaveBeenCalledWith('/prescriptions/drugs/recent-views', { id: 'crocin' });
+  });
+
   it('holds Save draft and Print Preview while the new patient\'s prescriptions are being looked up', async () => {
     stockWith({ 'p-bina': [pending('rx-bina')] });
     const release = hold('/pharmacy/prescription-queue');
@@ -260,8 +269,8 @@ describe('the bill follows the selected patient', () => {
     expect(await screen.findByLabelText('Unit price for Cream Betnovate')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Print Preview/ })).toBeEnabled();
     await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalled());
-    expect(api.post.mock.calls[0][1].items.map((line: { drugId: string }) => line.drugId)).toEqual(['betnovate', 'crocin']);
+    await waitFor(() => expect(draftSaves()).toHaveLength(1));
+    expect(draftSaves()[0][1].items.map((line: { drugId: string }) => line.drugId)).toEqual(['betnovate', 'crocin']);
   });
 
   it('holds Save draft and Print Preview while the new patient\'s stock is being checked', async () => {
@@ -278,8 +287,8 @@ describe('the bill follows the selected patient', () => {
     await act(async () => release());
     expect(await screen.findByLabelText('Unit price for Cream Betnovate')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalled());
-    expect(api.post.mock.calls[0][1].items.map((line: { drugId: string }) => line.drugId)).toEqual(['betnovate', 'crocin']);
+    await waitFor(() => expect(draftSaves()).toHaveLength(1));
+    expect(draftSaves()[0][1].items.map((line: { drugId: string }) => line.drugId)).toEqual(['betnovate', 'crocin']);
   });
 
   it('ignores an inventory link that finishes saving after the bill moved to another patient', async () => {

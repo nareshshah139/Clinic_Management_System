@@ -419,6 +419,7 @@ export class QueryDrugDto {
     'price',
     'manufacturerName',
     'category',
+    'recent',
   ])
   sortBy?: string = 'name';
 
