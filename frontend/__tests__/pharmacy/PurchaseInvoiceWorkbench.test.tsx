@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, act, within, configure } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PurchaseInvoiceWorkbench } from '@/components/pharmacy/PurchaseInvoiceWorkbench';
+import { CHECK_STOP_RING } from '@/lib/purchase-invoice-review';
 import { apiClient } from '@/lib/api';
 
 configure({ asyncUtilTimeout: 10_000 });
@@ -3696,6 +3697,28 @@ describe('PurchaseInvoiceWorkbench', () => {
         await user.keyboard('{Enter}');
         expect(composition).toHaveFocus();
       });
+    });
+
+    it('rings every label stop that J reaches, supplier fields included', async () => {
+      const header = ['billType', 'distributorGstin', 'distributorName', 'distributorDlNo', 'invoiceNumber', 'goodsReceivedDate', 'dueDate', 'invoiceDate'];
+      const line = ['manufacturer', 'packUnitType', 'packSize', 'productName', 'hsnCode', 'batchNumber', 'expiryMonth', 'freeQuantity', 'quantityPurchased', 'purchaseRate', 'mrp'];
+      renderSavedInvoice({ ...scannedWithChecks(line.map(field => `uncertain_${field}`)), ocrFlags: header.map(field => `uncertain_${field}`), unresolvedOcrFlags: header.length + line.length });
+      await editSelectedInvoice();
+      await settled();
+      const checks = screen.getByRole('navigation', { name: 'Invoice checks' });
+      fireEvent.keyDown(document.body, { key: 'j' });
+      const total = Number(checks.textContent!.match(/Check 1 of (\d+)/)![1]);
+      const reached: string[] = [];
+      for (let step = 0; step < total; step += 1) {
+        if (step) fireEvent.keyDown(document.activeElement!, { key: 'j' });
+        const stop = document.activeElement as HTMLElement;
+        if (stop.tagName !== 'LABEL') continue;
+        reached.push(stop.textContent!);
+        const ringed = (el: HTMLElement | null): boolean => !!el && (el.className.includes(CHECK_STOP_RING) || ringed(el.parentElement));
+        expect([stop.textContent, ringed(stop.parentElement)]).toEqual([stop.textContent, true]);
+      }
+      expect(reached).toEqual(expect.arrayContaining(['Distributor', 'GSTIN']));
+      noWrites();
     });
 
     it('goes to the fixes once and then moves on, so leaving a fix alone never blocks the final action', async () => {

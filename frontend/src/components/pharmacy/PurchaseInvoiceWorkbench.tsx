@@ -60,6 +60,7 @@ import { PurchaseFieldReviewContext, PurchaseFieldStatus, usePurchaseFieldTone, 
 import { PurchaseHelp, PurchaseStatusCue } from "./PurchaseHelp";
 import {
   TYPING_TARGET,
+  CHECK_STOP_RING,
   focusPurchaseCheckStop,
   focusPurchaseField,
   groupPurchaseOcrFlags,
@@ -5626,7 +5627,6 @@ function PurchaseInvoiceEditor({
 }
 
 const STEP_SETTLE_MS = 700;
-const CHECK_STOP_RING = "rounded-md [&_label:focus]:outline-none has-[label:focus]:outline-2 has-[label:focus]:outline-offset-4 has-[label:focus]:outline-info";
 
 const TOTALS_FIELD_ID = /^(?:invoice-reported-|(?:purchase-totals|trade-discount|special-discount|cash-discount|damage-adjustment|visibility-amount|credit-debit-adjustment|tcs-amount|rounding)$)/;
 

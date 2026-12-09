@@ -59,6 +59,13 @@ export function focusPurchaseField(id: string) {
 }
 
 /**
+ * @cc [owner:nareshshah139,label:accessibility] purchase-check-stop-ring
+ * Every field a check can reach from the keyboard MUST sit inside an element with this class, so the
+ * label stop that `focusPurchaseCheckStop` focuses shows a visible ring around the label and its field.
+ */
+export const CHECK_STOP_RING = "rounded-md [&_label:focus]:outline-none has-[label:focus]:outline-2 has-[label:focus]:outline-offset-4 has-[label:focus]:outline-info";
+
+/**
  * @cc [owner:nareshshah139,label:accessibility] purchase-check-stop-never-editable
  * Reaching a check from the keyboard MUST open enclosing disclosures and focus a non-editable stop:
  * the field's own label when the target is an editable control, the target itself otherwise. It MUST
