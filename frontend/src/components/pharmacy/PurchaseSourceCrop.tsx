@@ -4,7 +4,7 @@ import { pageTransform, sourceCrop } from "@/lib/purchase-invoice-source";
 import { PurchaseSourceContext } from "./PurchaseSourcePreview";
 import { usePurchaseSource } from "./usePurchaseSource";
 
-const FRAME = "block w-full min-w-[280px] max-w-xl rounded-md border bg-muted";
+const FRAME = "block w-full min-w-[280px] max-w-xl rounded-md bg-muted ring-1 ring-border";
 const NOTE = "text-xs text-muted-foreground";
 
 /**
@@ -55,14 +55,15 @@ export function PurchaseSourceCrop({
           type="button"
           title="Show on original invoice"
           onClick={() => context.select(target.id)}
-          className={`${FRAME} overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2`}
+          style={{ width: `min(100%, calc(var(--crop-max) * ${crop.view.width / crop.view.height}))` }}
+          className={`${FRAME} overflow-hidden [--crop-max:120px] focus-visible:outline-2 focus-visible:outline-offset-2 sm:[--crop-max:160px]`}
         >
           <svg
             role="img"
             aria-label={`Where the scan read ${label}`}
             viewBox={`${crop.view.x} ${crop.view.y} ${crop.view.width} ${crop.view.height}`}
             preserveAspectRatio="xMidYMid meet"
-            className="block h-auto max-h-[120px] min-h-24 w-full sm:max-h-40"
+            className="block h-auto max-h-[var(--crop-max)] min-h-24 w-full"
           >
             <clipPath id={clip}>
               <rect {...crop.view} />
