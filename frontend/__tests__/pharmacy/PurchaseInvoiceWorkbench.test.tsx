@@ -1356,7 +1356,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       const panel = await fixes();
       expect(within(panel).getByText(/Bill reads 36ABCDE1234F1Z5, which fails the GSTIN check/)).toBeVisible();
       expect(within(panel).queryByRole('checkbox', { name: /as a new supplier/ })).not.toBeInTheDocument();
-      expect(within(panel).getByRole('button', { name: 'Pick the fixes to apply' })).toBeDisabled();
+      expect(within(panel).queryByRole('button', { name: /Pick the fixes to apply|Apply \d/ })).not.toBeInTheDocument();
       expect(screen.getByText(/This GSTIN fails its check digit/)).toBeVisible();
       expect(screen.getByRole('checkbox', { name: /I checked the supplier name and GSTIN/ })).toBeDisabled();
       expect(api.post.mock.calls.filter(([url]: [string]) => url === '/pharmacy/purchase-invoices/suppliers')).toEqual([]);
