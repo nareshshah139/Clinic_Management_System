@@ -1,7 +1,8 @@
 import { HttpException } from '@nestjs/common';
 import sharp from 'sharp';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
-import { PURCHASE_INVOICE_EXTRACTION_PROMPT } from '../purchase-invoice-ocr.prompts';
+import { PURCHASE_INVOICE_EXTRACTION_PROMPT, PURCHASE_INVOICE_VERIFICATION_PROMPT } from '../purchase-invoice-ocr.prompts';
+import { scanProgress, trackScan } from '../purchase-scan-progress';
 
 jest.mock('../../../shared/codex/codex-oauth', () => ({
   extractWithCodexOAuth: jest.fn(),
@@ -83,5 +84,19 @@ describe('Multi-page purchase invoice intake', () => {
     expect(failure.getStatus()).toBe(400);
     expect(failure.getResponse()).toMatchObject({ sourceDocuments: [{ id: 'doc-1' }, { id: 'doc-2' }] });
     expect(extractWithCodexOAuth).not.toHaveBeenCalled();
+  });
+
+  it('shows the second read as its own step of a running scan', async () => {
+    const id = '0b6f3c4e-9d1a-4f2b-8c7e-123456789abc';
+    const steps: Record<string, string | undefined> = {};
+    jest.mocked(extractWithCodexOAuth).mockImplementation(async (prompt: string) => {
+      if (prompt === PURCHASE_INVOICE_EXTRACTION_PROMPT) steps.read = scanProgress(id, 'branch-1', 'user-1')?.stage;
+      if (prompt === PURCHASE_INVOICE_VERIFICATION_PROMPT) steps.check = scanProgress(id, 'branch-1', 'user-1')?.stage;
+      return JSON.stringify({ draft: { items: [] } });
+    });
+
+    await trackScan(id, 'branch-1', 'user-1', async () => service.extractDocumentDraft(await photo('white'), 'branch-1'));
+
+    expect(steps).toEqual({ read: 'reading', check: 'checking' });
   });
 });

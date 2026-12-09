@@ -219,6 +219,7 @@ GET /pharmacy/purchase-invoices/documents/:documentId/source-map | roles: ADMIN,
 GET /pharmacy/purchase-invoices/learning/lessons | roles: ADMIN,PHARMACIST,DOCTOR,RECEPTION | permissions: pharmacy:purchase-invoice:read|inventory:po:read
 GET /pharmacy/purchase-invoices/learning/metrics | roles: ADMIN,PHARMACIST,DOCTOR,RECEPTION | permissions: pharmacy:purchase-invoice:read|inventory:po:read
 GET /pharmacy/purchase-invoices/master-products | roles: ADMIN,PHARMACIST,RECEPTION | permissions: pharmacy:purchase-invoice:create|inventory:po:create
+GET /pharmacy/purchase-invoices/ocr/progress/:scanId | roles: ADMIN,PHARMACIST,RECEPTION | permissions: pharmacy:purchase-invoice:create|inventory:po:create
 GET /pharmacy/purchase-invoices/suppliers | roles: ADMIN,PHARMACIST,DOCTOR,RECEPTION | permissions: pharmacy:purchase-invoice:create|inventory:po:create|pharmacy:purchase-invoice:read|inventory:po:read
 GET /pharmacy/purchase-ledger/aging | roles: ADMIN,PHARMACIST,ACCOUNTANT,DOCTOR | permissions: pharmacy:purchase-ledger:read
 GET /pharmacy/purchase-ledger/alerts | roles: ADMIN,PHARMACIST,ACCOUNTANT,DOCTOR | permissions: pharmacy:purchase-ledger:read
