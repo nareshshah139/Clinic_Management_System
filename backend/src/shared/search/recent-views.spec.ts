@@ -69,6 +69,22 @@ describe('rankRecentFirst', () => {
     ]);
   });
 
+  it('puts the picked pack above a sibling pack that shares its drug', () => {
+    const pickedAt = daysAgo(1);
+    const ranked = rankRecentFirst(
+      [
+        { ...hit('Adapalene Gel 15 g', 'adap', { ids: ['pack-15'] }), sharedIds: ['drug-a'] },
+        { ...hit('Adapalene Gel 30 g', 'adap', { ids: ['pack-30'] }), sharedIds: ['drug-a'] },
+      ],
+      new Map([
+        ['pack-30', pickedAt],
+        ['drug-a', pickedAt],
+      ]),
+      now,
+    );
+    expect(ranked).toEqual(['Adapalene Gel 30 g', 'Adapalene Gel 15 g']);
+  });
+
   it('treats a change older than seven days as not recent', () => {
     const stale = new Date(now - RECENTLY_UPDATED_MS - 1);
     expect(

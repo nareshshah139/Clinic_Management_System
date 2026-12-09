@@ -61,11 +61,13 @@ export class DrugService {
     const [viewedIds, exact] = await Promise.all([
       loadRecentViews(this.prisma, viewer).then((views) => [...views.keys()]),
       term
-        ? this.prisma.drug.findMany({
-            where: { AND: [where, { name: { equals: term, mode: 'insensitive' } }] },
-            select: { id: true },
-            orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
-          })
+        ? this.prisma.drug
+            .findMany({
+              where: { AND: [where, { name: { contains: term, mode: 'insensitive' } }] },
+              select: { id: true, name: true },
+              orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+            })
+            .then((rows) => rows.filter((row) => row.name.toLowerCase() === term.toLowerCase()))
         : [],
     ]);
     const matching = viewedIds.length

@@ -42,7 +42,7 @@ function database(viewed: string[], rowsInStore = store) {
         let rows = rowsInStore.filter((row) => matches(row, where));
         if (orderBy) rows = [...rows].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || a.name.localeCompare(b.name));
         rows = rows.slice(skip, take === undefined ? undefined : skip + take);
-        return select ? rows.map(({ id }) => ({ id })) : rows;
+        return select ? rows.map((row: any) => Object.fromEntries(Object.keys(select).map((key) => [key, row[key]]))) : rows;
       }),
       count: jest.fn(async ({ where }: any) => rowsInStore.filter((row) => matches(row, where)).length),
     },
@@ -98,6 +98,15 @@ describe('drug list sorted by recent', () => {
     );
     expect(ids(result)).toEqual(['exact', 'kids']);
     expect(result.pagination.total).toBe(3);
+  });
+  it('pins only the literal name when the search ends in a percent sign', async () => {
+    const gels = [drug('gel', 'Adapalene Gel 0.1%', 60), drug('gel30', 'Adapalene Gel 0.1% 30 g', 1)];
+    const result = await new DrugService(database([], gels) as any).findAll(
+      { sortBy: 'recent', search: 'adapalene gel 0.1%', page: 1, limit: 2 } as any,
+      'clinic',
+      'pharmacist',
+    );
+    expect(ids(result)).toEqual(['gel', 'gel30']);
   });
   it('orders by latest change when nobody is signed in', async () => {
     const db = database(['d5']);

@@ -66,8 +66,10 @@ export type RankedHit<T> = {
   row: T;
   name: string;
   match: ProductSearchMatch;
-  /** Every id a recent view may name for this hit: its own, its batches', its linked drug's. */
+  /** The ids a recent view of this very product names: its own and its batches'. */
   ids: string[];
+  /** Ids shared with other hits, such as a linked drug: they lift the hit but lose a tie to its own ids. */
+  sharedIds?: string[];
   updatedAt?: Date | null;
 };
 
@@ -86,7 +88,9 @@ export function rankRecentFirst<T>(
   now = Date.now(),
 ): T[] {
   const keyed = hits.map((hit) => {
-    const viewedAt = Math.max(0, ...hit.ids.map((id) => views.get(id)?.getTime() ?? 0));
+    const latest = (ids: string[] = []) => Math.max(0, ...ids.map((id) => views.get(id)?.getTime() ?? 0));
+    const ownViewAt = latest(hit.ids);
+    const viewedAt = Math.max(ownViewAt, latest(hit.sharedIds));
     const updatedAt = hit.updatedAt?.getTime() ?? 0;
     const tier =
       isIdentityMatch(hit.match)
@@ -96,13 +100,13 @@ export function rankRecentFirst<T>(
           : now - updatedAt <= RECENTLY_UPDATED_MS
             ? Tier.Updated
             : Tier.Rest;
-    return { hit, tier, viewedAt };
+    return { hit, tier, viewedAt, ownViewAt };
   });
   return keyed
     .sort(
       (a, b) =>
         a.tier - b.tier ||
-        (a.tier === Tier.Viewed ? b.viewedAt - a.viewedAt : 0) ||
+        (a.tier === Tier.Viewed ? b.viewedAt - a.viewedAt || b.ownViewAt - a.ownViewAt : 0) ||
         b.hit.match.score - a.hit.match.score ||
         b.viewedAt - a.viewedAt ||
         a.hit.name.localeCompare(b.hit.name),

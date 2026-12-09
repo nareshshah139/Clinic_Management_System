@@ -97,6 +97,7 @@ export async function searchClinicInventory(
       totalStock: number;
       searchMatch: ProductSearchMatch | null;
       ids: Set<string>;
+      drugIds: Set<string>;
       updatedAt: Date | null;
     }
   >();
@@ -117,10 +118,10 @@ export async function searchClinicInventory(
       previous = groups.get(key);
     const quantity = availableStock(item);
     const updatedAt = item.updatedAt ? new Date(item.updatedAt) : null;
-    const ids = [item.id, ...item.drugs.map((d) => d.id)];
     if (previous) {
       previous.totalStock += quantity;
-      ids.forEach((id) => previous.ids.add(id));
+      previous.ids.add(item.id);
+      item.drugs.forEach((d) => previous.drugIds.add(d.id));
       if (updatedAt && (!previous.updatedAt || updatedAt > previous.updatedAt)) previous.updatedAt = updatedAt;
       if (
         match &&
@@ -129,12 +130,28 @@ export async function searchClinicInventory(
         previous.searchMatch = match;
       continue;
     }
-    groups.set(key, { item, totalStock: quantity, searchMatch: match, ids: new Set(ids), updatedAt });
+    groups.set(key, {
+      item,
+      totalStock: quantity,
+      searchMatch: match,
+      ids: new Set([item.id]),
+      drugIds: new Set(item.drugs.map((d) => d.id)),
+      updatedAt,
+    });
   }
   const ranked = rankRecentFirst(
     [...groups.values()].flatMap((group) =>
       group.searchMatch
-        ? [{ row: group, name: group.item.name, match: group.searchMatch, ids: [...group.ids], updatedAt: group.updatedAt }]
+        ? [
+            {
+              row: group,
+              name: group.item.name,
+              match: group.searchMatch,
+              ids: [...group.ids],
+              sharedIds: [...group.drugIds],
+              updatedAt: group.updatedAt,
+            },
+          ]
         : [],
     ),
     await loadRecentViews(prisma, viewer),
