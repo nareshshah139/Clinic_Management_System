@@ -91,3 +91,32 @@ describe('sourceCrop', () => {
     expect(sourceCrop(mapOf(rows), rowTarget(0), 'doc')).toBeDefined();
   });
 });
+
+describe('sourceCrop on a page turned for display', () => {
+  const rateRows = (...boxes: SourceBox[]) => boxes.map(purchaseRate => ({ purchaseRate }));
+  const turnedMap = (rotation: number, ...boxes: SourceBox[]) => mapOf(rateRows(...boxes), [page({ rotation })]);
+
+  it.each([90, 270])('keeps a box on a page turned %i° that its neighbour overlaps by a few percent of the height shown', rotation => {
+    const barely = turnedMap(rotation, [1, 400, 400, 420, 500], [1, 419, 400, 439, 500]);
+    expect(sourceCrop(barely, rowTarget(0), 'doc')).toBeDefined();
+    expect(sourceCrop(barely, rowTarget(1), 'doc')).toBeDefined();
+  });
+
+  it.each([90, 270])('finds nothing on a page turned %i° where the next row covers more than a quarter of the height shown', rotation => {
+    const skewed = turnedMap(rotation, [1, 400, 400, 420, 500], [1, 410, 490, 430, 590]);
+    expect(sourceCrop(skewed, rowTarget(0), 'doc')).toBeUndefined();
+    expect(sourceCrop(skewed, rowTarget(1), 'doc')).toBeUndefined();
+  });
+
+  it.each([90, 270])('keeps a box on a page turned %i° whose neighbour sits beside it as shown', rotation => {
+    const beside = turnedMap(rotation, [1, 400, 400, 420, 500], [1, 410, 500, 430, 600]);
+    expect(sourceCrop(beside, rowTarget(0), 'doc')).toBeDefined();
+  });
+
+  it('measures the overlap along the supplied y axis on a page turned 180°', () => {
+    expect(sourceCrop(turnedMap(180, [1, 400, 500, 500, 520], [1, 400, 516, 500, 536]), rowTarget(0), 'doc')).toBeDefined();
+    expect(sourceCrop(turnedMap(180, [1, 400, 500, 500, 520], [1, 400, 514, 500, 534]), rowTarget(0), 'doc')).toBeUndefined();
+    expect(sourceCrop(turnedMap(180, [1, 400, 500, 420, 520], [1, 410, 510, 430, 530]), rowTarget(0), 'doc')).toBeUndefined();
+    expect(sourceCrop(turnedMap(180, [1, 400, 500, 420, 600], [1, 419, 500, 439, 600]), rowTarget(0), 'doc')).toBeUndefined();
+  });
+});

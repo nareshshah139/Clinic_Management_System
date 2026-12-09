@@ -73,13 +73,15 @@ function overlapsNeighbour(
   rowIndex: number,
   field: string,
   box: SourceBox,
+  sideways: boolean,
 ) {
+  const [downFrom, downTo, acrossFrom, acrossTo] = sideways ? [1, 3, 2, 4] : [2, 4, 1, 3];
   return [rowIndex - 1, rowIndex + 1].some((index) => {
     const other = map.rows.find((row) => row.index === index)?.regions[field];
     if (!other || other[0] !== box[0]) return false;
-    const across = Math.min(box[3], other[3]) - Math.max(box[1], other[1]);
-    const down = Math.min(box[4], other[4]) - Math.max(box[2], other[2]);
-    const shorter = Math.min(box[4] - box[2], other[4] - other[2]);
+    const across = Math.min(box[acrossTo], other[acrossTo]) - Math.max(box[acrossFrom], other[acrossFrom]);
+    const down = Math.min(box[downTo], other[downTo]) - Math.max(box[downFrom], other[downFrom]);
+    const shorter = Math.min(box[downTo] - box[downFrom], other[downTo] - other[downFrom]);
     return across > 0 && down > OVERLAP_LIMIT * shorter;
   });
 }
@@ -100,8 +102,10 @@ export function pageTransform(
  * @cc [owner:nareshshah139,label:product] purchase-source-crop-unambiguous
  * A crop MUST be offered only for a region that `sourceRegion` resolves on a page the map describes, with a box
  * that has area. For a line field it MUST NOT be offered when the same field's box on the previous or next row,
- * on the same page, overlaps it by more than a quarter of the shorter box's height. It MUST return nothing,
- * never a guessed box, when any of that fails.
+ * on the same page, shares its column and overlaps it by more than a quarter of the shorter box's height as the
+ * page is displayed. Boxes keep the supplied image orientation, so on a page turned 90 or 270 degrees that height
+ * is the box's x extent and the column is its y extent. It MUST return nothing, never a guessed box, when any of
+ * that fails.
  */
 export function sourceCrop(
   map: PurchaseSourceMap | null,
@@ -114,13 +118,13 @@ export function sourceCrop(
   const page = map.pages.find((item) => item.page === pageNumber);
   if (!page || ![x1, y1, x2, y2].every(Number.isFinite) || x2 <= x1 || y2 <= y1)
     return;
+  const rotation = ([90, 180, 270] as const).find((turn) => turn === page.rotation) ?? 0;
   if (
     "rowIndex" in region &&
-    overlapsNeighbour(map, region.rowIndex, target.field, region.box)
+    overlapsNeighbour(map, region.rowIndex, target.field, region.box, rotation === 90 || rotation === 270)
   )
     return;
   const { width, height } = page;
-  const rotation = ([90, 180, 270] as const).find((turn) => turn === page.rotation) ?? 0;
   const box = {
     x: (x1 * width) / 1000,
     y: (y1 * height) / 1000,

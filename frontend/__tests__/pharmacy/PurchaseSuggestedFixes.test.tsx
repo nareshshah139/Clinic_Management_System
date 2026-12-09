@@ -77,6 +77,7 @@ const withPreview = (fixes: SuggestedFix[]) => render(
   </PurchaseSourceContext.Provider>,
 );
 const NO_LOCATION = 'No reliable printed location — compare with the original';
+const CROP_RATE = { name: 'Where the scan read Line 3 Rate' };
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -204,5 +205,26 @@ describe('suggested fixes: where the scan read the value', () => {
     expect(screen.getByRole('button', { name: 'Pick the fixes to apply' })).toBeDisabled();
     expect(onPick).not.toHaveBeenCalled();
     expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it.each([90, 270])('still crops on a page turned %i° when the next line box overlaps by a few percent of the height shown', async rotation => {
+    const map = sourceMap();
+    map.pages[0].rotation = rotation;
+    map.rows[3].regions.purchaseRate = box(1, 776, 410, 856, 430);
+    (apiClient.get as jest.Mock).mockResolvedValue({ sourceMap: map });
+    renderFixes([rateFix()]);
+    expect(await screen.findByRole('img', CROP_RATE)).toBeInTheDocument();
+    expect(screen.queryByText(NO_LOCATION)).toBeNull();
+  });
+
+  it.each([90, 270])('says there is no reliable location on a page turned %i° when the next line box overlaps by more than a quarter of the height shown', async rotation => {
+    const map = sourceMap();
+    map.pages[0].rotation = rotation;
+    map.rows[3].regions.purchaseRate = box(1, 740, 416, 820, 436);
+    (apiClient.get as jest.Mock).mockResolvedValue({ sourceMap: map });
+    renderFixes([rateFix()]);
+    expect(await screen.findByText(NO_LOCATION)).toBeInTheDocument();
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
