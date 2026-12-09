@@ -31,3 +31,33 @@ describe('stock unit the scan judges most likely', () => {
     await expect(body('Tablet')).rejects.toThrow();
   });
 });
+
+describe('stock unit of a saved product the bill names without one', () => {
+  const lotion = { id: 'drug-lotion', name: 'Calamine Lotion', packSizeLabel: '120 ML', manufacturerName: 'Example Pharma' };
+  const enriched = async (batches: { unit: string }[], packUnitType = '') => {
+    const prisma = { drug: { findMany: jest.fn(async () => [lotion]) }, inventoryItem: { findMany: jest.fn(async () => batches) } };
+    const service = new PharmacyPurchaseInvoiceService(prisma as any) as any;
+    const draft = { items: [{ productName: 'Calamine Lotion', manufacturer: '', packSize: '120 ML', packUnitType, likelyPackUnitType: 'Bottle',
+      ocrFlags: ['missing_manufacturer', 'missing_packUnitType'] }] };
+    await service.enrichKnownProducts(draft, 'branch-1');
+    return { item: draft.items[0], prisma };
+  };
+
+  it('takes the unit its stock was last received in', async () => {
+    const { item, prisma } = await enriched([{ unit: 'BOTTLES' }]);
+    expect(item).toMatchObject({ packUnitType: 'Bottle', manufacturer: 'Example Pharma', ocrFlags: [] });
+    expect(prisma.inventoryItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { branchId: 'branch-1', drugs: { some: { id: 'drug-lotion' } } }, orderBy: { createdAt: 'desc' }, take: 1 }));
+  });
+
+  it('leaves the unit for review, never Pack or the scan judgement, when the product has no stock yet', async () => {
+    const { item } = await enriched([]);
+    expect(item).toMatchObject({ packUnitType: '', manufacturer: 'Example Pharma', ocrFlags: ['missing_packUnitType'] });
+  });
+
+  it('keeps a unit the bill prints', async () => {
+    const { item, prisma } = await enriched([{ unit: 'BOXES' }], 'Bottle');
+    expect(item.packUnitType).toBe('Bottle');
+    expect(prisma.inventoryItem.findMany).not.toHaveBeenCalled();
+  });
+});

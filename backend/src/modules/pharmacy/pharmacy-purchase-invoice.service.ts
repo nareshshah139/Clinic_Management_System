@@ -260,10 +260,17 @@ export class PharmacyPurchaseInvoiceService {
       const drug = exact[0];
       item.manufacturer = drug.manufacturerName || '';
       item.packSize = drug.packSizeLabel!;
-      if (!item.packUnitType) item.packUnitType = 'Pack';
-      item.ocrFlags = (item.ocrFlags || []).filter(flag => !['missing_manufacturer', 'missing_packUnitType', 'missing_packSize'].includes(flag));
+      if (!item.packUnitType) item.packUnitType = await this.lastStockedUnit(drug.id, branchId) ?? '';
+      const settled = ['missing_manufacturer', 'missing_packSize', ...(item.packUnitType ? ['missing_packUnitType'] : [])];
+      item.ocrFlags = (item.ocrFlags || []).filter(flag => !settled.includes(flag));
     }
     return draft;
+  }
+
+  private async lastStockedUnit(drugId: string, branchId: string) {
+    const [batch] = await this.prisma.inventoryItem.findMany({ where: { branchId, drugs: { some: { id: drugId } } },
+      orderBy: { createdAt: 'desc' }, take: 1, select: { unit: true } }) ?? [];
+    return STOCK_UNITS.find(unit => unit.stored === batch?.unit)?.label;
   }
 
   /**
