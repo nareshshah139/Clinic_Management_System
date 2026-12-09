@@ -3635,7 +3635,7 @@ function PurchaseInvoiceEditor({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const direction = event.key === 'j' || event.key === 'J' ? 1 : event.key === 'k' || event.key === 'K' ? -1 : 0;
-      const stopField = event.key === 'Enter' && event.target instanceof HTMLLabelElement ? event.target.control : null;
+      const stopField = (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)) && event.target instanceof HTMLLabelElement ? event.target.control : null;
       if ((!direction && !stopField) || event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || busy) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) return;
       if (stopField) {

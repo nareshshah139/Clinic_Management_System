@@ -69,7 +69,8 @@ export const CHECK_STOP_RING = "rounded-md [&_label:focus]:outline-none has-[lab
  * @cc [owner:nareshshah139,label:accessibility] purchase-check-stop-never-editable
  * Reaching a check from the keyboard MUST open enclosing disclosures and focus a non-editable stop:
  * the field's own label when the target is an editable control, the target itself otherwise. It MUST
- * NOT put the caret in a field, so a key pressed straight after cannot type into it. Missing targets
+ * NOT put the caret in a field, so a key pressed straight after cannot type into it. Enter or Tab on
+ * that label MUST move focus to its field, even when a source link sits between them. Missing targets
  * MUST remain a no-op and MUST NOT change invoice data.
  */
 export function focusPurchaseCheckStop(id: string) {

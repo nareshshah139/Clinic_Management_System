@@ -3663,6 +3663,25 @@ describe('PurchaseInvoiceWorkbench', () => {
         expect(batch).toHaveFocus();
       });
 
+      it('goes from the check to its field on Tab even when a source link sits between them', async () => {
+        mockPurchaseAccess = { ...mockPurchaseAccess, sourceHighlights: true } as typeof mockPurchaseAccess;
+        (global.fetch as jest.Mock).mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
+        const user = userEvent.setup();
+        renderSavedInvoice({ ...scannedWithChecks(['uncertain_batchNumber']), documents: [{ id: 'bill-scan', fileName: 'bill.jpg', mimeType: 'image/jpeg', sizeBytes: 1 }] });
+        await editSelectedInvoice();
+        await settled();
+        const batch = screen.getByLabelText('Batch') as HTMLInputElement;
+        const source = screen.getAllByRole('button', { name: 'Show source for Batch' })[0];
+        await user.keyboard('j');
+        expect(stopOf('Batch')).toHaveFocus();
+        await user.tab();
+        expect(batch).toHaveFocus();
+        expect(batch).toHaveValue('AZT2401');
+        await user.tab({ shift: true });
+        expect(source).toHaveFocus();
+        noWrites();
+      });
+
       it('does the same for the product field', async () => {
         const { user, checks } = await walk(['uncertain_productName', 'uncertain_batchNumber']);
         await user.keyboard('j');
