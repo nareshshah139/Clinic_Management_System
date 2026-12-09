@@ -524,6 +524,32 @@ describe('suggested fixes: stock unit', () => {
     expect(planFixes(appliedFixes([fixes[0]], { [fixKey(fixes[0])]: 0 })).lines).toEqual({ 'line-0': { packUnitType: 'Bottle' }, 'line-2': { packUnitType: 'Bottle' } });
   });
 
+  it.each([
+    ['Ceftriaxone Injection', '1 VIAL', '', 'Ampoule', 'Vial'], ['Minoxidil 5%', 'BOTTLE 60 ML', '', 'Tube', 'Bottle'],
+    ['Dolo 650 Tablet', '15', 'TAB', 'Strip', 'Strip'],
+  ])('lets %s %s %s on the bill outrank the scan judgement', (productName, packSize, packUnitType, likelyPackUnitType, unit) => {
+    expect(unitFixes({ productName, packSize, packUnitType, likelyPackUnitType }).map(fix => [fix.choices[0].source, fix.choices[0].text, fix.preselect]))
+      .toEqual([['pack', unit, null]]);
+  });
+
+  it('ticks the scan judgement when the printed package word agrees', () => {
+    expect(only(unitFixes({ productName: 'Ceftriaxone Injection', packSize: '1 VIAL', likelyPackUnitType: 'Vial' })).preselect).toBe(0);
+  });
+
+  it('keeps an untick on scanned units after a line leaves the group', () => {
+    const lotion = { productName: 'Lacto Calamine', packSize: '120 ML', likelyPackUnitType: 'Bottle' };
+    const [group] = unitFixes(lotion, lotion, lotion);
+    const picks = { [fixKey(group)]: null };
+    const [rest] = unitFixes({ ...lotion, packUnitType: 'Tube' }, lotion, lotion);
+    expect(rest.where).toBe('Lines 2–3');
+    expect(pickedIndex(rest, picks)).toBeNull();
+  });
+
+  it.each(['productName', 'packSize'])('holds the unit while the %s second read is open', field => {
+    const fixes = suggestedFixes(input({ lines: [{ line: line({ localId: 'line-0', packUnitType: '', productName: 'Lacto Calamine', packSize: '120 ML', likelyPackUnitType: 'Bottle' }), flags: [`independent_read_disagrees_${field}=X`] }] }));
+    expect(fixes.filter(fix => fix.what === 'Stock unit')).toEqual([]);
+  });
+
   it('ignores a scan judgement that is not a stock unit, and any line whose bill prints a unit', () => {
     expect(unitFixes({ productName: 'Dolo 650 Tablet', packSize: '15', likelyPackUnitType: 'Tablet' })
       .map(fix => [fix.choices[0].source, fix.choices[0].text, fix.preselect])).toEqual([['pack', 'Strip', null]]);

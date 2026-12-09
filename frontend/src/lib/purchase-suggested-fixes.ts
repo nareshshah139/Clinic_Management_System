@@ -90,12 +90,16 @@ const LINE_READS: Record<string, { field: LineField; what: string; kind: ValueKi
   purchaseRate: { field: 'purchaseRate', what: 'Rate', kind: 'amount' },
 };
 
+function printedPackUnits(line: LineForm) {
+  return line.packSize.toUpperCase().split(/[^A-Z]+/).flatMap(word => PACKAGE_WORDS.get(word) ?? []);
+}
+
 function inferredStockUnit(line: LineForm) {
   const one = (units: Iterable<string>) => {
     const distinct = new Set(units);
     return distinct.size === 1 ? [...distinct][0] || undefined : undefined;
   };
-  const printed = line.packSize.toUpperCase().split(/[^A-Z]+/).flatMap(word => PACKAGE_WORDS.get(word) ?? []);
+  const printed = printedPackUnits(line);
   if (printed.length) return one(printed);
   const text = `${line.productName} ${line.packSize}`.toUpperCase();
   const hinted = UNIT_HINTS.filter(([pattern]) => pattern.test(text)).map(([, unit]) => unit);
@@ -222,7 +226,8 @@ const NEW_SUPPLIER_FIX = 'header:new-supplier';
  * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, a round-off of at most Rs 1, the one GSTIN whose
  * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
  * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed), or the stock unit the scan
- * judged most likely for a line whose bill prints none. A supplier saved from the bill MUST
+ * judged most likely for a line whose bill prints no unit and no other package word, while its product and pack
+ * have no open second read. A supplier saved from the bill MUST
  * carry the GSTIN its row shows. A second read, any amount, identity or other stock change, and any other date MUST start
  * unpicked. A round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be
  * offered. Applying fixes MUST NOT save the invoice for review or add stock.
@@ -347,9 +352,12 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   });
 
   const unitless = new Map<string, { source: 'scan' | 'pack'; unit: string; indexes: number[] }>();
-  lines.forEach(({ line }, index) => {
+  lines.forEach(({ line, flags }, index) => {
     if (stockUnitFor(line.packUnitType) || claimed.has(`${line.localId}:packUnitType`)) return;
-    const scanned = STOCK_UNITS.find(({ label }) => label === line.likelyPackUnitType)?.label;
+    if (['productName', 'packSize'].some(field => secondReads(flags).has(field))) return;
+    const printed = printedPackUnits(line);
+    const scanned = line.packUnitType.trim() || printed.some(unit => unit !== line.likelyPackUnitType)
+      ? undefined : STOCK_UNITS.find(({ label }) => label === line.likelyPackUnitType)?.label;
     const unit = scanned ?? inferredStockUnit(line);
     if (!unit) return;
     const source = scanned ? 'scan' : 'pack';
@@ -479,6 +487,7 @@ function patchSignature(patch: FixPatch | null): unknown {
     case 'product': return [patch.lineIndex, patch.candidate.drug.id];
     case 'undo-learning': return [patch.scope, patch.correction.field, patch.correction.from, patch.correction.to];
     case 'new-supplier': return [patch.name, patch.gstNumber];
+    case 'lines': return [...new Set(Object.values(patch.values).map(values => JSON.stringify(values)))].sort();
     default: return patch;
   }
 }

@@ -18,6 +18,10 @@ export type FixedForm = {
 
 const PRODUCT_KEYS: readonly string[] = ['productName', 'manufacturer', 'packSize', 'packUnitType'];
 
+export function withoutStaleScanUnit<T extends LineForm>(before: LineForm, after: T): T {
+  return before.productName === after.productName && before.packSize === after.packSize ? after : { ...after, likelyPackUnitType: undefined };
+}
+
 export function withoutLearnedCheck(checked: CheckedByScope, scope: string, field: LearnedCorrection['field']): CheckedByScope {
   const key = learnedFormKey(field);
   const entry = checked[scope]?.[key];
@@ -66,7 +70,7 @@ export function applyFixPlan(form: FixedForm, plan: FixPlan, undos: FixPlan['und
     if (!patch && !confirms.length && !lineUndos.length) return line;
     const keys = patch ? (Object.keys(patch) as LineField[]).filter(key => patch[key] !== line[key]) : [];
     if (keys.some(key => PRODUCT_KEYS.includes(key))) clearMatches = true;
-    const next = { ...line, ...patch, ...(keys.some(key => PRODUCT_KEYS.includes(key)) ? { recordPackOnProduct: undefined } : {}) };
+    const next = withoutStaleScanUnit(line, { ...line, ...patch, ...(keys.some(key => PRODUCT_KEYS.includes(key)) ? { recordPackOnProduct: undefined } : {}) });
     const review = settle(next.ocrFlags, next, checked[next.localId], index, [...keys, ...confirms]);
     checked = { ...checked, [next.localId]: review.checked };
     return { ...next, ocrFlags: review.flags.join(', ') };

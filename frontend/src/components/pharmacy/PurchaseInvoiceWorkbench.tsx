@@ -44,7 +44,7 @@ import { PurchaseSupplierReview } from "./PurchaseSupplierReview";
 import { usePurchaseSuppliers } from "./usePurchaseSuppliers";
 import { PurchaseLearnedChips } from "./PurchaseLearnedChip";
 import { parseLearnedCorrections, readLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, flagsAfterUndo, undoConflicts, type LearnedCorrection } from "@/lib/purchase-learning";
-import { applyFixPlan, withoutLearnedCheck } from "./purchase-fix-apply";
+import { applyFixPlan, withoutLearnedCheck, withoutStaleScanUnit } from "./purchase-fix-apply";
 import { appliedFixes, fixCoverage, fixKey, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import { AgreedTermHint, AgreedTermsPanel, useAgreedTerms } from "./AgreedTerms";
 import { PurchaseOcrChecklist } from "./PurchaseOcrChecklist";
@@ -354,7 +354,7 @@ function formString(value: unknown, fallback = "") {
 }
 
 function patchedLine(line: LineForm, patch: NonNullable<MasterConfirmationResponse["linePatch"]>): LineForm {
-  return {
+  return withoutStaleScanUnit(line, {
     ...line,
     productName: patch.productName !== undefined ? formString(patch.productName) : line.productName,
     manufacturer: patch.manufacturer !== undefined ? formString(patch.manufacturer) : line.manufacturer,
@@ -363,7 +363,7 @@ function patchedLine(line: LineForm, patch: NonNullable<MasterConfirmationRespon
     recordPackOnProduct: patch.recordPackOnProduct ? formString(patch.recordPackOnProduct) : undefined,
     mrp: patch.mrp !== undefined ? formString(patch.mrp) : line.mrp,
     purchaseRate: patch.purchaseRate !== undefined ? formString(patch.purchaseRate) : line.purchaseRate,
-  };
+  });
 }
 
 function defaultHeader(): HeaderForm {
@@ -1468,7 +1468,7 @@ function PurchaseInvoiceEditor({
     const index = lines.findIndex(line => line.localId === localId);
     const line = lines[index];
     if (!line) return;
-    const next = { ...line, [key]: value, ...(["productName", "manufacturer", "packSize", "packUnitType"].includes(key) ? { recordPackOnProduct: undefined } : {}) };
+    const next = withoutStaleScanUnit(line, { ...line, [key]: value, ...(["productName", "manufacturer", "packSize", "packUnitType"].includes(key) ? { recordPackOnProduct: undefined } : {}) });
     const review = confirmPurchaseChecks(pendingPurchaseOcrFlags(currentLineFlags[index], next, checkedOcr[localId], index), next, checkedOcr[localId], index, key);
     setCheckedOcr(current => ({ ...current, [localId]: review.checked }));
     setLines(current => current.map(row => row.localId === localId ? { ...next, ocrFlags: review.flags.join(', ') } : row));
