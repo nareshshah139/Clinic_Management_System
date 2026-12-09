@@ -59,6 +59,8 @@ import { ReviewStatus, ReviewLegend, reviewColors, type ReviewTone } from "@/com
 import { PurchaseFieldReviewContext, PurchaseFieldStatus, usePurchaseFieldTone, purchaseCheckInvalid, purchaseExpiryInvalid, pendingPurchaseOcrFlags, purchaseCheckSnapshot, confirmPurchaseChecks, type PurchaseCheckedFields } from "./PurchaseFieldReview";
 import { PurchaseHelp, PurchaseStatusCue } from "./PurchaseHelp";
 import {
+  TYPING_TARGET,
+  focusPurchaseCheckStop,
   focusPurchaseField,
   groupPurchaseOcrFlags,
   purchaseCheckStops,
@@ -1033,6 +1035,12 @@ export function PurchaseInvoiceWorkbench({
  * Saved ordinal-only line blockers MUST NOT target reindexed rows; stale or locked drafts hide navigation.
  */
 /**
+ * @cc [owner:nareshshah139,label:accessibility] purchase-check-keys-never-type
+ * J and K MUST reach each check through its non-editable stop, so repeating either key never types
+ * into a field. Enter on a focused stop MUST put the caret in that stop's field. J and K typed in an
+ * editable field, with a modifier, or while a dialog is open MUST do nothing.
+ */
+/**
  * @cc [owner:nareshshah139,label:state] purchase-explicit-batch-scope
  * Select all MUST snapshot current row IDs without selecting future rows. Scope changes MUST
  * discard unapplied previews while retaining applied undo and making no network writes.
@@ -1179,7 +1187,7 @@ function PurchaseInvoiceEditor({
   const [reopeningReview, setReopeningReview] = useState(false);
   const [catalogueIssue, setCatalogueIssue] = useState(false);
   const [catalogue, setCatalogue] = useState<CatalogueAssessment>({ state: 'unchecked' });
-  const [productFocus, setProductFocus] = useState<{ request: CatalogueRequest; lineIndex: number; productId: string; field: string } | null>(null);
+  const [productFocus, setProductFocus] = useState<{ request: CatalogueRequest; lineIndex: number; productId: string; field: string; focus: typeof focusPurchaseField } | null>(null);
   const catalogueSequence = useRef(0);
   const catalogueTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const catalogueRequested = useRef<CatalogueRequest | null>(null);
@@ -1810,15 +1818,15 @@ function PurchaseInvoiceEditor({
   useEffect(() => {
     if (!productFocus || !catalogueCurrent(productFocus.request)) return;
     const frame = requestAnimationFrame(() => {
-      if (catalogueCurrent(productFocus.request)) focusPurchaseField(`product-${productFocus.lineIndex}-edit-${productFocus.field}`);
+      if (catalogueCurrent(productFocus.request)) productFocus.focus(`product-${productFocus.lineIndex}-edit-${productFocus.field}`);
     });
     return () => cancelAnimationFrame(frame);
   }, [productFocus, catalogueCurrent]);
 
-  const openCatalogueDetails = (row: CatalogueRow) => {
+  const openCatalogueDetails = (row: CatalogueRow, focus = focusPurchaseField) => {
     if (catalogue.state !== 'assessed' || !catalogueCurrent(catalogue.request) || row.resolution.state !== 'incomplete') return;
     setShowIntakeHome(false);
-    setProductFocus({ request: catalogue.request, lineIndex: row.lineIndex, productId: row.resolution.product.id, field: row.resolution.missingFields[0] });
+    setProductFocus({ request: catalogue.request, lineIndex: row.lineIndex, productId: row.resolution.product.id, field: row.resolution.missingFields[0], focus });
   };
 
   /**
@@ -3574,15 +3582,15 @@ function PurchaseInvoiceEditor({
     { header: comparison.local.header, lines: comparison.local.lines },
     { header: Object.fromEntries(Object.entries(comparison.local.header).map(([key]) => [key, ['invoiceDate', 'goodsReceivedDate', 'dueDate'].includes(key) ? dateInputFromIso(comparison.saved[key as keyof PurchaseInvoice] as string) : formString(comparison.saved[key as keyof PurchaseInvoice], defaultHeader()[key as keyof HeaderForm])])), lines: (comparison.saved.items || []).map((line, index) => lineFromExtracted(line as unknown as ExtractedPurchaseLine, index)) },
   ) : [];
-  const focusRecoveryIssue = (issue: ReturnType<typeof purchaseReviewIssue>) => {
+  const focusRecoveryIssue = (issue: ReturnType<typeof purchaseReviewIssue>, focus = focusPurchaseField) => {
     const productRow = catalogueRows.find(row => row.lineIndex === issue.lineIndex && row.resolution.state === 'incomplete');
-    if (issue.category === 'product' && productRow) { openCatalogueDetails(productRow); return; }
+    if (issue.category === 'product' && productRow) { openCatalogueDetails(productRow, focus); return; }
     const target = purchaseRecoveryTarget(issue, lines.map(line => line.localId));
     if (!target) return;
     setShowIntakeHome(false);
     setManualEntry(true);
     if (issue.category === 'product') void openProductRecovery();
-    requestAnimationFrame(() => focusPurchaseField(target));
+    requestAnimationFrame(() => focus(target));
   };
   const allCheckStops = editingChecks && !draftWriteBlocked && !stockStatusUnknown
     ? purchaseCheckStops(currentHeaderFlags, lines.map((line, index) => ({ localId: line.localId, flags: currentLineFlags[index] })), [
@@ -3601,7 +3609,7 @@ function PurchaseInvoiceEditor({
     const nextId = candidates.find(id => checkStops.some(stop => stop.id === id));
     return checkStops.find(stop => stop.id === nextId);
   };
-  const navigateCheck = (direction: -1 | 1) => {
+  const navigateCheck = (direction: -1 | 1, focus = focusPurchaseField) => {
     if (busy || !checkStops.length) return;
     const stop = adjacentCheck(direction);
     if (!stop) {
@@ -3611,12 +3619,12 @@ function PurchaseInvoiceEditor({
     }
     setCheckCursor({ id: stop.id, order: checkStops.map(item => item.id) });
     setOffered(current => new Set(current).add(`check:${stop.id}`));
-    if (stop.issue.category === 'product') focusRecoveryIssue(stop.issue);
+    if (stop.issue.category === 'product') focusRecoveryIssue(stop.issue, focus);
     else {
       const target = purchaseRecoveryTarget(stop.issue, lines.map(line => line.localId));
       const rowId = stop.issue.lineIndex === undefined ? undefined : lines[stop.issue.lineIndex]?.localId;
       const rowTarget = target === 'purchase-line-items' && rowId ? `${rowId}-review` : undefined;
-      focusPurchaseField(rowTarget && document.getElementById(rowTarget) ? rowTarget : target && document.getElementById(target) ? target : 'purchase-review-checklist');
+      focus(rowTarget && document.getElementById(rowTarget) ? rowTarget : target && document.getElementById(target) ? target : 'purchase-review-checklist');
     }
   };
   const focusSuggestedFixes = () => {
@@ -3629,12 +3637,17 @@ function PurchaseInvoiceEditor({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const direction = event.key === 'j' || event.key === 'J' ? 1 : event.key === 'k' || event.key === 'K' ? -1 : 0;
-      if (!direction || event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || busy) return;
-      if (event.target instanceof Element && event.target.closest(TYPING_TARGET)) return;
+      const stopField = event.key === 'Enter' && event.target instanceof HTMLLabelElement ? event.target.control : null;
+      if ((!direction && !stopField) || event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || busy) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) return;
-      if (!adjacentCheck(direction)) return;
+      if (stopField) {
+        event.preventDefault();
+        stopField.focus();
+        return;
+      }
+      if (!direction || (event.target instanceof Element && event.target.closest(TYPING_TARGET)) || !adjacentCheck(direction)) return;
       event.preventDefault();
-      navigateCheck(direction);
+      navigateCheck(direction, focusPurchaseCheckStop);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -4765,7 +4778,7 @@ function PurchaseInvoiceEditor({
                               )
                             }
                           />
-                          <div>
+                          <div className={CHECK_STOP_RING}>
                             <div className="flex items-center">
                               <Label htmlFor="bill-type">Bill Type</Label>
                               <SourceFieldLink
@@ -5615,7 +5628,7 @@ function PurchaseInvoiceEditor({
 }
 
 const STEP_SETTLE_MS = 700;
-const TYPING_TARGET = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"], [role="listbox"], [role="menu"]';
+const CHECK_STOP_RING = "rounded-md [&_label:focus]:outline-none has-[label:focus]:outline-2 has-[label:focus]:outline-offset-4 has-[label:focus]:outline-info";
 
 const TOTALS_FIELD_ID = /^(?:invoice-reported-|(?:purchase-totals|trade-discount|special-discount|cash-discount|damage-adjustment|visibility-amount|credit-debit-adjustment|tcs-amount|rounding)$)/;
 
@@ -5685,7 +5698,7 @@ function Field({ id, label, className, ...props }: FieldProps) {
   const source = useContext(PurchaseSourceContext);
   const tone = usePurchaseFieldTone(id);
   return (
-    <div className={className}>
+    <div className={`${className ?? ""} ${CHECK_STOP_RING}`}>
       <div className="flex flex-wrap items-center gap-2">
         <Label htmlFor={id}>{label}</Label>
         <PurchaseFieldStatus id={id} />
@@ -5708,7 +5721,7 @@ function StockUnitField({ id, value, locked, onChange }: { id: string; value: st
   const storedText = locked && value.trim() && !stockUnitFor(value) ? value.trim() : undefined;
   const className = `w-full rounded-md ${tone ? reviewColors[tone] : ""} ${source.enabled && source.selectedId === id ? "outline-2 outline-info" : ""}`;
   return (
-    <div>
+    <div className={CHECK_STOP_RING}>
       <div className="flex flex-wrap items-center gap-2">
         <Label htmlFor={id}>Stock unit</Label>
         <PurchaseFieldStatus id={id} />

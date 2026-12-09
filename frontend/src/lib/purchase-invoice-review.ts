@@ -36,14 +36,9 @@ export function purchaseCheckStops(headerFlags: string[], rows: readonly { local
   return [...stops.values()];
 }
 
-/**
- * @cc [owner:nareshshah139,label:accessibility] purchase-correction-target-visible
- * Jumping to a correction MUST open enclosing disclosures and focus the field or section.
- * Missing targets MUST remain a no-op and MUST NOT change invoice data.
- */
-export function focusPurchaseField(id: string) {
-  const target = document.getElementById(id);
-  if (!target) return;
+export const TYPING_TARGET = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"], [role="listbox"], [role="menu"]';
+
+function reachPurchaseElement(target: HTMLElement) {
   for (let parent: HTMLElement | null = target; parent; parent = parent.parentElement) {
     if (parent instanceof HTMLDetailsElement) parent.open = true;
     if (parent.hidden && 'revealOnFocus' in parent.dataset) parent.hidden = false;
@@ -51,6 +46,30 @@ export function focusPurchaseField(id: string) {
   if (!target.matches('input, select, textarea, button, a, [tabindex]')) target.tabIndex = -1;
   target.focus({ preventScroll: true });
   target.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+}
+
+/**
+ * @cc [owner:nareshshah139,label:accessibility] purchase-correction-target-visible
+ * Jumping to a correction MUST open enclosing disclosures and focus the field or section.
+ * Missing targets MUST remain a no-op and MUST NOT change invoice data.
+ */
+export function focusPurchaseField(id: string) {
+  const target = document.getElementById(id);
+  if (target) reachPurchaseElement(target);
+}
+
+/**
+ * @cc [owner:nareshshah139,label:accessibility] purchase-check-stop-never-editable
+ * Reaching a check from the keyboard MUST open enclosing disclosures and focus a non-editable stop:
+ * the field's own label when the target is an editable control, the target itself otherwise. It MUST
+ * NOT put the caret in a field, so a key pressed straight after cannot type into it. Missing targets
+ * MUST remain a no-op and MUST NOT change invoice data.
+ */
+export function focusPurchaseCheckStop(id: string) {
+  const target = document.getElementById(id);
+  if (!target) return;
+  if (!target.matches(TYPING_TARGET)) return reachPurchaseElement(target);
+  reachPurchaseElement((target as HTMLInputElement).labels?.[0] ?? target.parentElement ?? target);
 }
 
 const SECOND_READ_VALUE = /(independent_read_disagrees_\w+)=[\w.!~*'()%-]*/gi;

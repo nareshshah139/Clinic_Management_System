@@ -3548,6 +3548,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     const bar = () => screen.getByRole('region', { name: 'Invoice actions' });
     const mainButton = () => bar().querySelector('[data-purchase-next-step]') as HTMLButtonElement;
     const settled = () => waitFor(() => expect(mainButton()).not.toHaveAttribute('aria-disabled'), { timeout: 3_000 });
+    const stopOf = (name: string) => (screen.getByLabelText(name) as HTMLInputElement).labels![0];
     const noWrites = () => {
       expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
       expect(api.reviewPharmacyPurchaseInvoice).not.toHaveBeenCalled();
@@ -3594,14 +3595,14 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(mainButton()).toHaveAccessibleName('Next check · 2 left');
       expect(within(checks).queryByRole('button', { name: 'Next check' })).not.toBeInTheDocument();
       fireEvent.keyDown(document.body, { key: 'j' });
-      expect(screen.getByLabelText('Batch')).toHaveFocus();
+      expect(stopOf('Batch')).toHaveFocus();
       expect(checks).toHaveTextContent('Check 1 of 2');
       expect(mainButton()).toHaveAccessibleName('Next check · 2 left');
-      fireEvent.keyDown(document.body, { key: 'j' });
-      expect(screen.getByLabelText('HSN')).toHaveFocus();
+      fireEvent.keyDown(document.activeElement!, { key: 'j' });
+      expect(stopOf('HSN')).toHaveFocus();
       expect(checks).toHaveTextContent('Check 2 of 2');
-      fireEvent.keyDown(document.body, { key: 'k' });
-      expect(screen.getByLabelText('Batch')).toHaveFocus();
+      fireEvent.keyDown(document.activeElement!, { key: 'k' });
+      expect(stopOf('Batch')).toHaveFocus();
       expect(checks).toHaveTextContent('Check 1 of 2');
       noWrites();
 
@@ -3620,6 +3621,81 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(checks).toHaveTextContent('Check 1 of 2');
       expect(screen.getByLabelText('HSN')).toHaveClass('border-warning');
       noWrites();
+    });
+
+    describe('J and K pressed again straight after', () => {
+      const walk = async (flags = ['uncertain_batchNumber', 'uncertain_hsnCode']) => {
+        const user = userEvent.setup();
+        renderSavedInvoice(scannedWithChecks(flags)); await editSelectedInvoice();
+        await settled();
+        return { user, checks: screen.getByRole('navigation', { name: 'Invoice checks' }), batch: screen.getByLabelText('Batch') as HTMLInputElement, hsn: screen.getByLabelText('HSN') as HTMLInputElement };
+      };
+
+      it('moves one check per press and types into no field', async () => {
+        const { user, checks, batch, hsn } = await walk();
+        await user.keyboard('jj');
+        expect(batch).toHaveValue('AZT2401');
+        expect(checks).toHaveTextContent('Check 2 of 2');
+        expect(stopOf('HSN')).toHaveFocus();
+        await user.keyboard('kk');
+        expect(checks).toHaveTextContent('Check 1 of 2');
+        expect(stopOf('Batch')).toHaveFocus();
+        expect(batch).toHaveValue('AZT2401');
+        expect(hsn).toHaveValue('3004');
+        noWrites();
+      });
+
+      it('puts the caret in the field the check is on when Enter is pressed, and then types normally', async () => {
+        const { user, batch } = await walk();
+        await user.keyboard('j');
+        expect(batch).not.toHaveFocus();
+        await user.keyboard('{Enter}');
+        expect(batch).toHaveFocus();
+        await user.keyboard('jk');
+        expect(batch).toHaveValue('AZT2401jk');
+      });
+
+      it('leaves the field one Tab stop on from the check', async () => {
+        const { user, batch } = await walk();
+        await user.keyboard('j');
+        await user.tab();
+        expect(batch).toHaveFocus();
+      });
+
+      it('does the same for the product field', async () => {
+        const { user, checks } = await walk(['uncertain_productName', 'uncertain_batchNumber']);
+        await user.keyboard('j');
+        expect(stopOf('Product')).toHaveFocus();
+        await user.keyboard('j');
+        expect(checks).toHaveTextContent('Check 2 of 2');
+        expect(stopOf('Batch')).toHaveFocus();
+        expect(screen.getByLabelText('Product')).toHaveValue('Azithral 500 Tablet');
+        expect(screen.getByLabelText('Batch')).toHaveValue('AZT2401');
+      });
+
+      it('does the same when the check opens the saved product form', async () => {
+        mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true, editProduct: true } as typeof mockPurchaseAccess;
+        api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(cosgloMatches());
+        const user = userEvent.setup();
+        renderSavedInvoice({ ...cosgloInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
+          items: [{ ...cosgloInvoice.items[0], ocrFlags: ['product master is incomplete for Cosglo New Cream; missing composition1, category, dosageForm, strength'] }] });
+        await editSelectedInvoice();
+        await screen.findByRole('region', { name: 'Invoice product checks' });
+        await screen.findByRole('navigation', { name: 'Invoice checks' });
+        await settled();
+        await user.keyboard('j');
+        const form = await screen.findByRole('region', { name: 'Edit saved product details' });
+        const composition = within(form).getByLabelText('Composition (required)') as HTMLInputElement;
+        await waitFor(() => expect(composition.labels![0]).toHaveFocus());
+        expect(composition).toHaveValue('');
+        await user.keyboard('j');
+        expect(composition).not.toHaveFocus();
+        expect(composition).toHaveValue('');
+        await user.keyboard('k');
+        await waitFor(() => expect(composition.labels![0]).toHaveFocus());
+        await user.keyboard('{Enter}');
+        expect(composition).toHaveFocus();
+      });
     });
 
     it('goes to the fixes once and then moves on, so leaving a fix alone never blocks the final action', async () => {
