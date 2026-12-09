@@ -1053,7 +1053,7 @@ exports.purchase = async (f, s) => {
   f.check(s, "opening comparison performs no write", (await f.db.pharmacyPurchaseInvoice.findUnique({where:{id:saved.id}})).handwrittenNotes, null);
   await f.capture(s, "compared");
   await click(f.page, "Apply my corrections to this invoice");
-  await click(f.page, "Save corrections and check again");
+  await click(f.page, "Save draft");
   const updated = await until(() => f.db.pharmacyPurchaseInvoice.findUnique({where:{id:saved.id}}), row => row.handwrittenNotes === "Keep this attempted correction");
   f.check(s, "explicit corrections preserve selected identity", updated.invoiceNumber, "RECOVERY-PURCHASE-EXISTING");
   f.check(s, "correction leaves stock untouched", updated.stockCommittedAt, null);

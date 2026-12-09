@@ -8,7 +8,9 @@ export type ProductSearchKind =
   | 'prefix'
   | 'phrase'
   | 'words'
-  | 'fuzzy';
+  | 'fuzzy'
+  | 'partial'
+  | 'nearest';
 export type ProductSearchMatch = {
   score: number;
   quality: number;
@@ -128,7 +130,8 @@ export function productStrengthConflict(
     return wanted.some((s) => !actual.includes(s));
   const text = normalizeProductSearch(query),
     tokens = text.split(' '),
-    numbers = tokens.filter((t) => /^\d+(\.\d+)?$/.test(t)).map(Number);
+    // "15S" or "10's" on a bill is a strip count, not a dose.
+    numbers = tokens.filter((t, i) => /^\d+(\.\d+)?$/.test(t) && tokens[i + 1] !== 's').map(Number);
   // A bare dose such as "Folitrax 5" must not be satisfied by a 5-tablet pack of 10 mg, but numbers typed as part of a
   // recorded name, such as its item code in "13 74 | Flutas", are that name's text.
   const typedName = [...product.names, ...(product.aliases || [])].some((name) =>
@@ -213,6 +216,86 @@ export function matchProductSearch(
   rawQuery: string,
   product: SearchableProduct,
   mode: ProductSearchMode = 'all',
+  options: { partial?: boolean } = {},
+): ProductSearchMatch | null {
+  const strict = strictProductMatch(rawQuery, product, mode);
+  if (strict || !options.partial) return strict;
+  return partialProductMatch(rawQuery, product, mode);
+}
+
+const isSubsequence = (short: string, long: string) => {
+  let i = 0;
+  for (const c of long) if (c === short[i]) i++;
+  return i === short.length;
+};
+// An OCR word stands for a product word when it is the same word, a prefix ("susp"), an abbreviation that keeps the
+// first and last letters and the letters in order ("clnsr" for "cleanser"), or a small misread. Numbers match only themselves.
+function ocrWordMatches(token: string, target: string): boolean {
+  if (token === target) return true;
+  if (numeric(token) || numeric(target)) return false;
+  if (token.length < 3 || target.length < 3) return false;
+  if (target.startsWith(token) || (token.length >= 4 && token.startsWith(target) && target.length >= 4)) return true;
+  if (token.length >= 4 && token.length < target.length && token[0] === target[0] && token.at(-1) === target.at(-1) && isSubsequence(token, target)) return true;
+  const maxEdits = token.length >= 7 ? 2 : 1;
+  return token.length >= 4 && Math.abs(token.length - target.length) <= maxEdits && productEditDistance(token, target) <= maxEdits;
+}
+
+// Short letters and release words name a different product: Betnovate N is not Betnovate C, Candid B is not Candid.
+const variantWords = new Set(['forte', 'plus', 'duo', 'sr', 'xr', 'cr', 'er', 'od', 'xl', 'mr', 'ds', 'dt', 'lc', 'ls', 'am', 'kid', 'kids', 'junior', 'max']);
+const variants = (tokens: string[]) => tokens.filter((t, i) =>
+  /^\p{L}+$/u.test(t) && !protectedWords.has(t) && (variantWords.has(t) || (t.length <= 2 && !['s', 'x'].includes(t) && !(i > 0 && numeric(tokens[i - 1])))));
+
+export function productVariantConflict(rawQuery: string, names: readonly string[]): boolean {
+  const wanted = variants(normalizeProductSearch(rawQuery).split(' ').filter(Boolean));
+  const saved = names.map((name) => normalizeProductSearch(name).split(' ').filter(Boolean));
+  return wanted.some((v) => !saved.flat().includes(v)) || !saved.some((name) => variants(name).every((v) => wanted.includes(v)));
+}
+const numbersIn = (tokens: string[]) => tokens.filter((t) => /^\d+(\.\d+)?$/.test(t)).map(Number);
+
+/**
+ * @cc [owner:nareshshah139,label:product] product-search-partial-tier
+ * Partial matching is opt-in for purchase-bill lookup only and MUST rank below every strict match. The first name word
+ * (the brand) MUST match. A stated strength, the first number on the line when the product records numbers, and every
+ * variant word (Forte, Plus, SR, single letters such as B or N) MUST agree in both directions. Unplaced query words MUST
+ * be reported. A partial match is a suggestion: it MUST NOT satisfy purchase name evidence or post stock by itself.
+ */
+export function partialProductMatch(
+  rawQuery: string,
+  product: SearchableProduct,
+  mode: ProductSearchMode = 'all',
+): ProductSearchMatch | null {
+  const queryTokens = normalizeProductSearch(rawQuery).split(' ').filter(Boolean);
+  const productTokens = (mode === 'ingredient' ? product.ingredients || [] : [...product.names, ...(product.aliases || [])])
+    .map((value) => normalizeProductSearch(value).split(' ').filter(Boolean));
+  const words = productTokens.flat();
+  const nameWords = queryTokens.filter((t) => /\p{L}/u.test(t) && t.length >= 3 && !protectedWords.has(t) && !variantWords.has(t));
+  if (!nameWords.length || !words.length) return null;
+  const placed = (t: string) => words.some((w) => ocrWordMatches(t, w));
+  if (!placed(nameWords[0])) return null;
+  if (productStrengthConflict(rawQuery, product)) return null;
+  const wantedNumbers = numbersIn(queryTokens), savedNumbers = numbersIn([...words, ...normalizeProductSearch(product.strength || '').split(' ')]);
+  if (wantedNumbers.length && savedNumbers.length && !savedNumbers.includes(wantedNumbers[0])) return null;
+  if (productVariantConflict(rawQuery, mode === 'ingredient' ? product.ingredients || [] : [...product.names, ...(product.aliases || [])])) return null;
+  const matchedNames = nameWords.filter(placed);
+  const exactNames = nameWords.filter((t) => words.includes(t));
+  const others = queryTokens.filter((t) => !nameWords.includes(t));
+  const matchedOthers = others.filter(placed);
+  const share = matchedNames.length / nameWords.length;
+  const unplaced = queryTokens.filter((t) => !matchedNames.includes(t) && !matchedOthers.includes(t));
+  return {
+    // At most 3,700, below the 4,000 floor of the weakest strict (typo) match.
+    score: 1500 + Math.round(share * 1500) + Math.min(5, exactNames.length) * 100 + Math.min(5, matchedOthers.length) * 40,
+    quality: Math.min(0.7, share * 0.6 + 0.1),
+    kind: 'partial',
+    matchedText: product.names[0] || '',
+    corrections: unplaced.length ? [`not on product: ${unplaced.join(' ')}`] : [],
+  };
+}
+
+function strictProductMatch(
+  rawQuery: string,
+  product: SearchableProduct,
+  mode: ProductSearchMode,
 ): ProductSearchMatch | null {
   const query = normalizeProductSearch(rawQuery);
   if (!query) return null;
@@ -329,12 +412,16 @@ export function matchProductSearch(
   const corrections: string[] = [];
   let weakest = 1,
     weight = 0;
-  for (const token of queryTokens) {
+  for (const [position, token] of queryTokens.entries()) {
+    // A lone letter names a variant (Betnovate N, Candid B): it is that word, or the start of the word still being typed.
+    const letter = queryTokens.length > 1 && /^\p{L}$/u.test(token);
     const direct = fieldsWithTokens.filter((f) =>
       f.tokens.some((t) =>
         numeric(token) || protectedWords.has(token)
           ? t === token
-          : t.includes(token),
+          : letter
+            ? t === token || (position === queryTokens.length - 1 && t.startsWith(token))
+            : t.includes(token),
       ),
     );
     if (direct.length) {

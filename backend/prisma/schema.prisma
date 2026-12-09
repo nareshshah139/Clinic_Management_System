@@ -1218,6 +1218,7 @@ model Supplier {
   foodLicenseNo String?
   bankDetails   String?
   paymentTerms  String?
+  creditDays    Int      @default(30)
   notes         String?
   isActive      Boolean  @default(true)
   createdAt     DateTime @default(now())

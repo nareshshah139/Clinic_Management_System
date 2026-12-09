@@ -15,7 +15,7 @@ describe('PurchaseManualMatchSearch', () => {
     get.mockResolvedValue([product]);
     const onSelect = jest.fn();
     render(<PurchaseManualMatchSearch lineNumber={1} disabled={false} onSelect={onSelect} />);
-    fireEvent.change(screen.getByLabelText('Search saved products manually'), { target: { value: 'Abzorb' } });
+    fireEvent.change(screen.getByLabelText('Search saved products'), { target: { value: 'Abzorb' } });
     const match = await screen.findByRole('button', { name: 'Match Abzorb 1% Cream' });
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(match);
@@ -23,14 +23,22 @@ describe('PurchaseManualMatchSearch', () => {
     await waitFor(() => expect(post.mock.calls).toEqual([['/prescriptions/drugs/recent-views', { id: 'abzorb' }]]));
   });
 
+  it('says when the products listed are only the closest names', async () => {
+    get.mockResolvedValue([{ ...product, closestOnly: true }]);
+    render(<PurchaseManualMatchSearch lineNumber={1} disabled={false} onSelect={jest.fn()} />);
+    fireEvent.change(screen.getByLabelText('Search saved products'), { target: { value: 'zzzzqq' } });
+    expect(await screen.findByText('No product matches. These are the closest names.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Match Abzorb 1% Cream' })).toBeEnabled();
+  });
+
   it('discards a late result after clearing the search and never selects it', async () => {
     let resolve!: (value: unknown) => void;
     get.mockReturnValue(new Promise(done => { resolve = done; }));
     const onSelect = jest.fn();
     render(<PurchaseManualMatchSearch lineNumber={1} disabled={false} onSelect={onSelect} />);
-    fireEvent.change(screen.getByLabelText('Search saved products manually'), { target: { value: 'Abzorb' } });
+    fireEvent.change(screen.getByLabelText('Search saved products'), { target: { value: 'Abzorb' } });
     await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
-    fireEvent.change(screen.getByLabelText('Search saved products manually'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Search saved products'), { target: { value: '' } });
     await act(async () => resolve([product]));
     expect(screen.queryByRole('button', { name: 'Match Abzorb 1% Cream' })).not.toBeInTheDocument();
     expect(onSelect).not.toHaveBeenCalled();
@@ -39,7 +47,7 @@ describe('PurchaseManualMatchSearch', () => {
   it('shows search failure instead of asserting there is no matching product', async () => {
     get.mockRejectedValue(new Error('unavailable'));
     render(<PurchaseManualMatchSearch lineNumber={1} disabled={false} onSelect={jest.fn()} />);
-    fireEvent.change(screen.getByLabelText('Search saved products manually'), { target: { value: 'Abzorb' } });
+    fireEvent.change(screen.getByLabelText('Search saved products'), { target: { value: 'Abzorb' } });
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not search saved products');
     expect(screen.queryByText('No saved products found.')).not.toBeInTheDocument();
   });

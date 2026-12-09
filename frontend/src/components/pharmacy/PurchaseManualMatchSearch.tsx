@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 
 export type PurchaseSearchProduct = {
   id: string; name: string; price: number; manufacturerName: string; packSizeLabel: string;
-  type?: string; productKind?: 'MEDICINE' | 'COSMETIC' | 'CONSUMABLE';
+  type?: string; productKind?: 'MEDICINE' | 'COSMETIC' | 'CONSUMABLE'; closestOnly?: boolean;
 };
 
 /**
@@ -38,13 +38,14 @@ export function PurchaseManualMatchSearch({ lineNumber, disabled, onSelect }: {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [query]);
   return <section className="mt-4 space-y-2 border-t pt-3" aria-label={`Manual product matching for line ${lineNumber}`}>
-    <label htmlFor={`purchase-product-search-${lineNumber}`} className="text-sm font-medium">Search saved products manually</label>
+    <label htmlFor={`purchase-product-search-${lineNumber}`} className="text-sm font-medium">Search saved products</label>
     <Input id={`purchase-product-search-${lineNumber}`} value={query} disabled={disabled} placeholder="Search by product name" onChange={event => {
       setQuery(event.target.value); setResults([]); setError(''); setSearching(!!event.target.value.trim());
     }} />
     {searching && <p role="status" className="text-sm">Searching saved products…</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {!!query.trim() && !searching && !error && !results.length && <p className="text-sm text-muted-foreground">No saved products found.</p>}
+    {results.some(product => product.closestOnly) && <p className="text-sm text-muted-foreground">No product matches. These are the closest names.</p>}
     {results.map(product => <div key={product.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
       <div><p className="font-medium">{product.name}</p><p className="text-muted-foreground">{[product.manufacturerName, product.packSizeLabel, product.productKind].filter(Boolean).join(' · ')}</p></div>
       <Button type="button" variant="outline" disabled={disabled || searching} onClick={() => { recordDrugView(product.id); onSelect(product); }}>Match {product.name}</Button>

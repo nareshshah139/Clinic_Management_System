@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { PurchaseOcrChecklist } from '@/components/pharmacy/PurchaseOcrChecklist';
 import { confirmPurchaseChecks, pendingPurchaseOcrFlags } from '@/components/pharmacy/PurchaseFieldReview';
 import { uniquePurchaseReviewIssues, groupPurchaseOcrFlags } from '@/lib/purchase-invoice-review';
@@ -48,6 +48,25 @@ describe('Purchase OCR review controls', () => {
     expect(confirmPurchaseChecks(['independent_read_disagrees_manufacturer'], { manufacturer: '' }).flags).toEqual([]);
   });
 
+  it('treats a second-read flag with a value as the same check for listing, grouping and confirming', () => {
+    const flags = ['independent_read_disagrees_batchNumber=B12A46', 'uncertain_batchNumber'];
+    render(<PurchaseOcrChecklist flags={flags} lineIndex={0} lineId="line-1" values={{ batchNumber: 'B12A45' }} />);
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByText('Line 1: Check batch.')).toBeVisible();
+    expect(screen.queryByText(/B12A46/)).not.toBeInTheDocument();
+    const confirmed = confirmPurchaseChecks(flags, { batchNumber: 'B12A45' }, {}, 0, 'batchNumber');
+    expect(confirmed.flags).toEqual([]);
+    expect(pendingPurchaseOcrFlags([], { batchNumber: 'B12A99' }, confirmed.checked, 0)).toEqual(flags);
+  });
+
+  it('confirms a net payable disagreement against the reported amount and only while it is a valid amount', () => {
+    const flag = 'independent_read_disagrees_netPayable=1698.5';
+    const confirmed = confirmPurchaseChecks([flag], { netPayable: '1698.50' }, {}, undefined, 'netPayable');
+    expect(confirmed.flags).toEqual([]);
+    expect(pendingPurchaseOcrFlags([], { netPayable: '1700' }, confirmed.checked)).toEqual([flag]);
+    for (const netPayable of ['', 'abc', '-5']) expect(confirmPurchaseChecks([flag], { netPayable }, {}, undefined, 'netPayable').flags).toEqual([flag]);
+  });
+
   it('retains invalid GSTIN and credit terms without a due date', () => {
     const flags = ['independent_read_disagrees_distributorGstin', 'uncertain_bill_type'];
     const values = { distributorGstin: 'UNREADABLE', billType: 'CREDIT', dueDate: '' };
@@ -90,11 +109,13 @@ it.each([['1', '2020'], ['12', '2100']])('allows valid expiry boundary %s/%s to 
   expect(confirmPurchaseChecks(['uncertain_expiry'], { expiryMonth, expiryYear }).flags).toEqual([]);
 });
 
-it('tells a valid uncertain value how it is settled, and gives an invalid one only its correction route', () => {
+it('marks a valid uncertain value as a warning and an invalid one as an error, each with its correction route', () => {
   render(<PurchaseOcrChecklist flags={['independent_read_disagrees_invoiceNumber', 'independent_read_disagrees_distributorGstin']} values={{ invoiceNumber: 'LSS7809', distributorGstin: 'UNREADABLE' }} />);
   const [invoice, gstin] = screen.getAllByRole('listitem');
-  expect(invoice).toHaveTextContent('Correct it if wrong, or confirm the invoice if it is right.');
-  expect(gstin).not.toHaveTextContent('confirm the invoice');
+  expect(invoice).toHaveAttribute('data-review-state', 'warning');
+  expect(gstin).toHaveAttribute('data-review-state', 'error');
+  expect(within(invoice).getByRole('link', { name: /^Edit/ })).toBeInTheDocument();
+  expect(within(gstin).getByRole('link', { name: /^Edit/ })).toBeInTheDocument();
 });
 
 it('directs the wrong document to the correct invoice upload without confirming it', () => {
@@ -113,7 +134,6 @@ describe('GST rate taken from the bill total', () => {
     render(<PurchaseOcrChecklist flags={[flag]} values={values} />);
     const check = screen.getByRole('listitem');
     expect(check).toHaveTextContent('The GST rate was taken from the bill total, not read from each product.');
-    expect(check).toHaveTextContent('Correct it if wrong, or confirm the invoice if it is right.');
     expect(check).toHaveAttribute('data-review-state', 'warning');
     expect(screen.getByRole('link', { name: 'Edit GST rates' })).toHaveAttribute('href', '#purchase-line-items');
   });

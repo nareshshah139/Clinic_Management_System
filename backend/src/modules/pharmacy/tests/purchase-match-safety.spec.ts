@@ -19,6 +19,19 @@ describe('purchase match name rule', () => {
     expect(purchaseMatchMismatches({ productName: invoiceName }, { name: savedName })).toContain('Product names differ');
   });
 
+  it.each([
+    ['BETNOVATE CREAM', 'Betnovate C Cream'],
+    ['BETNOVATE N CREAM', 'Betnovate C Cream'],
+    ['CANDID B CREAM', 'Candid Cream'],
+    ['AUGMENTIN 625 TAB', 'Augmentin 625 Duo Tablet'],
+  ])('names a variant difference between %p and %p, so the match is never taken as spelling only', (invoiceName, savedName) => {
+    expect(purchaseMatchMismatches({ productName: invoiceName }, { name: savedName })).toEqual(expect.arrayContaining(['Product names differ', 'Product variants differ']));
+  });
+
+  it.each([['DOLO-650 TAB 15S', 'Dolo 650 Tablet'], ['AUGMNTIN DUO 625MG TABS 10S', 'Augmentin 625 Duo Tablet'], ['PAN-40 TAB 15S', 'Pan 40 Tablet']])('keeps %p and %p a spelling-only difference', (invoiceName, savedName) => {
+    expect(purchaseMatchMismatches({ productName: invoiceName }, { name: savedName })).not.toContain('Product variants differ');
+  });
+
   it.each([['Dolo 650 Tab', 'Dolo 650 Tablet'], ['Dolo-650 Tablet', 'Dolo 650 Tablet'], ['Thyronorm 12.5 mcg', 'THYRONORM 12.5 MCG']])('keeps treating %p and %p as the same name', (invoiceName, savedName) => {
     expect(purchaseMatchMismatches({ productName: invoiceName }, { name: savedName })).toEqual([]);
   });

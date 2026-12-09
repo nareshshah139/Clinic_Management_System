@@ -43,7 +43,7 @@ export type CatalogDrugSuggestion = Omit<DrugSearchCandidate, 'aliases'> & {
 // Shared by pharmacy and prescription autocomplete so retrieval, scope and ranking stay aligned.
 export async function autocompleteDrugCatalog(
   prisma: SearchDatabase,
-  query: { q?: string; limit?: number | string; mode?: string },
+  query: { q?: string; limit?: number | string; mode?: string; partial?: boolean },
   branchId: string,
   viewer?: RecentViewer,
 ): Promise<CatalogDrugSuggestion[]> {
@@ -78,10 +78,17 @@ export async function autocompleteDrugCatalog(
   }
   const candidates = await findDrugSearchCandidates(prisma, q, branchId, mode as ProductSearchMode);
   const hits = candidates.flatMap((drug) => {
-    const match = matchProductSearch(q, searchableDrug(drug), mode as ProductSearchMode);
+    const match = matchProductSearch(q, searchableDrug(drug), mode as ProductSearchMode, { partial: query.partial });
     return match ? [{ row: { drug, match }, name: drug.name, match, ids: [drug.id], updatedAt: drug.updatedAt }] : [];
   });
-  return rankRecentFirst(hits, views)
+  // Purchase lookup never comes back empty while the branch has products: the closest spellings stand in.
+  const partial = hits.filter((hit) => hit.match.kind === 'partial');
+  const strict = hits.filter((hit) => hit.match.kind !== 'partial');
+  const rows = hits.length || !query.partial
+    ? [...rankRecentFirst(strict, views), ...rankRecentFirst(partial, views)]
+    : candidates.slice(0, limit).map(drug => ({ drug,
+    match: { score: 0, quality: 0, kind: 'nearest' as const, matchedText: drug.name, corrections: ['closest spelling only'] } }));
+  return rows
     .slice(0, limit)
     .map(({ drug, match }) => {
       const { aliases, ...result } = drug;
@@ -211,6 +218,8 @@ export async function findDrugSearchCandidates(
     },
     select: drugSearchSelect,
   });
+  const nearness = new Map(ids[0].map((row, index) => [row.id, index]));
+  candidates.sort((a, b) => (nearness.get(a.id) ?? Infinity) - (nearness.get(b.id) ?? Infinity));
   return candidates.map((drug) => ({
     ...drug,
     aliases: aliases.get(drug.id) || [],

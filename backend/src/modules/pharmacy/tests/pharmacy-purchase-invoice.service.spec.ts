@@ -259,6 +259,20 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.pharmacyPurchaseInvoice.update).not.toHaveBeenCalled();
   });
 
+  it.each(['independent_read_disagrees_batchNumber', 'independent_read_disagrees_batchNumber=B12A46'])('counts and blocks review on the second-read flag %s alike', async flag => {
+    const dto = validDto();
+    const saved = { ...dto, id: 'purchase-1', updatedAt, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1, reconciliationIssues: null,
+      items: [{ ...dto.items[0], manufacturer: '', ocrFlags: JSON.stringify(['missing_manufacturer', flag]) }],
+    };
+    prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue(saved);
+    const displayed = (service as any).formatPurchaseInvoice(saved);
+    expect(displayed.unresolvedOcrFlags).toBe(1);
+    expect(displayed.items[0].ocrFlags).toEqual([flag]);
+    const failure = await service.markReviewed(saved.id, { expectedUpdatedAt }, branchId, userId).catch(error => error);
+    expect(failure.getResponse()).toMatchObject({ code: 'PURCHASE_REVIEW_REQUIRED' });
+    expect(prisma.pharmacyPurchaseInvoice.update).not.toHaveBeenCalled();
+  });
+
   it('replaces draft lines atomically and clears corrected review issues', async () => {
     prisma.pharmacyPurchaseInvoice.updateMany.mockResolvedValue({ count: 1 });
     prisma.pharmacyPurchaseInvoice.update.mockImplementation(({ data }: any) => ({ id: 'purchase-1', ...data, items: data.items.create }));
@@ -626,6 +640,14 @@ describe('PharmacyPurchaseInvoiceService', () => {
     const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName, manufacturer: 'Sun Pharma', packSize: '50 ml', mrp: 429 }], branchId);
     expect(result.matches[0]).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW', matchLabel: 'Not in inventory' });
     expect(prisma.inventoryItem.update).not.toHaveBeenCalled();
+  });
+
+  it('suggests the closest saved product for a noisy bill name, below the match recommendation', async () => {
+    prisma.drug.findMany.mockResolvedValue([completeDrug({ name: 'Cetaphil Gentle Skin Cleanser', manufacturerName: 'Galderma', packSizeLabel: '125 ml', dosageForm: 'Lotion', strength: null, price: 699, type: 'cosmetic' })]);
+    const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName: 'CETAPHIL GNTL SKN CLNSR 125ML 1S', manufacturer: 'Galderma', packSize: '125 ml', mrp: 699 }], branchId);
+    expect(result.matches[0]).toMatchObject({ recommendedAction: 'REVIEW_MATCHES', matchLabel: 'Possible match',
+      candidates: [expect.objectContaining({ drug: expect.objectContaining({ name: 'Cetaphil Gentle Skin Cleanser' }), confidence: 'LOW' })] });
+    expect(result.matches[0].candidates[0].score).toBeLessThan(65);
   });
 
   it('CR-15: rejects Moisturex to Abzorb confirmation before any catalogue or stock writes', async () => {

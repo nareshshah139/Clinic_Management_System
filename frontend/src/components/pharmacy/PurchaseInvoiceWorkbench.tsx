@@ -2,7 +2,7 @@
 
 import { displayUtcDate, displayClinicDate } from '@/lib/date-display';
 import { Spinner } from '@/components/ui/spinner';
-import { assessCatalogue, catalogueFieldLabels, catalogueFingerprint, sameCatalogueRequest, type CatalogueAssessment, type CatalogueProduct, type CatalogueRequest, type CatalogueResolution, type CatalogueRow } from '@/lib/purchase-invoice-catalogue';
+import { assessCatalogue, catalogueFieldLabels, catalogueFingerprint, sameCatalogueRequest, type CatalogueAssessment, type CatalogueRequest, type CatalogueRow } from '@/lib/purchase-invoice-catalogue';
 import { PurchaseDocumentActions } from "@/components/inventory/PurchaseDocumentActions";
 import {
   useCallback,
@@ -39,12 +39,16 @@ import {
   type PurchaseProductCatalog,
 } from "./PurchaseProductDetails";
 import { PurchaseManualMatchSearch } from "./PurchaseManualMatchSearch";
+import { PurchaseSuggestedFixes } from "./PurchaseSuggestedFixes";
 import { PurchaseSupplierReview } from "./PurchaseSupplierReview";
+import { usePurchaseSuppliers } from "./usePurchaseSuppliers";
 import { PurchaseLearnedChips } from "./PurchaseLearnedChip";
-import { isLearnedFlag, parseLearnedCorrections, readLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, flagsAfterUndo, learnedFormKey, undoConflicts, type LearnedCorrection } from "@/lib/purchase-learning";
+import { parseLearnedCorrections, readLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, flagsAfterUndo, undoConflicts, type LearnedCorrection } from "@/lib/purchase-learning";
+import { applyFixPlan, withoutLearnedCheck } from "./purchase-fix-apply";
+import { appliedFixes, fixCoverage, fixKey, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import { AgreedTermHint, AgreedTermsPanel, useAgreedTerms } from "./AgreedTerms";
 import { PurchaseOcrChecklist } from "./PurchaseOcrChecklist";
-import { PurchaseReviewSummary } from "./PurchaseReviewSummary";
+import { PurchaseReviewSummary, checksLeftLabel, reviewLeftLabel } from "./PurchaseReviewSummary";
 import { ReviewStatus, ReviewLegend, reviewColors, type ReviewTone } from "@/components/ui/ReviewStatus";
 import { PurchaseFieldReviewContext, PurchaseFieldStatus, usePurchaseFieldTone, purchaseCheckInvalid, purchaseExpiryInvalid, pendingPurchaseOcrFlags, purchaseCheckSnapshot, confirmPurchaseChecks, type PurchaseCheckedFields } from "./PurchaseFieldReview";
 import { PurchaseHelp, PurchaseStatusCue } from "./PurchaseHelp";
@@ -55,13 +59,16 @@ import {
   purchaseBlockingIssues,
   purchaseInvoiceStatusLabel,
   purchaseInvoiceReviewTone,
+  purchaseIssueText,
   purchaseReviewIssue,
+  splitFlags,
   uniquePurchaseReviewIssues,
 } from "@/lib/purchase-invoice-review";
 import { purchaseRecovery, purchaseRecoveryTarget, purchaseDifferences, isPurchaseReadback, canCorrectPurchase, type PurchaseAttempt, type PurchaseRecovery } from "@/lib/purchase-invoice-recovery";
 import { useDashboardUser } from "@/components/layout/dashboard-user-context";
 import {
   preserveInvoiceTotals,
+  headerReviewValues,
   reportedAmountErrors,
   reportedHeaderAmounts,
   reportedLineAmounts,
@@ -102,9 +109,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { useConfirm, usePrompt } from "@/components/ui/confirm-dialog";
 import { NativeSelect } from '@/components/ui/native-select';
 import { STOCK_UNITS, stockUnitFor, stockUnitLabel } from '@/lib/stock-unit';
+import type { BillType, HeaderForm, LineForm, MasterCandidate, MasterDrug, MasterMatch, SourceType } from '@/lib/purchase-invoice-types';
 
-type BillType = "CASH" | "CREDIT" | "";
-type SourceType = "MANUAL" | "OCR" | "CSV" | "GMAIL";
 type PurchaseStatus =
   | "DRAFT"
   | "OCR_REVIEW_REQUIRED"
@@ -112,68 +118,6 @@ type PurchaseStatus =
   | "REVIEWED"
   | "STOCK_COMMITTED"
   | "CANCELLED";
-
-type HeaderForm = {
-  distributorName: string;
-  distributorAddress: string;
-  distributorGstin: string;
-  distributorDlNo: string;
-  distributorFoodLicense: string;
-  invoiceNumber: string;
-  invoiceDate: string;
-  goodsReceivedDate: string;
-  billType: BillType;
-  dueDate: string;
-  eWayBillNo: string;
-  casesTransport: string;
-  lrNo: string;
-  salesmanName: string;
-  salesmanContact: string;
-  buyerCode: string;
-  doctorNameOrRegNo: string;
-  urcCode: string;
-  handwrittenNotes: string;
-  source: SourceType;
-  tradeDiscount: string;
-  specialDiscount: string;
-  cashDiscount: string;
-  damageAdjustment: string;
-  visibilityAmount: string;
-  creditDebitAdjustment: string;
-  tcsAmount: string;
-  rounding: string;
-};
-
-type LineForm = {
-  productKind?: PurchaseProductCatalog["productKind"];
-  recordPackOnProduct?: string;
-  ocrSourceRef?: string;
-  ocrLineKey?: string;
-  learnedCorrections?: string;
-  localId: string;
-  serialNumber: string;
-  productName: string;
-  manufacturer: string;
-  packSize: string;
-  packUnitType: string;
-  hsnCode: string;
-  batchNumber: string;
-  expiryMonth: string;
-  expiryYear: string;
-  quantityPurchased: string;
-  freeQuantity: string;
-  mrp: string;
-  oldMrp: string;
-  discountPercent: string;
-  specialDiscountPercent: string;
-  schemeAmount: string;
-  purchaseRate: string;
-  cgstPercent: string;
-  sgstPercent: string;
-  igstPercent: string;
-  ocrConfidence: string;
-  ocrFlags: string;
-};
 
 type PurchaseInvoiceItem = {
   ocrSourceRef?: string;
@@ -310,26 +254,6 @@ type OcrExtractionResponse = {
   };
 };
 
-type MasterDrug = CatalogueProduct;
-
-type MasterCandidate = {
-  drug: MasterDrug;
-  score: number;
-  confidence: "HIGH" | "MEDIUM" | "LOW";
-  reasons?: string[];
-  sameName?: boolean;
-  differences?: string[];
-};
-
-type MasterMatch = {
-  catalogueResolution?: CatalogueResolution;
-  matchLabel?: "Same product" | "Possible match" | "Not in inventory";
-  lineIndex: number;
-  ocr: Record<string, unknown>;
-  candidates: MasterCandidate[];
-  recommendedAction: "MATCH_EXISTING" | "REVIEW_MATCHES" | "CREATE_NEW";
-};
-
 type MasterMatchResponse = {
   matches?: MasterMatch[];
 };
@@ -428,14 +352,17 @@ function formString(value: unknown, fallback = "") {
   return String(value);
 }
 
-function splitFlags(value: string) {
-  const flags = purchaseBlockingIssues(
-    value
-      .split(",")
-      .map((flag) => flag.trim())
-      .filter(Boolean),
-  );
-  return flags.length ? flags : undefined;
+function patchedLine(line: LineForm, patch: NonNullable<MasterConfirmationResponse["linePatch"]>): LineForm {
+  return {
+    ...line,
+    productName: patch.productName !== undefined ? formString(patch.productName) : line.productName,
+    manufacturer: patch.manufacturer !== undefined ? formString(patch.manufacturer) : line.manufacturer,
+    packSize: patch.packSize !== undefined ? formString(patch.packSize) : line.packSize,
+    packUnitType: patch.packUnitType !== undefined ? formString(patch.packUnitType) : line.packUnitType,
+    recordPackOnProduct: patch.recordPackOnProduct ? formString(patch.recordPackOnProduct) : undefined,
+    mrp: patch.mrp !== undefined ? formString(patch.mrp) : line.mrp,
+    purchaseRate: patch.purchaseRate !== undefined ? formString(patch.purchaseRate) : line.purchaseRate,
+  };
 }
 
 function defaultHeader(): HeaderForm {
@@ -1130,6 +1057,7 @@ function PurchaseInvoiceEditor({
     loading: permissionsLoading,
     error: permissionsError,
   } = usePurchasePermissions(user?.id);
+  const supplierDirectory = usePurchaseSuppliers(access.create || access.read);
   const [savingSupplier, setSavingSupplier] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [batchOpen, setBatchOpen] = useState(false);
@@ -1219,6 +1147,7 @@ function PurchaseInvoiceEditor({
   >(null);
   const [masterMatches, setMasterMatches] = useState<MasterMatch[]>([]);
   const [masterConfirming, setMasterConfirming] = useState<string | null>(null);
+  const [fixPicks, setFixPicks] = useState<FixPicks>({});
   const [masterRefreshing, setMasterRefreshing] = useState(false);
   const [reopeningReview, setReopeningReview] = useState(false);
   const [catalogueIssue, setCatalogueIssue] = useState(false);
@@ -1299,6 +1228,7 @@ function PurchaseInvoiceEditor({
   const [selectedSourceId, setSelectedSourceId] = useState("invoice-number");
   const [showIntakeHome, setShowIntakeHome] = useState(false);
   const [manualEntry, setManualEntry] = useState(false);
+  const [rowOpen, setRowOpen] = useState<Record<string, boolean>>({});
   const workbenchRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [reviewDate, setReviewDate] = useState(todayInput());
@@ -1312,7 +1242,8 @@ function PurchaseInvoiceEditor({
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const currentHeaderFlags = useMemo(() => pendingPurchaseOcrFlags(splitFlags(headerFlags) || [], { ...header, printedAmounts: JSON.stringify(originalAmounts) }, checkedOcr.header), [headerFlags, header, originalAmounts, checkedOcr]);
+  const reviewHeader = useMemo(() => headerReviewValues(header, originalAmounts), [header, originalAmounts]);
+  const currentHeaderFlags = useMemo(() => pendingPurchaseOcrFlags(splitFlags(headerFlags) || [], reviewHeader, checkedOcr.header), [headerFlags, reviewHeader, checkedOcr]);
   const currentLineFlags = useMemo(() => lines.map((line, index) => pendingPurchaseOcrFlags(splitFlags(line.ocrFlags) || [], line, checkedOcr[line.localId], index)), [lines, checkedOcr]);
   const pendingHeaderFlags = currentHeaderFlags.join(", ");
   const linesWithPendingChecks = useMemo(() => lines.map((line, index) => ({ ...line, ocrFlags: currentLineFlags[index].join(", ") })), [lines, currentLineFlags]);
@@ -1512,9 +1443,10 @@ function PurchaseInvoiceEditor({
     if (changes.goodsReceivedDate !== undefined) setReviewDate(changes.goodsReceivedDate);
     const next = { ...header, ...changes };
     if (changes.billType === 'CASH') next.dueDate = '';
-    let review = { flags: pendingPurchaseOcrFlags(currentHeaderFlags, { ...next, printedAmounts: JSON.stringify(originalAmounts) }, checkedOcr.header), checked: checkedOcr.header ?? {} };
+    const nextValues = headerReviewValues(next, originalAmounts);
+    let review = { flags: pendingPurchaseOcrFlags(currentHeaderFlags, nextValues, checkedOcr.header), checked: checkedOcr.header ?? {} };
     for (const key of Object.keys(changes) as (keyof HeaderForm)[]) {
-      if (changes[key] !== header[key]) review = confirmPurchaseChecks(review.flags, next, review.checked, undefined, key);
+      if (changes[key] !== header[key]) review = confirmPurchaseChecks(review.flags, nextValues, review.checked, undefined, key);
     }
     setCheckedOcr(current => ({ ...current, header: review.checked }));
     setHeaderFlags(review.flags.join(', '));
@@ -1540,16 +1472,7 @@ function PurchaseInvoiceEditor({
   };
 
   const dropLearnedCheck = (scope: string, field: LearnedCorrection["field"]) => {
-    const key = learnedFormKey(field);
-    setCheckedOcr((current) => {
-      const entry = current[scope]?.[key];
-      if (!entry) return current;
-      const flags = entry.flags.filter((raw) => !isLearnedFlag(raw, field));
-      const rest = { ...current[scope] };
-      if (flags.length) rest[key] = { ...entry, flags };
-      else delete rest[key];
-      return { ...current, [scope]: rest };
-    });
+    setCheckedOcr((current) => withoutLearnedCheck(current, scope, field));
   };
 
   const confirmUndoOverEdits = (values: Record<string, unknown>, correction: LearnedCorrection) => {
@@ -1784,37 +1707,7 @@ function PurchaseInvoiceEditor({
     if (!patch) return;
     invalidatePending();
     setManualReviewCandidateId(null);
-
-    setLines((current) =>
-      current.map((line, index) => {
-        if (index !== lineIndex) return line;
-        return {
-          ...line,
-          productName:
-            patch.productName !== undefined
-              ? formString(patch.productName)
-              : line.productName,
-          manufacturer:
-            patch.manufacturer !== undefined
-              ? formString(patch.manufacturer)
-              : line.manufacturer,
-          packSize:
-            patch.packSize !== undefined
-              ? formString(patch.packSize)
-              : line.packSize,
-          packUnitType:
-            patch.packUnitType !== undefined
-              ? formString(patch.packUnitType)
-              : line.packUnitType,
-          recordPackOnProduct: patch.recordPackOnProduct ? formString(patch.recordPackOnProduct) : undefined,
-          mrp: patch.mrp !== undefined ? formString(patch.mrp) : line.mrp,
-          purchaseRate:
-            patch.purchaseRate !== undefined
-              ? formString(patch.purchaseRate)
-              : line.purchaseRate,
-        };
-      }),
-    );
+    setLines((current) => current.map((line, index) => index === lineIndex ? patchedLine(line, patch) : line));
   };
 
   /**
@@ -1964,6 +1857,70 @@ function PurchaseInvoiceEditor({
     }
   };
 
+  // One step for every picked fix: the reviewer has already seen each bill value beside its suggestion.
+  const applySuggestedFixes = async (fixes: readonly SuggestedFix[]) => {
+    if (!access.create) return;
+    const plan = planFixes(appliedFixes(fixes, fixPicks));
+    if (!plan.count) return;
+    const undos: typeof plan.undos = [];
+    for (const undo of plan.undos) {
+      const values = undo.scope === "header" ? header : lines.find(line => line.localId === undo.scope);
+      if (values && await confirmUndoOverEdits(values, undo.correction)) undos.push(undo);
+    }
+    const attempt = captureAttempt();
+    const request = ++matchRequest.current;
+    setMasterConfirming("suggested");
+    setNotice(null);
+    setError(null);
+    const failures: string[] = [];
+    const confirmed = new Map<number, MasterConfirmationResponse>();
+    try {
+      // Edits stay locked while these run. Patches apply together afterwards, because each patch starts a new editor generation.
+      for (const { lineIndex, candidate } of plan.products) {
+        if (!lines[lineIndex]) continue;
+        try {
+          confirmed.set(lineIndex, await apiClient.confirmPharmacyPurchaseMaster<MasterConfirmationResponse>({
+            action: "MATCH_EXISTING", drugId: candidate.drug.id, item: linePayload(lines[lineIndex]), mismatchAcknowledged: true,
+          }));
+        } catch (err) {
+          failures.push(`Line ${lineIndex + 1}: ${getErrorMessage(err)}`);
+        }
+        if (!attemptCurrent(attempt) || request !== matchRequest.current) return;
+      }
+      if (plan.newSupplier) {
+        try {
+          await supplierDirectory.create(plan.newSupplier.name, plan.newSupplier.gstNumber);
+          plan.header.distributorGstin = plan.newSupplier.gstNumber;
+        } catch (err) {
+          failures.push(`Supplier: ${getErrorMessage(err)}`);
+        }
+        if (!attemptCurrent(attempt) || request !== matchRequest.current) return;
+      }
+      if (confirmed.size || undos.length || plan.confirms.length || [plan.header, plan.lines, plan.amounts].some(values => Object.keys(values).length)) {
+        const fixed = applyFixPlan(
+          { header, headerFlags, headerLearned, lines, amounts: originalAmounts, checked: checkedOcr }, plan, undos,
+          (line, index) => { const patch = confirmed.get(index)?.linePatch; return patch ? patchedLine(line, patch) : line; });
+        invalidatePending();
+        setManualReviewCandidateId(null);
+        setHeader(fixed.header);
+        setHeaderFlags(fixed.headerFlags);
+        setHeaderLearned(fixed.headerLearned);
+        setLines(fixed.lines);
+        setOriginalAmounts(fixed.amounts);
+        setCheckedOcr(fixed.checked);
+        if (plan.header.goodsReceivedDate) setReviewDate(plan.header.goodsReceivedDate);
+        setMasterMatches(current => fixed.clearMatches ? [] : current);
+        setMasterStatuses(current => fixed.clearMatches ? {} : { ...current, ...Object.fromEntries([...confirmed].map(([lineIndex, response]) =>
+          [lineIndex, { action: response.action, drug: response.drug, message: response.message }])) });
+      }
+      const done = plan.count - failures.length;
+      if (done > 0) setNotice(`${done} ${done === 1 ? "fix" : "fixes"} applied. Stock has not changed.`);
+      if (failures.length) setError(failures.join(" "));
+    } finally {
+      if (attemptCurrent(attempt)) setMasterConfirming(null);
+    }
+  };
+
   /**
    * @cc [owner:nareshshah139,label:product;state] catalogue-save-and-recheck
    * Saving details MUST invalidate approval before PATCH, refresh every occurrence of the saved
@@ -2053,7 +2010,7 @@ function PurchaseInvoiceEditor({
     } else {
       setNotice(null);
       setError(
-        `Invoice was not saved. ${outcome?.issues.join(" ") || "Save the extracted draft after checking the required fields."}`,
+        `Invoice was not saved. ${outcome?.issues.map(purchaseIssueText).join(" ") || "Save the extracted draft after checking the required fields."}`,
       );
     }
   };
@@ -2447,7 +2404,7 @@ function PurchaseInvoiceEditor({
    * printed amounts. Invalid values, unknown checks and unreconciled amounts MUST yield no submission.
    */
   const prepareReviewedDraft = (): ReviewedDraft | null => {
-    const headerReview = confirmPurchaseChecks(currentHeaderFlags, { ...header, printedAmounts: JSON.stringify(originalAmounts) }, checkedOcr.header);
+    const headerReview = confirmPurchaseChecks(currentHeaderFlags, reviewHeader, checkedOcr.header);
     const checks: Record<string, PurchaseCheckedFields> = { ...checkedOcr, header: headerReview.checked };
     const reviewedLines = lines.map((line, index) => {
       const review = confirmPurchaseChecks(currentLineFlags[index], line, checkedOcr[line.localId], index);
@@ -2470,7 +2427,7 @@ function PurchaseInvoiceEditor({
         checks[scope] = { ...checks[scope], [issue.key]: { flags: [flag], snapshot: purchaseCheckSnapshot(issue, values) } };
         return false;
       });
-      headerReview.flags = confirmTotals(headerReview.flags, { ...header, printedAmounts: JSON.stringify(originalAmounts) }, 'header');
+      headerReview.flags = confirmTotals(headerReview.flags, reviewHeader, 'header');
       reviewedLines.forEach((line, index) => { line.ocrFlags = confirmTotals(splitFlags(line.ocrFlags) || [], line, line.localId, index).join(', '); });
     }
     if (headerReview.flags.length || reviewedLines.some(line => splitFlags(line.ocrFlags)?.length)) errors.push('Resolve the remaining upload or invoice checks before confirming. Unknown checks require correction and another scan, or complete manual entry from the original.');
@@ -2816,9 +2773,7 @@ function PurchaseInvoiceEditor({
     setServerDraft(saved);
     draftRequestKey.current = saved.requestKey;
     setShowIntakeHome(false);
-    setNotice(
-      "Restored the saved invoice intake. Complete the highlighted checks before adding stock.",
-    );
+    setNotice("Restored the saved intake.");
   };
   useEffect(() => {
     if (!access.read || !recoveryReady) return;
@@ -2903,7 +2858,7 @@ function PurchaseInvoiceEditor({
       setHeaderFlags(local.flags);
       setCheckedOcr({});
       setReviewDate(local.header.goodsReceivedDate);
-      setNotice('Your corrections are ready on the selected invoice. Save corrections and check again before completing review.');
+      setNotice('Your corrections are ready on the selected invoice. Save draft before completing review.');
     } else setNotice('Saved values selected. Check this invoice before making further changes.');
     setComparison(null);
     setRecovery(null);
@@ -3065,7 +3020,7 @@ function PurchaseInvoiceEditor({
         if (invoice.unresolvedOcrFlags || purchaseBlockingIssues(invoice.ocrFlags || []).length ||
           invoice.items?.some(item => purchaseBlockingIssues(item.ocrFlags || []).length) ||
           !((invoice.status === "DRAFT" && issues.length === 0) || canResumeManualReview(invoice))) {
-          setError(`Invoice saved. Stock not added. ${issues.join(" ") || "Resolve the remaining invoice checks before adding stock."}`);
+          setError(`Invoice saved. Stock not added. ${issues.map(purchaseIssueText).join(" ") || "Resolve the remaining invoice checks before adding stock."}`);
           return;
         }
         phase = { kind: "reviewing", invoiceId: invoice.id };
@@ -3112,7 +3067,7 @@ function PurchaseInvoiceEditor({
       setSourceDocument(importedDraft.sourceDocument || null);
       setAdditionalSourceIds(importedDraft.draft.sourceDocumentIds || []);
       setNotice(
-        "Imported draft ready for review. The original is saved; stock has not changed.",
+        "Imported draft ready for review. The original is saved.",
       );
       onImported?.();
     }
@@ -3132,6 +3087,8 @@ function PurchaseInvoiceEditor({
     masterConfirming !== null;
   const busy = editsLocked || masterRefreshing;
   const stockStatusUnknown = !!unknownStockInvoiceId;
+  // Marked unknown before the request so a crash stays recoverable; while it runs, it is not interrupted.
+  const stockInFlight = stockStatusUnknown && (processing || committing);
   const stockAdded = !stockStatusUnknown &&
     (activeInvoice?.status === "STOCK_COMMITTED" || !!activeInvoice?.stockCommittedAt);
   const linkedReceipt = !!(activeInvoice?.workflowReceiptId || workflowReceiptId);
@@ -3157,11 +3114,6 @@ function PurchaseInvoiceEditor({
   }));
   const catalogueReady = catalogueRows.length === lines.length && catalogueRows.length > 0 && catalogueRows.every(row => row.resolution.state === 'ready');
   const catalogueBlockers = catalogueRows.filter(row => row.resolution.state !== 'ready');
-  const sameNameProducts = (row: CatalogueRow) => {
-    const match = row.resolution.state === 'missing' ? masterMatches.find(entry => entry.lineIndex === row.lineIndex) : undefined;
-    return match ? match.candidates.filter(candidate => candidate.sameName).map(candidate => ({ match, candidate })) : [];
-  };
-  const catalogueChecks = stockAdded || activeInvoice?.status === 'CANCELLED' ? 0 : catalogueReady ? 0 : Math.max(1, catalogueBlockers.length);
   const canReview =
     catalogueReady &&
     access.review &&
@@ -3303,6 +3255,20 @@ function PurchaseInvoiceEditor({
     (!stockAdded && !["REVIEWED", "CANCELLED"].includes(activeInvoice.status));
   const editingChecks =
     !savedFormLocked && (!activeInvoice || editingSelectedInvoice);
+  const shownFixes = editingChecks && access.create && !draftWriteBlocked && !stockStatusUnknown
+    ? suggestedFixes({
+      header, headerFlags: currentHeaderFlags, headerLearned, lines: lines.map((line, index) => ({ line, flags: currentLineFlags[index] })),
+      printedAmounts: originalAmounts, totals, catalogue: catalogueRows, masterMatches, matchedLines: new Set(Object.keys(masterStatuses).map(Number)),
+      suppliers: supplierDirectory.loaded && !supplierDirectory.loading && !supplierDirectory.loadError ? supplierDirectory.suppliers : null,
+      canSaveSupplier: !!access.saveSupplier, today: todayInput(),
+    })
+    : [];
+  const covered = fixCoverage(shownFixes);
+  const uncoveredFlags = (flags: string[], scope: string, lineIndex?: number) =>
+    flags.filter(flag => !covered.fields.has(`${scope}:${purchaseReviewIssue(flag, lineIndex).field}`));
+  const uncoveredBlockers = catalogueBlockers.filter(row => !covered.productLines.has(row.lineIndex));
+  const retryUseful = catalogue.state !== 'assessed' || !uncoveredBlockers.length || uncoveredBlockers.some(row => row.resolution.state !== 'missing');
+  const catalogueChecks = stockAdded || activeInvoice?.status === 'CANCELLED' || catalogueReady ? 0 : catalogueBlockers.length ? uncoveredBlockers.length : 1;
   const coveredOcrKeys = new Set([
     ...(editingChecks
       ? currentHeaderFlags.map((flag) => purchaseReviewIssue(flag).key)
@@ -3365,7 +3331,7 @@ function PurchaseInvoiceEditor({
       const issue = purchaseReviewIssue(raw);
       return !flaggedFields.has(`${issue.lineIndex ?? "header"}:${issue.field}`);
     }),
-  ]).filter((issue) => !coveredOcrKeys.has(issue.key));
+  ]).filter((issue) => !coveredOcrKeys.has(issue.key) && !covered.fields.has(`${issue.lineIndex === undefined ? "header" : lines[issue.lineIndex]?.localId}:${issue.field}`));
   const manualIssueKeys = new Set(
     activeIssues
       .filter(manualReviewOnlyIssue)
@@ -3381,10 +3347,11 @@ function PurchaseInvoiceEditor({
         manualIssueKeys.has(issue.key) && issue.key.endsWith(":confidence"),
     )
     .map((issue) => (issue.lineIndex ?? 0) + 1);
+  const flagGroupsLeft = (flags: string[], scope: string, lineIndex?: number) => groupPurchaseOcrFlags(uncoveredFlags(flags, scope, lineIndex), lineIndex).length;
   const confirmationCount = editingChecks
-    ? groupPurchaseOcrFlags(currentHeaderFlags).length +
+    ? flagGroupsLeft(currentHeaderFlags, "header") +
       currentLineFlags.reduce(
-        (sum, flags, index) => sum + groupPurchaseOcrFlags(flags, index).length,
+        (sum, flags, index) => sum + flagGroupsLeft(flags, lines[index].localId, index),
         0,
       )
     : activeOcrFlags;
@@ -3393,29 +3360,41 @@ function PurchaseInvoiceEditor({
   const invoiceVerified = !stockStatusUnknown && !draftWriteBlocked &&
     (activeInvoice?.status === "REVIEWED" || stockAdded);
   if (invoiceVerified) sourceTargets.forEach(target => { fieldTones[target.id] = "success"; });
-  const markField = (issue: ReturnType<typeof purchaseReviewIssue>, tone: ReviewTone) => {
+  const markField = (issue: ReturnType<typeof purchaseReviewIssue>, tone: ReviewTone | null) => {
     if (!issue.target) return;
     const lineId = issue.lineIndex === undefined ? undefined : lines[issue.lineIndex]?.localId;
     const id = lineId && issue.field ? `${lineId}-${issue.target}` : issue.target;
-    if (fieldTones[id] !== "error") fieldTones[id] = tone;
-    if (issue.field === "expiryMonth" && lineId) fieldTones[`${lineId}-expiry-year`] = tone;
+    const set = (key: string) => { if (fieldTones[key] === "error") return; if (tone) fieldTones[key] = tone; else delete fieldTones[key]; };
+    set(id);
+    if (issue.field === "expiryMonth" && lineId) set(`${lineId}-expiry-year`);
+  };
+  const markFlag = (flag: string, values: Record<string, string>, scope: string, lineIndex?: number) => {
+    const issue = purchaseReviewIssue(flag, lineIndex);
+    const invalid = purchaseCheckInvalid(issue, values);
+    markField(issue, invalid ? "error" : covered.fields.has(`${scope}:${issue.field}`) ? null : "warning");
   };
   if (editingChecks && !stockStatusUnknown && !draftWriteBlocked) {
     Object.entries(checkedOcr).forEach(([scope, entries]) => {
       const index = scope === 'header' ? undefined : lines.findIndex(line => line.localId === scope);
-      const values = scope === 'header' ? { ...header, printedAmounts: JSON.stringify(originalAmounts) } : index !== undefined && index >= 0 ? lines[index] : null;
+      const values = scope === 'header' ? reviewHeader : index !== undefined && index >= 0 ? lines[index] : null;
       if (!values) return;
       Object.values(entries).forEach(entry => {
         const issue = purchaseReviewIssue(entry.flags[0], index);
         if (!purchaseCheckInvalid(issue, values) && purchaseCheckSnapshot(issue, values) === entry.snapshot) markField(issue, 'success');
       });
     });
-    currentHeaderFlags.forEach(flag => { const issue = purchaseReviewIssue(flag); markField(issue, purchaseCheckInvalid(issue, header) ? "error" : "warning"); });
-    currentLineFlags.forEach((flags, index) => flags.forEach(flag => { const issue = purchaseReviewIssue(flag, index); markField(issue, purchaseCheckInvalid(issue, lines[index]) ? "error" : "warning"); }));
+    currentHeaderFlags.forEach(flag => markFlag(flag, header, "header"));
+    currentLineFlags.forEach((flags, index) => flags.forEach(flag => markFlag(flag, lines[index], lines[index].localId, index)));
   }
   correctionIssues.forEach(issue => markField(issue, issue.category === "historical" || issue.category === "manual" ? "warning" : "error"));
+  const lineNeedsYou = (line: LineForm, index: number) =>
+    !line.productName.trim() || flagGroupsLeft(currentLineFlags[index], line.localId, index) > 0 ||
+    readLearnedCorrections(line.learnedCorrections).some(correction => !covered.learned.has(`${line.localId}:${correction.field}`)) ||
+    Object.entries(fieldTones).some(([id, tone]) => id.startsWith(`${line.localId}-`) && (tone === "error" || tone === "warning"));
+  const rowShown = (line: LineForm, index: number) => !editingChecks || (rowOpen[line.localId] ?? lineNeedsYou(line, index));
   const checkSession = `${previewDocument?.id || "manual"}:${activeInvoice?.id || "new"}`;
   const checksRemaining = confirmationCount + correctionIssues.length + manualConfidenceLines.length + catalogueChecks;
+  const reviewLeft = reviewLeftLabel(shownFixes.length, checksRemaining);
   const reviewChecklist = (
     <section
       id="purchase-review-checklist"
@@ -3428,34 +3407,27 @@ function PurchaseInvoiceEditor({
         </h4>
         <div className="mt-1 flex items-center gap-1">
           <PurchaseStatusCue tone={Object.values(fieldTones).includes("error") || correctionIssues.some(issue => issue.category !== "historical") ? "error" : confirmationCount || otherReviewIssues.length || !invoiceVerified ? "warning" : "success"}>
-            {editingChecks ? checksRemaining > 0 ? `${checksRemaining} check${checksRemaining === 1 ? "" : "s"} to finish` : invoiceVerified ? "Review confirmed" : "Ready for your final check" : "Open Review issues to continue"}
+            {editingChecks ? reviewLeft || (invoiceVerified ? "Review confirmed" : "Ready for your final check") : "Open Review issues to continue"}
           </PurchaseStatusCue>
           <PurchaseHelp label="Review checks">Correct any mistakes against the original. The final action confirms all current valid values together; missing or invalid values still need correction.</PurchaseHelp>
         </div>
       </div>
+      <PurchaseSuggestedFixes fixes={shownFixes} picks={fixPicks} disabled={busy || masterRefreshing || masterConfirming !== null}
+        onPick={(fix, index) => setFixPicks(current => ({ ...current, [fixKey(fix)]: index }))} onApply={() => void applySuggestedFixes(shownFixes)} onEdit={focusPurchaseField} />
       {catalogueChecks > 0 && <section aria-label="Invoice product checks" className="space-y-3 rounded-md border border-warning-border bg-warning-soft/40 p-4 text-sm">
         <h5 className="font-semibold">{catalogue.state === 'pending' ? 'Checking invoice products…' : 'Products need attention'}</h5>
         {catalogue.state === 'failed' && <p role="alert">{catalogue.productSaved ? 'Product details saved. Invoice check could not finish. Retry the check without saving again.' : 'Invoice products could not be checked. Retry the check before final review.'}</p>}
-        {catalogueBlockers.map(row => <div key={row.localId} className="space-y-2">
+        {uncoveredBlockers.map(row => <div key={row.localId} className="space-y-2">
           <p className="font-medium">Line {row.lineIndex + 1} · {row.resolution.state === 'incomplete' ? row.resolution.product.name : row.name}</p>
           {row.resolution.state === 'incomplete' ? <>
             <p>Missing {row.resolution.missingFields.map(field => catalogueFieldLabels[field]).join(', ')}.</p>
             <p>Check the product type first. Enter verified details from the product label.</p>
             {access.editProduct && !savedFormLocked && !draftWriteBlocked ? <Button type="button" variant="outline" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => openCatalogueDetails(row)}>Complete {row.resolution.product.name} details</Button> : <p>A colleague with product-edit permission must complete this saved product.</p>}
-          </> : sameNameProducts(row).length ? <>
-            <p>A saved product with this name exists but is not an exact match for the bill. Use it to add stock without creating a duplicate, or correct the bill.</p>
-            {sameNameProducts(row).map(({ match, candidate }) => <div key={candidate.drug.id} role="group" aria-label={`Saved product ${candidate.drug.name}`} className="space-y-1 rounded-md border bg-background p-3">
-              <p className="font-medium">{[candidate.drug.name, candidate.drug.packSizeLabel, candidate.drug.manufacturerName].filter(Boolean).join(' · ')}</p>
-              {!!candidate.differences?.length && <ul className="list-disc pl-5">{candidate.differences.map(difference => <li key={difference}>{difference}</li>)}</ul>}
-              {access.create && !savedFormLocked && <Button type="button" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => confirmMasterLine(match, 'MATCH_EXISTING', candidate)}>Use this product</Button>}
-            </div>)}
-          </> : <p>{row.resolution.state === 'missing' ? 'No exact active product matches this name and pack. Correct the invoice identity or choose an existing product. Create a product only if none exists.' : row.resolution.state === 'ambiguous' ? 'More than one active product has this identity. Correct the manufacturer or pack, or ask a catalogue editor to resolve duplicate records.' : 'This product has not been checked. Retry before final review.'}</p>}
-          {row.resolution.state !== 'incomplete' && access.create && !savedFormLocked && <Button type="button" variant="outline" disabled={busy} onClick={() => focusPurchaseField('purchase-master-matching')}>Resolve line {row.lineIndex + 1} product</Button>}
+          </> : <p>{row.resolution.state === 'missing' ? 'Not in inventory. Search or create it below.' : row.resolution.state === 'ambiguous' ? 'More than one saved product matches. Ask a catalogue editor to resolve the duplicates.' : 'This product has not been checked.'}</p>}
         </div>)}
         {catalogue.state !== 'pending' && !catalogueBlockers.length && <p>Check the saved products before final review. Your invoice entries are retained.</p>}
         <div className="flex flex-wrap gap-2">
-          {(access.create || access.review) && <Button type="button" variant="outline" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => refreshMasterMatches()}>Retry product check</Button>}
-          <Button type="button" variant="outline" onClick={copyHandoff}>Copy product handoff</Button>
+          {(access.create || access.review) && retryUseful && <Button type="button" variant="outline" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => refreshMasterMatches()}>Retry product check</Button>}
         </div>
       </section>}
       <PurchaseSupplierReview
@@ -3465,9 +3437,11 @@ function PurchaseInvoiceEditor({
             : activeInvoice.distributorName
         }
         gstNumber={supplierGstin}
+        directory={supplierDirectory}
         canLoad={access.create || access.read}
         canSave={!!access.saveSupplier}
         canEdit={!!access.editSupplier}
+        offered={covered.supplier}
         readOnly={!editingChecks}
         disabled={editsLocked}
         nextAction={postingLabel}
@@ -3485,8 +3459,8 @@ function PurchaseInvoiceEditor({
       {agreedTerms.supplier && <AgreedTermsPanel supplierName={agreedTerms.supplier.name} terms={agreedTerms.terms} />}
       {editingChecks && (
         <>
-          <PurchaseOcrChecklist flags={currentHeaderFlags} checked={checkedOcr.header} values={header} />
-          {lines.map((line, index) => <PurchaseOcrChecklist key={line.localId} flags={currentLineFlags[index]} checked={checkedOcr[line.localId]} lineIndex={index} lineId={line.localId} values={line} />)}
+          <PurchaseOcrChecklist flags={uncoveredFlags(currentHeaderFlags, "header")} values={reviewHeader} />
+          {lines.map((line, index) => <PurchaseOcrChecklist key={line.localId} flags={uncoveredFlags(currentLineFlags[index], line.localId, index)} lineIndex={index} lineId={line.localId} values={line} />)}
         </>
       )}
       {correctionIssues.length > 0 && (
@@ -3536,7 +3510,8 @@ function PurchaseInvoiceEditor({
       )}
       {editingChecks &&
         confirmationCount === 0 &&
-        otherReviewIssues.length === 0 && (
+        otherReviewIssues.length === 0 &&
+        !shownFixes.length && (
           <PurchaseStatusCue tone="warning">No outstanding OCR checks — compare with the bill</PurchaseStatusCue>
         )}
     </section>
@@ -3557,12 +3532,13 @@ function PurchaseInvoiceEditor({
     if (issue.category === 'product') void openProductRecovery();
     requestAnimationFrame(() => focusPurchaseField(target));
   };
-  const checkStops = editingChecks && !draftWriteBlocked && !stockStatusUnknown
+  const allCheckStops = editingChecks && !draftWriteBlocked && !stockStatusUnknown
     ? purchaseCheckStops(currentHeaderFlags, lines.map((line, index) => ({ localId: line.localId, flags: currentLineFlags[index] })), [
       ...correctionIssues.filter(issue => issue.lineIndex === undefined),
       ...uniquePurchaseReviewIssues([...missingStockFields, ...validateDraft(header, lines), ...draftWarnings(lines)]),
     ])
     : [];
+  const checkStops = allCheckStops.filter(stop => !covered.fields.has(stop.id));
   const activeCheckIndex = checkStops.findIndex(stop => stop.id === checkCursor?.id);
   const activeCheck = checkStops[activeCheckIndex]?.issue;
   const adjacentCheck = (direction: -1 | 1) => {
@@ -3635,7 +3611,8 @@ function PurchaseInvoiceEditor({
   };
 
   const needsHandoff = !access.read || unknownStockInvoiceId === "unconfirmed-import" || recovery?.kind === 'permission' || recovery?.kind === 'locked' || !access.create || (activeInvoice?.status === 'REVIEWED' ? !access.commit : !access.review);
-  const recoveryPanel = !showIntakeHome && (recovery || comparison || pendingMismatch || unknownStockInvoiceId || sourceDocument || (activeInvoice && !stockAdded) || (needsHandoff && !!error)) && (
+  const productHandoff = !access.editProduct && catalogueBlockers.some(row => row.resolution.state === 'incomplete');
+  const recoveryPanel = !showIntakeHome && (recovery || comparison || pendingMismatch || unknownStockInvoiceId || sourceDocument || (activeInvoice && !stockAdded) || (needsHandoff && !!error) || productHandoff) && (
     <section id="purchase-recovery-panel" aria-labelledby="purchase-recovery-title" className="space-y-4 rounded-md border p-4">
       <h3 id="purchase-recovery-title" className="font-semibold">Finish this purchase</h3>
       {recovery && <p className="text-sm">{recovery.message}</p>}
@@ -3663,7 +3640,7 @@ function PurchaseInvoiceEditor({
           <Button variant="outline" onClick={copyHandoff}>Copy historical stock handoff</Button>
         </div>
       </section>}
-      {unknownStockInvoiceId && !rejectedImportId && <div className="space-y-2">
+      {unknownStockInvoiceId && !rejectedImportId && !stockInFlight && <div className="space-y-2">
         <p role="status">Stock status unknown. Check the saved purchase before trying another stock operation.</p>
         {sourceDocument && access.read && <OriginalDocumentLink document={sourceDocument} />}
         {access.create && access.read && access.review && <Button variant="outline" disabled={resolvingImport || extracting} onClick={recoverUnlinkedImport}>Recover legacy or missing invoice</Button>}
@@ -3680,7 +3657,7 @@ function PurchaseInvoiceEditor({
         <h4 className="font-semibold">Compare with saved invoice</h4>
         <p className="text-sm">Your attempted entry is unchanged. Applying corrections keeps the saved invoice number, supplier identity, original documents and inward receipt link. Saved invoice {comparison.saved.invoiceNumber} is {purchaseInvoiceStatusLabel(comparison.saved).toLowerCase()}.</p>
         {comparison.saved.workflowReceiptId && <p className="text-sm">This bill belongs to an inward receipt. Its receipt link stays with this saved bill and stock must not be received again.</p>}
-        <p className="text-sm">This loads your corrections for review. Save corrections and check again to save them. Stock is unchanged.</p>
+        <p className="text-sm">This loads your corrections for review. Save draft to keep them. Stock is unchanged.</p>
         {comparisonDifferences.length ? <ul className="space-y-2 text-sm">{comparisonDifferences.map((difference, index) => <li key={index} className="grid gap-1 rounded-md border p-2 sm:grid-cols-3"><strong>{difference.label}</strong><span className="break-words">Your entry: {difference.local}</span><span className="break-words">Saved: {difference.saved}</span></li>)}</ul> : <p className="text-sm">The editable values match.</p>}
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={busy} onClick={() => adoptComparison(false)}>Use saved values</Button>
@@ -3708,22 +3685,19 @@ function PurchaseInvoiceEditor({
       {!comparison && !pendingMismatch && !unknownStockInvoiceId && recoveryIssues.length > 0 && <ul className="space-y-2">{recoveryIssues.map(issue => <li key={issue.key} className="space-y-1 text-sm">{recovery && <><p>{issue.message}</p><p className="text-muted-foreground">{issue.help}</p></>}{issue.category !== 'historical' && purchaseRecoveryTarget(issue, lines.map(line => line.localId)) && access.create && !savedFormLocked && <Button size="sm" variant="outline" disabled={busy} onClick={() => focusRecoveryIssue(issue)}>Correct {issue.lineIndex === undefined ? issue.label : `line ${issue.lineIndex + 1} ${issue.label}`}</Button>}</li>)}</ul>}
       <div className="flex flex-wrap gap-2">
         {catalogueIssue && !stockAdded && !stockStatusUnknown && !savedFormLocked && access.create && <Button variant="outline" onClick={openProductRecovery} disabled={busy || draftWriteBlocked}>Fix products on this invoice</Button>}
-        {canReview && !comparison && !pendingMismatch && !duplicateRefusal && <Button disabled={busy} onClick={() => focusPurchaseField("purchase-review-checklist")}>Continue to final review</Button>}
-        {access.create && !savedFormLocked && !draftWriteBlocked && !comparison && !duplicateRefusal && <Button variant="outline" disabled={editsLocked} onClick={() => saveDraft()}>Save corrections and check again</Button>}
-        {(needsHandoff || (recovery && (recovery.kind === 'duplicate' || recovery.kind === 'receipt') && !recovery.existingInvoiceId)) && <Button variant="outline" onClick={copyHandoff}>Copy handoff details</Button>}
+        {(needsHandoff || productHandoff || (recovery && (recovery.kind === 'duplicate' || recovery.kind === 'receipt') && !recovery.existingInvoiceId)) && <Button variant="outline" onClick={copyHandoff}>Copy handoff details</Button>}
       </div>
       {activeInvoice && !['STOCK_COMMITTED', 'CANCELLED'].includes(activeInvoice.status) && !activeInvoice.stockCommittedAt && access.create && access.review && !draftWriteBlocked && <Button variant="outline" disabled={busy} onClick={rejectSavedInvoice}>Reject invoice</Button>}
       {!unknownStockInvoiceId && sourceDocument && !stockAdded && !savedFormLocked && access.create && <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={enterCompleteInvoiceManually}>Enter complete invoice manually</Button>
         {!activeInvoice && <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={async () => { if (await confirm({ title: `Reject the upload ${sourceDocument.fileName}?`, description: 'No stock will be added. Its archived original will be retained.', confirmLabel: 'Reject upload', destructive: true })) { resetDraft(); setShowIntakeHome(true); setNotice('Upload rejected. No stock was added; the original remains in Saved uploads.'); } }}>Reject this upload</Button>}
       </div>}
-      {!comparison && !pendingMismatch && !unknownStockInvoiceId && !duplicateRefusal && recoveryIssues.length === 0 && activeInvoice?.status !== 'REVIEWED' && <p className="text-sm">Confirm the invoice against the original, then choose {postingLabel}. Use Save draft to keep corrections without posting.</p>}
     </section>
   );
 
   const invalidReviewValues = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts), ...draftWarnings(lines), ...missingStockFields];
   const hardOcrFlags = [
-    ...confirmPurchaseChecks(currentHeaderFlags, header, checkedOcr.header).flags,
+    ...confirmPurchaseChecks(currentHeaderFlags, reviewHeader, checkedOcr.header).flags,
     ...lines.flatMap((line, index) => confirmPurchaseChecks(currentLineFlags[index], line, checkedOcr[line.localId], index).flags),
   ].filter(flag => !(purchaseReviewIssue(flag).category === 'totals' && /^(?:(?:AUTO|OCR):\s*)*(?:uncertain|independent_read_disagrees)[_-]/i.test(flag)));
   const confirmLabel = access.commit ? postingLabel : "Confirm reviewed values & mark reviewed";
@@ -3736,7 +3710,7 @@ function PurchaseInvoiceEditor({
         : !access.review || !access.create
           ? "Confirming this invoice requires create and review permissions."
           : !catalogueReady
-            ? `Resolve the product checks before adding stock.${confirmationCount ? ` Then choose ${confirmLabel} to confirm the invoice checks that match the original.` : ""}`
+            ? "Resolve the product checks before adding stock."
             : invalidReviewValues.length > 0
               ? invalidReviewValues[0]
               : hardOcrFlags.length > 0
@@ -3794,12 +3768,13 @@ function PurchaseInvoiceEditor({
       {batchState.kind === 'applied' && <Button type="button" variant="outline" disabled={batchDisabled || batchState.invoiceId !== editingId} onClick={undoShared}>Undo shared terms</Button>}
     </div>
   </details>;
+  const actionsWait = editingChecks && shownFixes.length > 0;
   const invoiceActions = (
-    <section aria-label="Invoice actions" className="sticky bottom-0 z-20 space-y-2 border-t bg-background py-3">
+    <section aria-label="Invoice actions" className={`${actionsWait ? "" : "sticky bottom-0 z-20 "}space-y-2 border-t bg-background py-3`}>
       {duplicateRefusal ? <div role="alert" className="flex flex-wrap items-center gap-2">
         <ReviewStatus tone="error">Nothing added</ReviewStatus>
         <span className="text-sm">{duplicateRefusal.existingInvoice ? `Already on ${duplicateRefusal.existingInvoice.invoiceNumber} · ${purchaseInvoiceStatusLabel(duplicateRefusal.existingInvoice)}` : 'Already on a saved invoice'}</span>
-      </div> : !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm">{editingChecks && postingBlocker ? <>{postingBlocker}{!checkStops.length && <> <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusPurchaseField('purchase-review-checklist'); }}>Review checks</a></>}</> : <>Confirm values against the original. {!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : 'Adds the received quantities to stock.'}</>}</p>}
+      </div> : !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden">{editingChecks && postingBlocker ? <>{postingBlocker}{!checkStops.length && !shownFixes.length && <> <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusPurchaseField('purchase-review-checklist'); }}>Review checks</a></>}</> : <>{!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : ''}</>}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {stockStatusUnknown ? (
           <Button variant="outline" onClick={() => unknownStockInvoiceId && refreshStockStatus(unknownStockInvoiceId)} disabled={busy}>Refresh stock status</Button>
@@ -3839,10 +3814,9 @@ function PurchaseInvoiceEditor({
             </details>}
           </>
         )}
-        {!duplicateRefusal && <span className="hidden text-sm text-muted-foreground sm:inline">{stockStatusUnknown ? "Stock status unknown" : stockAdded ? committedLabel : linkedReceipt ? "Stock received earlier · 0 added again" : activeInvoice ? "Stock not added" : "Not saved · stock not added"}</span>}
       </div>
       {checkStops.length > 0 && <nav aria-label="Invoice checks" className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="mr-auto text-sm text-muted-foreground" aria-live="polite">{!activeCheck ? `${checkStops.length} ${checkStops.length === 1 ? 'check' : 'checks'} to review` : `Check ${activeCheckIndex + 1} of ${checkStops.length} · ${activeCheck.lineIndex === undefined ? '' : `Line ${activeCheck.lineIndex + 1} `}${activeCheck.label}`}</span>
+        <span className="mr-auto text-sm text-muted-foreground" aria-live="polite">{!activeCheck ? checksLeftLabel(checkStops.length) : `Check ${activeCheckIndex + 1} of ${checkStops.length} · ${activeCheck.lineIndex === undefined ? '' : `Line ${activeCheck.lineIndex + 1} `}${activeCheck.label}`}</span>
         <Button type="button" size="sm" variant="ghost" aria-label="Previous check" disabled={busy || !adjacentCheck(-1)} onClick={() => navigateCheck(-1)}>Previous</Button>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => navigateCheck(1)}>{adjacentCheck(1) ? 'Next check' : 'Back to review'}</Button>
       </nav>}
@@ -4035,10 +4009,12 @@ function PurchaseInvoiceEditor({
             <div
               role="status"
               aria-label="Stock status"
-              className={`min-w-0 rounded-md border px-3 py-2 text-sm ${reviewColors[stockStatusUnknown ? "warning" : stockAdded ? "success" : "neutral"]}`}
+              className={`min-w-0 rounded-md border px-3 py-2 text-sm ${reviewColors[stockStatusUnknown && !stockInFlight ? "warning" : stockAdded ? "success" : "neutral"]}`}
             >
               <p className="font-semibold">
-                {stockStatusUnknown
+                {stockInFlight
+                  ? "Adding stock…"
+                  : stockStatusUnknown
                   ? "Stock status unknown"
                   : committing
                     ? "Adding stock…"
@@ -4132,9 +4108,9 @@ function PurchaseInvoiceEditor({
             >
               Scan or enter bill
             </h3>
-            <p className="text-sm text-muted-foreground">
+            {showIntakeHome && <p className="text-sm text-muted-foreground">
               Upload every page. Check the reading. Add stock when ready.
-            </p>
+            </p>}
           </div>
           <div hidden={!hasDraftContent && !manualEntry} className="flex flex-wrap gap-2">
             <Button
@@ -4177,7 +4153,7 @@ function PurchaseInvoiceEditor({
           hasContent={hasDraftContent}
           stockReceivedEarlier={linkedReceipt}
           saved={activeInvoice?.status === "REVIEWED"} committed={stockAdded} cancelled={activeInvoice?.status === "CANCELLED"} unknown={stockStatusUnknown}
-          checks={checksRemaining} lines={sourceLines.length}
+          fixes={shownFixes.length} checks={checksRemaining} lines={sourceLines.length}
           calculated={viewingSavedInvoice ? calculateTotals(sourceHeader as HeaderForm, sourceLines).netPayable : totals.netPayable}
           printed={sourceAmounts?.netPayable} />}
 
@@ -4292,7 +4268,7 @@ function PurchaseInvoiceEditor({
                       {activeInvoice.distributorName}
                     </p>
                   </div>
-                  <ReviewStatus tone={stockStatusUnknown ? "warning" : purchaseInvoiceReviewTone(activeInvoice)}>{(stockStatusUnknown ? "Stock status unknown" : purchaseInvoiceStatusLabel(activeInvoice))}</ReviewStatus>
+                  <ReviewStatus tone={stockInFlight ? "neutral" : stockStatusUnknown ? "warning" : purchaseInvoiceReviewTone(activeInvoice)}>{(stockInFlight ? "Adding stock…" : stockStatusUnknown ? "Stock status unknown" : purchaseInvoiceStatusLabel(activeInvoice))}</ReviewStatus>
                 </div>
                 {activeInvoice.status === "STOCK_COMMITTED" ? (
                   <p className="text-sm">
@@ -4304,13 +4280,15 @@ function PurchaseInvoiceEditor({
                   </p>
                 ) : (
                   <>
-                    <p className="text-sm font-medium">
-                      {stockStatusUnknown
+                    <p className="text-sm font-medium empty:hidden">
+                      {stockInFlight
+                        ? ""
+                        : stockStatusUnknown
                         ? "The request was interrupted. Refresh stock status to confirm the saved outcome before continuing."
                         : activeInvoice.status === "REVIEWED"
                           ? linkedReceipt
                             ? "These goods were received earlier. Choose Post bill to record this invoice. No additional stock will be added."
-                            : "Review complete. Choose Add stock when ready."
+                            : ""
                           : historicalStockHold
                             ? "Check this bill against opening stock with an inventory administrator before proceeding."
                           : awaitingManualReview
@@ -4445,7 +4423,7 @@ function PurchaseInvoiceEditor({
                 <details
                   hidden={savedFormLocked}
                   className="rounded-lg border p-4"
-                  open={showIntakeHome || !editingSelectedInvoice}
+                  open={showIntakeHome || (!editingSelectedInvoice && !hasDraftContent && !manualEntry)}
                 >
                   <summary className="cursor-pointer text-sm font-medium">
                     {editingSelectedInvoice && !showIntakeHome
@@ -4453,7 +4431,6 @@ function PurchaseInvoiceEditor({
                       : "Scan a bill"}
                   </summary>
                   <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-                    <PurchaseStatusCue>Scan only · stock stays unchanged</PurchaseStatusCue>
                     <PurchaseHelp label="Invoice import">Scanning keeps the original and fills in the details for you to check. You can correct any misread value before saving.</PurchaseHelp>
                   </div>
                   <div className="mt-3 space-y-4">
@@ -4506,44 +4483,44 @@ function PurchaseInvoiceEditor({
                         </details>}
                       </div>
                     </div>
-
-                    {sourceDocument && !showIntakeHome && (
-                      <div className="rounded-md border p-3 text-sm">
-                        <p className="mb-1 font-medium">Original file saved</p>
-                        {access.read && (
-                          <OriginalDocumentLink document={sourceDocument} />
-                        )}
-                      </div>
-                    )}
-                    {ocrSummary && !showIntakeHome && (
-                      <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
-                        <span className="font-medium">
-                          {ocrSummary.fileName || "Invoice"}
-                        </span>
-                        <span className="text-muted-foreground">
-                          {" "}
-                          extracted from {ocrSummary.includedPageCount || 1}
-                          {ocrSummary.pageCount &&
-                          ocrSummary.pageCount !== ocrSummary.includedPageCount
-                            ? ` of ${ocrSummary.pageCount}`
-                            : ""}{" "}
-                          page
-                          {(ocrSummary.includedPageCount || 1) === 1 ? "" : "s"}
-                          .
-                        </span>
-                        {currentHeaderFlags.length ? (
-                          <div className="mt-2 flex flex-wrap gap-2">
-                            {currentHeaderFlags.map((flag) => (
-                              <Badge key={flag} variant="destructive">
-                                {flag.replaceAll("_", " ")}
-                              </Badge>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-                    )}
                   </div>
                 </details>
+
+                {sourceDocument && !showIntakeHome && !savedFormLocked && (
+                  <div className="rounded-md border p-3 text-sm">
+                    <p className="mb-1 font-medium">Original file saved</p>
+                    {access.read && (
+                      <OriginalDocumentLink document={sourceDocument} />
+                    )}
+                  </div>
+                )}
+                {ocrSummary && !showIntakeHome && !savedFormLocked && (
+                  <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+                    <span className="font-medium">
+                      {ocrSummary.fileName || "Invoice"}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {" "}
+                      extracted from {ocrSummary.includedPageCount || 1}
+                      {ocrSummary.pageCount &&
+                      ocrSummary.pageCount !== ocrSummary.includedPageCount
+                        ? ` of ${ocrSummary.pageCount}`
+                        : ""}{" "}
+                      page
+                      {(ocrSummary.includedPageCount || 1) === 1 ? "" : "s"}
+                      .
+                    </span>
+                    {currentHeaderFlags.length ? (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {currentHeaderFlags.map((flag) => (
+                          <Badge key={flag} variant="destructive">
+                            {flag.replaceAll("_", " ")}
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                )}
 
                 {showIntakeHome && recentInvoices}
 
@@ -4562,10 +4539,6 @@ function PurchaseInvoiceEditor({
                           <Truck className="h-5 w-5" />
                           Distributor Bill
                         </CardTitle>
-                        <CardDescription>
-                          Review extracted values or enter the distributor bill
-                          manually.
-                        </CardDescription>
                       </CardHeader>
                       <CardContent className="space-y-5">
                         {headerFlags && (
@@ -4597,7 +4570,7 @@ function PurchaseInvoiceEditor({
                             </details>
                           </section>
                         )}
-                        <PurchaseLearnedChips corrections={headerLearned} label="Supplier learned corrections" disabled={savedFormLocked || busy} onUndo={undoHeaderLearning} />
+                        <PurchaseLearnedChips corrections={headerLearned.filter(correction => !covered.learned.has(`header:${correction.field}`))} label="Supplier learned corrections" disabled={savedFormLocked || busy} onUndo={undoHeaderLearning} />
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           {!showSupplierReview && (
                             <>
@@ -4846,50 +4819,14 @@ function PurchaseInvoiceEditor({
 
                     {lines.some((line) => line.productName.trim()) &&
                       !savedFormLocked && (
-                        <details open={!catalogueReady || undefined} className="border-y py-2"><summary className="cursor-pointer py-1 text-sm font-medium">Product matching and catalogue details</summary><Card id="purchase-master-matching" tabIndex={-1}>
+                        <details open={(!catalogueReady && (!shownFixes.length || uncoveredBlockers.length > 0)) || undefined} className="border-y py-2"><summary className="cursor-pointer py-1 text-sm font-medium">Product matching and catalogue details</summary><Card id="purchase-master-matching" tabIndex={-1}>
                           <CardHeader>
-                            <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                              <div>
-                                <CardTitle className="flex items-center gap-2">
-                                  <FileSearch className="h-5 w-5" />
-                                  Product matching and details
-                                </CardTitle>
-                                <CardDescription>
-                                  Match each invoice line to the correct saved
-                                  product and pack before adding stock.
-                                  Manufacturer is optional.
-                                </CardDescription>
-                              </div>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => refreshMasterMatches()}
-                                disabled={
-                                  !access.create ||
-                                  busy ||
-                                  masterRefreshing ||
-                                  masterConfirming !== null
-                                }
-                              >
-                                {masterRefreshing ? (
-                                  <Spinner className="h-4 w-4 mr-2 " />
-                                ) : (
-                                  <RefreshCw className="h-4 w-4 mr-2" />
-                                )}
-                                Refresh Matches
-                              </Button>
-                            </div>
+                            <CardTitle className="flex items-center gap-2">
+                              <FileSearch className="h-5 w-5" />
+                              Product matching and details
+                            </CardTitle>
                           </CardHeader>
                           <CardContent className="space-y-3">
-                            {masterMatches.length === 0 && (
-                              <p className="text-sm text-muted-foreground">
-                                Choose Refresh Matches to find saved products.
-                                Confirm a match to fill its manufacturer and
-                                pack details, then enter the stock unit (Bottle,
-                                Tube or Strip) if it is still missing.
-                              </p>
-                            )}
                             {masterMatches.map((match) => {
                               if (!access.create) return;
                               const line = lines[match.lineIndex];
@@ -4897,7 +4834,8 @@ function PurchaseInvoiceEditor({
                               const status = masterStatuses[match.lineIndex];
                               const confirmMatchKey = `${match.lineIndex}:MATCH_EXISTING`;
                               const exactProduct = match.catalogueResolution && 'product' in match.catalogueResolution ? match.catalogueResolution.product : undefined;
-                              const savedProduct = exactProduct || status?.drug || best?.drug;
+                              const offered = covered.productLines.has(match.lineIndex);
+                              const savedProduct = offered ? undefined : exactProduct || status?.drug || best?.drug;
                               return (
                                 <div
                                   key={`${match.lineIndex}-${fieldValue(match.ocr?.productName)}`}
@@ -4916,7 +4854,7 @@ function PurchaseInvoiceEditor({
                                         {masterActionLabel(status.action)}{" "}
                                         {status.drug.name}
                                       </ReviewStatus>
-                                    ) : best ? (
+                                    ) : best && offered ? null : best ? (
                                       <ReviewStatus tone="warning">
                                         {match.matchLabel || "Possible match"} · confirm
                                       </ReviewStatus>
@@ -4927,156 +4865,25 @@ function PurchaseInvoiceEditor({
                                     )}
                                   </div>
 
-                                  {line && <PurchaseLineNameCorrection
-                                    key={`name-correction:${line.localId}`}
-                                    lineNumber={match.lineIndex + 1}
-                                    name={line.productName}
-                                    disabled={editsLocked || draftWriteBlocked}
-                                    onCorrect={async (name) => {
-                                      const corrected = lines.map(current => current.localId === line.localId ? { ...current, productName: name } : current);
-                                      updateLine(line.localId, "productName", name);
-                                      setCatalogueIssue(false);
-                                      await refreshMasterMatches(corrected);
-                                      focusProductMatching();
-                                    }}
-                                  />}
-                                  <div className="grid grid-cols-1 gap-3">
-                                    <div className="rounded-md bg-muted/40 p-3">
-                                      <p className="mb-2 text-xs font-medium uppercase text-muted-foreground">
-                                        OCR / Draft Line
+                                  {savedProduct && !status && (
+                                    <div className="rounded-md bg-muted/40 p-3 text-sm">
+                                      <p className="font-medium">
+                                        {[savedProduct.name, savedProduct.packSizeLabel, savedProduct.manufacturerName].filter(Boolean).join(" · ")}
                                       </p>
-                                      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-                                        <Detail
-                                          label="Product"
-                                          value={
-                                            line?.productName ||
-                                            match.ocr?.productName
-                                          }
-                                        />
-                                        <Detail
-                                          label="Manufacturer"
-                                          value={
-                                            line?.manufacturer ||
-                                            match.ocr?.manufacturer
-                                          }
-                                        />
-                                        <Detail
-                                          label="Pack"
-                                          value={
-                                            line?.packSize ||
-                                            match.ocr?.packSize
-                                          }
-                                        />
-                                        <Detail
-                                          label="MRP"
-                                          value={line?.mrp || match.ocr?.mrp}
-                                          currencyValue
-                                        />
-                                        <Detail
-                                          label="Rate"
-                                          value={
-                                            line?.purchaseRate ||
-                                            match.ocr?.purchaseRate
-                                          }
-                                          currencyValue
-                                        />
-                                        <Detail
-                                          label="Batch"
-                                          value={
-                                            line?.batchNumber ||
-                                            match.ocr?.batchNumber
-                                          }
-                                        />
-                                      </dl>
+                                      {best?.reasons?.length ? (
+                                        <div className="mt-3 flex flex-wrap gap-2">
+                                          {best.reasons.map((reason) => (
+                                            <Badge key={reason} variant="outline">
+                                              {reason}
+                                            </Badge>
+                                          ))}
+                                        </div>
+                                      ) : null}
                                     </div>
+                                  )}
 
-                                    <div className="rounded-md bg-muted/40 p-3">
-                                      <p className="mb-2 text-xs font-medium uppercase text-muted-foreground">
-                                        Saved product
-                                      </p>
-                                      {savedProduct ? (
-                                        <>
-                                          <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-                                            <Detail
-                                              label="Product"
-                                              value={savedProduct.name}
-                                            />
-                                            <Detail
-                                              label="Manufacturer"
-                                              value={
-                                                savedProduct.manufacturerName
-                                              }
-                                            />
-                                            <Detail
-                                              label="Pack"
-                                              value={savedProduct.packSizeLabel}
-                                            />
-                                            <Detail
-                                              label="MRP"
-                                              value={savedProduct.price}
-                                              currencyValue
-                                            />
-                                            <Detail
-                                              label="Product kind"
-                                              value={
-                                                savedProduct.productKind ||
-                                                savedProduct.type
-                                              }
-                                            />
-                                            <Detail
-                                              label="Prescription required"
-                                              value={
-                                                savedProduct.requiresPrescription ==
-                                                null
-                                                  ? "Not recorded"
-                                                  : savedProduct.requiresPrescription
-                                                    ? "Yes"
-                                                    : "No"
-                                              }
-                                            />
-                                            <Detail
-                                              label="Composition"
-                                              value={savedProduct.composition1}
-                                            />
-                                            <Detail
-                                              label="Strength"
-                                              value={savedProduct.strength}
-                                            />
-                                          </dl>
-                                          {!status && best?.reasons?.length ? (
-                                            <div className="mt-3 flex flex-wrap gap-2">
-                                              {best.reasons.map((reason) => (
-                                                <Badge
-                                                  key={reason}
-                                                  variant="outline"
-                                                >
-                                                  {reason}
-                                                </Badge>
-                                              ))}
-                                            </div>
-                                          ) : null}
-                                        </>
-                                      ) : (
-                                        <p className="text-sm text-muted-foreground">
-                                          Choose a product kind below and save
-                                          its known details. Clinical fields are
-                                          optional for cosmetics and
-                                          consumables.
-                                        </p>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {!status && <label className="mt-3 block text-sm">
-                                    Invoice product kind
-                                    <NativeSelect className="mt-1 block w-full" value={line?.productKind || ""} disabled={editsLocked} onChange={event => {
-                                      if (line) updateLine(line.localId, "productKind", event.target.value);
-                                    }}>
-                                      <option value="">Not recorded</option><option value="MEDICINE">Medicine</option><option value="COSMETIC">Cosmetic / skin care</option><option value="CONSUMABLE">Other consumable</option>
-                                    </NativeSelect>
-                                  </label>}
-                                  <div className="mt-3 flex flex-col gap-2 md:flex-row md:justify-end">
-                                    {best && !status && (
+                                  {best && !status && !offered && (
+                                    <div className="mt-3 flex flex-col gap-2 md:flex-row md:justify-end">
                                       <Button
                                         type="button"
                                         variant="outline"
@@ -5099,8 +4906,8 @@ function PurchaseInvoiceEditor({
                                         )}
                                         Confirm Match
                                       </Button>
-                                    )}
-                                  </div>
+                                    </div>
+                                  )}
                                   {savedProduct && access.catalogDetails && (
                                     <details
                                       className="mt-3"
@@ -5157,57 +4964,27 @@ function PurchaseInvoiceEditor({
                                   )}
                                   {!status &&
                                     (access.catalogDetails ? (
-                                      best ? (
-                                        <details
-                                          className="mt-3"
-                                          open={
-                                            match.recommendedAction ===
-                                              "CREATE_NEW" || undefined
+                                      <details className="mt-3">
+                                        <summary className="cursor-pointer text-sm">
+                                          Create new item
+                                        </summary>
+                                        <PurchaseProductDetails
+                                          id={`product-${match.lineIndex}-new`}
+                                          createLabel="Create new item"
+                                          invoiceKind={line?.productKind || ""}
+                                          onKindChange={kind => { if (line) updateLine(line.localId, "productKind", kind); }}
+                                          disabled={editsLocked}
+                                          saveDisabled={masterRefreshing}
+                                          onSave={(catalog) =>
+                                            confirmMasterLine(
+                                              match,
+                                              "CREATE_NEW",
+                                              undefined,
+                                              catalog,
+                                            )
                                           }
-                                        >
-                                          <summary className="cursor-pointer text-sm">
-                                            This is a different product: create
-                                            a new record
-                                          </summary>
-                                          <PurchaseProductDetails
-                                            id={`product-${match.lineIndex}-new`}
-                                            createLabel="Create new item"
-                                            invoiceKind={line?.productKind || ""}
-                                            onKindChange={kind => { if (line) updateLine(line.localId, "productKind", kind); }}
-                                            disabled={
-                                              busy || masterConfirming !== null
-                                            }
-                                            onSave={(catalog) =>
-                                              confirmMasterLine(
-                                                match,
-                                                "CREATE_NEW",
-                                                undefined,
-                                                catalog,
-                                              )
-                                            }
-                                          />
-                                        </details>
-                                      ) : (
-                                        <div className="mt-3">
-                                          <PurchaseProductDetails
-                                            id={`product-${match.lineIndex}-new`}
-                                            createLabel="Create new item"
-                                            invoiceKind={line?.productKind || ""}
-                                            onKindChange={kind => { if (line) updateLine(line.localId, "productKind", kind); }}
-                                            disabled={
-                                              busy || masterConfirming !== null
-                                            }
-                                            onSave={(catalog) =>
-                                              confirmMasterLine(
-                                                match,
-                                                "CREATE_NEW",
-                                                undefined,
-                                                catalog,
-                                              )
-                                            }
-                                          />
-                                        </div>
-                                      )
+                                        />
+                                      </details>
                                     ) : (
                                       <p className="mt-3 text-sm">
                                         Product creation requires the updated
@@ -5232,6 +5009,7 @@ function PurchaseInvoiceEditor({
                       <div className="flex items-center justify-between">
                         <h4 className="font-semibold">Products on this bill</h4>
                         <div className="flex gap-2">
+                          {lines.some((line, index) => !rowShown(line, index)) && <Button variant="ghost" onClick={() => setRowOpen(Object.fromEntries(lines.map(line => [line.localId, true])))}>{lines.length === 1 ? "Show product" : `Show all ${lines.length} products`}</Button>}
                           <Button variant="outline" onClick={addLine}>
                             <Plus className="h-4 w-4 mr-2" />
                             Add Line
@@ -5245,11 +5023,13 @@ function PurchaseInvoiceEditor({
                         return (
                           <section
                             key={line.localId}
-                            id={`${line.localId}-review`}
                             className="rounded-lg border"
                             aria-label={`Product line ${index + 1}`}
+                            hidden={!rowShown(line, index)}
+                            data-reveal-on-focus
                           >
-                            <div className="p-4">
+                            <details id={`${line.localId}-review`} open={rowShown(line, index)} onToggle={event => { const open = event.currentTarget.open; setRowOpen(rows => rows[line.localId] === open ? rows : { ...rows, [line.localId]: open }); }}>
+                            <summary className="cursor-pointer list-none p-4">
                               <span className="inline-flex w-full flex-wrap items-center justify-between gap-2 align-middle text-sm">
                                 <span className="min-w-0">
                                   <strong>
@@ -5263,18 +5043,10 @@ function PurchaseInvoiceEditor({
                                   </span>
                                 </span>
                                 <span className="flex items-center gap-3">
-                                  {currentLineFlags[index].length > 0 && (
+                                  {flagGroupsLeft(currentLineFlags[index], line.localId, index) > 0 && (
                                     <span className="text-destructive">
-                                      {
-                                        groupPurchaseOcrFlags(
-                                          currentLineFlags[index],
-                                          index,
-                                        ).length
-                                      }{" "}
-                                      {groupPurchaseOcrFlags(
-                                        currentLineFlags[index],
-                                        index,
-                                      ).length === 1
+                                      {flagGroupsLeft(currentLineFlags[index], line.localId, index)}{" "}
+                                      {flagGroupsLeft(currentLineFlags[index], line.localId, index) === 1
                                         ? "check"
                                         : "checks"}
                                     </span>
@@ -5284,10 +5056,10 @@ function PurchaseInvoiceEditor({
                                   </strong>
                                 </span>
                               </span>
-                            </div>
+                            </summary>
                                                           <div className="space-y-3 px-4 pb-4">
                                 <AgreedTermHint term={agreedTerms.termFor(index)} line={line} />
-                                <PurchaseLearnedChips corrections={readLearnedCorrections(line.learnedCorrections)} label={`Line ${index + 1} learned corrections`} disabled={savedFormLocked || busy} onUndo={correction => undoLineLearning(line.localId, correction)} />
+                                <PurchaseLearnedChips corrections={readLearnedCorrections(line.learnedCorrections).filter(correction => !covered.learned.has(`${line.localId}:${correction.field}`))} label={`Line ${index + 1} learned corrections`} disabled={savedFormLocked || busy} onUndo={correction => undoLineLearning(line.localId, correction)} />
                                 {batchOpen && <label className="flex items-center gap-2 text-sm"><input data-purchase-local-controls type="checkbox" disabled={batchDisabled} checked={selectedRows.includes(line.localId)} onChange={event => selectBatchRows(event.target.checked ? [...currentSelectedRows, line.localId] : currentSelectedRows.filter(id => id !== line.localId))} />Select line {index + 1} for shared terms</label>}
                                 <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
 <Field id={`${line.localId}-product`} label="Product" value={line.productName} className="col-span-2" onChange={event => updateLine(line.localId, "productName", event.target.value)} />
@@ -5323,6 +5095,7 @@ function PurchaseInvoiceEditor({
                                   <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => removeLine(line.localId)} disabled={lines.length === 1} aria-label={`Remove line ${index + 1}`}><Trash2 className="h-4 w-4" />Remove line</Button>
                                 </details>
                               </div>
+                            </details>
 </section>
                         );
                       })}
@@ -5497,14 +5270,16 @@ function PurchaseInvoiceEditor({
                             }
                           />
                         </div>
-                        <p className="text-sm text-muted-foreground">
-                          Quantities count each line’s declared stock units,
-                          including free units, without multiplying by pack
-                          contents. Margin is a percentage of sales at each
-                          unit’s MRP before selling discounts: GST is excluded
-                          from sales and purchase cost; TCS and rounding are
-                          excluded. Missing MRP makes margin unknown.
-                        </p>
+                        <div className="flex justify-end">
+                          <PurchaseHelp label="Quantities and margin">
+                            Quantities count each line’s declared stock units,
+                            including free units, without multiplying by pack
+                            contents. Margin is a percentage of sales at each
+                            unit’s MRP before selling discounts: GST is excluded
+                            from sales and purchase cost; TCS and rounding are
+                            excluded. Missing MRP makes margin unknown.
+                          </PurchaseHelp>
+                        </div>
                         <ReportedAmountsEditor
                           id="invoice"
                           values={originalAmounts}
@@ -5762,12 +5537,7 @@ function ReportedAmountsEditor({
       <summary className="cursor-pointer text-sm font-medium">
         Amounts read from invoice
       </summary>
-      <p className="my-3 text-xs text-muted-foreground">
-        Check these amounts against the invoice and correct any reading errors.
-        Printed amounts stay unchanged when quantities, rates or taxes change.
-        Correct these fields only against the original invoice.
-      </p>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
         {fields.map(([key, label]) => (
           <Field
             key={key}
@@ -5871,59 +5641,6 @@ function SummaryValue({
       >
         {value}
       </p>
-    </div>
-  );
-}
-
-function Detail({
-  label,
-  value,
-  currencyValue,
-}: {
-  label: string;
-  value: unknown;
-  currencyValue?: boolean;
-}) {
-  const hasValue = value !== null && value !== undefined && value !== "";
-  const display =
-    currencyValue && hasValue
-      ? currency.format(numeric(value as string | number))
-      : fieldValue(value);
-  return (
-    <div>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="break-words font-medium">{display}</dd>
-    </div>
-  );
-}
-
-/**
- * @cc [owner:nareshshah139,label:product] invoice-name-correction-explicit
- * Typing or cancelling a name correction MUST leave the invoice untouched; applying a nonblank
- * name MUST change only that invoice line through the parent and MUST NOT rename a catalogue record.
- */
-function PurchaseLineNameCorrection({ lineNumber, name, disabled, onCorrect }: {
-  lineNumber: number;
-  name: string;
-  disabled: boolean;
-  onCorrect: (name: string) => Promise<void>;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(name);
-  if (!editing) return (
-    <Button type="button" variant="outline" size="sm" className="mb-3" disabled={disabled}
-      onClick={() => { setValue(name); setEditing(true); }}>Correct invoice name</Button>
-  );
-  return (
-    <div className="mb-4 space-y-2">
-      <Label htmlFor={`purchase-correct-name-${lineNumber}`}>Corrected name for line {lineNumber}</Label>
-      <p id={`purchase-correct-name-help-${lineNumber}`} className="text-sm text-muted-foreground">Correct the name read from this bill. Existing catalogue names stay unchanged.</p>
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Input data-purchase-local-controls id={`purchase-correct-name-${lineNumber}`} aria-describedby={`purchase-correct-name-help-${lineNumber}`}
-          value={value} disabled={disabled} onChange={event => setValue(event.target.value)} className="min-w-0 flex-1" />
-        <Button type="button" disabled={disabled || !value.trim()} onClick={() => { void onCorrect(value.trim()); setEditing(false); }}>Apply name</Button>
-        <Button type="button" variant="outline" disabled={disabled} onClick={() => setEditing(false)}>Cancel</Button>
-      </div>
     </div>
   );
 }

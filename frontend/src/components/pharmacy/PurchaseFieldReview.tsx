@@ -36,7 +36,7 @@ export function purchaseCheckInvalid(issue: PurchaseReviewIssue, values: Record<
     || (issue.field === 'packUnitType' && !stockUnitFor(value))
     || (issue.field === 'distributorGstin' && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(value || ''))
     || (issue.field === 'billType' && values.billType === 'CREDIT' && !values.dueDate)
-    || (!!issue.field && ['quantityPurchased', 'freeQuantity', 'purchaseRate', 'mrp'].includes(issue.field) && (!Number.isFinite(Number(value)) || Number(value) < 0))
+    || (!!issue.field && ['quantityPurchased', 'freeQuantity', 'purchaseRate', 'mrp', 'netPayable'].includes(issue.field) && (!Number.isFinite(Number(value)) || Number(value) < 0))
     || (!!issue.field && ['quantityPurchased', 'freeQuantity'].includes(issue.field) && !Number.isInteger(Number(value)));
 }
 

@@ -49,7 +49,7 @@ describe('Purchase identity and access', () => {
     const second = first.items.map(row => ({ ...row }));
     (second[19] as any)[field] = field === 'packSize' ? '50ML' : 'DIFFERENT';
     const checked = verifyPurchaseRead(first, { ...first, complete: true, items: second });
-    expect(checked.items[19].ocrFlags).toContain(`independent_read_disagrees_${field}`);
+    expect(checked.items[19].ocrFlags).toContain(`independent_read_disagrees_${field}=${encodeURIComponent((second[19] as any)[field])}`);
     expect(checked.items[19][field]).toBe((first.items[19] as any)[field]);
   });
 
@@ -106,7 +106,7 @@ describe('Purchase identity and access', () => {
     const second = rows.map(row => ({ ...row }));
     second[0].productName = 'Sample Cream 10%';
     const checked = verifyPurchaseRead(first, { ...first, complete: true, items: second });
-    expect(checked.items[0].ocrFlags).toContain('independent_read_disagrees_productName');
+    expect(checked.items[0].ocrFlags).toContain('independent_read_disagrees_productName=Sample%20Cream%2010%25');
   });
 
   it('blocks a second read that disagrees on GSTIN or batch without silently selecting a value', () => {
@@ -114,8 +114,59 @@ describe('Purchase identity and access', () => {
     const first = { distributorGstin:'36AAICV6118K1ZV', invoiceNumber:'SB-26-110614', invoiceDate:'2026-08-12', netPayable:1698, items:[item] };
     const checked = verifyPurchaseRead(first, { ...first, distributorGstin:'36AAICV6118K1ZY', complete:true, items:[{ ...item, batchNumber:'AT-240426' }] });
     expect(checked.distributorGstin).toBe(first.distributorGstin);
-    expect(checked.ocrFlags).toContain('independent_read_disagrees_distributorGstin');
-    expect(checked.items[0].ocrFlags).toContain('independent_read_disagrees_batchNumber');
+    expect(checked.ocrFlags).toContain('independent_read_disagrees_distributorGstin=36AAICV6118K1ZY');
+    expect(checked.items[0].ocrFlags).toContain('independent_read_disagrees_batchNumber=AT-240426');
+  });
+
+  describe('the other read\'s value on a disagreement flag', () => {
+    const item = { productName: 'Cream', hsnCode: '3304', packSize: '50GM', batchNumber: 'B12A45', expiryMonth: 3, expiryYear: 2029, quantityPurchased: 10, freeQuantity: 0, mrp: 101.33, purchaseRate: 77.21 };
+    const first = { distributorGstin: '36AAICV6118K1ZV', invoiceNumber: 'SB-26-1', invoiceDate: '2026-08-12', netPayable: 1698, items: [item] };
+    const check = (second: Record<string, unknown>, secondItem: Record<string, unknown> = {}) =>
+      verifyPurchaseRead(first, { ...first, ...second, complete: true, items: [{ ...item, ...secondItem }] });
+
+    it.each([
+      ['distributorGstin', { distributorGstin: '36AAICV6118K1ZY' }, '36AAICV6118K1ZY'],
+      ['invoiceNumber', { invoiceNumber: 'SB-26-2' }, 'SB-26-2'],
+      ['invoiceDate', { invoiceDate: '2026-08-13' }, '2026-08-13'],
+      ['netPayable', { netPayable: 1698.5 }, '1698.5'],
+    ])('carries the second read\'s %s on the header flag', (field, second, value) => {
+      expect(check(second).ocrFlags).toEqual([`independent_read_disagrees_${field}=${value}`]);
+    });
+
+    it.each([
+      ['productName', 'Cream Plus', 'Cream%20Plus'], ['hsnCode', '3305', '3305'], ['packSize', '100GM', '100GM'], ['batchNumber', 'B12A46', 'B12A46'],
+      ['expiryMonth', 4, '4'], ['expiryYear', 2030, '2030'], ['quantityPurchased', 12, '12'], ['freeQuantity', 2, '2'], ['mrp', 110.5, '110.5'], ['purchaseRate', 80, '80'],
+    ])('carries the second read\'s %s on the line flag', (field, other, value) => {
+      expect(check({}, { [field]: other }).items[0].ocrFlags).toEqual([`independent_read_disagrees_${field}=${value}`]);
+    });
+
+    it('encodes separators so a flag list survives being joined and split on commas', () => {
+      const flags = check({}, { batchNumber: 'B1,2 3=4&5' }).items[0].ocrFlags;
+      expect(flags).toEqual(['independent_read_disagrees_batchNumber=B1%2C2%203%3D4%265']);
+      expect(flags.join(', ').split(',').map((flag: string) => flag.trim())).toEqual(flags);
+    });
+
+    it.each([[undefined], [null], [''], ['  '], ['x'.repeat(121)], [{}], [Number.NaN]])('leaves the flag plain when the second read has no usable value %j', value => {
+      expect(check({}, { batchNumber: value }).items[0].ocrFlags).toEqual(['independent_read_disagrees_batchNumber']);
+    });
+
+    it('leaves the row count, completeness and unavailable flags without a value', () => {
+      const checked = verifyPurchaseRead(first, { ...first, complete: false, items: [] });
+      expect(checked.ocrFlags).toEqual(expect.arrayContaining(['document_completeness_unconfirmed', 'independent_read_disagrees_row_count']));
+      expect(checked.ocrFlags.filter((flag: string) => flag.includes('='))).toEqual([]);
+    });
+
+    it('offers no row value when the reads have different row counts, since rows may not line up', () => {
+      const rows = [item, { ...item, batchNumber: 'B2' }, { ...item, batchNumber: 'C3' }];
+      const checked = verifyPurchaseRead({ ...first, items: rows }, { ...first, complete: true, items: [rows[0], rows[2]] });
+      expect(checked.items[1].ocrFlags).toEqual(['independent_read_disagrees_batchNumber']);
+      expect(checked.items.flatMap((row: { ocrFlags: string[] }) => row.ocrFlags).filter((flag: string) => flag.includes('='))).toEqual([]);
+    });
+
+    it('does not carry a value when the two reads agree', () => {
+      expect(check({}).ocrFlags).toEqual([]);
+      expect(check({}).items[0].ocrFlags).toEqual([]);
+    });
   });
 
   it('requires a complete page set and explicit quantities in the independent read', () => {

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { PurchaseReviewSummary } from "@/components/pharmacy/PurchaseReviewSummary";
+import { PurchaseReviewSummary, reviewLeftLabel } from "@/components/pharmacy/PurchaseReviewSummary";
 const props = {
   hasContent: true,
   saved: false,
@@ -28,12 +28,19 @@ it.each([0.01, -0.01, 0.04, -0.04, 1, -1])(
     const status = screen.getByText(/within ₹1.00 tolerance/);
     expect(status.closest("[data-review-state]")).toHaveAttribute("data-review-state", "neutral");
     expect(status).toHaveTextContent(new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(difference));
-    expect(screen.getByText("You can proceed with review. Other checks still apply.")).toBeVisible();
+    expect(screen.queryByText(/You can proceed/)).not.toBeInTheDocument();
     expect(screen.getByText("2 checks left")).toBeVisible();
     expect(screen.queryByText("Totals match")).not.toBeInTheDocument();
     expect(screen.queryByText(/Verified|Add stock complete/)).not.toBeInTheDocument();
   },
 );
+it.each([
+  [0, 0, ""], [1, 0, "1 fix to apply"], [3, 0, "3 fixes to apply"], [0, 1, "1 check left"], [0, 4, "4 checks left"], [2, 1, "2 fixes to apply · 1 check left"],
+])("says %s fixes and %s checks as one line: %j", (fixes, checks, label) => {
+  expect(reviewLeftLabel(fixes, checks)).toBe(label);
+  render(<PurchaseReviewSummary {...props} fixes={fixes} checks={checks} />);
+  expect(screen.getByRole("link", { name: label || "Compare every item with the bill" })).toBeVisible();
+});
 it.each([1.01, -1.01])("requires correction above the tolerance in either direction (%s)", (difference) => {
   render(<PurchaseReviewSummary {...props} calculated={5520 + difference} printed={5520} />);
   expect(screen.getByText(/check amounts/).closest("[data-review-state]")).toHaveAttribute("data-review-state", "error");

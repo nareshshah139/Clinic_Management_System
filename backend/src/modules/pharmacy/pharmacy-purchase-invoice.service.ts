@@ -1,8 +1,8 @@
 import { PurchaseImportRecovery, PurchaseImportFence, claimPurchaseImport, bindPurchaseImport, preparePurchaseWrite } from './purchase-import-recovery';
-import { checkedProductQuery, matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, searchPackKey } from '../../shared/search/product-search';
+import { checkedProductQuery, matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, partialProductMatch, searchPackKey } from '../../shared/search/product-search';
 import { autocompleteDrugCatalog, findDrugSearchCandidates, loadReviewedProductAliases, searchableDrug, DrugSearchCandidate } from '../../shared/search/drug-search';
 import { recentViewer } from '../../shared/search/recent-views';
-import { hasPurchaseNameEvidence, purchaseFormsConflict, purchaseFormsShared, purchaseMatchMismatches } from './purchase-match-safety';
+import { hasPurchaseNameEvidence, identityWords, purchaseFormsConflict, purchaseFormsShared, purchaseMatchMismatches } from './purchase-match-safety';
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
@@ -106,6 +106,8 @@ type MasterMatchDrug = {
   strength?: string | null;
 };
 
+const PURCHASE_SUPPLIER = { id: true, name: true, gstNumber: true, creditDays: true, updatedAt: true } as const;
+
 @Injectable()
 export class PharmacyPurchaseInvoiceService {
   /**
@@ -152,7 +154,7 @@ export class PharmacyPurchaseInvoiceService {
    */
   async purchaseSuppliers(branchId: string) {
     return this.prisma.supplier.findMany({ where: { branchId, isActive: true },
-      select: { id: true, name: true, gstNumber: true, updatedAt: true }, orderBy: { name: 'asc' } });
+      select: PURCHASE_SUPPLIER, orderBy: { name: 'asc' } });
   }
 
   /**
@@ -177,8 +179,7 @@ export class PharmacyPurchaseInvoiceService {
     }
     return this.prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`purchase-supplier:${branchId}`}))`;
-      const supplier = await tx.supplier.findFirst({ where: { id, branchId, isActive: true },
-        select: { id: true, name: true, gstNumber: true, updatedAt: true } });
+      const supplier = await tx.supplier.findFirst({ where: { id, branchId, isActive: true }, select: PURCHASE_SUPPLIER });
       if (!supplier) throw new NotFoundException('Active supplier not found in this branch.');
       if (supplier.gstNumber === gstNumber) return supplier;
       if (supplier.updatedAt.getTime() !== expectedAt.getTime() || (supplier.gstNumber || '') !== dto.expectedGstNumber) {
@@ -198,7 +199,7 @@ export class PharmacyPurchaseInvoiceService {
         oldValues: JSON.stringify({ branchId, name: supplier.name, gstNumber: supplier.gstNumber }),
         newValues: JSON.stringify({ branchId, name: supplier.name, gstNumber, reason, verified: true }),
       } });
-      return tx.supplier.findFirstOrThrow({ where: { id, branchId }, select: { id: true, name: true, gstNumber: true, updatedAt: true } });
+      return tx.supplier.findFirstOrThrow({ where: { id, branchId }, select: PURCHASE_SUPPLIER });
     });
   }
 
@@ -219,19 +220,18 @@ export class PharmacyPurchaseInvoiceService {
       // reuse the supplier rather than creating ambiguous duplicate matches.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`purchase-supplier:${branchId}`}))`;
       const suppliers = await tx.supplier.findMany({ where: { branchId },
-        select: { id: true, name: true, gstNumber: true, isActive: true, updatedAt: true } });
+        select: { ...PURCHASE_SUPPLIER, isActive: true } });
       const related = suppliers.filter(supplier => normalizedIdentity(supplier.name) === normalizedIdentity(name) ||
         supplier.gstNumber?.trim().toUpperCase() === gstNumber);
       const exact = related.filter(supplier => supplier.isActive && normalizedIdentity(supplier.name) === normalizedIdentity(name) &&
         supplier.gstNumber?.trim().toUpperCase() === gstNumber);
       if (exact.length === 1) {
-        const { id, name, gstNumber, updatedAt } = exact[0];
-        return { id, name, gstNumber, updatedAt };
+        const { id, name, gstNumber, creditDays, updatedAt } = exact[0];
+        return { id, name, gstNumber, creditDays, updatedAt };
       }
       if (related.length) throw new ConflictException(
         'A supplier with this name or GSTIN already exists. Select the matching active supplier here, or ask a supplier administrator to correct or reactivate its record. You can still verify this invoice through manual review.');
-      return tx.supplier.create({ data: { branchId, name, gstNumber, isActive: true },
-        select: { id: true, name: true, gstNumber: true, updatedAt: true } });
+      return tx.supplier.create({ data: { branchId, name, gstNumber, isActive: true }, select: PURCHASE_SUPPLIER });
     });
   }
 
@@ -810,7 +810,7 @@ export class PharmacyPurchaseInvoiceService {
    */
   async searchMasterProducts(q: string, branchId: string, userId?: string) {
     if (!checkedProductQuery(q).trim()) return [];
-    return (await autocompleteDrugCatalog(this.prisma, { q, mode: 'name', limit: 10 }, branchId, recentViewer(userId, branchId))).map(drug => this.masterDrugSummary(drug));
+    return (await autocompleteDrugCatalog(this.prisma, { q, mode: 'name', limit: 10, partial: true }, branchId, recentViewer(userId, branchId))).map(drug => ({ ...this.masterDrugSummary(drug), closestOnly: drug.searchMatch?.kind === 'nearest' }));
   }
 
   async suggestMasterMatches(
@@ -2394,8 +2394,11 @@ export class PharmacyPurchaseInvoiceService {
    * alone MUST produce no candidates, regardless of manufacturer, price or combined score.
    */
   private rankMasterMatchCandidates(item: CreatePharmacyPurchaseInvoiceItemDto, candidates: DrugSearchCandidate[], chosen?: Map<string, number>) {
-    const scored = candidates.map(drug => this.scoreMasterCandidate(item, drug, chosen?.get(drug.id) || 0))
+    const strict = candidates.map(drug => this.scoreMasterCandidate(item, drug, chosen?.get(drug.id) || 0))
       .filter((c): c is NonNullable<typeof c> => !!c && c.score >= 35);
+    // A bill line always gets its closest saved products, so the reviewer picks instead of searching.
+    const scored = strict.length ? strict : candidates.map(drug => this.scorePartialMasterCandidate(item, drug))
+      .filter((c): c is NonNullable<typeof c> => !!c);
     const packDiffers = (c: typeof scored[number]) => c.sameName && c.differences.some(difference => difference.startsWith('Pack:'));
     const makerDiffers = (c: typeof scored[number]) => c.differences.some(difference => difference.startsWith('Maker:'));
     const fitting = scored.filter(c => c.sameName && !packDiffers(c));
@@ -2423,6 +2426,21 @@ export class PharmacyPurchaseInvoiceService {
     if (pack && pack===candidatePack) reasons.push('pack size match');
     if (chosen) reasons.push(`chosen ${chosen}× for this supplier`);
     return { drug:this.masterDrugSummary(drug), score, confidence:score>=85?'HIGH':score>=65?'MEDIUM':'LOW', reasons, searchMatch:name, mismatches, sameName, differences: sameName ? sameNameDifferences(item, drug) : [] };
+  }
+
+  private scorePartialMasterCandidate(item: CreatePharmacyPurchaseInvoiceItemDto, drug: DrugSearchCandidate) {
+    if (purchaseFormsConflict(item.productName, drug)) return null;
+    const mismatches = purchaseMatchMismatches(item, drug);
+    if (mismatches.includes('Product kinds differ')) return null;
+    const pack = searchPackKey(item.packSize || ''), candidatePack = searchPackKey(drug.packSizeLabel || '');
+    if (pack && candidatePack && pack !== candidatePack) return null;
+    // Only distinguishing words count, so a line reading just "Cream" or "50 ml" still suggests nothing.
+    const name = partialProductMatch(identityWords(ocrProductSearchQuery(item.productName).query), { names: [identityWords(drug.name)], aliases: drug.aliases.map(identityWords) }, 'name');
+    if (!name) return null;
+    // Below the 65 that recommends a match, so a partial name is always the reviewer's pick.
+    const score = this.money(Math.min(60, name.quality * 64 + (item.manufacturer && drug.manufacturerName && matchProductSearch(item.manufacturer, { names: [drug.manufacturerName] }, 'name') ? 10 : 0)));
+    return { drug: this.masterDrugSummary(drug), score, confidence: 'LOW' as const, reasons: ['part of the name matches', ...name.corrections],
+      searchMatch: name, mismatches, sameName: false, differences: [] as string[] };
   }
 
   private masterLineSummary(item: CreatePharmacyPurchaseInvoiceItemDto) {

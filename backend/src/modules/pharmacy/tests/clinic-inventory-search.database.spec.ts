@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { localDatabase } from '../../../shared/testing/local-database';
 import { searchClinicInventory } from '../pharmacy-stock-identity';
 import { seedClinicInventory } from './clinic-inventory-search.fixture';
+import { autocompleteDrugCatalog } from '../../../shared/search/drug-search';
 
 const databaseTests = process.env.QUEUE_COVERAGE_TEST_DATABASE_URL ? describe : describe.skip;
 
@@ -288,22 +289,16 @@ databaseTests('Clinic inventory search over a realistic branch', () => {
     ]],
     ['pan d', [
       'Cap. Pan D | c85hsopefl8ayut5fbe3s0lhy | c3o38l4dcc15dpteiles90ltj | 84 | exact 9450',
-      'Tab. Pantocid 40 mg | c0ynmw2joi0ikee3d68cg9j79 | - | 9 | words 6090',
-      'Tab. Pantocid 40 mg | cg9oevib3t6gvbvruxf8q2zej | - | 42 | words 6090',
-      'Tab. Pantocid 40 mg | cngpaycsv0cbu5clgpz05lu5r | - | 55 | words 6090',
-      'Cream Tandexvi 2% | cfmy57eao7f3x1kg22gyevm85 | c7vtx29e30zve71d6g901zn1i | 166 | words 6070',
-      'Tab. Calzo | c0desjxepwkr1bd1zmrkjtmq4 | cb0d85fr470ij46cr7j7b0v6y | 80 | words 6050',
       'Tab. Pan 40 mg | c5t2af6vxb72tgepu9u2b67om | c7khu9pymjc8k7nsrzbb2zohw | 165 | words 6045',
+      'Tab. Pantocid 40 mg | c0ynmw2joi0ikee3d68cg9j79 | - | 9 | words 6045',
       'Cap. Olabi | c2askvb6gec1hqy2otc0sh9nr | ccgi26zchgh8l1n9jy2nykxrv | 114 | words 6025',
       'Cap. Zomexlen | cadd6dj73ib6i2ywmxtnrb19a | c0e5irtcppya5dc1d0al0dyft | 56 | words 6025',
       'Cream Corvel | c33l2x1ds3vnvh3n26lema5r7 | cnvfskgflg7rnhn5z0h3ibbof | 249 | words 6025',
+      'Cream Tandexvi 2% | cfmy57eao7f3x1kg22gyevm85 | c7vtx29e30zve71d6g901zn1i | 166 | words 6025',
       'Lotion Cipcaltor 1% | c19olmfg7xpzb4gxe4mflwj4k | cmvt83m4kuxzaxsx0dnibchmh | 77 | words 6025',
-      'Lotion Nixlenter | cb0v0l84q0txinva3txih8fg2 | cwmrh1bokcf761gs24p3jkd7n | 180 | words 6025',
       'Oint. Velmex 2% | c1d5y5i1l6x6gz8bpeauwo8co | c7ok8lkym142wi49rir79fxhy | 59 | words 6025',
-      'Syp. Ciptorcor 100 mg | c4azgticb5aqqx2c54x1ffj52 | cnr058hepvmzdlptmw5f1t5jp | 156 | words 6025',
       'Tab. Bicorola 650 mg | cvb1rr8blcrx0dq50m89egfki | cbkxd8kazqytob0bqkbumz20l | 44 | words 6025',
-      'Tab. Corstanix | cufgtv9kf36txnpuadbdtfhhp | cvtec9aa15lza38cikx6qtdzb | 80 | words 6025',
-      'Tab. Losta | cejdl0iqgo41l4bbtufwv328y | c86q2ek5y4cks05zj8xps9ri5 | 90 | words 6025',
+      'Tab. Calzo | c0desjxepwkr1bd1zmrkjtmq4 | cb0d85fr470ij46cr7j7b0v6y | 80 | words 6025',
       'Tab. Staola 500 mg | c2p9kaywnmek6n8cakaqpjei6 | cihewigf68zkx48scqxhs58oe | 90 | words 6025',
       'Tab. Zogen 250 mg | c68mp7pjz5s2xn7okqm44ufkx | ccsx7r6dgarnkzd6vb5cvz33s | 96 | words 6025',
     ]],
@@ -488,5 +483,27 @@ databaseTests('Clinic inventory search over a realistic branch', () => {
   ])('%s', async (query, expected) => {
     const rows = await searchClinicInventory(db, query, 'clinic', 30);
     expect(rows.map((row: any) => `${row.name} | ${row.inventoryItemId} | ${row.id ?? '-'} | ${row.totalStock} | ${row.searchMatch.kind} ${row.searchMatch.score}`)).toEqual(expected);
+  });
+
+  it('lists the closest product names for purchase lookup only when nothing matches, and says so', async () => {
+    const lookup = (q: string, partial?: boolean) => autocompleteDrugCatalog(db, { q, mode: 'name', limit: 5, partial }, 'clinic');
+    const dolo = await lookup('DOLO-650 TAB 15S', true);
+    expect(dolo[0].name).toBe('Dolo 650mg Tablet');
+    expect(dolo.map((row) => row.searchMatch.kind)).not.toContain('nearest');
+    const nonsense = await lookup('zzzzqq', true);
+    expect(nonsense.length).toBeGreaterThan(0);
+    expect(nonsense.every((row) => row.searchMatch.kind === 'nearest')).toBe(true);
+    expect(await lookup('zzzzqq')).toEqual([]);
+  });
+
+  it('keeps a strict purchase match ahead of a partial one the user viewed recently', async () => {
+    const drug = (id: string, name: string) => db.drug.create({ data: { id, branchId: 'clinic', name, price: 10, manufacturerName: 'Synthetic', packSizeLabel: '10 tablets' } });
+    await drug('zentrova-strict', 'Zentrova Gentle 50 Tablet');
+    await drug('zentrova-partial', 'Zentrova 50');
+    await db.recentProductView.create({ data: { userId: 'buyer', branchId: 'clinic', productId: 'zentrova-partial' } });
+    const rows = await autocompleteDrugCatalog(db, { q: 'Zentrova Gentl 50', mode: 'name', limit: 1, partial: true }, 'clinic', { userId: 'buyer', branchId: 'clinic' });
+    expect(rows.map((row) => [row.id, row.searchMatch.kind])).toEqual([['zentrova-strict', 'words']]);
+    const both = await autocompleteDrugCatalog(db, { q: 'Zentrova Gentl 50', mode: 'name', limit: 5, partial: true }, 'clinic', { userId: 'buyer', branchId: 'clinic' });
+    expect(both.map((row) => [row.id, row.searchMatch.kind])).toEqual([['zentrova-strict', 'words'], ['zentrova-partial', 'partial']]);
   });
 });

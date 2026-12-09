@@ -1,11 +1,11 @@
-import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, productStrengthConflict, searchPackKey } from '../../shared/search/product-search';
+import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, productStrengthConflict, productVariantConflict, searchPackKey } from '../../shared/search/product-search';
 import { purchaseNameKey } from './purchase-invoice-identity';
 import { purchaseProductKind } from './purchase-product-catalog';
 
 type PurchaseLineIdentity = { productName: string; packSize?: string; packUnitType?: string; productKind?: string };
 type SavedProductIdentity = { name: string; packSizeLabel?: string | null; type?: string | null; strength?: string | null; aliases?: string[] };
 const genericNameWords = new Set('tablet capsule cream ointment gel lotion solution syrup suspension injection drops powder soap wash oil spray foam shampoo serum moisturizer moisturiser of pack strip tube bottle box kit vial ampoule piece ml g mg mcg iu w v'.split(' '));
-const identityWords = (value: string) => normalizeProductSearch(value).split(' ').filter(token => /\p{L}/u.test(token) && !genericNameWords.has(token)).join(' ');
+export const identityWords = (value: string) => normalizeProductSearch(value).split(' ').filter(token => /\p{L}/u.test(token) && !genericNameWords.has(token)).join(' ');
 
 /**
  * @cc [owner:nareshshah139,label:product] purchase-name-evidence-required
@@ -31,6 +31,7 @@ export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: Sav
   // The same name, or the same words once case, punctuation and tab/tablet-style synonyms are ignored.
   const namesDiffer = purchaseNameKey(query) !== purchaseNameKey(product.name) && normalizeProductSearch(query) !== normalizeProductSearch(product.name);
   if (namesDiffer) reasons.push('Product names differ');
+  if (namesDiffer && productVariantConflict(query, [product.name])) reasons.push('Product variants differ');
   if (namesDiffer && line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
   // searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
   const withZero = (value: string) => value.normalize('NFKC').replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');

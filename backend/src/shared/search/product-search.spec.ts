@@ -3,6 +3,8 @@ import {
   matchProductSearch as match,
   ocrProductSearchQuery,
   productEditDistance,
+  productStrengthConflict,
+  productVariantConflict,
   searchPackKey,
 } from './product-search';
 
@@ -171,5 +173,52 @@ describe('shared product matching', () => {
     expect(
       match('Tyrodin ESR Tab.', { names: ['Tyrodin FSR Tablet'] }),
     ).toBeNull();
+  });
+  it('finds a partial match for noisy bill names only when asked, ranked below every strict match', () => {
+    const catalogue = [
+      { names: ['Cetaphil Gentle Skin Cleanser 125ml'] },
+      { names: ['Dolo 650 Tablet'] },
+      { names: ['Augmentin 625 Duo Tablet'] },
+      { names: ['Brufen 400 Tablet'] },
+    ];
+    const best = (q: string) =>
+      catalogue
+        .map((p) => ({ p, m: match(q, p, 'name', { partial: true }) }))
+        .filter((r) => r.m)
+        .sort((a, b) => b.m!.score - a.m!.score)[0]?.p.names[0];
+    expect(match('CETAPHIL GNTL SKN CLNSR 125ML 1S', catalogue[0], 'name')).toBeNull();
+    expect(best('CETAPHIL GNTL SKN CLNSR 125ML 1S')).toBe('Cetaphil Gentle Skin Cleanser 125ml');
+    expect(best('DOLO-650 TAB 15S')).toBe('Dolo 650 Tablet');
+    expect(best('AUGMNTIN DUO 625MG TABS 10S')).toBe('Augmentin 625 Duo Tablet');
+    const dolo = match('DOLO 650 TAB 15S', catalogue[1], 'name', { partial: true })!;
+    expect(dolo.kind).toBe('partial');
+    expect(dolo.corrections).toEqual(['not on product: 15 s']);
+    expect(dolo.score).toBeLessThan(match('dolo', catalogue[1], 'name')!.score);
+    expect(dolo.score).toBeLessThan(match('dloo', catalogue[1], 'name')!.score);
+    expect(match('XYZ 15S', catalogue[1], 'name', { partial: true })).toBeNull();
+    const partial = (q: string, names: string[], strength?: string) => match(q, { names, strength }, 'name', { partial: true });
+    expect(partial('Augmentin 625mg', ['Augmentin 375mg Tablet'])).toBeNull();
+    expect(partial('DOLO 650 TAB', ['Dolo 500 Tablet'])).toBeNull();
+    expect(partial('BETNOVATE N CREAM', ['Betnovate C Cream'])).toBeNull();
+    expect(partial('CANDID B CREAM 15G', ['Candid Cream'])).toBeNull();
+    expect(partial('CANDID CREAM 15G', ['Candid B Cream'])).toBeNull();
+    expect(partial('AUGMENTIN 625', ['Augmentin 625 Duo Tablet'])!.kind).toBe('prefix');
+    expect(productVariantConflict('AUGMENTIN 625', ['Augmentin 625 Duo Tablet'])).toBe(true);
+    expect(productVariantConflict('BETNOVATE CREAM', ['Betnovate C Cream'])).toBe(true);
+    expect(productVariantConflict('BETNOVATE N CREAM', ['Betnovate C Cream'])).toBe(true);
+    expect(productVariantConflict('DOLO-650 TAB 15S', ['Dolo 650 Tablet'])).toBe(false);
+    expect(productVariantConflict('AUGMNTIN DUO 625MG TABS 10S', ['Augmentin 625 Duo Tablet'])).toBe(false);
+    expect(match('betnovate n cream', { names: ['Betnovate C Cream'] }, 'name')).toBeNull();
+    expect(match('betnovate c', { names: ['Betnovate C Cream'] }, 'name')).not.toBeNull();
+    expect(match('pan d', { names: ['Pan D Capsule'] }, 'name')).not.toBeNull();
+    expect(partial('HIMALAYA BABY LOTION', ['Johnsons Baby Lotion'])).toBeNull();
+    expect(partial('AMOX 500 CAP', ['Ambroxol 30mg Syrup'])).toBeNull();
+    expect(partial('PAN-40 TAB 15S', ['Pan 20 Tablet'])).toBeNull();
+    expect(partial('PAN-40 TAB 15S', ['Pan 40 Tablet'])!.kind).toBe('partial');
+    expect(productStrengthConflict('DOLO-650 TAB 15S', { names: ['Dolo 650 Tablet'], strength: '650mg' })).toBe(false);
+    expect(productStrengthConflict('DOLO 500 TAB 15S', { names: ['Dolo 650 Tablet'], strength: '650mg' })).toBe(true);
+    const long = Array.from({ length: 23 }, (_, i) => `word${i}`).join(' ');
+    expect(partial(`dolo ${long} zzzz`, [`Dolo ${long}`])!.score).toBeLessThan(4000);
+    expect(match('650 tablet', catalogue[1], 'name', { partial: true })).not.toBeNull();
   });
 });

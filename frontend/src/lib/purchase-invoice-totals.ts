@@ -1,6 +1,12 @@
 type Fields = Record<string, unknown>;
 export const reportedLineAmounts = { taxableAmount: 'Taxable', gstAmount: 'GST', lineTotal: 'Line total' };
 export const reportedHeaderAmounts = { grossAmount: 'Gross', taxableAmount: 'Taxable', totalCgst: 'CGST', totalSgst: 'SGST', totalIgst: 'IGST', totalGst: 'GST total', netPayable: 'Net payable' };
+export type ReportedAmountKey = keyof typeof reportedHeaderAmounts;
+
+export function headerReviewValues<T extends Record<string, unknown>>(header: T, printed: Fields | null) {
+  const net = printed?.netPayable;
+  return { ...header, printedAmounts: JSON.stringify(printed), netPayable: net === undefined || net === null ? '' : String(net) } as Record<string, string>;
+}
 export function reportedAmountErrors(original: Fields | null): string[] {
   if (!original) return [];
   const check = (values: Fields, labels: Fields, prefix: string) => Object.entries(labels).flatMap(([key, label]) => {

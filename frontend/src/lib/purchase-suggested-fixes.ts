@@ -1,0 +1,514 @@
+import type { CatalogueRow } from './purchase-invoice-catalogue';
+import { purchaseReviewIssue } from './purchase-invoice-review';
+import type { HeaderField, HeaderForm, LineField, LineForm, MasterCandidate, MasterMatch } from './purchase-invoice-types';
+import type { ReportedAmountKey } from './purchase-invoice-totals';
+import { HEADER_SOURCE_IDS, LINE_SOURCE_IDS } from './purchase-invoice-source';
+import { gstinFormatOk, gstinLookAlike, gstinOf, gstinValid } from './gstin';
+import { STOCK_UNITS, stockUnitFor } from './stock-unit';
+import { isLearnedFlag, learnedFormKey, readLearnedCorrections, type LearnedCorrection } from './purchase-learning';
+
+export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'credit' | 'cash';
+
+export type FixPatch =
+  | { target: 'header'; values: Partial<Record<HeaderField, string>> }
+  | { target: 'line'; localId: string; values: Partial<Record<LineField, string>> }
+  | { target: 'lines'; values: Record<string, Partial<Record<LineField, string>>> }
+  | { target: 'amounts'; values: Partial<Record<ReportedAmountKey, string>> }
+  | { target: 'product'; lineIndex: number; match: MasterMatch; candidate: MasterCandidate }
+  | { target: 'new-supplier'; name: string; gstNumber: string }
+  | { target: 'undo-learning'; scope: string; correction: LearnedCorrection };
+
+export type FixChoice = { source: FixSource; text: string; patch: FixPatch | null };
+
+export type SuggestedFix = {
+  id: string;
+  where: string;
+  what: string;
+  choices: readonly FixChoice[];
+  preselect: number | null;
+  notes: readonly string[];
+  check?: { scope: 'header' | string; field: string };
+  covers?: readonly string[];
+  target?: string;
+};
+
+export type SavedSupplier = { id: string; name: string; gstNumber: string | null; creditDays?: number | null };
+
+export type SuggestedFixInput = {
+  header: HeaderForm;
+  headerFlags: readonly string[];
+  headerLearned: readonly LearnedCorrection[];
+  lines: readonly { line: LineForm; flags: readonly string[] }[];
+  printedAmounts: Record<string, unknown> | null;
+  totals: { taxableAmount: number; totalGst: number; tcsAmount: number; rounding: number };
+  catalogue: readonly CatalogueRow[];
+  masterMatches: readonly MasterMatch[];
+  matchedLines: ReadonlySet<number>;
+  suppliers: readonly SavedSupplier[] | null;
+  canSaveSupplier: boolean;
+  today: string;
+};
+
+type ValueKind = 'text' | 'gstin' | 'date' | 'count' | 'amount' | 'month' | 'year';
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const SECOND_READ = /^(?:(?:AUTO|OCR):\s*)*(?:Line \d+:\s*)?independent_read_disagrees_([A-Za-z]+)(?:=([\w.!~*'()%-]*))?$/;
+const UNIT_HINTS: readonly [RegExp, string][] = [
+  [/\b(?:INJ|INJECTION|VIALS?|AMPS?|AMPOULES?)\b/, ''],
+  [/\b(?:TABS?|TABLETS?|CAPS?|CAPSULES?)\b|\b\d+\s*'?S\b/, 'Strip'],
+  [/\b(?:CREAM|GEL|OINT|OINTMENT|PASTE)\b/, 'Tube'],
+  [/\b(?:SERUM|SYRUP|SYP|LOTION|DROPS?|SUSP|SUSPENSION|SOLUTION|SHAMPOO|OIL|WASH|TONIC|LIQUID|SPRAY)\b|\d\s*ML\b/, 'Bottle'],
+  [/\b(?:SOAP|BAR)\b/, 'Piece'],
+];
+const PACKAGE_WORDS = new Map(STOCK_UNITS.filter(unit => !['BOXES', 'PACKS', 'PIECES'].includes(unit.stored))
+  .flatMap(({ stored, label }) => [[label.toUpperCase(), label], [stored, label]] as const));
+const EXPIRY_READS = ['expiryMonth', 'expiryYear'];
+const AMOUNT_READS = new Set(['quantityPurchased', 'purchaseRate']);
+const DEFAULT_CREDIT_DAYS = 30;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const HEADER_READS: Record<string, { field: HeaderField; what: string; kind: ValueKind }> = {
+  distributorGstin: { field: 'distributorGstin', what: 'Supplier GSTIN', kind: 'gstin' },
+  invoiceNumber: { field: 'invoiceNumber', what: 'Invoice number', kind: 'text' },
+  invoiceDate: { field: 'invoiceDate', what: 'Invoice date', kind: 'date' },
+};
+
+const LINE_READS: Record<string, { field: LineField; what: string; kind: ValueKind }> = {
+  productName: { field: 'productName', what: 'Product', kind: 'text' },
+  hsnCode: { field: 'hsnCode', what: 'HSN', kind: 'text' },
+  packSize: { field: 'packSize', what: 'Pack size', kind: 'text' },
+  batchNumber: { field: 'batchNumber', what: 'Batch', kind: 'text' },
+  expiryMonth: { field: 'expiryMonth', what: 'Expiry month', kind: 'month' },
+  expiryYear: { field: 'expiryYear', what: 'Expiry year', kind: 'year' },
+  quantityPurchased: { field: 'quantityPurchased', what: 'Quantity', kind: 'count' },
+  freeQuantity: { field: 'freeQuantity', what: 'Free quantity', kind: 'count' },
+  mrp: { field: 'mrp', what: 'MRP', kind: 'amount' },
+  purchaseRate: { field: 'purchaseRate', what: 'Rate', kind: 'amount' },
+};
+
+function inferredStockUnit(line: LineForm) {
+  const printed = new Set(line.packSize.toUpperCase().split(/[^A-Z]+/).flatMap(word => PACKAGE_WORDS.get(word) ?? []));
+  const text = `${line.productName} ${line.packSize}`.toUpperCase();
+  const hinted = new Set(UNIT_HINTS.filter(([pattern]) => pattern.test(text)).map(([, unit]) => unit));
+  const units = printed.size ? printed : hinted;
+  return units.size === 1 ? [...units][0] || undefined : undefined;
+}
+
+function addDays(iso: string, days: number) {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function lineSpan(indexes: readonly number[]) {
+  if (indexes.length === 1) return `Line ${indexes[0] + 1}`;
+  const contiguous = indexes.every((value, position) => !position || value === indexes[position - 1] + 1);
+  return contiguous ? `Lines ${indexes[0] + 1}–${indexes[indexes.length - 1] + 1}` : `Lines ${indexes.map(index => index + 1).join(', ')}`;
+}
+
+const identity = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+const round2 = (value: number) => Math.round(value * 100) / 100;
+const finite = (value: unknown) => {
+  if (value === null || value === undefined || value === '') return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+function decoded(value: string | undefined) {
+  if (value === undefined) return undefined;
+  try {
+    return decodeURIComponent(value).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function secondReads(flags: readonly string[]) {
+  const reads = new Map<string, { value?: string; flag: string }>();
+  for (const flag of flags) {
+    const parsed = SECOND_READ.exec(flag.trim());
+    if (!parsed) continue;
+    const value = decoded(parsed[2]);
+    const previous = reads.get(parsed[1]);
+    if (!previous || (value !== undefined && previous.value === undefined)) reads.set(parsed[1], { value, flag });
+  }
+  return reads;
+}
+
+function usable(kind: ValueKind, value: string): string | undefined {
+  const number = Number(value);
+  switch (kind) {
+    case 'gstin': return gstinFormatOk(gstinOf(value)) ? gstinOf(value) : undefined;
+    case 'date': return ISO_DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) ? value : undefined;
+    case 'count': return /^\d+$/.test(value) ? String(number) : undefined;
+    case 'amount': return value !== '' && Number.isFinite(number) && number >= 0 ? String(number) : undefined;
+    case 'month': return Number.isInteger(number) && number >= 1 && number <= 12 ? String(number) : undefined;
+    case 'year': return Number.isInteger(number) && number >= 2020 && number <= 2100 ? String(number) : undefined;
+    default: return value || undefined;
+  }
+}
+
+function sameValue(kind: ValueKind, a: string, b: string) {
+  if (['count', 'amount', 'month', 'year'].includes(kind)) return a.trim() !== '' && Number(a) === Number(b);
+  return kind === 'gstin' ? gstinOf(a) === gstinOf(b) : a.trim() === b.trim();
+}
+
+const shown = (value: string) => value.trim() || '(blank)';
+
+export function formatFixDate(iso: string) {
+  const [year, month, day] = iso.split('-').map(Number);
+  return `${day} ${MONTHS[month - 1] ?? ''} ${year}`;
+}
+
+const distance = (a: string, b: string) => {
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    previous = row;
+  }
+  return previous[b.length];
+};
+
+function nameSimilarity(a: string, b: string) {
+  const [x, y] = [identity(a), identity(b)];
+  if (!x || !y) return 0;
+  if (Math.min(x.length, y.length) >= 5 && (x.includes(y) || y.includes(x))) return 0.9;
+  return 1 - distance(x, y) / Math.max(x.length, y.length);
+}
+
+const SUPPLIER_NAME_THRESHOLD = 0.75;
+
+function supplierText(name: string, gstin: string) {
+  return `${name.trim() || '(no name)'} · ${gstin || 'no GSTIN'}`;
+}
+
+type Candidate = { supplier: SavedSupplier; sameGstin: boolean };
+
+function savedSupplierFor(name: string, gstin: string, suppliers: readonly SavedSupplier[]): Candidate | 'ambiguous' | null {
+  const byGstin = gstin ? suppliers.filter(supplier => gstinOf(supplier.gstNumber) === gstin) : [];
+  if (byGstin.length > 1) return 'ambiguous';
+  if (byGstin.length === 1) return { supplier: byGstin[0], sameGstin: true };
+  const byName = suppliers.filter(supplier => identity(supplier.name) === identity(name));
+  if (byName.length > 1) return 'ambiguous';
+  if (byName.length === 1) return { supplier: byName[0], sameGstin: false };
+  const ranked = suppliers.map(supplier => ({ supplier, score: nameSimilarity(name, supplier.name) })).filter(entry => entry.score >= SUPPLIER_NAME_THRESHOLD).sort((a, b) => b.score - a.score);
+  if (!ranked.length) return null;
+  if (ranked[1] && ranked[1].score === ranked[0].score) return 'ambiguous';
+  return { supplier: ranked[0].supplier, sameGstin: false };
+}
+
+const LEARNED_WHAT: Record<LearnedCorrection['field'], string> = { product: 'Product', manufacturer: 'Manufacturer', distributorName: 'Supplier' };
+const LEARNED_TARGET: Record<LearnedCorrection['field'], string> = { product: 'product', manufacturer: 'manufacturer', distributorName: 'distributor-name' };
+const PRODUCT_FIELDS: readonly LineField[] = ['productName', 'manufacturer', 'packSize', 'packUnitType'];
+const SUPPLIER_FIX = 'header:supplier';
+const NEW_SUPPLIER_FIX = 'header:new-supplier';
+
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-suggested-fix-safety
+ * A suggested fix MUST start picked only for a spelling-only product match, a learned product or supplier name at
+ * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, a round-off of at most Rs 1, the one GSTIN whose
+ * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
+ * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed). A supplier saved from the bill MUST
+ * carry the GSTIN its row shows. A second read, any amount, identity or stock change, and any other date MUST start
+ * unpicked. Applying fixes MUST NOT save the invoice for review or add stock.
+ */
+export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
+  const claimed = new Set<string>();
+  const claim = (...keys: string[]) => {
+    if (keys.some(key => claimed.has(key))) return false;
+    keys.forEach(key => claimed.add(key));
+    return true;
+  };
+  const header: SuggestedFix[] = [];
+  const perLine: SuggestedFix[][] = input.lines.map(() => []);
+  const { lines } = input;
+
+  for (const row of input.catalogue) {
+    const line = lines[row.lineIndex]?.line;
+    if (row.resolution.state !== 'missing' || input.matchedLines.has(row.lineIndex) || !line || line.localId !== row.localId) continue;
+    const match = input.masterMatches.find(entry => entry.lineIndex === row.lineIndex);
+    const candidate = match?.candidates[0];
+    if (!match || !candidate) continue;
+    claim(...PRODUCT_FIELDS.map(field => `${line.localId}:${field}`));
+    const maker = candidate.drug.manufacturerName || '';
+    const makerDiffers = !!line.manufacturer.trim() && !!maker && nameSimilarity(line.manufacturer, maker) < SUPPLIER_NAME_THRESHOLD;
+    const differences = [...new Set([...(candidate.mismatches || []), ...(candidate.differences || []), ...(makerDiffers ? [`Maker differs: ${line.manufacturer.trim()} on the bill, ${maker} saved`] : [])])];
+    const spellingOnly = differences.every(difference => difference === 'Product names differ');
+    const product = [candidate.drug.name, candidate.drug.packSizeLabel, candidate.drug.manufacturerName].filter(Boolean).join(' · ');
+    perLine[row.lineIndex].push({
+      id: `${line.localId}:product`, where: `Line ${row.lineIndex + 1}`, what: 'Product', notes: differences,
+      choices: [{ source: 'saved product', text: `${row.name} → ${product}`, patch: { target: 'product', lineIndex: row.lineIndex, match, candidate } }],
+      preselect: spellingOnly ? 0 : null, target: `purchase-product-search-${row.lineIndex + 1}`,
+    });
+  }
+
+  const learned = (scope: string, flags: readonly string[], corrections: readonly LearnedCorrection[], push: (fix: SuggestedFix) => void, where: string) => {
+    for (const correction of corrections) {
+      if (correction.tier === 'SUGGEST' || !flags.some(flag => isLearnedFlag(flag, correction.field))) continue;
+      const key = learnedFormKey(correction.field);
+      if (!claim(...[key, ...Object.keys(correction.restore)].map(field => `${scope}:${field}`))) continue;
+      const trusted = correction.field !== 'manufacturer' && ['APPLY', 'TRUSTED'].includes(correction.tier);
+      push({
+        id: `${scope}:${key}:learned`, where, what: LEARNED_WHAT[correction.field], notes: [], preselect: trusted ? 0 : null,
+        choices: [
+          { source: 'learned', text: shown(correction.to), patch: null },
+          { source: 'first read', text: shown(correction.from), patch: { target: 'undo-learning', scope, correction } },
+        ],
+        check: { scope, field: key },
+        target: scope === 'header' ? LEARNED_TARGET[correction.field] : `${scope}-${LEARNED_TARGET[correction.field]}`,
+      });
+    }
+  };
+  learned('header', input.headerFlags, input.headerLearned, fix => header.push(fix), 'Bill');
+  lines.forEach(({ line, flags }, index) =>
+    learned(line.localId, flags, readLearnedCorrections(line.learnedCorrections), fix => perLine[index].push(fix), `Line ${index + 1}`));
+
+  const headerReads = secondReads(input.headerFlags);
+  for (const [name, spec] of Object.entries(HEADER_READS)) {
+    const read = headerReads.get(name);
+    const other = read?.value === undefined ? undefined : usable(spec.kind, read.value);
+    const current = input.header[spec.field];
+    if (!read || other === undefined || sameValue(spec.kind, current, other) || claimed.has(`header:${spec.field}`)) continue;
+    const fix = { id: `header:${spec.field}`, where: 'Bill', what: spec.what, check: { scope: 'header', field: purchaseReviewIssue(read.flag).field || spec.field }, target: HEADER_SOURCE_IDS[spec.field] };
+    const [billValid, readValid] = spec.kind === 'gstin' ? [gstinValid(gstinOf(current)), gstinValid(other)] : [false, false];
+    if (billValid && !readValid) {
+      header.push({ ...fix, notes: [`Second read ${other} fails the GSTIN check`], preselect: 0, choices: [{ source: 'bill', text: shown(current), patch: null }] });
+      continue;
+    }
+    claim(`header:${spec.field}`);
+    header.push({
+      ...fix, notes: readValid && !billValid ? ['Bill value fails the GSTIN check'] : [], preselect: readValid && !billValid ? 1 : null,
+      choices: [
+        { source: 'bill', text: shown(current), patch: null },
+        { source: 'second read', text: other, patch: { target: 'header', values: { [spec.field]: other } } },
+      ],
+    });
+  }
+  const net = headerReads.get('netPayable');
+  const printedNet = input.printedAmounts?.netPayable;
+  const otherNet = net?.value === undefined ? undefined : usable('amount', net.value);
+  if (net && otherNet !== undefined && finite(printedNet) !== undefined && !sameValue('amount', String(printedNet), otherNet) && claim('header:netPayable')) {
+    header.push({
+      id: 'header:netPayable', where: 'Bill', what: 'Net payable', notes: [], preselect: null,
+      choices: [
+        { source: 'bill', text: shown(String(printedNet)), patch: null },
+        { source: 'second read', text: otherNet, patch: { target: 'amounts', values: { netPayable: otherNet } } },
+      ],
+      check: { scope: 'header', field: 'netPayable' }, target: 'invoice-reported-netPayable',
+    });
+  }
+  lines.forEach(({ line, flags }, index) => {
+    const reads = secondReads(flags);
+    for (const [name, spec] of Object.entries(LINE_READS)) {
+      if (EXPIRY_READS.includes(name)) continue;
+      const read = reads.get(name);
+      const other = read?.value === undefined ? undefined : usable(spec.kind, read.value);
+      const current = line[spec.field];
+      if (!read || other === undefined || sameValue(spec.kind, current, other) || !claim(`${line.localId}:${spec.field}`)) continue;
+      perLine[index].push({
+        id: `${line.localId}:${spec.field}`, where: `Line ${index + 1}`, what: spec.what, notes: [], preselect: null,
+        choices: [
+          { source: 'bill', text: shown(current), patch: null },
+          { source: 'second read', text: other, patch: { target: 'line', localId: line.localId, values: { [spec.field]: other } } },
+        ],
+        check: { scope: line.localId, field: purchaseReviewIssue(read.flag, index).field || spec.field }, target: `${line.localId}-${LINE_SOURCE_IDS[spec.field]}`,
+      });
+    }
+    const [month, year] = EXPIRY_READS.map(name => reads.get(name));
+    const otherMonth = month?.value === undefined ? undefined : usable('month', month.value);
+    const otherYear = year?.value === undefined ? undefined : usable('year', year.value);
+    if ((!month && !year) || (month && otherMonth === undefined) || (year && otherYear === undefined)) return;
+    const next = { expiryMonth: otherMonth ?? line.expiryMonth, expiryYear: otherYear ?? line.expiryYear };
+    if (sameValue('month', line.expiryMonth, next.expiryMonth) && sameValue('year', line.expiryYear, next.expiryYear)) return;
+    if (!claim(...EXPIRY_READS.map(field => `${line.localId}:${field}`))) return;
+    perLine[index].push({
+      id: `${line.localId}:expiry`, where: `Line ${index + 1}`, what: 'Expiry', notes: [], preselect: null,
+      choices: [
+        { source: 'bill', text: `${shown(line.expiryMonth)}/${shown(line.expiryYear)}`, patch: null },
+        { source: 'second read', text: `${next.expiryMonth}/${next.expiryYear}`, patch: { target: 'line', localId: line.localId, values: next } },
+      ],
+      check: { scope: line.localId, field: 'expiryMonth' }, target: `${line.localId}-${LINE_SOURCE_IDS.expiryMonth}`,
+    });
+  });
+
+  const unitless = new Map<string, number[]>();
+  lines.forEach(({ line }, index) => {
+    const unit = stockUnitFor(line.packUnitType) || claimed.has(`${line.localId}:packUnitType`) ? undefined : inferredStockUnit(line);
+    if (unit) unitless.set(unit, [...(unitless.get(unit) || []), index]);
+  });
+  for (const [unit, indexes] of unitless) {
+    const ids = indexes.map(index => lines[index].line.localId);
+    ids.forEach(id => claim(`${id}:packUnitType`));
+    perLine[indexes[0]].push({
+      id: `lines:packUnitType:${unit}`, where: lineSpan(indexes), what: 'Stock unit', notes: [], preselect: null, covers: ids.map(id => `${id}:packUnitType`),
+      choices: [{ source: 'pack', text: unit, patch: { target: 'lines', values: Object.fromEntries(ids.map(id => [id, { packUnitType: unit }])) } }],
+      target: `${ids[0]}-${LINE_SOURCE_IDS.packUnitType}`,
+    });
+  }
+
+  const name = input.header.distributorName.trim();
+  const readGstin = gstinOf(input.header.distributorGstin);
+  const lookAlike = claimed.has('header:distributorGstin') ? undefined : gstinLookAlike(readGstin);
+  const gstin = lookAlike || readGstin;
+  const lookAlikeNotes = lookAlike ? [`Bill reads ${readGstin}, which fails the GSTIN check`] : [];
+  const resolved = input.suppliers?.find(supplier => identity(supplier.name) === identity(name) && gstinOf(supplier.gstNumber) === gstin);
+  let billSupplier = resolved && { supplier: resolved, sameGstin: true };
+  if (input.suppliers && (name || gstin) && !resolved) {
+    const found = savedSupplierFor(name, gstin, input.suppliers);
+    if (found && found !== 'ambiguous' && claim('header:distributorName', 'header:distributorGstin')) {
+      const { supplier, sameGstin } = found;
+      const trusted = sameGstin && (!lookAlike || nameSimilarity(name, supplier.name) >= SUPPLIER_NAME_THRESHOLD);
+      billSupplier = { supplier, sameGstin: trusted };
+      header.push({
+        id: SUPPLIER_FIX, where: 'Bill', what: 'Supplier', preselect: trusted ? 1 : null,
+        notes: sameGstin ? [...lookAlikeNotes, ...(trusted ? [] : ['Supplier names differ'])] : [!gstin ? 'Bill has no GSTIN' : gstinOf(supplier.gstNumber) ? 'GSTIN differs from the saved supplier' : 'Saved supplier has no GSTIN'],
+        choices: [
+          { source: 'bill', text: supplierText(name, readGstin), patch: null },
+          { source: 'saved supplier', text: supplierText(supplier.name, gstinOf(supplier.gstNumber)), patch: { target: 'header', values: { distributorName: supplier.name, distributorGstin: gstinOf(supplier.gstNumber) } } },
+        ],
+        target: HEADER_SOURCE_IDS.distributorName,
+      });
+    } else if (!found && input.canSaveSupplier && name.length >= 2 && gstinFormatOk(gstin) && claim('header:distributorName', 'header:distributorGstin')) {
+      header.push({
+        id: NEW_SUPPLIER_FIX, where: 'Bill', what: 'Supplier', notes: ['Not in saved suppliers', ...lookAlikeNotes], preselect: null,
+        choices: [{ source: 'new supplier', text: `Save ${supplierText(name, gstin)} as a new supplier`, patch: { target: 'new-supplier', name, gstNumber: gstin } }],
+        target: HEADER_SOURCE_IDS.distributorName,
+      });
+    }
+  }
+
+  if (lookAlike && claim('header:distributorGstin')) {
+    header.push({
+      id: 'header:distributorGstin', where: 'Bill', what: 'Supplier GSTIN', notes: lookAlikeNotes, preselect: 0, covers: ['header:distributorGstin'],
+      choices: [{ source: 'check digit', text: lookAlike, patch: { target: 'header', values: { distributorGstin: lookAlike } } }],
+      target: HEADER_SOURCE_IDS.distributorGstin,
+    });
+  }
+
+  const { invoiceDate, goodsReceivedDate, billType, dueDate } = input.header;
+  const invoiceDateSettled = ISO_DATE.test(invoiceDate) && !claimed.has('header:invoiceDate');
+  if (billType === 'CREDIT' && !dueDate && invoiceDateSettled && claim('header:dueDate', 'header:billType')) {
+    const saved = billSupplier?.supplier;
+    const days = saved?.creditDays ?? DEFAULT_CREDIT_DAYS;
+    const due = addDays(invoiceDate, days);
+    header.push({
+      id: 'header:dueDate', where: 'Bill', what: 'Payment', covers: ['header:dueDate'], target: HEADER_SOURCE_IDS.dueDate,
+      preselect: billSupplier?.sameGstin ? 0 : null,
+      notes: [saved ? `${saved.name}: ${days} days credit` : `${days} days credit by default`],
+      choices: [
+        { source: 'credit', text: `Due ${formatFixDate(due)}`, patch: { target: 'header', values: { dueDate: due } } },
+        { source: 'cash', text: 'No due date', patch: { target: 'header', values: { billType: 'CASH', dueDate: '' } } },
+      ],
+    });
+  }
+
+  if (invoiceDateSettled && ISO_DATE.test(goodsReceivedDate) && goodsReceivedDate < invoiceDate && invoiceDate <= input.today && claim('header:goodsReceivedDate')) {
+    header.push({
+      id: 'header:goodsReceivedDate', where: 'Bill', what: 'Goods received date', notes: ['Received before the invoice date'], preselect: null, covers: ['header:goodsReceivedDate'],
+      choices: [
+        { source: 'invoice date', text: `${input.today === invoiceDate ? 'Invoice date ' : ''}${formatFixDate(invoiceDate)}`, patch: { target: 'header', values: { goodsReceivedDate: invoiceDate } } },
+        ...(input.today === invoiceDate ? [] : [{ source: 'today' as const, text: formatFixDate(input.today), patch: { target: 'header' as const, values: { goodsReceivedDate: input.today } } }]),
+      ],
+      target: HEADER_SOURCE_IDS.goodsReceivedDate,
+    });
+  }
+
+  const printed = finite(input.printedAmounts?.netPayable);
+  const amountsSettled = !lines.some(({ line }) => [...AMOUNT_READS].some(field => claimed.has(`${line.localId}:${field}`)));
+  if (printed !== undefined && amountsSettled) {
+    const { taxableAmount, totalGst, tcsAmount, rounding } = input.totals;
+    const before = round2(taxableAmount + totalGst + tcsAmount);
+    const gap = round2(printed - before);
+    if (Math.abs(gap) <= 1 && gap !== round2(rounding) && claim('header:rounding', 'header:netPayable')) {
+      header.push({
+        id: 'header:rounding', where: 'Bill', what: 'Rounding', preselect: 0, target: HEADER_SOURCE_IDS.rounding,
+        notes: [`Printed total Rs ${printed.toFixed(2)}, lines add up to Rs ${round2(before + rounding).toFixed(2)}`],
+        choices: [{ source: 'calculated', text: `Rounding ${gap.toFixed(2)}`, patch: { target: 'header', values: { rounding: String(gap) } } }],
+      });
+    }
+  }
+
+  return [...header, ...perLine.flat()];
+}
+
+export type FixCoverage = {
+  fields: ReadonlySet<string>;
+  productLines: ReadonlySet<number>;
+  learned: ReadonlySet<string>;
+  supplier: boolean;
+};
+
+export function fixCoverage(fixes: readonly SuggestedFix[]): FixCoverage {
+  const coverage = { fields: new Set<string>(), productLines: new Set<number>(), learned: new Set<string>(), supplier: false };
+  for (const fix of fixes) {
+    if (fix.check) coverage.fields.add(`${fix.check.scope}:${fix.check.field}`);
+    fix.covers?.forEach(key => coverage.fields.add(key));
+    if (fix.id === SUPPLIER_FIX || fix.id === NEW_SUPPLIER_FIX) coverage.supplier = true;
+    for (const { patch } of fix.choices) {
+      if (patch?.target === 'product') coverage.productLines.add(patch.lineIndex);
+      if (patch?.target === 'undo-learning') coverage.learned.add(`${patch.scope}:${patch.correction.field}`);
+    }
+  }
+  return coverage;
+}
+
+function patchSignature(patch: FixPatch | null): unknown {
+  if (!patch) return null;
+  switch (patch.target) {
+    case 'product': return [patch.lineIndex, patch.candidate.drug.id];
+    case 'undo-learning': return [patch.scope, patch.correction.field, patch.correction.from, patch.correction.to];
+    case 'new-supplier': return [patch.name, patch.gstNumber];
+    default: return patch;
+  }
+}
+
+export function fixKey(fix: SuggestedFix) {
+  return `${fix.id}#${JSON.stringify(fix.choices.map(choice => [choice.source, choice.text, patchSignature(choice.patch)]))}`;
+}
+
+export type FixPicks = Record<string, number | null>;
+
+export function pickedIndex(fix: SuggestedFix, picks: FixPicks) {
+  const key = fixKey(fix);
+  const picked = Object.hasOwn(picks, key) ? picks[key] : fix.preselect;
+  return picked !== null && picked >= 0 && picked < fix.choices.length ? picked : null;
+}
+
+export function appliedFixes(fixes: readonly SuggestedFix[], picks: FixPicks) {
+  return fixes.flatMap(fix => {
+    const index = pickedIndex(fix, picks);
+    const choice = index === null ? undefined : fix.choices[index];
+    return choice && (choice.patch || fix.check) ? [{ fix, choice }] : [];
+  });
+}
+
+export type FixPlan = {
+  count: number;
+  products: { lineIndex: number; match: MasterMatch; candidate: MasterCandidate }[];
+  newSupplier: { name: string; gstNumber: string } | null;
+  header: Partial<Record<HeaderField, string>>;
+  lines: Record<string, Partial<Record<LineField, string>>>;
+  amounts: Partial<Record<ReportedAmountKey, string>>;
+  undos: { scope: string; correction: LearnedCorrection }[];
+  confirms: { scope: string; field: string }[];
+};
+
+export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
+  const plan: FixPlan = { count: applied.length, products: [], newSupplier: null, header: {}, lines: {}, amounts: {}, undos: [], confirms: [] };
+  for (const { fix, choice } of applied) {
+    const patch = choice.patch;
+    if (fix.check && patch?.target !== 'undo-learning') plan.confirms.push(fix.check);
+    if (!patch) continue;
+    switch (patch.target) {
+      case 'header': Object.assign(plan.header, patch.values); break;
+      case 'line': plan.lines[patch.localId] = { ...plan.lines[patch.localId], ...patch.values }; break;
+      case 'lines': for (const [localId, values] of Object.entries(patch.values)) plan.lines[localId] = { ...plan.lines[localId], ...values }; break;
+      case 'amounts': Object.assign(plan.amounts, patch.values); break;
+      case 'product': plan.products.push({ lineIndex: patch.lineIndex, match: patch.match, candidate: patch.candidate }); break;
+      case 'new-supplier': plan.newSupplier = { name: patch.name, gstNumber: patch.gstNumber }; break;
+      case 'undo-learning': plan.undos.push({ scope: patch.scope, correction: patch.correction }); break;
+    }
+  }
+  return plan;
+}

@@ -2,17 +2,14 @@
 
 import { ReviewStatus, reviewColors } from '@/components/ui/ReviewStatus';
 import { PurchaseFieldStatus, usePurchaseFieldTone } from './PurchaseFieldReview';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api';
 import { SourceFieldLink } from './PurchaseSourcePreview';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NativeSelect } from '@/components/ui/native-select';
-
-type Supplier = { id: string; name: string; gstNumber: string | null; updatedAt?: string };
-const identity = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-const gstin = (value: string | null) => (value || '').trim().toUpperCase();
+import { supplierGstin as gstin, supplierIdentity as identity, type PurchaseSupplier as Supplier, type PurchaseSupplierDirectory } from './usePurchaseSuppliers';
 
 /**
  * @cc [owner:nareshshah139,label:product;target] purchase-supplier-inline-resolution
@@ -28,12 +25,14 @@ const gstin = (value: string | null) => (value || '').trim().toUpperCase();
  * invoice identity or reloading suppliers MUST invalidate confirmation; success MUST be verified
  * from the server response without silently changing invoice fields.
  */
-export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canEdit = false, readOnly, disabled, nextAction = 'Save & Process', onChange, onSaved, onBusy, onEdit }: {
+export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, canSave, canEdit = false, offered = false, readOnly, disabled, nextAction = 'Save & Process', onChange, onSaved, onBusy, onEdit }: {
   name: string;
   gstNumber: string;
+  directory: PurchaseSupplierDirectory;
   canLoad: boolean;
   canSave: boolean;
   canEdit?: boolean;
+  offered?: boolean;
   readOnly: boolean;
   disabled: boolean;
   nextAction?: string;
@@ -44,9 +43,7 @@ export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canE
 }) {
   const nameTone = usePurchaseFieldTone('distributor-name');
   const gstinTone = usePurchaseFieldTone('distributor-gstin');
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  const { suppliers, loading, loadError, reload: load, setSuppliers } = directory;
   const [saving, setSaving] = useState(false);
   const [verified, setVerified] = useState(false);
   const [message, setMessage] = useState('');
@@ -56,21 +53,7 @@ export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canE
   const [correctionVerified, setCorrectionVerified] = useState(false);
   const saveLock = useRef(false);
   const mounted = useRef(false);
-  const load = useCallback(async () => {
-    if (!canLoad) return;
-    setLoading(true);
-    setLoadError(false);
-    try {
-      const rows = await apiClient.get<Supplier[]>('/pharmacy/purchase-invoices/suppliers');
-      if (!Array.isArray(rows)) throw new Error('Invalid supplier list');
-      if (mounted.current) setSuppliers(rows);
-    } catch {
-      if (mounted.current) setLoadError(true);
-    } finally {
-      if (mounted.current) setLoading(false);
-    }
-  }, [canLoad]);
-  useEffect(() => { mounted.current = true; void load(); return () => { mounted.current = false; }; }, [load]);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { setVerified(false); setMessage(''); setError(''); setCorrectionId(null); setCorrectionReason(''); setCorrectionVerified(false); }, [name, gstNumber]);
 
   const matches = suppliers.filter(supplier => identity(supplier.name) === identity(name) && gstin(supplier.gstNumber) === gstin(gstNumber));
@@ -107,10 +90,8 @@ export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canE
     saveLock.current = true;
     setSaving(true); onBusy(true); setMessage(''); setError('');
     try {
-      const saved = await apiClient.post<Supplier>('/pharmacy/purchase-invoices/suppliers', { name: name.trim(), gstNumber: gstin(gstNumber), verified: true });
-      if (!saved?.id || identity(saved.name) !== identity(name) || gstin(saved.gstNumber) !== gstin(gstNumber)) throw new Error('The save response could not be confirmed. Retry saving to retrieve the existing supplier.');
+      await directory.create(name, gstNumber);
       if (!mounted.current) return;
-      setSuppliers(current => [...current.filter(supplier => supplier.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name)));
       setMessage(`Supplier saved. Stock has not changed. Choose ${nextAction} to continue invoice review; other checks may remain.`);
       onSaved();
     } catch (failure) {
@@ -123,7 +104,6 @@ export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canE
 
   return <section aria-labelledby="purchase-supplier-title" className="space-y-3 border-b pb-4">
     <h5 id="purchase-supplier-title" className="font-semibold">Supplier</h5>
-    <p className="text-sm text-muted-foreground">Match the supplier by name and GSTIN, or save verified details here.</p>
     <div className="grid gap-3 md:grid-cols-2">
       <div><div className="flex items-center"><Label htmlFor="distributor-name">Distributor</Label><SourceFieldLink id="distributor-name" label="Distributor"/><PurchaseFieldStatus id="distributor-name"/></div><Input id="distributor-name" className={nameTone ? reviewColors[nameTone] : undefined} aria-invalid={nameTone === 'error' || undefined} aria-describedby={nameTone ? 'distributor-name-review-state' : undefined} value={name} disabled={locked} onChange={event => onChange(event.target.value, gstNumber)} /></div>
       <div><div className="flex items-center"><Label htmlFor="distributor-gstin">GSTIN</Label><SourceFieldLink id="distributor-gstin" label="GSTIN"/><PurchaseFieldStatus id="distributor-gstin"/></div><Input id="distributor-gstin" className={gstinTone ? reviewColors[gstinTone] : undefined} aria-invalid={gstinTone === 'error' || undefined} aria-describedby={gstinTone ? 'distributor-gstin-review-state' : undefined} value={gstNumber} disabled={locked} onChange={event => onChange(name, event.target.value.toUpperCase())} placeholder="36ABCDE1234F1Z5" /></div>
@@ -138,7 +118,7 @@ export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canE
         </NativeSelect>
       </div>
       {loadError ? <div role="alert" className="space-y-2 text-sm"><p>Could not load saved suppliers. Retry to check for an existing record. Your invoice details are kept.</p><Button type="button" variant="outline" size="sm" disabled={disabled || loading} onClick={load}>Retry supplier list</Button></div>
-        : !loading && differentGstins.length === 0 && <p role="status" className="text-sm"><ReviewStatus tone={matches.length === 1 ? 'success' : 'warning'}>{matches.length === 1 ? 'Matching saved supplier found. Continue with invoice review.' : matches.length > 1 ? 'More than one saved record matches. Ask a supplier administrator to remove the duplicate; manual invoice review remains available.' : related ? 'A saved supplier has this name or GSTIN with different details. Check the original and select the correct record above.' : suppliers.length ? 'No saved supplier matches these details.' : canSave && !readOnly ? 'Your supplier directory is empty. You can add this supplier below.' : 'Your supplier directory is empty.'}</ReviewStatus></p>}
+        : !loading && differentGstins.length === 0 && !(offered && matches.length === 0) && <p role="status" className="text-sm"><ReviewStatus tone={matches.length === 1 ? 'success' : 'warning'}>{matches.length === 1 ? 'Matching saved supplier found. Continue with invoice review.' : matches.length > 1 ? 'More than one saved record matches. Ask a supplier administrator to remove the duplicate; manual invoice review remains available.' : related ? 'A saved supplier has this name or GSTIN with different details. Check the original and select the correct record above.' : suppliers.length ? 'No saved supplier matches these details.' : canSave && !readOnly ? 'Your supplier directory is empty. You can add this supplier below.' : 'Your supplier directory is empty.'}</ReviewStatus></p>}
     </>}
     {canLoad && !loading && !loadError && differentGstins.length > 0 && <div className={`space-y-3 rounded-md border p-3 text-sm ${reviewColors.error}`}>
       <h6 className="font-semibold"><ReviewStatus tone="error">Supplier GSTIN differs</ReviewStatus></h6>
@@ -168,7 +148,6 @@ export function PurchaseSupplierReview({ name, gstNumber, canLoad, canSave, canE
     </div>}
     {!readOnly && !canSave && <p className="text-sm text-muted-foreground">Your permissions allow invoice entry but not saving suppliers. A staff member with supplier creation permission can save it here.</p>}
     {readOnly && onEdit && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onEdit}>Edit supplier details</Button>}
-    {matches.length !== 1 && differentGstins.length === 0 && !loading && !loadError && <p className="text-sm text-muted-foreground">You can also continue without saving a supplier: verify these details, resolve the other checks, then confirm your review and choose Save &amp; Process.</p>}
     {message && <p role="status"><ReviewStatus tone="success">{message}</ReviewStatus></p>}
     {error && <p role="alert"><ReviewStatus tone="error">{error}</ReviewStatus></p>}
   </section>;

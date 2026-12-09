@@ -235,6 +235,16 @@ describe('Automatic purchase invoice intake', () => {
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
   });
 
+  it('blocks automatic stock on a second-read flag that carries the other value, and keeps it once', async () => {
+    draft.ocrFlags = ['independent_read_disagrees_distributorGstin=36AAICV6118K1ZY'];
+    const result = await importInvoice();
+    expect(result.automation.status).toBe('SAVED_FOR_REVIEW');
+    expect(result.invoice.unresolvedOcrFlags).toBeGreaterThan(0);
+    expect(result.invoice.reconciliationIssues.filter((issue: string) => issue.includes('independent_read_disagrees_distributorGstin')))
+      .toEqual(['OCR: independent_read_disagrees_distributorGstin=36AAICV6118K1ZY']);
+    expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
+  });
+
   it('preserves low OCR confidence after human correction while keeping automatic stock blocked', async () => {
     draft.items[0].ocrConfidence = 0.86;
     draft.items[0].ocrFlags = [];
