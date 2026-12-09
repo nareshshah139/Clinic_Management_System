@@ -1,9 +1,10 @@
+import { BadRequestException } from '@nestjs/common';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
 
 describe('Verified supplier save from invoice review', () => {
   let db: any;
   let service: PharmacyPurchaseInvoiceService;
-  const dto = { name: 'Example Supplies', gstNumber: '36ABCDE1234F1Z5', verified: true };
+  const dto = { name: 'Example Supplies', gstNumber: '36ABCDE1234F1Z1', verified: true };
   beforeEach(() => {
     db = { $executeRaw: jest.fn(), supplier: { findMany: jest.fn().mockResolvedValue([]), create: jest.fn().mockImplementation(async ({ data }) => ({ id: 'supplier-1', ...data })) } };
     db.$transaction = jest.fn(async callback => callback(db));
@@ -26,7 +27,7 @@ describe('Verified supplier save from invoice review', () => {
   it.each([
     [{ ...dto, id: 'inactive', isActive: false }],
     [{ ...dto, id: 'different-name', name: 'Other Supplies', isActive: true }],
-    [{ ...dto, id: 'different-gst', gstNumber: '36ABCDE1234F2Z5', isActive: true }],
+    [{ ...dto, id: 'different-gst', gstNumber: '36ABCDE1234F2Z0', isActive: true }],
     [{ ...dto, id: 'duplicate-1', isActive: true }, { ...dto, id: 'duplicate-2', isActive: true }],
   ])('rejects conflicting or inactive records without changing them', async (...rows) => {
     db.supplier.findMany.mockResolvedValue(rows);
@@ -37,6 +38,22 @@ describe('Verified supplier save from invoice review', () => {
   it.each([{ ...dto, verified: false }, { ...dto, gstNumber: 'invalid' }, { ...dto, name: '  ' }])('requires valid identity and explicit verification', async invalid => {
     await expect(service.savePurchaseSupplier(invalid, 'branch-1')).rejects.toThrow('confirm both');
     expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a misread letter', '36AAOFM1085K1ZT'],
+    ['a mistyped check digit', '36ABCDE1234F1Z5'],
+  ])('rejects a GSTIN that fails its check digit (%s) with a 400 that says so, before any lookup or write', async (_why, gstNumber) => {
+    const rejected = service.savePurchaseSupplier({ ...dto, gstNumber }, 'branch-1');
+    await expect(rejected).rejects.toBeInstanceOf(BadRequestException);
+    await expect(rejected).rejects.toThrow(`${gstNumber} fails its check digit`);
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.supplier.create).not.toHaveBeenCalled();
+  });
+
+  it('saves the printed GSTIN of the bill the misread came from', async () => {
+    await service.savePurchaseSupplier({ ...dto, gstNumber: '36aaqfm1085k1zt' }, 'branch-1');
+    expect(db.supplier.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ gstNumber: '36AAQFM1085K1ZT' }) }));
   });
 
   it('requires supplier creation permission in addition to invoice creation capability', async () => {

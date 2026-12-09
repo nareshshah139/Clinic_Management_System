@@ -1,10 +1,11 @@
+import { BadRequestException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CorrectPharmacyPurchaseSupplierGstinDto } from '../dto/pharmacy-purchase-invoice.dto';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
 
 const previous = { id: 'supplier-1', name: 'Synthetic Supplier', gstNumber: '36ABCDE1234F1Z5', updatedAt: new Date('2026-10-01T10:00:00Z') };
-const correction = { gstNumber: '36ABCDE1234F2Z5', expectedGstNumber: previous.gstNumber,
+const correction = { gstNumber: '36ABCDE1234F2Z0', expectedGstNumber: previous.gstNumber,
   expectedUpdatedAt: previous.updatedAt.toISOString(), reason: 'Checked original invoice', verified: true };
 
 describe('Saved supplier GSTIN corrections', () => {
@@ -37,6 +38,18 @@ describe('Saved supplier GSTIN corrections', () => {
   it.each([{ verified: false }, { gstNumber: 'invalid' }, { reason: ' ' }, { expectedUpdatedAt: 'invalid' }, { expectedGstNumber: undefined }])('rejects invalid or unverified input before any database operation: %j', async overrides => {
     await expect(correct(overrides)).rejects.toThrow(/valid GSTIN/);
     expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a misread letter', '36AAOFM1085K1ZT'],
+    ['a mistyped check digit', '36ABCDE1234F2Z5'],
+  ])('rejects a correction to a GSTIN that fails its check digit (%s) with a 400 that says so, before any database operation', async (_why, gstNumber) => {
+    const rejected = correct({ gstNumber });
+    await expect(rejected).rejects.toBeInstanceOf(BadRequestException);
+    await expect(rejected).rejects.toThrow(`${gstNumber} fails its check digit`);
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(tx.supplier.updateMany).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
   });
 
   it('cannot correct an inactive supplier or a supplier in another branch', async () => {
@@ -93,7 +106,7 @@ describe('Supplier correction capability and input validation', () => {
   });
 
   it('normalizes new GSTIN and reason while preserving the exact saved value for conflict detection', async () => {
-    const dto = plainToInstance(CorrectPharmacyPurchaseSupplierGstinDto, { ...correction, gstNumber: ' 36abcde1234f2z5 ', reason: ' Original checked ' });
+    const dto = plainToInstance(CorrectPharmacyPurchaseSupplierGstinDto, { ...correction, gstNumber: ' 36abcde1234f2z0 ', reason: ' Original checked ' });
     expect(await validate(dto)).toHaveLength(0);
     expect(dto).toMatchObject({ gstNumber: correction.gstNumber, reason: 'Original checked', expectedGstNumber: previous.gstNumber });
   });
