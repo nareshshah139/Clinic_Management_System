@@ -413,6 +413,103 @@ describe('picks and the plan to apply them', () => {
     const plan = planFixes(appliedFixes(fixes, Object.fromEntries(fixes.map(fix => [fixKey(fix), fix.choices.length - 1]))));
     expect(plan.amounts).toEqual({ netPayable: '1150' });
     expect(plan.newSupplier).toEqual({ name: 'Apex Distributors', gstNumber: GSTIN });
-    expect(plan.header).toEqual({});
+    expect(plan.header).toEqual({ distributorGstin: GSTIN });
+  });
+});
+
+describe('suggested fixes: GSTIN check digit', () => {
+  const VALID = '36AERFS5763B1ZO';
+  const MISREAD = '36AERFS5763B1Z0';
+  const gstinRead = (billValue: string, secondRead: string) => suggestedFixes(input({
+    header: header({ distributorName: 'Sidac Pharma', distributorGstin: billValue }),
+    headerFlags: [`independent_read_disagrees_distributorGstin=${secondRead}`], suppliers: [],
+  }));
+
+  it('keeps the bill GSTIN picked when only it passes the check digit, and still offers to save the supplier', () => {
+    const fixes = gstinRead(VALID, MISREAD);
+    const gstin = fixes.find(fix => fix.id === 'header:distributorGstin')!;
+    expect(gstin).toMatchObject({ preselect: 0, notes: [`Second read ${MISREAD} fails the GSTIN check`], check: { scope: 'header', field: 'distributorGstin' } });
+    expect(gstin.choices).toEqual([{ source: 'bill', text: VALID, patch: null }]);
+    expect(fixes.find(fix => fix.id === 'header:new-supplier')?.choices[0].patch).toEqual({ target: 'new-supplier', name: 'Sidac Pharma', gstNumber: VALID });
+    expect(planFixes(appliedFixes([gstin], {})).confirms).toEqual([{ scope: 'header', field: 'distributorGstin' }]);
+  });
+
+  it('picks the second read when only it passes the check digit', () => {
+    const fixes = gstinRead(MISREAD, VALID);
+    const gstin = only(fixes);
+    expect(gstin).toMatchObject({ preselect: 1, notes: ['Bill value fails the GSTIN check'] });
+    expect(patchOf(gstin, 1)).toEqual({ target: 'header', values: { distributorGstin: VALID } });
+  });
+
+  it('picks neither when both or neither pass', () => {
+    expect(only(gstinRead(GSTIN, OTHER_GSTIN)).preselect).toBeNull();
+  });
+
+  it('saves a new supplier under the one look-alike GSTIN that passes, when both reads fail the check', () => {
+    const fix = only(suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [] })));
+    expect(fix).toMatchObject({ id: 'header:new-supplier', preselect: null, notes: ['Not in saved suppliers', `Bill reads ${MISREAD}, which fails the GSTIN check`] });
+    expect(fix.choices[0].text).toBe(`Save Sidac Pharma · ${VALID} as a new supplier`);
+    const plan = planFixes(appliedFixes([fix], { [fixKey(fix)]: 0 }));
+    expect([plan.newSupplier, plan.header]).toEqual([{ name: 'Sidac Pharma', gstNumber: VALID }, { distributorGstin: VALID }]);
+  });
+
+  it('picks the saved supplier whose GSTIN the look-alike swap matches', () => {
+    const fix = only(suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [{ id: 's1', name: 'Sidac Pharma Pvt Ltd', gstNumber: VALID }] })));
+    expect(fix).toMatchObject({ id: 'header:supplier', preselect: 1, notes: [`Bill reads ${MISREAD}, which fails the GSTIN check`] });
+    expect(fix.choices.map(choice => choice.text)).toEqual([`Sidac Pharma · ${MISREAD}`, `Sidac Pharma Pvt Ltd · ${VALID}`]);
+  });
+
+  it('corrects the GSTIN on its own when no supplier row carries it', () => {
+    const fix = only(suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: null })));
+    expect(fix).toMatchObject({ id: 'header:distributorGstin', preselect: 0, covers: ['header:distributorGstin'] });
+    expect(fix.choices).toEqual([{ source: 'check digit', text: VALID, patch: { target: 'header', values: { distributorGstin: VALID } } }]);
+  });
+
+  it('suggests nothing for a GSTIN no single look-alike swap fixes', () => {
+    expect(suggestedFixes(input({ header: header({ distributorGstin: GSTIN }), suppliers: null }))).toEqual([]);
+  });
+});
+
+describe('suggested fixes: stock unit', () => {
+  const unitFixes = (...lines: Partial<LineForm>[]) => suggestedFixes(input({
+    lines: lines.map((overrides, index) => ({ line: line({ localId: `line-${index}`, packUnitType: '', ...overrides }), flags: [] })),
+  })).filter(fix => fix.what === 'Stock unit');
+
+  it('offers one unpicked unit for every line it fits, read from the product and pack', () => {
+    const cream = { productName: 'MAXRICH YU CREAM', packSize: '100 G' };
+    const fix = only(unitFixes(cream, cream, cream, cream));
+    expect(fix).toMatchObject({ where: 'Lines 1–4', preselect: null, target: 'line-0-unit', covers: ['line-0:packUnitType', 'line-1:packUnitType', 'line-2:packUnitType', 'line-3:packUnitType'] });
+    expect(fix.choices.map(choice => choice.text)).toEqual(['Tube']);
+    expect(planFixes(appliedFixes([fix], { [fixKey(fix)]: 0 })).lines).toEqual({
+      'line-0': { packUnitType: 'Tube' }, 'line-1': { packUnitType: 'Tube' }, 'line-2': { packUnitType: 'Tube' }, 'line-3': { packUnitType: 'Tube' },
+    });
+  });
+
+  it.each([
+    ['REGA-NP SERUM', '30ML', 'Bottle'], ['Azithral 500', '3S', 'Strip'], ['Dolo 650 Tablet', '15', 'Strip'], ['Calamine Lotion', '100 ml', 'Bottle'],
+  ])('reads %s %s as %s', (productName, packSize, unit) => {
+    expect(only(unitFixes({ productName, packSize })).choices[0].text).toBe(unit);
+  });
+
+  it('splits lines by unit and leaves injections and known units alone', () => {
+    const fixes = unitFixes({ productName: 'REGA-NP SERUM', packSize: '30ML' }, { productName: 'Ceftriaxone Injection', packSize: '1 G' }, { productName: 'Hydrocortisone Cream', packSize: '15 G' }, { productName: 'Dolo 650 Tablet', packSize: '15', packUnitType: 'Strip' });
+    expect(fixes.map(fix => [fix.where, fix.choices[0].text])).toEqual([['Line 1', 'Bottle'], ['Line 3', 'Tube']]);
+  });
+});
+
+describe('suggested fixes: payment terms', () => {
+  it('offers credit due 30 days after the invoice, or cash, when a credit bill has no due date', () => {
+    const fix = only(suggestedFixes(input({ header: header({ billType: 'CREDIT', invoiceDate: '2026-12-03', goodsReceivedDate: '2026-12-04' }) })));
+    expect(fix).toMatchObject({ id: 'header:dueDate', what: 'Payment', preselect: null, covers: ['header:dueDate'], target: 'due-date' });
+    expect(fix.choices.map(choice => [choice.source, choice.text, choice.patch])).toEqual([
+      ['credit', 'Due 2 Jan 2027', { target: 'header', values: { dueDate: '2027-01-02' } }],
+      ['cash', 'No due date', { target: 'header', values: { billType: 'CASH', dueDate: '' } }],
+    ]);
+  });
+
+  it.each([
+    ['a cash bill', { billType: 'CASH' }], ['a credit bill with a due date', { billType: 'CREDIT', dueDate: '2027-01-02' }], ['a credit bill with no invoice date', { billType: 'CREDIT', invoiceDate: '' }],
+  ])('offers nothing for %s', (_, overrides) => {
+    expect(suggestedFixes(input({ header: header(overrides) }))).toEqual([]);
   });
 });

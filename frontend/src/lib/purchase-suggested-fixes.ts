@@ -3,13 +3,16 @@ import { purchaseReviewIssue } from './purchase-invoice-review';
 import type { HeaderField, HeaderForm, LineField, LineForm, MasterCandidate, MasterMatch } from './purchase-invoice-types';
 import type { ReportedAmountKey } from './purchase-invoice-totals';
 import { HEADER_SOURCE_IDS, LINE_SOURCE_IDS } from './purchase-invoice-source';
+import { gstinFormatOk, gstinLookAlike, gstinOf, gstinValid } from './gstin';
+import { stockUnitFor } from './stock-unit';
 import { isLearnedFlag, learnedFormKey, readLearnedCorrections, type LearnedCorrection } from './purchase-learning';
 
-export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier';
+export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'credit' | 'cash';
 
 export type FixPatch =
   | { target: 'header'; values: Partial<Record<HeaderField, string>> }
   | { target: 'line'; localId: string; values: Partial<Record<LineField, string>> }
+  | { target: 'lines'; values: Record<string, Partial<Record<LineField, string>>> }
   | { target: 'amounts'; values: Partial<Record<ReportedAmountKey, string>> }
   | { target: 'product'; lineIndex: number; match: MasterMatch; candidate: MasterCandidate }
   | { target: 'new-supplier'; name: string; gstNumber: string }
@@ -48,9 +51,16 @@ export type SuggestedFixInput = {
 
 type ValueKind = 'text' | 'gstin' | 'date' | 'count' | 'amount' | 'month' | 'year';
 
-const GSTIN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const SECOND_READ = /^(?:(?:AUTO|OCR):\s*)*(?:Line \d+:\s*)?independent_read_disagrees_([A-Za-z]+)(?:=([\w.!~*'()%-]*))?$/;
+const CREDIT_DAYS = 30;
+const UNIT_HINTS: readonly [RegExp, string][] = [
+  [/\b(?:INJ|INJECTION|VIALS?|AMPS?|AMPOULES?)\b/, ''],
+  [/\b(?:TABS?|TABLETS?|CAPS?|CAPSULES?)\b|\b\d+\s*'?S\b/, 'Strip'],
+  [/\b(?:CREAM|GEL|OINT|OINTMENT|PASTE)\b/, 'Tube'],
+  [/\b(?:SERUM|SYRUP|SYP|LOTION|DROPS?|SUSP|SUSPENSION|SOLUTION|SHAMPOO|OIL|WASH|TONIC|LIQUID|SPRAY)\b|\d\s*ML\b/, 'Bottle'],
+  [/\b(?:SOAP|BAR)\b/, 'Piece'],
+];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const HEADER_READS: Record<string, { field: HeaderField; what: string; kind: ValueKind }> = {
@@ -72,8 +82,24 @@ const LINE_READS: Record<string, { field: LineField; what: string; kind: ValueKi
   purchaseRate: { field: 'purchaseRate', what: 'Rate', kind: 'amount' },
 };
 
+function inferredStockUnit(line: LineForm) {
+  const text = `${line.productName} ${line.packSize}`.toUpperCase();
+  return UNIT_HINTS.find(([pattern]) => pattern.test(text))?.[1] || undefined;
+}
+
+function addDays(iso: string, days: number) {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function lineSpan(indexes: readonly number[]) {
+  if (indexes.length === 1) return `Line ${indexes[0] + 1}`;
+  const contiguous = indexes.every((value, position) => !position || value === indexes[position - 1] + 1);
+  return contiguous ? `Lines ${indexes[0] + 1}–${indexes[indexes.length - 1] + 1}` : `Lines ${indexes.map(index => index + 1).join(', ')}`;
+}
+
 const identity = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-const gstinOf = (value: string | null | undefined) => (value || '').replace(/\s+/g, '').toUpperCase();
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const finite = (value: unknown) => {
   if (value === null || value === undefined || value === '') return undefined;
@@ -105,7 +131,7 @@ function secondReads(flags: readonly string[]) {
 function usable(kind: ValueKind, value: string): string | undefined {
   const number = Number(value);
   switch (kind) {
-    case 'gstin': return GSTIN.test(gstinOf(value)) ? gstinOf(value) : undefined;
+    case 'gstin': return gstinFormatOk(gstinOf(value)) ? gstinOf(value) : undefined;
     case 'date': return ISO_DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) ? value : undefined;
     case 'count': return /^\d+$/.test(value) ? String(number) : undefined;
     case 'amount': return value !== '' && Number.isFinite(number) && number >= 0 ? String(number) : undefined;
@@ -174,7 +200,9 @@ const NEW_SUPPLIER_FIX = 'header:new-supplier';
 /**
  * @cc [owner:nareshshah139,label:product] purchase-suggested-fix-safety
  * A suggested fix MUST start picked only for a spelling-only product match, a learned product or supplier name at
- * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, or a round-off of at most Rs 1. A second read, any
+ * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, a round-off of at most Rs 1, or the one GSTIN whose
+ * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap). A
+ * supplier saved from the bill MUST carry the GSTIN its row shows. A second read, any
  * amount, identity or stock change, and any date MUST start unpicked. Applying fixes MUST NOT save the invoice for
  * review or add stock.
  */
@@ -232,14 +260,20 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     const read = headerReads.get(name);
     const other = read?.value === undefined ? undefined : usable(spec.kind, read.value);
     const current = input.header[spec.field];
-    if (!read || other === undefined || sameValue(spec.kind, current, other) || !claim(`header:${spec.field}`)) continue;
+    if (!read || other === undefined || sameValue(spec.kind, current, other) || claimed.has(`header:${spec.field}`)) continue;
+    const fix = { id: `header:${spec.field}`, where: 'Bill', what: spec.what, check: { scope: 'header', field: purchaseReviewIssue(read.flag).field || spec.field }, target: HEADER_SOURCE_IDS[spec.field] };
+    const [billValid, readValid] = spec.kind === 'gstin' ? [gstinValid(gstinOf(current)), gstinValid(other)] : [false, false];
+    if (billValid && !readValid) {
+      header.push({ ...fix, notes: [`Second read ${other} fails the GSTIN check`], preselect: 0, choices: [{ source: 'bill', text: shown(current), patch: null }] });
+      continue;
+    }
+    claim(`header:${spec.field}`);
     header.push({
-      id: `header:${spec.field}`, where: 'Bill', what: spec.what, notes: [], preselect: null,
+      ...fix, notes: readValid && !billValid ? ['Bill value fails the GSTIN check'] : [], preselect: readValid && !billValid ? 1 : null,
       choices: [
         { source: 'bill', text: shown(current), patch: null },
         { source: 'second read', text: other, patch: { target: 'header', values: { [spec.field]: other } } },
       ],
-      check: { scope: 'header', field: purchaseReviewIssue(read.flag).field || spec.field }, target: HEADER_SOURCE_IDS[spec.field],
     });
   }
   const net = headerReads.get('netPayable');
@@ -273,8 +307,37 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     }
   });
 
+  const unitless = new Map<string, number[]>();
+  lines.forEach(({ line }, index) => {
+    const unit = stockUnitFor(line.packUnitType) || claimed.has(`${line.localId}:packUnitType`) ? undefined : inferredStockUnit(line);
+    if (unit) unitless.set(unit, [...(unitless.get(unit) || []), index]);
+  });
+  for (const [unit, indexes] of unitless) {
+    const ids = indexes.map(index => lines[index].line.localId);
+    ids.forEach(id => claim(`${id}:packUnitType`));
+    perLine[indexes[0]].push({
+      id: `lines:packUnitType:${unit}`, where: lineSpan(indexes), what: 'Stock unit', notes: [], preselect: null, covers: ids.map(id => `${id}:packUnitType`),
+      choices: [{ source: 'pack', text: unit, patch: { target: 'lines', values: Object.fromEntries(ids.map(id => [id, { packUnitType: unit }])) } }],
+      target: `${ids[0]}-${LINE_SOURCE_IDS.packUnitType}`,
+    });
+  }
+
+  const { billType, dueDate } = input.header;
+  if (billType === 'CREDIT' && !dueDate && ISO_DATE.test(input.header.invoiceDate) && claim('header:dueDate', 'header:billType')) {
+    header.push({
+      id: 'header:dueDate', where: 'Bill', what: 'Payment', notes: [], preselect: null, covers: ['header:dueDate'], target: HEADER_SOURCE_IDS.dueDate,
+      choices: [
+        { source: 'credit', text: `Due ${formatFixDate(addDays(input.header.invoiceDate, CREDIT_DAYS))}`, patch: { target: 'header', values: { dueDate: addDays(input.header.invoiceDate, CREDIT_DAYS) } } },
+        { source: 'cash', text: 'No due date', patch: { target: 'header', values: { billType: 'CASH', dueDate: '' } } },
+      ],
+    });
+  }
+
   const name = input.header.distributorName.trim();
-  const gstin = gstinOf(input.header.distributorGstin);
+  const readGstin = gstinOf(input.header.distributorGstin);
+  const lookAlike = claimed.has('header:distributorGstin') ? undefined : gstinLookAlike(readGstin);
+  const gstin = lookAlike || readGstin;
+  const lookAlikeNotes = lookAlike ? [`Bill reads ${readGstin}, which fails the GSTIN check`] : [];
   const resolved = !!input.suppliers?.some(supplier => identity(supplier.name) === identity(name) && gstinOf(supplier.gstNumber) === gstin);
   if (input.suppliers && (name || gstin) && !resolved) {
     const found = savedSupplierFor(name, gstin, input.suppliers);
@@ -282,20 +345,28 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
       const { supplier, sameGstin } = found;
       header.push({
         id: SUPPLIER_FIX, where: 'Bill', what: 'Supplier', preselect: sameGstin ? 1 : null,
-        notes: sameGstin ? [] : [!gstin ? 'Bill has no GSTIN' : gstinOf(supplier.gstNumber) ? 'GSTIN differs from the saved supplier' : 'Saved supplier has no GSTIN'],
+        notes: sameGstin ? lookAlikeNotes : [!gstin ? 'Bill has no GSTIN' : gstinOf(supplier.gstNumber) ? 'GSTIN differs from the saved supplier' : 'Saved supplier has no GSTIN'],
         choices: [
-          { source: 'bill', text: supplierText(name, gstin), patch: null },
+          { source: 'bill', text: supplierText(name, readGstin), patch: null },
           { source: 'saved supplier', text: supplierText(supplier.name, gstinOf(supplier.gstNumber)), patch: { target: 'header', values: { distributorName: supplier.name, distributorGstin: gstinOf(supplier.gstNumber) } } },
         ],
         target: HEADER_SOURCE_IDS.distributorName,
       });
-    } else if (!found && input.canSaveSupplier && name.length >= 2 && GSTIN.test(gstin) && claim('header:distributorName', 'header:distributorGstin')) {
+    } else if (!found && input.canSaveSupplier && name.length >= 2 && gstinFormatOk(gstin) && claim('header:distributorName', 'header:distributorGstin')) {
       header.push({
-        id: NEW_SUPPLIER_FIX, where: 'Bill', what: 'Supplier', notes: ['Not in saved suppliers'], preselect: null,
+        id: NEW_SUPPLIER_FIX, where: 'Bill', what: 'Supplier', notes: ['Not in saved suppliers', ...lookAlikeNotes], preselect: null,
         choices: [{ source: 'new supplier', text: `Save ${supplierText(name, gstin)} as a new supplier`, patch: { target: 'new-supplier', name, gstNumber: gstin } }],
         target: HEADER_SOURCE_IDS.distributorName,
       });
     }
+  }
+
+  if (lookAlike && claim('header:distributorGstin')) {
+    header.push({
+      id: 'header:distributorGstin', where: 'Bill', what: 'Supplier GSTIN', notes: lookAlikeNotes, preselect: 0, covers: ['header:distributorGstin'],
+      choices: [{ source: 'check digit', text: lookAlike, patch: { target: 'header', values: { distributorGstin: lookAlike } } }],
+      target: HEADER_SOURCE_IDS.distributorGstin,
+    });
   }
 
   const { invoiceDate, goodsReceivedDate } = input.header;
@@ -398,9 +469,10 @@ export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
     switch (patch.target) {
       case 'header': Object.assign(plan.header, patch.values); break;
       case 'line': plan.lines[patch.localId] = { ...plan.lines[patch.localId], ...patch.values }; break;
+      case 'lines': for (const [localId, values] of Object.entries(patch.values)) plan.lines[localId] = { ...plan.lines[localId], ...values }; break;
       case 'amounts': Object.assign(plan.amounts, patch.values); break;
       case 'product': plan.products.push({ lineIndex: patch.lineIndex, match: patch.match, candidate: patch.candidate }); break;
-      case 'new-supplier': plan.newSupplier = { name: patch.name, gstNumber: patch.gstNumber }; break;
+      case 'new-supplier': plan.newSupplier = { name: patch.name, gstNumber: patch.gstNumber }; plan.header.distributorGstin = patch.gstNumber; break;
       case 'undo-learning': plan.undos.push({ scope: patch.scope, correction: patch.correction }); break;
     }
   }

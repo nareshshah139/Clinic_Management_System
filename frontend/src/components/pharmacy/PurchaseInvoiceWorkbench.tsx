@@ -3330,7 +3330,7 @@ function PurchaseInvoiceEditor({
       const issue = purchaseReviewIssue(raw);
       return !flaggedFields.has(`${issue.lineIndex ?? "header"}:${issue.field}`);
     }),
-  ]).filter((issue) => !coveredOcrKeys.has(issue.key));
+  ]).filter((issue) => !coveredOcrKeys.has(issue.key) && !covered.fields.has(`${issue.lineIndex === undefined ? "header" : lines[issue.lineIndex]?.localId}:${issue.field}`));
   const manualIssueKeys = new Set(
     activeIssues
       .filter(manualReviewOnlyIssue)

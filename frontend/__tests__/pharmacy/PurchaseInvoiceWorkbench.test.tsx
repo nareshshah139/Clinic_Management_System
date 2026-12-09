@@ -529,7 +529,9 @@ describe('PurchaseInvoiceWorkbench', () => {
       reconciliationIssues: ['Line 1: packUnitType must be a stock unit: Strip, Bottle, Tube, Vial, Ampoule, Syringe, Box, Pack, Kit, Piece'],
       items: [{ ...draftInvoice.items[0], packUnitType: 'Jar' }] });
     await editSelectedInvoice();
-    expect(screen.getAllByRole('button', { name: 'Correct line 1 stock unit' })).toHaveLength(1);
+    const panel = screen.getByRole('region', { name: 'Suggested fixes' });
+    expect(within(panel).getAllByRole('checkbox', { name: 'Strip' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Correct line 1 stock unit' })).not.toBeInTheDocument();
   });
 
   it('ignores a stale product save after switching invoices without changing notice or focus', async () => {
@@ -1268,12 +1270,13 @@ describe('PurchaseInvoiceWorkbench', () => {
       renderSavedInvoice(); await editSelectedInvoice();
       const panel = await fixes();
       const save = within(panel).getByRole('checkbox', { name: 'Save Apex Distributors · 36ABCDE1234F1Z5 as a new supplier' });
+      const supplierSaves = () => api.post.mock.calls.filter(([url]: [string]) => url === '/pharmacy/purchase-invoices/suppliers');
       expect(save).not.toBeChecked();
-      expect(api.post).not.toHaveBeenCalled();
+      expect(supplierSaves()).toEqual([]);
       fireEvent.click(save);
       apply(panel, 1);
       expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
-      expect(api.post).toHaveBeenCalledTimes(1);
+      expect(supplierSaves()).toHaveLength(1);
       expect(api.post).toHaveBeenCalledWith('/pharmacy/purchase-invoices/suppliers', { name: 'Apex Distributors', gstNumber: '36ABCDE1234F1Z5', verified: true });
       noInvoiceWrites();
     });
@@ -2807,7 +2810,7 @@ describe('PurchaseInvoiceWorkbench', () => {
   it('opens only the product rows that still need a check, beside one review checklist', async () => {
     const invoice = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 2,
       ocrFlags: ['uncertain_bill_type'], items: [draftInvoice.items[0], { ...draftInvoice.items[0], id: 'line-2',
-        lineNumber: 2, packUnitType: '', ocrFlags: ['missing_packUnitType'] }] };
+        lineNumber: 2, productName: 'Ceftriaxone Injection', packUnitType: '', ocrFlags: ['missing_packUnitType'] }] };
     api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [invoice] });
     renderSavedInvoice(invoice);
     await editSelectedInvoice();
