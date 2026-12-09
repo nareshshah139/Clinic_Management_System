@@ -211,7 +211,8 @@ const NEW_SUPPLIER_FIX = 'header:new-supplier';
  * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
  * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed). A supplier saved from the bill MUST
  * carry the GSTIN its row shows. A second read, any amount, identity or stock change, and any other date MUST start
- * unpicked. Applying fixes MUST NOT save the invoice for review or add stock.
+ * unpicked. A round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be
+ * offered. Applying fixes MUST NOT save the invoice for review or add stock.
  */
 export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const claimed = new Set<string>();
@@ -387,7 +388,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   }
 
   const { invoiceDate, goodsReceivedDate, billType, dueDate } = input.header;
-  const invoiceDateSettled = ISO_DATE.test(invoiceDate) && !claimed.has('header:invoiceDate');
+  const invoiceDateSettled = ISO_DATE.test(invoiceDate) && !headerReads.has('invoiceDate');
   if (billType === 'CREDIT' && !dueDate && invoiceDateSettled && claim('header:dueDate', 'header:billType')) {
     const saved = billSupplier?.supplier;
     const days = saved?.creditDays ?? DEFAULT_CREDIT_DAYS;
@@ -415,7 +416,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   }
 
   const printed = finite(input.printedAmounts?.netPayable);
-  const amountsSettled = !lines.some(({ line }) => [...AMOUNT_READS].some(field => claimed.has(`${line.localId}:${field}`)));
+  const amountsSettled = !headerReads.has('netPayable') && !lines.some(({ flags }) => [...secondReads(flags).keys()].some(field => AMOUNT_READS.has(field)));
   if (printed !== undefined && amountsSettled) {
     const { taxableAmount, totalGst, tcsAmount, rounding } = input.totals;
     const before = round2(taxableAmount + totalGst + tcsAmount);

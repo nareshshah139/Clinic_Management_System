@@ -564,6 +564,29 @@ describe('suggested fixes that wait for another pick', () => {
     }));
     expect(fixes.map(fix => fix.id)).toEqual(['header:invoiceDate']);
   });
+
+  it.each([
+    ['quantity', 'independent_read_disagrees_quantityPurchased'], ['rate', 'independent_read_disagrees_purchaseRate'],
+    ['rate', 'independent_read_disagrees_purchaseRate=abc'], ['rate', 'independent_read_disagrees_purchaseRate=100'],
+  ])('offers no round-off while an unreadable or matching %s read is still open (%s)', (_, flag) => {
+    const fixes = suggestedFixes(input({ printedAmounts: { netPayable: 1120.4 }, lines: [{ line: line(), flags: [flag] }] }));
+    expect(fixes.map(fix => fix.id)).not.toContain('header:rounding');
+  });
+
+  it('offers no round-off while the net payable read is still open', () => {
+    const fixes = suggestedFixes(input({ printedAmounts: { netPayable: 1120.4 }, headerFlags: ['independent_read_disagrees_netPayable'] }));
+    expect(fixes.map(fix => fix.id)).not.toContain('header:rounding');
+  });
+
+  it.each(['independent_read_disagrees_invoiceDate', 'independent_read_disagrees_invoiceDate=31-02-2026'])(
+    'offers no due date or goods date while an unreadable invoice date read is still open (%s)', (flag) => {
+      const fixes = suggestedFixes(input({
+        header: header({ billType: 'CREDIT', invoiceDate: '2026-12-03', goodsReceivedDate: '2026-12-01' }), headerFlags: [flag],
+        suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, creditDays: 30 }],
+      }));
+      expect(fixes.map(fix => fix.id)).not.toEqual(expect.arrayContaining(['header:dueDate']));
+      expect(fixes.map(fix => fix.id)).not.toContain('header:goodsReceivedDate');
+    });
 });
 
 describe('suggested fixes: evidence that keeps a row unpicked', () => {
