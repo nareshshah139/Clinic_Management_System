@@ -76,6 +76,7 @@ export function PurchaseSourcePreview({
     error,
     locateFailed,
     pages,
+    focusSeq,
     loadPage,
     locate,
     retry,
@@ -108,7 +109,7 @@ export function PurchaseSourcePreview({
   }, []);
   useEffect(() => {
     if (region) setPage(region.box[0]);
-  }, [region?.box[0], selectedId]);
+  }, [region?.box[0], selectedId, focusSeq]);
   useEffect(() => {
     setRotation(pageInfo?.rotation || 0);
     setZoom(1);
@@ -124,7 +125,7 @@ export function PurchaseSourcePreview({
       box.top - frame.top - frame.height / 2 + box.height / 2;
     viewport.current.scrollLeft +=
       box.left - frame.left - frame.width / 2 + box.width / 2;
-  }, [selectedId, imageUrl, rotation, zoom]);
+  }, [selectedId, focusSeq, imageUrl, rotation, zoom]);
   const visible = targets.flatMap((target) => {
     const evidence = sourceRegion(map, target, doc.id);
     return evidence?.box[0] === page && (showAll || target.id === selectedId)

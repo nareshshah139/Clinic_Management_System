@@ -84,6 +84,20 @@ const withPreview = (fixes: SuggestedFix[]) => render(
 const NO_LOCATION = 'No reliable printed location — compare with the original';
 const CROP_RATE = { name: 'Where the scan read Line 3 Rate' };
 
+function WithPreview({ fixes }: { fixes: SuggestedFix[] }) {
+  const [selectedId, setSelectedId] = React.useState('line-3-rate');
+  return <PurchaseSourceContext.Provider value={{ enabled: true, documentId: 'doc', targets, selectedId, select: setSelectedId }}>
+    <PurchaseSuggestedFixes fixes={fixes} picks={{}} disabled={false} onPick={onPick} onApply={onApply} onEdit={onEdit} />
+    <PurchaseSourcePreview document={{ id: 'doc', fileName: 'bill.pdf', mimeType: 'application/pdf' }} targets={targets}
+      selectedId={selectedId} onSelect={setSelectedId} canLocate />
+  </PurchaseSourceContext.Provider>;
+}
+const twoPageMap = () => {
+  const map = sourceMap();
+  map.pages.push({ page: 2, width: 800, height: 1000, rotation: 0 });
+  return map;
+};
+
 beforeEach(() => {
   jest.clearAllMocks();
   (apiClient.get as jest.Mock).mockResolvedValue({ sourceMap: sourceMap() });
@@ -258,5 +272,38 @@ describe('suggested fixes: where the scan read the value', () => {
     expect(screen.queryByRole('img')).toBeNull();
     expect(screen.queryByText(NO_LOCATION)).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('jumps the preview back to the crop\'s page when the crop of the field already selected is clicked after browsing away', async () => {
+    (apiClient.get as jest.Mock).mockResolvedValue({ sourceMap: twoPageMap(), pageCount: 2 });
+    render(<WithPreview fixes={[rateFix()]} />);
+    const pageSelect = await screen.findByLabelText('Invoice source page');
+    const crop = await screen.findByRole('img', CROP_RATE);
+    await waitFor(() => expect(pageSelect).toHaveValue('1'));
+    fireEvent.change(pageSelect, { target: { value: '2' } });
+    expect(pageSelect).toHaveValue('2');
+    fireEvent.click(crop);
+    await waitFor(() => expect(pageSelect).toHaveValue('1'));
+    expect(onPick).not.toHaveBeenCalled();
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it('centres the field again when the crop of the field already shown is clicked', async () => {
+    render(<WithPreview fixes={[rateFix()]} />);
+    const viewport = await screen.findByLabelText('Invoice image viewport');
+    const crop = await screen.findByRole('img', CROP_RATE);
+    const outline = await screen.findByRole('button', { name: /^Show field Line 3: Rate/ });
+    const rects = new Map<Element, [top: number, height: number]>([[viewport, [0, 400]], [outline, [600, 20]]]);
+    const measure = jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const [top, height] = rects.get(this) ?? [0, 0];
+      return { top, height, left: 0, width: 80, x: 0, y: top, right: 80, bottom: top + height, toJSON: () => ({}) };
+    });
+    try {
+      viewport.scrollTop = 0;
+      fireEvent.click(crop);
+      await waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+    } finally {
+      measure.mockRestore();
+    }
   });
 });

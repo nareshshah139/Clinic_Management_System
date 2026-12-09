@@ -8,6 +8,11 @@ const FRAME = "block w-full min-w-[280px] max-w-xl rounded-md bg-muted ring-1 ri
 const NOTE = "text-xs text-muted-foreground";
 
 /**
+ * @cc [owner:nareshshah139,label:product] purchase-crop-click-shows-field
+ * Clicking a crop MUST show its field in the original-invoice preview, on the field's page and centred, even when
+ * that field is already selected and the reviewer has since browsed to another page.
+ */
+/**
  * @cc [owner:nareshshah139,label:product] purchase-fix-evidence-honest
  * A crop MUST come only from a retained-page region that `sourceRegion` resolves for that field and MUST say it is
  * approximate. It MUST be outlined, never marked as matched or verified. Missing, ambiguous or overlapping geometry
@@ -27,7 +32,7 @@ export function PurchaseSourceCrop({
   const target = context.targets?.find((item) => item.id === targetId);
   const crop = documentId ? sourceCrop(source.map, target, documentId) : undefined;
   const page = crop?.page;
-  const { loadPage } = source;
+  const { loadPage, requestFocus } = source;
   useEffect(() => {
     if (page) loadPage(page);
   }, [page, loadPage]);
@@ -54,7 +59,10 @@ export function PurchaseSourceCrop({
         <button
           type="button"
           title="Show on original invoice"
-          onClick={() => context.select(target.id)}
+          onClick={() => {
+            context.select(target.id);
+            requestFocus();
+          }}
           style={{ width: `min(100%, calc(var(--crop-max) * ${crop.view.width / crop.view.height}))` }}
           className={`${FRAME} overflow-hidden [--crop-max:120px] focus-visible:outline-2 focus-visible:outline-offset-2 sm:[--crop-max:160px]`}
         >

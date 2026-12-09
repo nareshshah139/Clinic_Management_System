@@ -16,6 +16,7 @@ export type PurchaseSourceState = {
   locating: boolean;
   locateFailed: boolean;
   pages: Readonly<Record<number, SourcePageImage>>;
+  focusSeq: number;
 };
 const initial: PurchaseSourceState = {
   map: null,
@@ -25,6 +26,7 @@ const initial: PurchaseSourceState = {
   locating: false,
   locateFailed: false,
   pages: {},
+  focusSeq: 0,
 };
 const idle: PurchaseSourceState = { ...initial, loading: false };
 
@@ -114,6 +116,10 @@ async function locate(entry: Entry) {
   }
 }
 
+function requestFocus(entry: Entry) {
+  update(entry, { focusSeq: entry.state.focusSeq + 1 });
+}
+
 function retry(entry: Entry) {
   loadMap(entry);
   Object.entries(entry.state.pages).forEach(([page, image]) => {
@@ -154,6 +160,12 @@ function release(entry: Entry, listener: () => void) {
 }
 
 /**
+ * @cc [owner:nareshshah139,label:state] purchase-source-focus-request
+ * Each `requestFocus()` MUST raise `focusSeq` by one for every caller of the same document, so a caller can tell a new
+ * request to show the selected field from an earlier one even when the selection is unchanged. It MUST NOT load a
+ * page or change the map, the pages or the selection.
+ */
+/**
  * @cc [owner:nareshshah139,label:state] purchase-source-loaded-once
  * While any caller for a document is mounted, its source map and each of its page images MUST be requested once,
  * whatever the number of callers, until a caller retries a failed one. When the last caller unmounts, page requests
@@ -183,6 +195,10 @@ export function usePurchaseSource(documentId: string | undefined) {
       locate: () => {
         const current = entry();
         if (current) void locate(current);
+      },
+      requestFocus: () => {
+        const current = entry();
+        if (current) requestFocus(current);
       },
       retry: () => {
         const current = entry();
