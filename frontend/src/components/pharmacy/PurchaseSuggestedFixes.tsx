@@ -6,7 +6,7 @@ import { appliedFixes, pickedIndex, type FixPicks, type FixSource, type Suggeste
 const SOURCE_LABEL: Record<FixSource, string> = {
   bill: 'Bill', 'second read': 'Second read', learned: 'Learned', 'first read': 'First read', 'saved supplier': 'Saved supplier',
   'saved product': 'Saved product', calculated: 'Calculated', 'invoice date': 'Invoice date', today: 'Today', 'new supplier': 'New supplier',
-  'check digit': 'Check digit', pack: 'Pack', credit: 'Credit', cash: 'Cash',
+  'check digit': 'Check digit', pack: 'Pack', scan: 'Scan', credit: 'Credit', cash: 'Cash',
 };
 
 /**

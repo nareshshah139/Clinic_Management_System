@@ -7,7 +7,7 @@ import { gstinFormatOk, gstinLookAlike, gstinOf, gstinValid } from './gstin';
 import { STOCK_UNITS, stockUnitFor } from './stock-unit';
 import { isLearnedFlag, learnedFormKey, readLearnedCorrections, type LearnedCorrection } from './purchase-learning';
 
-export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'credit' | 'cash';
+export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'scan' | 'credit' | 'cash';
 
 export type FixPatch =
   | { target: 'header'; values: Partial<Record<HeaderField, string>> }
@@ -57,11 +57,15 @@ const UNIT_HINTS: readonly [RegExp, string][] = [
   [/\b(?:INJ|INJECTION|VIALS?|AMPS?|AMPOULES?)\b/, ''],
   [/\b(?:TABS?|TABLETS?|CAPS?|CAPSULES?)\b|\b\d+\s*'?S\b/, 'Strip'],
   [/\b(?:CREAM|GEL|OINT|OINTMENT|PASTE)\b/, 'Tube'],
-  [/\b(?:SERUM|SYRUP|SYP|LOTION|DROPS?|SUSP|SUSPENSION|SOLUTION|SHAMPOO|OIL|WASH|TONIC|LIQUID|SPRAY)\b|\d\s*ML\b/, 'Bottle'],
+  [/\b(?:SERUM|SYRUP|SYP|LOTION|DROPS?|SUSP|SUSPENSION|SOLUTION|SHAMPOO|OIL|WASH|TONIC|LIQUID|SPRAY)\b/, 'Bottle'],
   [/\b(?:SOAP|BAR)\b/, 'Piece'],
 ];
-const PACKAGE_WORDS = new Map(STOCK_UNITS.filter(unit => !['BOXES', 'PACKS', 'PIECES'].includes(unit.stored))
-  .flatMap(({ stored, label }) => [[label.toUpperCase(), label], [stored, label]] as const));
+const MEASURES: readonly [RegExp, readonly string[]][] = [
+  [/\d\s*MLS?\b/, ['Bottle']],
+  [/\d\s*(?:G|GMS?|GRAMS?)\b/, ['Tube', 'Piece']],
+];
+const UNIT_WORDS = new Map(STOCK_UNITS.flatMap(({ stored, label }) => [[label.toUpperCase(), label], [stored, label]] as const));
+const OUTER_UNITS = new Set(['Box', 'Pack', 'Piece']);
 const EXPIRY_READS = ['expiryMonth', 'expiryYear'];
 const AMOUNT_READS = new Set(['quantityPurchased', 'purchaseRate']);
 const DEFAULT_CREDIT_DAYS = 30;
@@ -86,12 +90,25 @@ const LINE_READS: Record<string, { field: LineField; what: string; kind: ValueKi
   purchaseRate: { field: 'purchaseRate', what: 'Rate', kind: 'amount' },
 };
 
+function printedPackUnits(line: LineForm) {
+  return line.packSize.toUpperCase().split(/[^A-Z]+/).flatMap(word => UNIT_WORDS.get(word) ?? []);
+}
+
 function inferredStockUnit(line: LineForm) {
-  const printed = new Set(line.packSize.toUpperCase().split(/[^A-Z]+/).flatMap(word => PACKAGE_WORDS.get(word) ?? []));
+  const one = (units: Iterable<string>) => {
+    const distinct = new Set(units);
+    return distinct.size === 1 ? [...distinct][0] || undefined : undefined;
+  };
+  const printed = printedPackUnits(line);
+  const inner = printed.filter(unit => !OUTER_UNITS.has(unit));
+  if (inner.length) return inner.length === printed.length ? one(inner) : undefined;
   const text = `${line.productName} ${line.packSize}`.toUpperCase();
-  const hinted = new Set(UNIT_HINTS.filter(([pattern]) => pattern.test(text)).map(([, unit]) => unit));
-  const units = printed.size ? printed : hinted;
-  return units.size === 1 ? [...units][0] || undefined : undefined;
+  const hinted = UNIT_HINTS.filter(([pattern]) => pattern.test(text)).map(([, unit]) => unit);
+  const measures = MEASURES.filter(([pattern]) => pattern.test(text)).map(([, fits]) => fits);
+  if (measures.length > 1) return undefined;
+  const [fits] = measures;
+  if (!fits) return one(hinted);
+  return hinted.length ? one(hinted.filter(unit => fits.includes(unit))) : fits[0];
 }
 
 function addDays(iso: string, days: number) {
@@ -209,9 +226,12 @@ const NEW_SUPPLIER_FIX = 'header:new-supplier';
  * A suggested fix MUST start picked only for a spelling-only product match, a learned product or supplier name at
  * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, a round-off of at most Rs 1, the one GSTIN whose
  * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
- * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed). A supplier saved from the bill MUST
- * carry the GSTIN its row shows. A second read, any amount, identity or stock change, and any other date MUST start
- * unpicked. Applying fixes MUST NOT save the invoice for review or add stock.
+ * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed), or the stock unit the scan
+ * judged most likely for a line whose bill prints no unit and whose pack size names no package or only that one,
+ * while its product and pack have no open second read. A pick on a row that groups lines MUST NOT reach a line that joined it later. A supplier saved from the bill MUST
+ * carry the GSTIN its row shows. A second read, any amount, identity or other stock change, and any other date MUST start
+ * unpicked. A round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be
+ * offered. Applying fixes MUST NOT save the invoice for review or add stock.
  */
 export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const claimed = new Set<string>();
@@ -332,17 +352,28 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     });
   });
 
-  const unitless = new Map<string, number[]>();
-  lines.forEach(({ line }, index) => {
-    const unit = stockUnitFor(line.packUnitType) || claimed.has(`${line.localId}:packUnitType`) ? undefined : inferredStockUnit(line);
-    if (unit) unitless.set(unit, [...(unitless.get(unit) || []), index]);
+  const unitless = new Map<string, { source: 'scan' | 'pack'; unit: string; picked: boolean; indexes: number[] }>();
+  lines.forEach(({ line, flags }, index) => {
+    if (stockUnitFor(line.packUnitType) || claimed.has(`${line.localId}:packUnitType`)) return;
+    if (['productName', 'packSize'].some(field => secondReads(flags).has(field))) return;
+    const printed = new Set<string>(printedPackUnits(line));
+    const scanned = line.packUnitType.trim() || (printed.size && !printed.has(line.likelyPackUnitType ?? ''))
+      ? undefined : STOCK_UNITS.find(({ label }) => label === line.likelyPackUnitType)?.label;
+    const unit = scanned ?? inferredStockUnit(line);
+    if (!unit) return;
+    const source = scanned ? 'scan' : 'pack';
+    const picked = source === 'scan' && printed.size < 2;
+    const key = `${source}:${unit}${picked ? '' : ':open'}`;
+    const group = unitless.get(key) ?? { source, unit, picked, indexes: [] };
+    unitless.set(key, { ...group, indexes: [...group.indexes, index] });
   });
-  for (const [unit, indexes] of unitless) {
+  for (const [key, { source, unit, picked, indexes }] of unitless) {
     const ids = indexes.map(index => lines[index].line.localId);
     ids.forEach(id => claim(`${id}:packUnitType`));
     perLine[indexes[0]].push({
-      id: `lines:packUnitType:${unit}`, where: lineSpan(indexes), what: 'Stock unit', notes: [], preselect: null, covers: ids.map(id => `${id}:packUnitType`),
-      choices: [{ source: 'pack', text: unit, patch: { target: 'lines', values: Object.fromEntries(ids.map(id => [id, { packUnitType: unit }])) } }],
+      id: `lines:packUnitType:${key}`, where: lineSpan(indexes), what: 'Stock unit', notes: [], preselect: picked ? 0 : null,
+      covers: ids.map(id => `${id}:packUnitType`),
+      choices: [{ source, text: unit, patch: { target: 'lines', values: Object.fromEntries(ids.map(id => [id, { packUnitType: unit }])) } }],
       target: `${ids[0]}-${LINE_SOURCE_IDS.packUnitType}`,
     });
   }
@@ -387,7 +418,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   }
 
   const { invoiceDate, goodsReceivedDate, billType, dueDate } = input.header;
-  const invoiceDateSettled = ISO_DATE.test(invoiceDate) && !claimed.has('header:invoiceDate');
+  const invoiceDateSettled = ISO_DATE.test(invoiceDate) && !headerReads.has('invoiceDate');
   if (billType === 'CREDIT' && !dueDate && invoiceDateSettled && claim('header:dueDate', 'header:billType')) {
     const saved = billSupplier?.supplier;
     const days = saved?.creditDays ?? DEFAULT_CREDIT_DAYS;
@@ -415,7 +446,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   }
 
   const printed = finite(input.printedAmounts?.netPayable);
-  const amountsSettled = !lines.some(({ line }) => [...AMOUNT_READS].some(field => claimed.has(`${line.localId}:${field}`)));
+  const amountsSettled = !headerReads.has('netPayable') && !lines.some(({ flags }) => [...secondReads(flags).keys()].some(field => AMOUNT_READS.has(field)));
   if (printed !== undefined && amountsSettled) {
     const { taxableAmount, totalGst, tcsAmount, rounding } = input.totals;
     const before = round2(taxableAmount + totalGst + tcsAmount);
@@ -459,6 +490,7 @@ function patchSignature(patch: FixPatch | null): unknown {
     case 'product': return [patch.lineIndex, patch.candidate.drug.id];
     case 'undo-learning': return [patch.scope, patch.correction.field, patch.correction.from, patch.correction.to];
     case 'new-supplier': return [patch.name, patch.gstNumber];
+    case 'lines': return [...new Set(Object.values(patch.values).map(values => JSON.stringify(values)))].sort();
     default: return patch;
   }
 }
@@ -469,9 +501,20 @@ export function fixKey(fix: SuggestedFix) {
 
 export type FixPicks = Record<string, number | null>;
 
-export function pickedIndex(fix: SuggestedFix, picks: FixPicks) {
+function pickKeys(fix: SuggestedFix) {
   const key = fixKey(fix);
-  const picked = Object.hasOwn(picks, key) ? picks[key] : fix.preselect;
+  const lineIds = [...new Set(fix.choices.flatMap(({ patch }) => patch?.target === 'lines' ? Object.keys(patch.values) : []))];
+  return lineIds.length ? lineIds.map(id => `${key}@${id}`) : [key];
+}
+
+export function pickFix(picks: FixPicks, fix: SuggestedFix, index: number | null): FixPicks {
+  return { ...picks, ...Object.fromEntries(pickKeys(fix).map(key => [key, index])) };
+}
+
+export function pickedIndex(fix: SuggestedFix, picks: FixPicks) {
+  const keys = pickKeys(fix);
+  const stored = keys.filter(key => Object.hasOwn(picks, key)).map(key => picks[key]);
+  const picked = !stored.length ? fix.preselect : stored.length === keys.length && new Set(stored).size === 1 ? stored[0] : null;
   return picked !== null && picked >= 0 && picked < fix.choices.length ? picked : null;
 }
 

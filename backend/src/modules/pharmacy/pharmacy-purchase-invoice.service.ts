@@ -260,10 +260,21 @@ export class PharmacyPurchaseInvoiceService {
       const drug = exact[0];
       item.manufacturer = drug.manufacturerName || '';
       item.packSize = drug.packSizeLabel!;
-      if (!item.packUnitType) item.packUnitType = 'Pack';
-      item.ocrFlags = (item.ocrFlags || []).filter(flag => !['missing_manufacturer', 'missing_packUnitType', 'missing_packSize'].includes(flag));
+      if (!item.packUnitType) item.packUnitType = await this.stockedUnit(drug.id, branchId, item) ?? '';
+      const settled = ['missing_manufacturer', 'missing_packSize', ...(item.packUnitType ? ['missing_packUnitType'] : [])];
+      item.ocrFlags = (item.ocrFlags || []).filter(flag => !settled.includes(flag));
     }
     return draft;
+  }
+
+  private async stockedUnit(drugId: string, branchId: string, item: CreatePharmacyPurchaseInvoiceItemDto) {
+    const batches: { unit: string; batchNumber: string | null; expiryDate: Date | null; mrp: number | null }[] = await this.prisma.inventoryItem.findMany({
+      where: { branchId, drugs: { some: { id: drugId } } }, select: { unit: true, batchNumber: true, expiryDate: true, mrp: true } }) ?? [];
+    let expiryDate: Date | undefined;
+    try { expiryDate = this.getExpiryDate(item); } catch { expiryDate = undefined; }
+    const sameBatch = batches.filter(batch => batch.batchNumber?.trim() === item.batchNumber?.trim() && expiryDate && this.isSamePurchaseBatch(batch, item, expiryDate));
+    const units = new Set((sameBatch.length ? sameBatch : batches).map(batch => batch.unit));
+    return units.size === 1 ? STOCK_UNITS.find(unit => units.has(unit.stored))?.label : undefined;
   }
 
   /**
@@ -2834,6 +2845,7 @@ export class PharmacyPurchaseInvoiceService {
       manufacturer,
       packSize,
       packUnitType,
+      likelyPackUnitType: STOCK_UNITS.find((unit) => unit.label.toLowerCase() === this.cleanString(raw?.likelyPackUnitType).toLowerCase())?.label,
       hsnCode,
       batchNumber,
       expiryMonth: expiry.month || 0,
@@ -3186,6 +3198,7 @@ export class PharmacyPurchaseInvoiceService {
       manufacturer: this.cleanString(item.manufacturer),
       packSize: item.packSize.trim(),
       packUnitType: item.packUnitType.trim(),
+      likelyPackUnitType: item.likelyPackUnitType ?? null,
       hsnCode: item.hsnCode.trim(),
       batchNumber: item.batchNumber.trim(),
       expiryMonth: item.expiryMonth,

@@ -44,8 +44,8 @@ import { PurchaseSupplierReview } from "./PurchaseSupplierReview";
 import { usePurchaseSuppliers } from "./usePurchaseSuppliers";
 import { PurchaseLearnedChips } from "./PurchaseLearnedChip";
 import { parseLearnedCorrections, readLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, flagsAfterUndo, undoConflicts, type LearnedCorrection } from "@/lib/purchase-learning";
-import { applyFixPlan, withoutLearnedCheck } from "./purchase-fix-apply";
-import { appliedFixes, fixCoverage, fixKey, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
+import { applyFixPlan, withoutLearnedCheck, withoutStaleScanUnit } from "./purchase-fix-apply";
+import { appliedFixes, fixCoverage, pickFix, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import { AgreedTermHint, AgreedTermsPanel, useAgreedTerms } from "./AgreedTerms";
 import { PurchaseOcrChecklist } from "./PurchaseOcrChecklist";
 import { PurchaseReviewSummary, checksLeftLabel, reviewLeftLabel } from "./PurchaseReviewSummary";
@@ -209,6 +209,7 @@ type ExtractedPurchaseLine = Partial<{
   manufacturer: string;
   packSize: string;
   packUnitType: string;
+  likelyPackUnitType: string | null;
   hsnCode: string;
   batchNumber: string;
   expiryMonth: number | string;
@@ -353,7 +354,7 @@ function formString(value: unknown, fallback = "") {
 }
 
 function patchedLine(line: LineForm, patch: NonNullable<MasterConfirmationResponse["linePatch"]>): LineForm {
-  return {
+  return withoutStaleScanUnit(line, {
     ...line,
     productName: patch.productName !== undefined ? formString(patch.productName) : line.productName,
     manufacturer: patch.manufacturer !== undefined ? formString(patch.manufacturer) : line.manufacturer,
@@ -362,7 +363,7 @@ function patchedLine(line: LineForm, patch: NonNullable<MasterConfirmationRespon
     recordPackOnProduct: patch.recordPackOnProduct ? formString(patch.recordPackOnProduct) : undefined,
     mrp: patch.mrp !== undefined ? formString(patch.mrp) : line.mrp,
     purchaseRate: patch.purchaseRate !== undefined ? formString(patch.purchaseRate) : line.purchaseRate,
-  };
+  });
 }
 
 function defaultHeader(): HeaderForm {
@@ -746,6 +747,7 @@ function buildDraftPayload(header: HeaderForm, lines: LineForm[]) {
         manufacturer: line.manufacturer.trim(),
         packSize: line.packSize.trim(),
         packUnitType: line.packUnitType.trim(),
+        likelyPackUnitType: line.likelyPackUnitType || undefined,
         hsnCode: line.hsnCode.trim(),
         batchNumber: line.batchNumber.trim(),
         expiryMonth: Number(line.expiryMonth),
@@ -795,6 +797,7 @@ function lineFromExtracted(
     manufacturer: formString(item.manufacturer),
     packSize: formString(item.packSize),
     packUnitType: formString(item.packUnitType),
+    likelyPackUnitType: item.likelyPackUnitType || undefined,
     hsnCode: formString(item.hsnCode),
     batchNumber: formString(item.batchNumber),
     expiryMonth: formString(item.expiryMonth),
@@ -1465,7 +1468,7 @@ function PurchaseInvoiceEditor({
     const index = lines.findIndex(line => line.localId === localId);
     const line = lines[index];
     if (!line) return;
-    const next = { ...line, [key]: value, ...(["productName", "manufacturer", "packSize", "packUnitType"].includes(key) ? { recordPackOnProduct: undefined } : {}) };
+    const next = withoutStaleScanUnit(line, { ...line, [key]: value, ...(["productName", "manufacturer", "packSize", "packUnitType"].includes(key) ? { recordPackOnProduct: undefined } : {}) });
     const review = confirmPurchaseChecks(pendingPurchaseOcrFlags(currentLineFlags[index], next, checkedOcr[localId], index), next, checkedOcr[localId], index, key);
     setCheckedOcr(current => ({ ...current, [localId]: review.checked }));
     setLines(current => current.map(row => row.localId === localId ? { ...next, ocrFlags: review.flags.join(', ') } : row));
@@ -3413,7 +3416,7 @@ function PurchaseInvoiceEditor({
         </div>
       </div>
       <PurchaseSuggestedFixes fixes={shownFixes} picks={fixPicks} disabled={busy || masterRefreshing || masterConfirming !== null}
-        onPick={(fix, index) => setFixPicks(current => ({ ...current, [fixKey(fix)]: index }))} onApply={() => void applySuggestedFixes(shownFixes)} onEdit={focusPurchaseField} />
+        onPick={(fix, index) => setFixPicks(current => pickFix(current, fix, index))} onApply={() => void applySuggestedFixes(shownFixes)} onEdit={focusPurchaseField} />
       {catalogueChecks > 0 && <section aria-label="Invoice product checks" className="space-y-3 rounded-md border border-warning-border bg-warning-soft/40 p-4 text-sm">
         <h5 className="font-semibold">{catalogue.state === 'pending' ? 'Checking invoice products…' : 'Products need attention'}</h5>
         {catalogue.state === 'failed' && <p role="alert">{catalogue.productSaved ? 'Product details saved. Invoice check could not finish. Retry the check without saving again.' : 'Invoice products could not be checked. Retry the check before final review.'}</p>}

@@ -1,4 +1,4 @@
-import { appliedFixes, fixCoverage, fixKey, formatFixDate, pickedIndex, planFixes, suggestedFixes, type SavedSupplier, type SuggestedFix, type SuggestedFixInput } from '@/lib/purchase-suggested-fixes';
+import { appliedFixes, fixCoverage, fixKey, formatFixDate, pickedIndex, pickFix, planFixes, suggestedFixes, type SavedSupplier, type SuggestedFix, type SuggestedFixInput } from '@/lib/purchase-suggested-fixes';
 import type { HeaderForm, LineForm, MasterCandidate, MasterMatch } from '@/lib/purchase-invoice-types';
 import type { LearnedCorrection } from '@/lib/purchase-learning';
 
@@ -492,15 +492,87 @@ describe('suggested fixes: stock unit', () => {
     const fix = only(unitFixes(cream, cream, cream, cream));
     expect(fix).toMatchObject({ where: 'Lines 1–4', preselect: null, target: 'line-0-unit', covers: ['line-0:packUnitType', 'line-1:packUnitType', 'line-2:packUnitType', 'line-3:packUnitType'] });
     expect(fix.choices.map(choice => choice.text)).toEqual(['Tube']);
-    expect(planFixes(appliedFixes([fix], { [fixKey(fix)]: 0 })).lines).toEqual({
+    expect(planFixes(appliedFixes([fix], pickFix({}, fix, 0))).lines).toEqual({
       'line-0': { packUnitType: 'Tube' }, 'line-1': { packUnitType: 'Tube' }, 'line-2': { packUnitType: 'Tube' }, 'line-3': { packUnitType: 'Tube' },
     });
   });
 
   it.each([
     ['REGA-NP SERUM', '30ML', 'Bottle'], ['Azithral 500', '3S', 'Strip'], ['Dolo 650 Tablet', '15', 'Strip'], ['Calamine Lotion', '100 ml', 'Bottle'],
+    ['Sunscreen SPF 50', '50 GM', 'Tube'], ['Kojic Acid', '15g', 'Tube'], ['Clobetasol', '30 GMS', 'Tube'], ['Minoxidil 5%', '60 MLS', 'Bottle'],
+    ['Kojic Soap', '75 G', 'Piece'], ['Gel Face Wash', '100 ML', 'Bottle'], ['Hydrocortisone Cream', '15 G', 'Tube'],
   ])('reads %s %s as %s', (productName, packSize, unit) => {
     expect(only(unitFixes({ productName, packSize })).choices[0].text).toBe(unit);
+  });
+
+  it.each([
+    ['Moisturising Cream', '100 ML'], ['Ceftriaxone Injection', '1 G'], ['Calcium Tablet', '1 G'], ['Folitrax 5MG', '10'], ['Vitamin D3 Sachet', '1 KG'],
+  ])('offers no unit for %s %s, where the hints disagree or say nothing', (productName, packSize) => {
+    expect(unitFixes({ productName, packSize })).toEqual([]);
+  });
+
+  it('picks the unit the scan judged most likely, which staff can untick or change', () => {
+    const fixes = unitFixes(
+      { productName: 'Moisturising Cream', packSize: '100 ML', likelyPackUnitType: 'Bottle' },
+      { productName: 'Ceftriaxone Injection', packSize: '1 G', likelyPackUnitType: 'Vial' },
+      { productName: 'Lacto Calamine', packSize: '120 ML', likelyPackUnitType: 'Bottle' },
+      { productName: 'Hydrocortisone Cream', packSize: '15 G' },
+    );
+    expect(fixes.map(fix => [fix.where, fix.choices[0].source, fix.choices[0].text, fix.preselect])).toEqual([
+      ['Lines 1, 3', 'scan', 'Bottle', 0], ['Line 2', 'scan', 'Vial', 0], ['Line 4', 'pack', 'Tube', null],
+    ]);
+    expect(planFixes(appliedFixes([fixes[0]], pickFix({}, fixes[0], 0))).lines).toEqual({ 'line-0': { packUnitType: 'Bottle' }, 'line-2': { packUnitType: 'Bottle' } });
+  });
+
+  it.each([
+    ['Ceftriaxone Injection', '1 VIAL', '', 'Ampoule', 'Vial'], ['Minoxidil 5%', 'BOTTLE 60 ML', '', 'Tube', 'Bottle'],
+    ['Dolo 650 Tablet', '15', 'TAB', 'Strip', 'Strip'],
+  ])('lets %s %s %s on the bill outrank the scan judgement', (productName, packSize, packUnitType, likelyPackUnitType, unit) => {
+    expect(unitFixes({ productName, packSize, packUnitType, likelyPackUnitType }).map(fix => [fix.choices[0].source, fix.choices[0].text, fix.preselect]))
+      .toEqual([['pack', unit, null]]);
+  });
+
+  it('ticks the scan judgement when the printed package word agrees', () => {
+    expect(only(unitFixes({ productName: 'Ceftriaxone Injection', packSize: '1 VIAL', likelyPackUnitType: 'Vial' })).preselect).toBe(0);
+  });
+
+  it.each([['BOX OF 10 VIALS', 'Box'], ['KIT OF 1 VIAL AND 1 SYRINGE', 'Vial']])('offers the scan judgement unticked when %s names more than one package', (packSize, likelyPackUnitType) => {
+    expect(unitFixes({ productName: 'Ceftriaxone Injection', packSize, likelyPackUnitType }).map(fix => [fix.choices[0].source, fix.choices[0].text, fix.preselect]))
+      .toEqual([['scan', likelyPackUnitType, null]]);
+  });
+
+  it('infers no unit from a pack size that names an outer and an inner package', () => {
+    expect(unitFixes({ productName: 'Ceftriaxone Injection', packSize: 'BOX OF 10 VIALS' })).toEqual([]);
+  });
+
+  it('keeps an untick on scanned units after a line leaves the group', () => {
+    const lotion = { productName: 'Lacto Calamine', packSize: '120 ML', likelyPackUnitType: 'Bottle' };
+    const [group] = unitFixes(lotion, lotion, lotion);
+    const picks = pickFix({}, group, null);
+    const [rest] = unitFixes({ ...lotion, packUnitType: 'Tube' }, lotion, lotion);
+    expect(rest.where).toBe('Lines 2–3');
+    expect(pickedIndex(rest, picks)).toBeNull();
+  });
+
+  it('keeps a tick on grouped units from reaching a line that joins later', () => {
+    const serum = { productName: 'REGA-NP SERUM', packSize: '30ML' };
+    const [alone] = unitFixes(serum, { productName: 'Folitrax 5MG', packSize: '10' });
+    const picks = pickFix({}, alone, 0);
+    const [grown] = unitFixes(serum, serum);
+    expect(grown.where).toBe('Lines 1–2');
+    expect(pickedIndex(grown, picks)).toBeNull();
+    expect(pickedIndex(alone, picks)).toBe(0);
+  });
+
+  it.each(['productName', 'packSize'])('holds the unit while the %s second read is open', field => {
+    const fixes = suggestedFixes(input({ lines: [{ line: line({ localId: 'line-0', packUnitType: '', productName: 'Lacto Calamine', packSize: '120 ML', likelyPackUnitType: 'Bottle' }), flags: [`independent_read_disagrees_${field}=X`] }] }));
+    expect(fixes.filter(fix => fix.what === 'Stock unit')).toEqual([]);
+  });
+
+  it('ignores a scan judgement that is not a stock unit, and any line whose bill prints a unit', () => {
+    expect(unitFixes({ productName: 'Dolo 650 Tablet', packSize: '15', likelyPackUnitType: 'Tablet' })
+      .map(fix => [fix.choices[0].source, fix.choices[0].text, fix.preselect])).toEqual([['pack', 'Strip', null]]);
+    expect(unitFixes({ productName: 'Kojic Cream', packSize: '30 G', packUnitType: 'Tube', likelyPackUnitType: 'Bottle' })).toEqual([]);
   });
 
   it('splits lines by unit and leaves injections and known units alone', () => {
@@ -564,6 +636,29 @@ describe('suggested fixes that wait for another pick', () => {
     }));
     expect(fixes.map(fix => fix.id)).toEqual(['header:invoiceDate']);
   });
+
+  it.each([
+    ['quantity', 'independent_read_disagrees_quantityPurchased'], ['rate', 'independent_read_disagrees_purchaseRate'],
+    ['rate', 'independent_read_disagrees_purchaseRate=abc'], ['rate', 'independent_read_disagrees_purchaseRate=100'],
+  ])('offers no round-off while an unreadable or matching %s read is still open (%s)', (_, flag) => {
+    const fixes = suggestedFixes(input({ printedAmounts: { netPayable: 1120.4 }, lines: [{ line: line(), flags: [flag] }] }));
+    expect(fixes.map(fix => fix.id)).not.toContain('header:rounding');
+  });
+
+  it('offers no round-off while the net payable read is still open', () => {
+    const fixes = suggestedFixes(input({ printedAmounts: { netPayable: 1120.4 }, headerFlags: ['independent_read_disagrees_netPayable'] }));
+    expect(fixes.map(fix => fix.id)).not.toContain('header:rounding');
+  });
+
+  it.each(['independent_read_disagrees_invoiceDate', 'independent_read_disagrees_invoiceDate=31-02-2026'])(
+    'offers no due date or goods date while an unreadable invoice date read is still open (%s)', (flag) => {
+      const fixes = suggestedFixes(input({
+        header: header({ billType: 'CREDIT', invoiceDate: '2026-12-03', goodsReceivedDate: '2026-12-01' }), headerFlags: [flag],
+        suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, creditDays: 30 }],
+      }));
+      expect(fixes.map(fix => fix.id)).not.toEqual(expect.arrayContaining(['header:dueDate']));
+      expect(fixes.map(fix => fix.id)).not.toContain('header:goodsReceivedDate');
+    });
 });
 
 describe('suggested fixes: evidence that keeps a row unpicked', () => {

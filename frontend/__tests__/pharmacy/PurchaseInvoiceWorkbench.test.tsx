@@ -534,6 +534,33 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(screen.queryByRole('button', { name: 'Correct line 1 stock unit' })).not.toBeInTheDocument();
   });
 
+  it('opens a scanned bill with the stock unit the scan judged most likely already ticked', async () => {
+    const invoice = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
+      items: [{ ...draftInvoice.items[0], productName: 'Lacto Calamine Lotion', packSize: '120 ML', packUnitType: '', likelyPackUnitType: 'Bottle', ocrFlags: ['missing_packUnitType'] }] };
+    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [invoice] });
+    renderSavedInvoice(invoice);
+    await editSelectedInvoice();
+    const panel = screen.getByRole('region', { name: 'Suggested fixes' });
+    expect(within(panel).getByRole('checkbox', { name: 'Bottle' })).toBeChecked();
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Apply 1 fix' }));
+    expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Stock unit')).toHaveValue('Bottle');
+    expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+  });
+
+  it('stops ticking the scanned stock unit once staff change the pack it was judged from', async () => {
+    const invoice = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
+      items: [{ ...draftInvoice.items[0], productName: 'Lacto Calamine Lotion', packSize: '120 ML', packUnitType: '', likelyPackUnitType: 'Bottle', ocrFlags: ['missing_packUnitType'] }] };
+    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [invoice] });
+    renderSavedInvoice(invoice);
+    await editSelectedInvoice();
+    const panel = screen.getByRole('region', { name: 'Suggested fixes' });
+    expect(within(panel).getByRole('checkbox', { name: 'Bottle' })).toBeChecked();
+    fireEvent.change(screen.getByLabelText('Pack Size'), { target: { value: '1 Jar' } });
+    await waitFor(() => expect(within(panel).getByRole('checkbox', { name: 'Bottle' })).not.toBeChecked());
+    expect(screen.getByLabelText('Stock unit')).toHaveValue('');
+  });
+
   it('ignores a stale product save after switching invoices without changing notice or focus', async () => {
     mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true, editProduct: true } as typeof mockPurchaseAccess;
     let finishSave!: (product: unknown) => void;
