@@ -19,7 +19,8 @@ export function useReviewDisclosure(needsReview: boolean) {
  * show one summary line that names its current state and expands on demand. A section that needs
  * the reviewer MUST start expanded and, once expanded, MUST stay expanded until the reviewer
  * collapses it. Every field that a check, fix or validation error can focus MUST sit inside the
- * native `details`, so that focusing it opens the section first.
+ * native `details`, so that focusing it opens the section first. A summary line MUST NOT state a
+ * match while any field the section holds carries an open error or warning.
  */
 export function PurchaseReviewSection({ id, summary, needsReview, className = '', children }: {
   id?: string;

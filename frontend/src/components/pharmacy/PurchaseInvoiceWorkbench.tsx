@@ -3414,6 +3414,7 @@ function PurchaseInvoiceEditor({
   const calculatedNet = viewingSavedInvoice ? calculateTotals(sourceHeader as HeaderForm, sourceLines).netPayable : totals.netPayable;
   const totalsComparison = invoiceTotalState(calculatedNet, sourceAmounts?.netPayable);
   const totalsFlagged = Object.entries(fieldTones).some(([id, tone]) => (tone === "error" || tone === "warning") && TOTALS_FIELD_ID.test(id));
+  const totalsStatus = totalsFlagged ? { tone: Object.entries(fieldTones).some(([id, tone]) => tone === "error" && TOTALS_FIELD_ID.test(id)) ? "error" as const : "warning" as const, label: "Amounts need checking" } : totalsComparison;
   const reviewIsPopulated = !showIntakeHome && (hasDraftContent || manualEntry);
   const totalsNeedReview = reviewIsPopulated &&
     (!totalsComparison.withinTolerance || totalsFlagged || reportedAmountErrors(originalAmounts).length > 0);
@@ -3816,6 +3817,7 @@ function PurchaseInvoiceEditor({
       originalActorId: current.originalActorId || (!recoveryAttemptId && importAttemptId ? user?.id || '' : ''),
       invoiceId: unknownStockInvoiceId && unknownStockInvoiceId !== 'unconfirmed-import' ? unknownStockInvoiceId : current.invoiceId }));
     setShowDelegatedRecovery(true);
+    if (!recoverButtonInline) focusActionFeedback();
   }}>Recover interrupted import</Button>;
   const processOption = access.automate && !stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice);
   const moreOptionsHeld = [...heldFallbackActions, ...(!recoverButtonInline && !showDelegatedRecovery ? [recoverImportButton] : [])];
@@ -5144,7 +5146,7 @@ function PurchaseInvoiceEditor({
 
                     <PurchaseReviewSection id="purchase-totals" needsReview={totalsNeedReview} className="rounded-lg border px-3 py-1" summary={<>
                       <span className="text-base font-semibold">Check bill total</span>
-                      <ReviewStatus tone={totalsComparison.tone}>{totalsComparison.label}</ReviewStatus>
+                      <ReviewStatus tone={totalsStatus.tone}>{totalsStatus.label}</ReviewStatus>
                       <span className="tabular-nums">{currency.format(totalsComparison.hasPrinted ? Number(sourceAmounts?.netPayable) : calculatedNet)}</span>
                     </>}>
                       <div className="space-y-4 pb-2 pt-3">
@@ -5538,7 +5540,7 @@ function PurchaseInvoiceEditor({
   );
 }
 
-const TOTALS_FIELD_ID = /^(?:invoice-reported-|(?:trade-discount|special-discount|cash-discount|damage-adjustment|visibility-amount|credit-debit-adjustment|tcs-amount|rounding)$)/;
+const TOTALS_FIELD_ID = /^(?:invoice-reported-|(?:purchase-totals|trade-discount|special-discount|cash-discount|damage-adjustment|visibility-amount|credit-debit-adjustment|tcs-amount|rounding)$)/;
 
 type FieldProps = React.InputHTMLAttributes<HTMLInputElement> & {
   id: string;

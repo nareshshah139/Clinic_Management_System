@@ -1013,6 +1013,17 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
+  it('opens the bill total under a saved GST subtotal error even when the net payable matches', async () => {
+    renderSavedInvoice({ ...draftInvoice, status: 'RECONCILIATION_FAILED', reconciliationIssues: [
+      'Header GST mismatch: CGST+SGST+IGST is 12, supplied total GST is 15',
+    ] });
+    await editSelectedInvoice();
+    const totals = document.getElementById('purchase-totals') as HTMLDetailsElement;
+    expect(totals.open).toBe(true);
+    expect(totals.querySelector('summary')).not.toHaveTextContent('Totals match');
+    expect(totals.querySelector('summary')).toHaveTextContent('Amounts need checking');
+  });
+
   it('gives historical invoices a stock-backfill check instead of retry instructions', async () => {
     renderSavedInvoice({ ...draftInvoice, status: 'RECONCILIATION_FAILED', reconciliationIssues: [
       'This historical invoice predates the 14-Sep-2026 eVitalRx stock snapshot. Its stock may already be included in the inventory backfill.',

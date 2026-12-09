@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, act, within, configure } from '@testing-library/react';
+import { render, screen, fireEvent, act, within, configure, waitFor } from '@testing-library/react';
 import { PurchaseInvoiceWorkbench } from '@/components/pharmacy/PurchaseInvoiceWorkbench';
 import { focusPurchaseField } from '@/lib/purchase-invoice-review';
 import { apiClient } from '@/lib/api';
@@ -111,6 +111,7 @@ describe('a scanned one-product bill that needs nothing from the reviewer', () =
     expect(within(menu).getByRole('button', { name: 'Reject this upload' })).toBeEnabled();
     fireEvent.click(within(menu).getByRole('button', { name: 'Recover interrupted import' }));
     expect(screen.getByRole('textbox', { name: 'Import attempt ID' })).toBeVisible();
+    await waitFor(() => expect(document.activeElement).toBe(document.getElementById('purchase-action-feedback')));
     expect(screen.queryByRole('button', { name: 'Recover interrupted import' })).not.toBeInTheDocument();
   });
 
