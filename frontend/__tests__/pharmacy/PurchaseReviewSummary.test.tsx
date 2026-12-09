@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { PurchaseReviewSummary, reviewLeftLabel } from "@/components/pharmacy/PurchaseReviewSummary";
+import { PurchaseReviewSummary, invoiceTotalState, reviewLeftLabel } from "@/components/pharmacy/PurchaseReviewSummary";
 const props = {
   hasContent: true,
   saved: false,
@@ -72,4 +72,15 @@ it("opens a collapsed correction target and moves keyboard focus to it", () => {
   fireEvent.click(screen.getByRole("link", { name: "Check total" }));
   expect(screen.getByText("Totals")).toBeVisible();
   expect(screen.getByText("Totals")).toHaveFocus();
+});
+
+it("gives every view of the bill total one comparison: none, match, within the tolerance, beyond it", () => {
+  expect(invoiceTotalState(112, null)).toMatchObject({ hasPrinted: false, difference: null, withinTolerance: false, tone: "warning", label: "Enter bill total to compare" });
+  expect(invoiceTotalState(112, "")).toMatchObject({ hasPrinted: false, withinTolerance: false });
+  expect(invoiceTotalState(112, 112)).toMatchObject({ difference: 0, withinTolerance: true, tone: "success", label: "Totals match" });
+  expect(invoiceTotalState(112, "112.00")).toMatchObject({ difference: 0, tone: "success" });
+  expect(invoiceTotalState(112.4, 112)).toMatchObject({ difference: 0.4, withinTolerance: true, tone: "neutral" });
+  expect(invoiceTotalState(113, 112)).toMatchObject({ difference: 1, withinTolerance: true, tone: "neutral" });
+  expect(invoiceTotalState(113.01, 112)).toMatchObject({ difference: 1.01, withinTolerance: false, tone: "error" });
+  expect(invoiceTotalState(113.01, 112).label).toMatch(/check amounts/);
 });

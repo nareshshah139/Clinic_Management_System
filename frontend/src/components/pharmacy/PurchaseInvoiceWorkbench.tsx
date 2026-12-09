@@ -49,7 +49,8 @@ import { PurchaseScanProgress } from "./PurchaseScanProgress";
 import { appliedFixes, fixCoverage, pickFix, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import { AgreedTermHint, AgreedTermsPanel, useAgreedTerms } from "./AgreedTerms";
 import { PurchaseOcrChecklist } from "./PurchaseOcrChecklist";
-import { PurchaseReviewSummary, checksLeftLabel, reviewLeftLabel } from "./PurchaseReviewSummary";
+import { PurchaseReviewSummary, checksLeftLabel, invoiceTotalState, reviewLeftLabel } from "./PurchaseReviewSummary";
+import { PurchaseReviewSection, useReviewDisclosure } from "./PurchaseReviewSection";
 import { ReviewStatus, ReviewLegend, reviewColors, type ReviewTone } from "@/components/ui/ReviewStatus";
 import { PurchaseFieldReviewContext, PurchaseFieldStatus, usePurchaseFieldTone, purchaseCheckInvalid, purchaseExpiryInvalid, pendingPurchaseOcrFlags, purchaseCheckSnapshot, confirmPurchaseChecks, type PurchaseCheckedFields } from "./PurchaseFieldReview";
 import { PurchaseHelp, PurchaseStatusCue } from "./PurchaseHelp";
@@ -3400,6 +3401,12 @@ function PurchaseInvoiceEditor({
     currentLineFlags.forEach((flags, index) => flags.forEach(flag => markFlag(flag, lines[index], lines[index].localId, index)));
   }
   correctionIssues.forEach(issue => markField(issue, issue.category === "historical" || issue.category === "manual" ? "warning" : "error"));
+  const calculatedNet = viewingSavedInvoice ? calculateTotals(sourceHeader as HeaderForm, sourceLines).netPayable : totals.netPayable;
+  const totalsComparison = invoiceTotalState(calculatedNet, sourceAmounts?.netPayable);
+  const totalsFlagged = Object.entries(fieldTones).some(([id, tone]) => (tone === "error" || tone === "warning") && TOTALS_FIELD_ID.test(id));
+  // The section mounts hidden and empty before a draft arrives; counting that as a need would open it for good.
+  const totalsNeedReview = !showIntakeHome && (hasDraftContent || manualEntry) &&
+    (!totalsComparison.withinTolerance || totalsFlagged || reportedAmountErrors(originalAmounts).length > 0);
   const lineNeedsYou = (line: LineForm, index: number) =>
     !line.productName.trim() || flagGroupsLeft(currentLineFlags[index], line.localId, index) > 0 ||
     readLearnedCorrections(line.learnedCorrections).some(correction => !covered.learned.has(`${line.localId}:${correction.field}`)) ||
@@ -4167,7 +4174,7 @@ function PurchaseInvoiceEditor({
           stockReceivedEarlier={linkedReceipt}
           saved={activeInvoice?.status === "REVIEWED"} committed={stockAdded} cancelled={activeInvoice?.status === "CANCELLED"} unknown={stockStatusUnknown}
           fixes={shownFixes.length} checks={checksRemaining} lines={sourceLines.length}
-          calculated={viewingSavedInvoice ? calculateTotals(sourceHeader as HeaderForm, sourceLines).netPayable : totals.netPayable}
+          calculated={calculatedNet}
           printed={sourceAmounts?.netPayable} />}
 
 
@@ -4546,16 +4553,13 @@ function PurchaseInvoiceEditor({
                   {!activeInvoice && (hasDraftContent || manualEntry) && reviewChecklist}
                   <fieldset
                     disabled={savedFormLocked || editsLocked}
-                    className="mt-4 space-y-5 min-w-0"
+                    className="mt-3 space-y-3 min-w-0"
                   >
-                    <Card>
-                      <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                          <Truck className="h-5 w-5" />
+                    <section aria-labelledby="purchase-bill-details-title" className="space-y-2 border-t pt-3">
+                        <h4 id="purchase-bill-details-title" className="flex items-center gap-2 text-base font-semibold">
+                          <Truck className="h-4 w-4" />
                           Distributor Bill
-                        </CardTitle>
-                      </CardHeader>
-                      <CardContent className="space-y-5">
+                        </h4>
                         {headerFlags && (
                           <section
                             id="purchase-header-checks"
@@ -4586,7 +4590,7 @@ function PurchaseInvoiceEditor({
                           </section>
                         )}
                         <PurchaseLearnedChips corrections={headerLearned.filter(correction => !covered.learned.has(`header:${correction.field}`))} label="Supplier learned corrections" disabled={savedFormLocked || busy} onUndo={undoHeaderLearning} />
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-3">
                           {!showSupplierReview && (
                             <>
                               <Field
@@ -4627,9 +4631,6 @@ function PurchaseInvoiceEditor({
                             }
                             placeholder="Drug license number"
                           />
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <Field
                             id="invoice-number"
                             label="Invoice No."
@@ -4682,9 +4683,6 @@ function PurchaseInvoiceEditor({
                               </SelectContent>
                             </Select>
                           </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <Field
                             id="due-date"
                             label="Due Date"
@@ -4696,7 +4694,7 @@ function PurchaseInvoiceEditor({
                             disabled={header.billType === "CASH"}
                           />
                         </div>
-                        <details className="border-t pt-3">
+                        <details className="border-t pt-2">
                           <summary className="cursor-pointer text-sm font-medium">
                             Additional invoice details
                           </summary>
@@ -4829,8 +4827,7 @@ function PurchaseInvoiceEditor({
                             </div>
                           </div>
                         </details>
-                      </CardContent>
-                    </Card>
+                    </section>
 
                     {lines.some((line) => line.productName.trim()) &&
                       !savedFormLocked && (
@@ -5116,13 +5113,12 @@ function PurchaseInvoiceEditor({
                       })}
                     </section>
 
-                    <Card>
-                      <CardHeader>
-                        <CardTitle id="purchase-totals" className="text-base">
-                          Check bill total
-                        </CardTitle>
-                      </CardHeader>
-                      <CardContent className="space-y-4">
+                    <PurchaseReviewSection id="purchase-totals" needsReview={totalsNeedReview} className="rounded-lg border px-3 py-1" summary={<>
+                      <span className="text-base font-semibold">Check bill total</span>
+                      <ReviewStatus tone={totalsComparison.tone}>{totalsComparison.label}</ReviewStatus>
+                      <span className="tabular-nums">{currency.format(totalsComparison.hasPrinted ? Number(sourceAmounts?.netPayable) : calculatedNet)}</span>
+                    </>}>
+                      <div className="space-y-4 pb-2 pt-3">
                         <details>
                           <summary className="cursor-pointer text-sm font-medium">
                             Reported discounts, TCS &amp; rounding
@@ -5297,6 +5293,7 @@ function PurchaseInvoiceEditor({
                         </div>
                         <ReportedAmountsEditor
                           id="invoice"
+                          needsReview={totalsNeedReview}
                           values={originalAmounts}
                           labels={reportedHeaderAmounts}
                           disabled={
@@ -5309,8 +5306,8 @@ function PurchaseInvoiceEditor({
                             updateReportedAmount(key, value)
                           }
                         />
-                      </CardContent>
-                    </Card>
+                      </div>
+                    </PurchaseReviewSection>
 
                     {warnings.length > 0 && (
                       <div className="space-y-3">
@@ -5512,6 +5509,8 @@ function PurchaseInvoiceEditor({
   );
 }
 
+const TOTALS_FIELD_ID = /^(?:invoice-reported-|(?:trade-discount|special-discount|cash-discount|damage-adjustment|visibility-amount|credit-debit-adjustment|tcs-amount|rounding)$)/;
+
 type FieldProps = React.InputHTMLAttributes<HTMLInputElement> & {
   id: string;
   label: string;
@@ -5532,23 +5531,26 @@ function OriginalDocumentLink({ document }: { document: OriginalDocument }) {
 
 function ReportedAmountsEditor({
   id,
+  needsReview = true,
   values,
   labels,
   disabled,
   onChange,
 }: {
   id: string;
+  needsReview?: boolean;
   values: Record<string, unknown> | null | undefined;
   labels: Record<string, string>;
   disabled: boolean;
   onChange: (key: string, value: string) => void;
 }) {
+  const disclosure = useReviewDisclosure(needsReview);
   const fields = Object.entries(labels).filter(
     ([key]) => values?.[key] !== undefined && values?.[key] !== null,
   );
   if (!fields.length) return null;
   return (
-    <details open className="rounded-md border p-3">
+    <details {...disclosure} className="rounded-md border p-3">
       <summary className="cursor-pointer text-sm font-medium">
         Amounts read from invoice
       </summary>

@@ -17,6 +17,27 @@ const money = (value: number) =>
     value,
   );
 
+export function invoiceTotalState(calculated: number, printed: unknown) {
+  const hasPrinted =
+    printed !== null &&
+    printed !== undefined &&
+    printed !== "" &&
+    Number.isFinite(Number(printed));
+  const difference = hasPrinted && Number.isFinite(calculated)
+    ? (Math.round(calculated * 100) - Math.round(Number(printed) * 100)) / 100
+    : null;
+  const withinTolerance = difference !== null && Math.abs(difference) <= reconciliationTolerance;
+  const tone = difference === null ? "warning" : difference === 0 ? "success" : withinTolerance ? "neutral" : "error";
+  const label = difference === null
+    ? "Enter bill total to compare"
+    : difference === 0
+      ? "Totals match"
+      : withinTolerance
+        ? `${money(difference)} — within ${money(reconciliationTolerance)} tolerance`
+        : `${money(difference)} — check amounts`;
+  return { hasPrinted, difference, withinTolerance, tone, label } as const;
+}
+
 /**
  * @cc [owner:nareshshah139,label:product] invoice-verification-summary
  * Only a server-confirmed stock commit may show the final step as complete. Zero OCR flags MUST
@@ -28,7 +49,9 @@ const money = (value: number) =>
  * @cc [owner:nareshshah139,label:product] invoice-total-tolerance
  * Nonzero differences up to and including INR 1 MUST show their amount and tolerance as
  * informational, not as an error or human verification. Larger differences MUST request correction.
- * Other invoice checks and final approval remain required whatever the difference.
+ * Other invoice checks and final approval remain required whatever the difference. The Check bill
+ * total section MUST use this same comparison: it may start collapsed only while the difference is
+ * within the tolerance, and MUST start open when no printed total was entered.
  */
 export function PurchaseReviewSummary({
   hasContent,
@@ -55,15 +78,7 @@ export function PurchaseReviewSummary({
   calculated: number;
   printed: unknown;
 }) {
-  const hasPrinted =
-    printed !== null &&
-    printed !== undefined &&
-    printed !== "" &&
-    Number.isFinite(Number(printed));
-  const difference = hasPrinted && Number.isFinite(calculated)
-    ? (Math.round(calculated * 100) - Math.round(Number(printed) * 100)) / 100
-    : null;
-  const withinTolerance = difference !== null && Math.abs(difference) <= reconciliationTolerance;
+  const { hasPrinted, tone: differenceTone, label: differenceLabel } = invoiceTotalState(calculated, printed);
   const current = committed && !unknown ? 3 : saved ? 2 : hasContent ? 1 : 0;
   const paused = unknown || cancelled;
   return (
@@ -142,15 +157,7 @@ export function PurchaseReviewSummary({
           <div>
             <dt className="text-muted-foreground">Difference</dt>
             <dd className="mt-1">
-              <ReviewStatus tone={difference === null ? "warning" : difference === 0 ? "success" : withinTolerance ? "neutral" : "error"}>
-                {difference === null
-                  ? "Enter bill total to compare"
-                  : difference === 0
-                    ? "Totals match"
-                    : withinTolerance
-                      ? `${money(difference)} — within ${money(reconciliationTolerance)} tolerance`
-                      : `${money(difference)} — check amounts`}
-              </ReviewStatus>
+              <ReviewStatus tone={differenceTone}>{differenceLabel}</ReviewStatus>
             </dd>
           </div>
         </dl>
