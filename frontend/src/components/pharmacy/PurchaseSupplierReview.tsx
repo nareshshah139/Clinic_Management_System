@@ -1,7 +1,8 @@
 'use client';
 
-import { ReviewStatus, reviewColors } from '@/components/ui/ReviewStatus';
+import { ReviewStatus, reviewColors, type ReviewTone } from '@/components/ui/ReviewStatus';
 import { PurchaseFieldStatus, usePurchaseFieldTone } from './PurchaseFieldReview';
+import { PurchaseReviewSection } from './PurchaseReviewSection';
 import { useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api';
 import { SourceFieldLink } from './PurchaseSourcePreview';
@@ -43,7 +44,8 @@ export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, ca
 }) {
   const nameTone = usePurchaseFieldTone('distributor-name');
   const gstinTone = usePurchaseFieldTone('distributor-gstin');
-  const { suppliers, loading, loadError, reload: load, setSuppliers } = directory;
+  const { suppliers, loading: reloading, loadError, loaded, reload: load, setSuppliers } = directory;
+  const loading = reloading || (canLoad && !loaded && !loadError);
   const [saving, setSaving] = useState(false);
   const [verified, setVerified] = useState(false);
   const [message, setMessage] = useState('');
@@ -102,8 +104,25 @@ export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, ca
     }
   };
 
-  return <section aria-labelledby="purchase-supplier-title" className="space-y-3 border-b pb-4">
+  const flagged = [nameTone, gstinTone].some(tone => tone === 'error' || tone === 'warning');
+  const cue: { tone: ReviewTone; text: string } | null = !canLoad ? null
+    : loading ? { tone: 'neutral', text: 'Checking saved suppliers…' }
+    : loadError ? { tone: 'warning', text: 'Saved suppliers unavailable' }
+    : differentGstins.length ? { tone: 'error', text: 'Saved GSTIN differs' }
+    : matches.length > 1 ? { tone: 'warning', text: 'More than one saved match' }
+    : matches.length === 1 ? (flagged ? { tone: 'warning', text: 'Check against the bill' } : { tone: 'success', text: 'Saved supplier matched' })
+    : { tone: 'warning', text: related ? 'Check saved supplier' : 'Not a saved supplier' };
+  const needsReview = readOnly || !canLoad || (!loading && (cue?.tone !== 'success' || !!message || !!error));
+  const summary = <>
     <h5 id="purchase-supplier-title" className="font-semibold">Supplier</h5>
+    <span className="min-w-0 break-words">{name.trim() || 'Not entered'}</span>
+    <span className="break-all text-muted-foreground">{gstin(gstNumber) || 'GSTIN not entered'}</span>
+    {cue && <ReviewStatus tone={cue.tone}>{cue.text}</ReviewStatus>}
+    <span className="ml-auto underline underline-offset-4 group-open:hidden">{readOnly ? 'Details' : 'Change'}</span>
+  </>;
+
+  return <section aria-labelledby="purchase-supplier-title" className="border-b pb-3">
+    <PurchaseReviewSection summary={summary} needsReview={needsReview}><div className="space-y-3 pt-3">
     <div className="grid gap-3 md:grid-cols-2">
       <div><div className="flex items-center"><Label htmlFor="distributor-name">Distributor</Label><SourceFieldLink id="distributor-name" label="Distributor"/><PurchaseFieldStatus id="distributor-name"/></div><Input id="distributor-name" className={nameTone ? reviewColors[nameTone] : undefined} aria-invalid={nameTone === 'error' || undefined} aria-describedby={nameTone ? 'distributor-name-review-state' : undefined} value={name} disabled={locked} onChange={event => onChange(event.target.value, gstNumber)} /></div>
       <div><div className="flex items-center"><Label htmlFor="distributor-gstin">GSTIN</Label><SourceFieldLink id="distributor-gstin" label="GSTIN"/><PurchaseFieldStatus id="distributor-gstin"/></div><Input id="distributor-gstin" className={gstinTone ? reviewColors[gstinTone] : undefined} aria-invalid={gstinTone === 'error' || undefined} aria-describedby={gstinTone ? 'distributor-gstin-review-state' : undefined} value={gstNumber} disabled={locked} onChange={event => onChange(name, event.target.value.toUpperCase())} placeholder="36ABCDE1234F1Z5" /></div>
@@ -150,5 +169,6 @@ export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, ca
     {readOnly && onEdit && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onEdit}>Edit supplier details</Button>}
     {message && <p role="status"><ReviewStatus tone="success">{message}</ReviewStatus></p>}
     {error && <p role="alert"><ReviewStatus tone="error">{error}</ReviewStatus></p>}
+    </div></PurchaseReviewSection>
   </section>;
 }
