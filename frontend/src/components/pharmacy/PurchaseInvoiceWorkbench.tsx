@@ -888,7 +888,8 @@ const importAttemptIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab]
 /**
  * @cc [owner:nareshshah139,label:product] purchase-recovery-entry-and-handoff
  * Missing-invoice read failures and fresh intake MUST expose a visible recovery control that opens
- * the reference form in one action. A malformed attempt reference MUST NOT skip exact invoice
+ * the reference form in one action. A review in progress with no known interrupted import MAY hold
+ * that control under More options instead. A malformed attempt reference MUST NOT skip exact invoice
  * readback or unlock its stock outcome. Handoffs MUST
  * retain exact attempt, original-operator, invoice and original-document references when known;
  * denied access or clipboard failure MUST leave a usable, copyable recovery route.
@@ -1031,6 +1032,15 @@ export function PurchaseInvoiceWorkbench({
  * @cc [owner:nareshshah139,label:state] purchase-explicit-batch-scope
  * Select all MUST snapshot current row IDs without selecting future rows. Scope changes MUST
  * discard unapplied previews while retaining applied undo and making no network writes.
+ */
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-fallback-actions-stay-reachable
+ * Finish this purchase MUST render only while it has a recovery, comparison, product-mismatch,
+ * unknown-stock, historical-hold, handoff-error or correction message to show. When it does not,
+ * Fix products on this invoice, Copy handoff details, Reject invoice, Enter complete invoice manually
+ * and Reject this upload MUST stay reachable under More options, each under its same permission and
+ * state condition; Recover interrupted import MUST sit inline when an interruption is known or no
+ * actions bar is shown, and under More options otherwise.
  */
 function PurchaseInvoiceEditor({
   recoveryKey,
@@ -3632,7 +3642,18 @@ function PurchaseInvoiceEditor({
 
   const needsHandoff = !access.read || unknownStockInvoiceId === "unconfirmed-import" || recovery?.kind === 'permission' || recovery?.kind === 'locked' || !access.create || (activeInvoice?.status === 'REVIEWED' ? !access.commit : !access.review);
   const productHandoff = !access.editProduct && catalogueBlockers.some(row => row.resolution.state === 'incomplete');
-  const recoveryPanel = !showIntakeHome && (recovery || comparison || pendingMismatch || unknownStockInvoiceId || sourceDocument || (activeInvoice && !stockAdded) || (needsHandoff && !!error) || productHandoff) && (
+  const panelEligible = !showIntakeHome && !!(recovery || comparison || pendingMismatch || unknownStockInvoiceId || sourceDocument || (activeInvoice && !stockAdded) || (needsHandoff && !!error) || productHandoff);
+  const panelHasMessage = !!(recovery || comparison || pendingMismatch || unknownStockInvoiceId || (needsHandoff && !!error) || productHandoff || rejectedImportId
+    || (historicalStockHold && !stockAdded && !stockStatusUnknown) || (catalogueIssue && !stockAdded && !stockStatusUnknown) || recoveryIssues.length > 0);
+  const fallbackActions = !panelEligible ? [] : [
+    catalogueIssue && !stockAdded && !stockStatusUnknown && !savedFormLocked && access.create && <Button key="fix-products" variant="outline" onClick={openProductRecovery} disabled={busy || draftWriteBlocked}>Fix products on this invoice</Button>,
+    (needsHandoff || productHandoff || (recovery && (recovery.kind === 'duplicate' || recovery.kind === 'receipt') && !recovery.existingInvoiceId)) && <Button key="handoff" variant="outline" onClick={copyHandoff}>Copy handoff details</Button>,
+    activeInvoice && !['STOCK_COMMITTED', 'CANCELLED'].includes(activeInvoice.status) && !activeInvoice.stockCommittedAt && access.create && access.review && !draftWriteBlocked && <Button key="reject-invoice" variant="outline" disabled={busy} onClick={rejectSavedInvoice}>Reject invoice</Button>,
+    !unknownStockInvoiceId && sourceDocument && !stockAdded && !savedFormLocked && access.create && <Button key="enter-manually" variant="outline" disabled={busy || draftWriteBlocked} onClick={enterCompleteInvoiceManually}>Enter complete invoice manually</Button>,
+    !unknownStockInvoiceId && sourceDocument && !stockAdded && !savedFormLocked && access.create && !activeInvoice && <Button key="reject-upload" variant="outline" disabled={busy || draftWriteBlocked} onClick={async () => { if (await confirm({ title: `Reject the upload ${sourceDocument.fileName}?`, description: 'No stock will be added. Its archived original will be retained.', confirmLabel: 'Reject upload', destructive: true })) { resetDraft(); setShowIntakeHome(true); setNotice('Upload rejected. No stock was added; the original remains in Saved uploads.'); } }}>Reject this upload</Button>,
+  ].filter(Boolean);
+  const heldFallbackActions = panelHasMessage ? [] : fallbackActions;
+  const recoveryPanel = panelEligible && panelHasMessage && (
     <section id="purchase-recovery-panel" aria-labelledby="purchase-recovery-title" className="space-y-4 rounded-md border p-4">
       <h3 id="purchase-recovery-title" className="font-semibold">Finish this purchase</h3>
       {recovery && <p className="text-sm">{recovery.message}</p>}
@@ -3703,15 +3724,7 @@ function PurchaseInvoiceEditor({
         <p className="text-sm text-muted-foreground">Confirm only after checking both products and pack details against the original invoice.</p>
       </div>}
       {!comparison && !pendingMismatch && !unknownStockInvoiceId && recoveryIssues.length > 0 && <ul className="space-y-2">{recoveryIssues.map(issue => <li key={issue.key} className="space-y-1 text-sm">{recovery && <><p>{issue.message}</p><p className="text-muted-foreground">{issue.help}</p></>}{issue.category !== 'historical' && purchaseRecoveryTarget(issue, lines.map(line => line.localId)) && access.create && !savedFormLocked && <Button size="sm" variant="outline" disabled={busy} onClick={() => focusRecoveryIssue(issue)}>Correct {issue.lineIndex === undefined ? issue.label : `line ${issue.lineIndex + 1} ${issue.label}`}</Button>}</li>)}</ul>}
-      <div className="flex flex-wrap gap-2">
-        {catalogueIssue && !stockAdded && !stockStatusUnknown && !savedFormLocked && access.create && <Button variant="outline" onClick={openProductRecovery} disabled={busy || draftWriteBlocked}>Fix products on this invoice</Button>}
-        {(needsHandoff || productHandoff || (recovery && (recovery.kind === 'duplicate' || recovery.kind === 'receipt') && !recovery.existingInvoiceId)) && <Button variant="outline" onClick={copyHandoff}>Copy handoff details</Button>}
-      </div>
-      {activeInvoice && !['STOCK_COMMITTED', 'CANCELLED'].includes(activeInvoice.status) && !activeInvoice.stockCommittedAt && access.create && access.review && !draftWriteBlocked && <Button variant="outline" disabled={busy} onClick={rejectSavedInvoice}>Reject invoice</Button>}
-      {!unknownStockInvoiceId && sourceDocument && !stockAdded && !savedFormLocked && access.create && <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={enterCompleteInvoiceManually}>Enter complete invoice manually</Button>
-        {!activeInvoice && <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={async () => { if (await confirm({ title: `Reject the upload ${sourceDocument.fileName}?`, description: 'No stock will be added. Its archived original will be retained.', confirmLabel: 'Reject upload', destructive: true })) { resetDraft(); setShowIntakeHome(true); setNotice('Upload rejected. No stock was added; the original remains in Saved uploads.'); } }}>Reject this upload</Button>}
-      </div>}
+      {fallbackActions.length > 0 && <div className="flex flex-wrap gap-2">{fallbackActions}</div>}
     </section>
   );
 
@@ -3789,6 +3802,17 @@ function PurchaseInvoiceEditor({
     </div>
   </details>;
   const actionsWait = editingChecks && shownFixes.length > 0;
+  const actionsShown = (!showIntakeHome || !activeInvoice) && (hasDraftContent || manualEntry);
+  const importInterrupted = !!(importAttemptId || recoveryAttemptId || unknownStockInvoiceId || rejectedImportId);
+  const recoverButtonInline = importInterrupted || !actionsShown;
+  const recoverImportButton = <Button key="recover-import" type="button" variant="outline" disabled={resolvingImport} onClick={() => {
+    setDelegatedRecovery(current => ({ ...current, attemptId: importAttemptId || current.attemptId,
+      originalActorId: current.originalActorId || (!recoveryAttemptId && importAttemptId ? user?.id || '' : ''),
+      invoiceId: unknownStockInvoiceId && unknownStockInvoiceId !== 'unconfirmed-import' ? unknownStockInvoiceId : current.invoiceId }));
+    setShowDelegatedRecovery(true);
+  }}>Recover interrupted import</Button>;
+  const processOption = access.automate && !stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice);
+  const moreOptionsHeld = [...heldFallbackActions, ...(!recoverButtonInline && !showDelegatedRecovery ? [recoverImportButton] : [])];
   const invoiceActions = (
     <section aria-label="Invoice actions" className={`${actionsWait ? "" : "sticky bottom-0 z-20 "}space-y-2 border-t bg-background py-3`}>
       {duplicateRefusal ? <div role="alert" className="flex flex-wrap items-center gap-2">
@@ -3825,15 +3849,18 @@ function PurchaseInvoiceEditor({
               setValidationErrors(errors);
               return errors.length ? saveIncompleteDraft() : saveDraft();
             }}>Save draft</Button>
-            {access.automate && <details className="relative text-sm">
-              <summary className="cursor-pointer py-2">More options</summary>
-              <div className="absolute bottom-full left-0 w-64 space-y-2 rounded-md border bg-background p-3">
-                <p className="text-muted-foreground">Automatic processing saves corrections and adds stock if every check passes.</p>
-                <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={processSavedInvoice}>{saving ? "Saving…" : processing ? "Checking invoice…" : "Save & Process"}</Button>
-              </div>
-            </details>}
           </>
         )}
+        {(processOption || moreOptionsHeld.length > 0) && <details className="relative text-sm">
+          <summary className="cursor-pointer py-2">More options</summary>
+          <div className="absolute bottom-full left-0 z-10 w-72 space-y-2 rounded-md border bg-background p-3">
+            {processOption && <>
+              <p className="text-muted-foreground">Automatic processing saves corrections and adds stock if every check passes.</p>
+              <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={processSavedInvoice}>{saving ? "Saving…" : processing ? "Checking invoice…" : "Save & Process"}</Button>
+            </>}
+            {moreOptionsHeld.length > 0 && <div className="flex flex-col items-start gap-2">{moreOptionsHeld}</div>}
+          </div>
+        </details>}
       </div>
       {checkStops.length > 0 && <nav aria-label="Invoice checks" className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="mr-auto text-sm text-muted-foreground" aria-live="polite">{!activeCheck ? checksLeftLabel(checkStops.length) : `Check ${activeCheckIndex + 1} of ${checkStops.length} · ${activeCheck.lineIndex === undefined ? '' : `Line ${activeCheck.lineIndex + 1} `}${activeCheck.label}`}</span>
@@ -4184,13 +4211,8 @@ function PurchaseInvoiceEditor({
           tabIndex={-1}
           className="space-y-3"
         >
-          <div aria-label="Interrupted import recovery" className="space-y-3 border-b pb-2">
-            <Button type="button" variant="outline" disabled={resolvingImport} onClick={() => {
-              setDelegatedRecovery(current => ({ ...current, attemptId: importAttemptId || current.attemptId,
-                originalActorId: current.originalActorId || (!recoveryAttemptId && importAttemptId ? user?.id || '' : ''),
-                invoiceId: unknownStockInvoiceId && unknownStockInvoiceId !== 'unconfirmed-import' ? unknownStockInvoiceId : current.invoiceId }));
-              setShowDelegatedRecovery(true);
-            }}>Recover interrupted import</Button>
+          {(recoverButtonInline || showDelegatedRecovery) && <div aria-label="Interrupted import recovery" className="space-y-3 border-b pb-2">
+            {recoverButtonInline && recoverImportButton}
             {showDelegatedRecovery && <div className="space-y-3">
               <p className="text-sm">Use the reference from the original operator's handoff. Recovery checks the exact invoice or stops unfinished work. Unknown historical stock stays locked for physical reconciliation.</p>
               <label className="block">Import attempt ID
@@ -4208,7 +4230,7 @@ function PurchaseInvoiceEditor({
               <Button type="button" variant="outline" onClick={copyHandoff}>Copy recovery handoff</Button>
               {rejectedRecoveryReference && <p className="text-sm">This recovery reference was not accepted. This tab keeps the original reference and its stock lock. <a className="text-primary underline" target="_blank" rel="noopener noreferrer" href={`/dashboard/inventory?area=purchases&view=intake&new=recovery-${encodeURIComponent(rejectedRecoveryReference)}`}>Open another recovery page</a> to enter a corrected reference separately.</p>}
             </div>}
-          </div>
+          </div>}
           {recoveryPanel}
           {notice && !(stockAdded && notice.startsWith("Restored")) && (
             <p role="status" className="flex items-start gap-2 text-sm">
@@ -5502,7 +5524,7 @@ function PurchaseInvoiceEditor({
           )}
         </div>
         {activeInvoice && !showIntakeHome && <details className="border-t pt-4"><summary className="cursor-pointer py-2 font-medium">Invoice history and documents</summary><PurchaseDocumentActions invoice={activeInvoice} onRefresh={async () => { await refreshStockStatus(activeInvoice.id); }} onEdit={!savedFormLocked ? () => editSavedDraft(activeInvoice) : undefined} /></details>}
-        {(!showIntakeHome || !activeInvoice) && (hasDraftContent || manualEntry) && invoiceActions}
+        {actionsShown && invoiceActions}
       </div>
     </PurchaseSourceContext.Provider>
     </PurchaseFieldReviewContext.Provider>
