@@ -57,8 +57,12 @@ const UNIT_HINTS: readonly [RegExp, string][] = [
   [/\b(?:INJ|INJECTION|VIALS?|AMPS?|AMPOULES?)\b/, ''],
   [/\b(?:TABS?|TABLETS?|CAPS?|CAPSULES?)\b|\b\d+\s*'?S\b/, 'Strip'],
   [/\b(?:CREAM|GEL|OINT|OINTMENT|PASTE)\b/, 'Tube'],
-  [/\b(?:SERUM|SYRUP|SYP|LOTION|DROPS?|SUSP|SUSPENSION|SOLUTION|SHAMPOO|OIL|WASH|TONIC|LIQUID|SPRAY)\b|\d\s*ML\b/, 'Bottle'],
+  [/\b(?:SERUM|SYRUP|SYP|LOTION|DROPS?|SUSP|SUSPENSION|SOLUTION|SHAMPOO|OIL|WASH|TONIC|LIQUID|SPRAY)\b/, 'Bottle'],
   [/\b(?:SOAP|BAR)\b/, 'Piece'],
+];
+const MEASURES: readonly [RegExp, readonly string[]][] = [
+  [/\d\s*MLS?\b/, ['Bottle']],
+  [/\d\s*(?:G|GMS?|GRAMS?)\b/, ['Tube', 'Piece']],
 ];
 const PACKAGE_WORDS = new Map(STOCK_UNITS.filter(unit => !['BOXES', 'PACKS', 'PIECES'].includes(unit.stored))
   .flatMap(({ stored, label }) => [[label.toUpperCase(), label], [stored, label]] as const));
@@ -87,11 +91,19 @@ const LINE_READS: Record<string, { field: LineField; what: string; kind: ValueKi
 };
 
 function inferredStockUnit(line: LineForm) {
-  const printed = new Set(line.packSize.toUpperCase().split(/[^A-Z]+/).flatMap(word => PACKAGE_WORDS.get(word) ?? []));
+  const one = (units: Iterable<string>) => {
+    const distinct = new Set(units);
+    return distinct.size === 1 ? [...distinct][0] || undefined : undefined;
+  };
+  const printed = line.packSize.toUpperCase().split(/[^A-Z]+/).flatMap(word => PACKAGE_WORDS.get(word) ?? []);
+  if (printed.length) return one(printed);
   const text = `${line.productName} ${line.packSize}`.toUpperCase();
-  const hinted = new Set(UNIT_HINTS.filter(([pattern]) => pattern.test(text)).map(([, unit]) => unit));
-  const units = printed.size ? printed : hinted;
-  return units.size === 1 ? [...units][0] || undefined : undefined;
+  const hinted = UNIT_HINTS.filter(([pattern]) => pattern.test(text)).map(([, unit]) => unit);
+  const measures = MEASURES.filter(([pattern]) => pattern.test(text)).map(([, fits]) => fits);
+  if (measures.length > 1) return undefined;
+  const [fits] = measures;
+  if (!fits) return one(hinted);
+  return hinted.length ? one(hinted.filter(unit => fits.includes(unit))) : fits[0];
 }
 
 function addDays(iso: string, days: number) {

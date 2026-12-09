@@ -499,8 +499,16 @@ describe('suggested fixes: stock unit', () => {
 
   it.each([
     ['REGA-NP SERUM', '30ML', 'Bottle'], ['Azithral 500', '3S', 'Strip'], ['Dolo 650 Tablet', '15', 'Strip'], ['Calamine Lotion', '100 ml', 'Bottle'],
+    ['Sunscreen SPF 50', '50 GM', 'Tube'], ['Kojic Acid', '15g', 'Tube'], ['Clobetasol', '30 GMS', 'Tube'], ['Minoxidil 5%', '60 MLS', 'Bottle'],
+    ['Kojic Soap', '75 G', 'Piece'], ['Gel Face Wash', '100 ML', 'Bottle'], ['Hydrocortisone Cream', '15 G', 'Tube'],
   ])('reads %s %s as %s', (productName, packSize, unit) => {
     expect(only(unitFixes({ productName, packSize })).choices[0].text).toBe(unit);
+  });
+
+  it.each([
+    ['Moisturising Cream', '100 ML'], ['Ceftriaxone Injection', '1 G'], ['Calcium Tablet', '1 G'], ['Folitrax 5MG', '10'], ['Vitamin D3 Sachet', '1 KG'],
+  ])('offers no unit for %s %s, where the hints disagree or say nothing', (productName, packSize) => {
+    expect(unitFixes({ productName, packSize })).toEqual([]);
   });
 
   it('splits lines by unit and leaves injections and known units alone', () => {
