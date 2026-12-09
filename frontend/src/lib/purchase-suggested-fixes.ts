@@ -60,6 +60,7 @@ const UNIT_HINTS: readonly [RegExp, string][] = [
   [/\b(?:SERUM|SYRUP|SYP|LOTION|DROPS?|SUSP|SUSPENSION|SOLUTION|SHAMPOO|OIL|WASH|TONIC|LIQUID|SPRAY)\b|\d\s*ML\b/, 'Bottle'],
   [/\b(?:SOAP|BAR)\b/, 'Piece'],
 ];
+const DEFAULT_CREDIT_DAYS = 30;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const HEADER_READS: Record<string, { field: HeaderField; what: string; kind: ValueKind }> = {
@@ -201,7 +202,7 @@ const NEW_SUPPLIER_FIX = 'header:new-supplier';
  * A suggested fix MUST start picked only for a spelling-only product match, a learned product or supplier name at
  * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, a round-off of at most Rs 1, the one GSTIN whose
  * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
- * date from the credit days of the saved supplier whose GSTIN matches the bill. A supplier saved from the bill MUST
+ * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed). A supplier saved from the bill MUST
  * carry the GSTIN its row shows. A second read, any amount, identity or stock change, and any other date MUST start
  * unpicked. Applying fixes MUST NOT save the invoice for review or add stock.
  */
@@ -361,15 +362,16 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
 
   const { invoiceDate, goodsReceivedDate, billType, dueDate } = input.header;
   if (billType === 'CREDIT' && !dueDate && ISO_DATE.test(invoiceDate) && claim('header:dueDate', 'header:billType')) {
-    const days = billSupplier?.supplier.creditDays;
-    const due = typeof days === 'number' && days >= 0 ? addDays(invoiceDate, days) : undefined;
+    const saved = billSupplier?.supplier;
+    const days = saved?.creditDays ?? DEFAULT_CREDIT_DAYS;
+    const due = addDays(invoiceDate, days);
     header.push({
       id: 'header:dueDate', where: 'Bill', what: 'Payment', covers: ['header:dueDate'], target: HEADER_SOURCE_IDS.dueDate,
-      preselect: due && billSupplier?.sameGstin ? 0 : null,
-      notes: [due ? `${billSupplier!.supplier.name}: ${days} days credit` : 'No credit days saved for this supplier'],
+      preselect: billSupplier?.sameGstin ? 0 : null,
+      notes: [saved ? `${saved.name}: ${days} days credit` : `${days} days credit by default`],
       choices: [
-        ...(due ? [{ source: 'credit' as const, text: `Due ${formatFixDate(due)}`, patch: { target: 'header' as const, values: { dueDate: due } } }] : []),
-        { source: 'cash', text: due ? 'No due date' : 'Cash bill, no due date', patch: { target: 'header', values: { billType: 'CASH', dueDate: '' } } },
+        { source: 'credit', text: `Due ${formatFixDate(due)}`, patch: { target: 'header', values: { dueDate: due } } },
+        { source: 'cash', text: 'No due date', patch: { target: 'header', values: { billType: 'CASH', dueDate: '' } } },
       ],
     });
   }

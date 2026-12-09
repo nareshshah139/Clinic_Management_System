@@ -909,7 +909,7 @@ function SupplierWorkspace({ canCreate, canUpdate, onAccount, onBills }: any) {
         {canCreate && (
           <Button
             onClick={() =>
-              setSelected({ name: "", gstNumber: "", isActive: true })
+              setSelected({ name: "", gstNumber: "", creditDays: 30, isActive: true })
             }
           >
             Add supplier
@@ -945,8 +945,8 @@ function SupplierWorkspace({ canCreate, canUpdate, onAccount, onBills }: any) {
                   "notes",
                   "isActive",
                 ]
-                  .filter((k) => selected[k] !== undefined)
-                  .map((k) => [k, k === "creditDays" ? (selected[k] === "" || selected[k] === null ? null : Number(selected[k])) : selected[k]]),
+                  .filter((k) => selected[k] !== undefined && !(k === "creditDays" && (selected[k] === "" || selected[k] === null)))
+                  .map((k) => [k, k === "creditDays" ? Number(selected[k]) : selected[k]]),
               );
               if (selected.id)
                 await apiClient.patch(

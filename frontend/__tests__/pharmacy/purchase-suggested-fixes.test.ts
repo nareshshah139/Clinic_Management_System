@@ -523,10 +523,14 @@ describe('suggested fixes: payment terms', () => {
     expect(fix.choices[0].text).toBe('Due 2 Jan 2027');
   });
 
-  it.each([['a supplier with no credit days saved', {}], ['a supplier not saved yet', null]])('offers only cash for %s, and guesses no due date', (_, supplier) => {
-    const fix = credit(supplier)!;
-    expect(fix).toMatchObject({ preselect: null, notes: ['No credit days saved for this supplier'] });
-    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['cash', 'Cash bill, no due date']]);
+  it('suggests 30 days, unpicked, for a supplier not saved yet', () => {
+    const fix = credit(null)!;
+    expect(fix).toMatchObject({ preselect: null, notes: ['30 days credit by default'] });
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['credit', 'Due 2 Jan 2027'], ['cash', 'No due date']]);
+  });
+
+  it('uses 30 days for a saved supplier whose list entry has no credit days', () => {
+    expect(credit({})!).toMatchObject({ preselect: 0, notes: ['Apex Distributors: 30 days credit'] });
   });
 
   it.each<[string, Partial<HeaderForm>]>([
