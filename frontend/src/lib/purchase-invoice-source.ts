@@ -53,7 +53,107 @@ export function sourceRegion(
     }
   }
   const box = row?.regions[target.field];
-  return box ? { box, value: row!.values[target.field] } : undefined;
+  return box
+    ? { box, value: row!.values[target.field], rowIndex: row!.index }
+    : undefined;
+}
+type Rect = { x: number; y: number; width: number; height: number };
+export type SourceCrop = {
+  page: number;
+  rotation: 0 | 90 | 180 | 270;
+  width: number;
+  height: number;
+  box: Rect;
+  view: Rect;
+};
+const CROP_MARGIN = { across: 1, down: 2 };
+const OVERLAP_LIMIT = 0.25;
+function overlapsNeighbour(
+  map: PurchaseSourceMap,
+  rowIndex: number,
+  field: string,
+  box: SourceBox,
+) {
+  return [rowIndex - 1, rowIndex + 1].some((index) => {
+    const other = map.rows.find((row) => row.index === index)?.regions[field];
+    if (!other || other[0] !== box[0]) return false;
+    const across = Math.min(box[3], other[3]) - Math.max(box[1], other[1]);
+    const down = Math.min(box[4], other[4]) - Math.max(box[2], other[2]);
+    const shorter = Math.min(box[4] - box[2], other[4] - other[2]);
+    return across > 0 && down > OVERLAP_LIMIT * shorter;
+  });
+}
+export function pageTransform(
+  rotation: number,
+  width: number,
+  height: number,
+) {
+  return rotation === 90
+    ? `translate(${height} 0) rotate(90)`
+    : rotation === 180
+      ? `translate(${width} ${height}) rotate(180)`
+      : rotation === 270
+        ? `translate(0 ${width}) rotate(270)`
+        : undefined;
+}
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-source-crop-unambiguous
+ * A crop MUST be offered only for a region that `sourceRegion` resolves on a page the map describes, with a box
+ * that has area. For a line field it MUST NOT be offered when the same field's box on the previous or next row,
+ * on the same page, overlaps it by more than a quarter of the shorter box's height. It MUST return nothing,
+ * never a guessed box, when any of that fails.
+ */
+export function sourceCrop(
+  map: PurchaseSourceMap | null,
+  target: SourceTarget | undefined,
+  documentId: string,
+): SourceCrop | undefined {
+  const region = sourceRegion(map, target, documentId);
+  if (!map || !target || !region) return;
+  const [pageNumber, x1, y1, x2, y2] = region.box;
+  const page = map.pages.find((item) => item.page === pageNumber);
+  if (!page || ![x1, y1, x2, y2].every(Number.isFinite) || x2 <= x1 || y2 <= y1)
+    return;
+  if (
+    "rowIndex" in region &&
+    overlapsNeighbour(map, region.rowIndex, target.field, region.box)
+  )
+    return;
+  const { width, height } = page;
+  const rotation = ([90, 180, 270] as const).find((turn) => turn === page.rotation) ?? 0;
+  const box = {
+    x: (x1 * width) / 1000,
+    y: (y1 * height) / 1000,
+    width: ((x2 - x1) * width) / 1000,
+    height: ((y2 - y1) * height) / 1000,
+  };
+  const left = Math.max(0, box.x - CROP_MARGIN.across * box.width),
+    right = Math.min(width, box.x + (1 + CROP_MARGIN.across) * box.width),
+    top = Math.max(0, box.y - CROP_MARGIN.down * box.height),
+    bottom = Math.min(height, box.y + (1 + CROP_MARGIN.down) * box.height);
+  const turn = (x: number, y: number): [number, number] =>
+    rotation === 90
+      ? [height - y, x]
+      : rotation === 180
+        ? [width - x, height - y]
+        : rotation === 270
+          ? [y, width - x]
+          : [x, y];
+  const [ax, ay] = turn(left, top),
+    [bx, by] = turn(right, bottom);
+  return {
+    page: pageNumber,
+    rotation,
+    width,
+    height,
+    box,
+    view: {
+      x: Math.min(ax, bx),
+      y: Math.min(ay, by),
+      width: Math.abs(bx - ax),
+      height: Math.abs(by - ay),
+    },
+  };
 }
 export function sourceValueChanged(captured: string, current: string) {
   const a = captured.replace(/,/g, "").trim(),
