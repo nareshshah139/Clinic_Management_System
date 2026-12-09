@@ -127,10 +127,6 @@ export function sourceCrop(
     width: ((x2 - x1) * width) / 1000,
     height: ((y2 - y1) * height) / 1000,
   };
-  const left = Math.max(0, box.x - CROP_MARGIN.across * box.width),
-    right = Math.min(width, box.x + (1 + CROP_MARGIN.across) * box.width),
-    top = Math.max(0, box.y - CROP_MARGIN.down * box.height),
-    bottom = Math.min(height, box.y + (1 + CROP_MARGIN.down) * box.height);
   const turn = (x: number, y: number): [number, number] =>
     rotation === 90
       ? [height - y, x]
@@ -139,20 +135,27 @@ export function sourceCrop(
         : rotation === 270
           ? [y, width - x]
           : [x, y];
-  const [ax, ay] = turn(left, top),
-    [bx, by] = turn(right, bottom);
+  const [ax, ay] = turn(box.x, box.y),
+    [bx, by] = turn(box.x + box.width, box.y + box.height);
+  const shown = {
+    x: Math.min(ax, bx),
+    y: Math.min(ay, by),
+    width: Math.abs(bx - ax),
+    height: Math.abs(by - ay),
+  };
+  const [shownWidth, shownHeight] =
+    rotation === 90 || rotation === 270 ? [height, width] : [width, height];
+  const left = Math.max(0, shown.x - CROP_MARGIN.across * shown.width),
+    right = Math.min(shownWidth, shown.x + (1 + CROP_MARGIN.across) * shown.width),
+    top = Math.max(0, shown.y - CROP_MARGIN.down * shown.height),
+    bottom = Math.min(shownHeight, shown.y + (1 + CROP_MARGIN.down) * shown.height);
   return {
     page: pageNumber,
     rotation,
     width,
     height,
     box,
-    view: {
-      x: Math.min(ax, bx),
-      y: Math.min(ay, by),
-      width: Math.abs(bx - ax),
-      height: Math.abs(by - ay),
-    },
+    view: { x: left, y: top, width: right - left, height: bottom - top },
   };
 }
 export function sourceValueChanged(captured: string, current: string) {

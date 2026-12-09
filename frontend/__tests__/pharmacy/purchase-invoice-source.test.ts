@@ -35,11 +35,15 @@ describe('sourceCrop', () => {
     expect(crop?.box).toEqual({ x: 400, y: 200, width: 100, height: 40 });
   });
 
+  it('pads the box as the turned page shows it, above and below what the reader sees', () => {
+    const rows = [{ purchaseRate: [1, 400, 500, 500, 510] as SourceBox }];
+    const turned = (rotation: number) => sourceCrop(mapOf(rows, [page({ rotation })]), rowTarget(0), 'doc');
+    expect(turned(90)).toMatchObject({ rotation: 90, box: { x: 400, y: 1000, width: 100, height: 20 }, view: { x: 960, y: 200, width: 60, height: 500 } });
+    expect(turned(180)?.view).toEqual({ x: 400, y: 940, width: 300, height: 100 });
+    expect(turned(270)?.view).toEqual({ x: 980, y: 300, width: 60, height: 500 });
+  });
+
   it('turns the crop with the page the same way the preview does', () => {
-    const rotated = mapOf([{ purchaseRate: [1, 400, 500, 500, 510] }], [page({ rotation: 90 })]);
-    const crop = sourceCrop(rotated, rowTarget(0), 'doc');
-    expect(crop?.rotation).toBe(90);
-    expect(crop?.view).toEqual({ x: 2000 - 1060, y: 300, width: 100, height: 300 });
     expect(pageTransform(90, 1000, 2000)).toBe('translate(2000 0) rotate(90)');
     expect(pageTransform(180, 1000, 2000)).toBe('translate(1000 2000) rotate(180)');
     expect(pageTransform(270, 1000, 2000)).toBe('translate(0 1000) rotate(270)');
