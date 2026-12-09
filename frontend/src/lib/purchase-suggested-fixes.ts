@@ -227,8 +227,8 @@ const NEW_SUPPLIER_FIX = 'header:new-supplier';
  * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, a round-off of at most Rs 1, the one GSTIN whose
  * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
  * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed), or the stock unit the scan
- * judged most likely for a line whose bill prints no unit and whose pack size names no other package, while its
- * product and pack have no open second read. A pick on a row that groups lines MUST NOT reach a line that joined it later. A supplier saved from the bill MUST
+ * judged most likely for a line whose bill prints no unit and whose pack size names no package or only that one,
+ * while its product and pack have no open second read. A pick on a row that groups lines MUST NOT reach a line that joined it later. A supplier saved from the bill MUST
  * carry the GSTIN its row shows. A second read, any amount, identity or other stock change, and any other date MUST start
  * unpicked. A round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be
  * offered. Applying fixes MUST NOT save the invoice for review or add stock.
@@ -352,24 +352,26 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     });
   });
 
-  const unitless = new Map<string, { source: 'scan' | 'pack'; unit: string; indexes: number[] }>();
+  const unitless = new Map<string, { source: 'scan' | 'pack'; unit: string; picked: boolean; indexes: number[] }>();
   lines.forEach(({ line, flags }, index) => {
     if (stockUnitFor(line.packUnitType) || claimed.has(`${line.localId}:packUnitType`)) return;
     if (['productName', 'packSize'].some(field => secondReads(flags).has(field))) return;
-    const printed = printedPackUnits(line);
-    const scanned = line.packUnitType.trim() || (printed.length && !printed.some(unit => unit === line.likelyPackUnitType))
+    const printed = new Set<string>(printedPackUnits(line));
+    const scanned = line.packUnitType.trim() || (printed.size && !printed.has(line.likelyPackUnitType ?? ''))
       ? undefined : STOCK_UNITS.find(({ label }) => label === line.likelyPackUnitType)?.label;
     const unit = scanned ?? inferredStockUnit(line);
     if (!unit) return;
     const source = scanned ? 'scan' : 'pack';
-    const group = unitless.get(`${source}:${unit}`) ?? { source, unit, indexes: [] };
-    unitless.set(`${source}:${unit}`, { ...group, indexes: [...group.indexes, index] });
+    const picked = source === 'scan' && printed.size < 2;
+    const key = `${source}:${unit}${picked ? '' : ':open'}`;
+    const group = unitless.get(key) ?? { source, unit, picked, indexes: [] };
+    unitless.set(key, { ...group, indexes: [...group.indexes, index] });
   });
-  for (const { source, unit, indexes } of unitless.values()) {
+  for (const [key, { source, unit, picked, indexes }] of unitless) {
     const ids = indexes.map(index => lines[index].line.localId);
     ids.forEach(id => claim(`${id}:packUnitType`));
     perLine[indexes[0]].push({
-      id: `lines:packUnitType:${source}:${unit}`, where: lineSpan(indexes), what: 'Stock unit', notes: [], preselect: source === 'scan' ? 0 : null,
+      id: `lines:packUnitType:${key}`, where: lineSpan(indexes), what: 'Stock unit', notes: [], preselect: picked ? 0 : null,
       covers: ids.map(id => `${id}:packUnitType`),
       choices: [{ source, text: unit, patch: { target: 'lines', values: Object.fromEntries(ids.map(id => [id, { packUnitType: unit }])) } }],
       target: `${ids[0]}-${LINE_SOURCE_IDS.packUnitType}`,

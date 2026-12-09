@@ -534,8 +534,11 @@ describe('suggested fixes: stock unit', () => {
 
   it('ticks the scan judgement when the printed package word agrees', () => {
     expect(only(unitFixes({ productName: 'Ceftriaxone Injection', packSize: '1 VIAL', likelyPackUnitType: 'Vial' })).preselect).toBe(0);
-    expect(only(unitFixes({ productName: 'Ceftriaxone Injection', packSize: 'BOX OF 10 VIALS', likelyPackUnitType: 'Box' })).choices[0])
-      .toMatchObject({ source: 'scan', text: 'Box' });
+  });
+
+  it.each([['BOX OF 10 VIALS', 'Box'], ['KIT OF 1 VIAL AND 1 SYRINGE', 'Vial']])('offers the scan judgement unticked when %s names more than one package', (packSize, likelyPackUnitType) => {
+    expect(unitFixes({ productName: 'Ceftriaxone Injection', packSize, likelyPackUnitType }).map(fix => [fix.choices[0].source, fix.choices[0].text, fix.preselect]))
+      .toEqual([['scan', likelyPackUnitType, null]]);
   });
 
   it('infers no unit from a pack size that names an outer and an inner package', () => {
