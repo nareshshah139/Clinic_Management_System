@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
+import { STOCK_UNITS } from '../../../common/stock-unit';
 import {
   ArrayMinSize,
   ArrayMaxSize,
@@ -145,6 +146,11 @@ export class CreatePharmacyPurchaseInvoiceItemDto {
   @ApiProperty({ example: 'Tablet' })
   @IsString()
   packUnitType: string;
+
+  @ApiPropertyOptional({ example: 'Tube', description: 'Stock unit the scan judged most likely from the product name and pack, when the bill prints none' })
+  @IsOptional()
+  @IsIn(STOCK_UNITS.map((unit) => unit.label))
+  likelyPackUnitType?: string;
 
   @ApiProperty({ example: '3004' })
   @IsString()

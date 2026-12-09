@@ -1829,6 +1829,7 @@ model PharmacyPurchaseInvoiceItem {
   manufacturer           String
   packSize               String
   packUnitType           String
+  likelyPackUnitType     String?
   hsnCode                String
   batchNumber            String
   expiryMonth            Int

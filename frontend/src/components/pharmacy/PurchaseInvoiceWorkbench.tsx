@@ -209,6 +209,7 @@ type ExtractedPurchaseLine = Partial<{
   manufacturer: string;
   packSize: string;
   packUnitType: string;
+  likelyPackUnitType: string | null;
   hsnCode: string;
   batchNumber: string;
   expiryMonth: number | string;
@@ -746,6 +747,7 @@ function buildDraftPayload(header: HeaderForm, lines: LineForm[]) {
         manufacturer: line.manufacturer.trim(),
         packSize: line.packSize.trim(),
         packUnitType: line.packUnitType.trim(),
+        likelyPackUnitType: line.likelyPackUnitType || undefined,
         hsnCode: line.hsnCode.trim(),
         batchNumber: line.batchNumber.trim(),
         expiryMonth: Number(line.expiryMonth),
@@ -795,6 +797,7 @@ function lineFromExtracted(
     manufacturer: formString(item.manufacturer),
     packSize: formString(item.packSize),
     packUnitType: formString(item.packUnitType),
+    likelyPackUnitType: item.likelyPackUnitType || undefined,
     hsnCode: formString(item.hsnCode),
     batchNumber: formString(item.batchNumber),
     expiryMonth: formString(item.expiryMonth),

@@ -7,7 +7,7 @@ import { gstinFormatOk, gstinLookAlike, gstinOf, gstinValid } from './gstin';
 import { STOCK_UNITS, stockUnitFor } from './stock-unit';
 import { isLearnedFlag, learnedFormKey, readLearnedCorrections, type LearnedCorrection } from './purchase-learning';
 
-export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'credit' | 'cash';
+export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'scan' | 'credit' | 'cash';
 
 export type FixPatch =
   | { target: 'header'; values: Partial<Record<HeaderField, string>> }
@@ -221,8 +221,9 @@ const NEW_SUPPLIER_FIX = 'header:new-supplier';
  * A suggested fix MUST start picked only for a spelling-only product match, a learned product or supplier name at
  * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, a round-off of at most Rs 1, the one GSTIN whose
  * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
- * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed). A supplier saved from the bill MUST
- * carry the GSTIN its row shows. A second read, any amount, identity or stock change, and any other date MUST start
+ * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed), or the stock unit the scan
+ * judged most likely for a line whose bill prints none. A supplier saved from the bill MUST
+ * carry the GSTIN its row shows. A second read, any amount, identity or other stock change, and any other date MUST start
  * unpicked. A round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be
  * offered. Applying fixes MUST NOT save the invoice for review or add stock.
  */
@@ -345,17 +346,23 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     });
   });
 
-  const unitless = new Map<string, number[]>();
+  const unitless = new Map<string, { source: 'scan' | 'pack'; unit: string; indexes: number[] }>();
   lines.forEach(({ line }, index) => {
-    const unit = stockUnitFor(line.packUnitType) || claimed.has(`${line.localId}:packUnitType`) ? undefined : inferredStockUnit(line);
-    if (unit) unitless.set(unit, [...(unitless.get(unit) || []), index]);
+    if (stockUnitFor(line.packUnitType) || claimed.has(`${line.localId}:packUnitType`)) return;
+    const scanned = STOCK_UNITS.find(({ label }) => label === line.likelyPackUnitType)?.label;
+    const unit = scanned ?? inferredStockUnit(line);
+    if (!unit) return;
+    const source = scanned ? 'scan' : 'pack';
+    const group = unitless.get(`${source}:${unit}`) ?? { source, unit, indexes: [] };
+    unitless.set(`${source}:${unit}`, { ...group, indexes: [...group.indexes, index] });
   });
-  for (const [unit, indexes] of unitless) {
+  for (const { source, unit, indexes } of unitless.values()) {
     const ids = indexes.map(index => lines[index].line.localId);
     ids.forEach(id => claim(`${id}:packUnitType`));
     perLine[indexes[0]].push({
-      id: `lines:packUnitType:${unit}`, where: lineSpan(indexes), what: 'Stock unit', notes: [], preselect: null, covers: ids.map(id => `${id}:packUnitType`),
-      choices: [{ source: 'pack', text: unit, patch: { target: 'lines', values: Object.fromEntries(ids.map(id => [id, { packUnitType: unit }])) } }],
+      id: `lines:packUnitType:${source}:${unit}`, where: lineSpan(indexes), what: 'Stock unit', notes: [], preselect: source === 'scan' ? 0 : null,
+      covers: ids.map(id => `${id}:packUnitType`),
+      choices: [{ source, text: unit, patch: { target: 'lines', values: Object.fromEntries(ids.map(id => [id, { packUnitType: unit }])) } }],
       target: `${ids[0]}-${LINE_SOURCE_IDS.packUnitType}`,
     });
   }

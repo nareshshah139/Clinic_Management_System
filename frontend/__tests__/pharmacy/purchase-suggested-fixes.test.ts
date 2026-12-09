@@ -511,6 +511,25 @@ describe('suggested fixes: stock unit', () => {
     expect(unitFixes({ productName, packSize })).toEqual([]);
   });
 
+  it('picks the unit the scan judged most likely, which staff can untick or change', () => {
+    const fixes = unitFixes(
+      { productName: 'Moisturising Cream', packSize: '100 ML', likelyPackUnitType: 'Bottle' },
+      { productName: 'Ceftriaxone Injection', packSize: '1 G', likelyPackUnitType: 'Vial' },
+      { productName: 'Lacto Calamine', packSize: '120 ML', likelyPackUnitType: 'Bottle' },
+      { productName: 'Hydrocortisone Cream', packSize: '15 G' },
+    );
+    expect(fixes.map(fix => [fix.where, fix.choices[0].source, fix.choices[0].text, fix.preselect])).toEqual([
+      ['Lines 1, 3', 'scan', 'Bottle', 0], ['Line 2', 'scan', 'Vial', 0], ['Line 4', 'pack', 'Tube', null],
+    ]);
+    expect(planFixes(appliedFixes([fixes[0]], { [fixKey(fixes[0])]: 0 })).lines).toEqual({ 'line-0': { packUnitType: 'Bottle' }, 'line-2': { packUnitType: 'Bottle' } });
+  });
+
+  it('ignores a scan judgement that is not a stock unit, and any line whose bill prints a unit', () => {
+    expect(unitFixes({ productName: 'Dolo 650 Tablet', packSize: '15', likelyPackUnitType: 'Tablet' })
+      .map(fix => [fix.choices[0].source, fix.choices[0].text, fix.preselect])).toEqual([['pack', 'Strip', null]]);
+    expect(unitFixes({ productName: 'Kojic Cream', packSize: '30 G', packUnitType: 'Tube', likelyPackUnitType: 'Bottle' })).toEqual([]);
+  });
+
   it('splits lines by unit and leaves injections and known units alone', () => {
     const fixes = unitFixes({ productName: 'REGA-NP SERUM', packSize: '30ML' }, { productName: 'Ceftriaxone Injection', packSize: '1 G' }, { productName: 'Hydrocortisone Cream', packSize: '15 G' }, { productName: 'Dolo 650 Tablet', packSize: '15', packUnitType: 'Strip' });
     expect(fixes.map(fix => [fix.where, fix.choices[0].text])).toEqual([['Line 1', 'Bottle'], ['Line 3', 'Tube']]);

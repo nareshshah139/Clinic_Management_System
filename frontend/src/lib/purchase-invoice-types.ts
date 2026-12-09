@@ -46,6 +46,7 @@ export type LineForm = {
   manufacturer: string;
   packSize: string;
   packUnitType: string;
+  likelyPackUnitType?: string;
   hsnCode: string;
   batchNumber: string;
   expiryMonth: string;
