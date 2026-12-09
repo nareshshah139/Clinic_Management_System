@@ -154,8 +154,10 @@ function release(entry: Entry, listener: () => void) {
 }
 
 /**
- * The retained original of one purchase document: its source map and the page images asked for. Every caller for the
- * same document shares one load, held while any of them is mounted and released with the last.
+ * @cc [owner:nareshshah139,label:state] purchase-source-loaded-once
+ * While any caller for a document is mounted, its source map and each of its page images MUST be requested once,
+ * whatever the number of callers, until a caller retries a failed one. When the last caller unmounts, page requests
+ * in flight MUST be aborted, their late results dropped, and every image URL created revoked.
  */
 export function usePurchaseSource(documentId: string | undefined) {
   const subscribe = useCallback(
