@@ -3414,8 +3414,8 @@ function PurchaseInvoiceEditor({
   const calculatedNet = viewingSavedInvoice ? calculateTotals(sourceHeader as HeaderForm, sourceLines).netPayable : totals.netPayable;
   const totalsComparison = invoiceTotalState(calculatedNet, sourceAmounts?.netPayable);
   const totalsFlagged = Object.entries(fieldTones).some(([id, tone]) => (tone === "error" || tone === "warning") && TOTALS_FIELD_ID.test(id));
-  // The section mounts hidden and empty before a draft arrives; counting that as a need would open it for good.
-  const totalsNeedReview = !showIntakeHome && (hasDraftContent || manualEntry) &&
+  const reviewIsPopulated = !showIntakeHome && (hasDraftContent || manualEntry);
+  const totalsNeedReview = reviewIsPopulated &&
     (!totalsComparison.withinTolerance || totalsFlagged || reportedAmountErrors(originalAmounts).length > 0);
   const lineNeedsYou = (line: LineForm, index: number) =>
     !line.productName.trim() || flagGroupsLeft(currentLineFlags[index], line.localId, index) > 0 ||

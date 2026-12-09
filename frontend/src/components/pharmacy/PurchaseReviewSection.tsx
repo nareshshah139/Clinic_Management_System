@@ -1,13 +1,16 @@
 'use client';
 
 import { ChevronRight } from 'lucide-react';
-import { useEffect, useState, type ReactNode, type SyntheticEvent } from 'react';
+import { useState, type ReactNode, type SyntheticEvent } from 'react';
 
 export function useReviewDisclosure(needsReview: boolean) {
   const [open, setOpen] = useState(needsReview);
-  useEffect(() => { if (needsReview) setOpen(true); }, [needsReview]);
-  // `|| needsReview` opens in the render that raises the need; the state keeps it open afterwards.
-  return { open: open || needsReview, onToggle: (event: SyntheticEvent<HTMLDetailsElement>) => setOpen(event.currentTarget.open) };
+  const [previousNeed, setPreviousNeed] = useState(needsReview);
+  if (needsReview !== previousNeed) {
+    setPreviousNeed(needsReview);
+    if (needsReview) setOpen(true);
+  }
+  return { open, onToggle: (event: SyntheticEvent<HTMLDetailsElement>) => setOpen(event.currentTarget.open) };
 }
 
 /**

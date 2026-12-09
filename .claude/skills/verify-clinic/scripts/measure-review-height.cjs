@@ -1,12 +1,7 @@
 #!/usr/bin/env node
-// Measures how long the purchase-bill review is for a one-product bill with a saved supplier and matching totals, at the
-// size a pharmacist's desktop gives it. It seeds the bill as a saved intake draft (no OCR), opens its review and prints
-// main.scrollHeight, the button and input counts and the height of each section, so a change that adds or removes
-// review chrome can be compared before and after. Run it against an instance launched from each revision.
 // Usage: node .claude/skills/verify-clinic/scripts/measure-review-height.cjs [--instance NAME] [--fix] [--no-scan] [--viewport WxH] [--out FILE.json]
 //   --fix      adds a second OCR read on the batch number, so the bill shows "1 fix to apply" as a scanned bill often does.
-//   --no-scan  leaves out the original upload. By default a small image is uploaded (extraction fails in this stack by design, but the
-//              original is archived) and attached as the bill's source document, as a scan leaves it.
+//   --no-scan  leaves out the original upload.
 const fs = require("node:fs");
 const { chromium } = require("playwright");
 const L = require("./lib.cjs");
@@ -48,7 +43,6 @@ function oneLineBill() {
   const bill = oneLineBill();
   let sourceDocument = null, ocrSummary = null;
   if (withScan) {
-    // A 1x1 PNG. The upload is archived before extraction fails, so the original is listed as awaiting an invoice.
     const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     await page.evaluate(async (data) => {
       const form = new FormData();
@@ -91,7 +85,6 @@ function oneLineBill() {
         checkBillTotal: height("#purchase-totals") ?? around("Check bill total", 3),
       },
       sectionDetails: [...main.querySelectorAll("details")].filter((el) => !el.parentElement.closest("details:not([open])")).map((el) => `${el.open ? "open  " : "closed"} ${Math.round(el.getBoundingClientRect().height)}px ${el.querySelector("summary")?.textContent.trim().replace(/\s+/g, " ").slice(0, 70)}`),
-      // The review form and the original-invoice panel sit side by side at this width; the taller one sets the page height.
       columns: (() => {
         const panel = main.querySelector('[aria-label="Original invoice and captured sources"]');
         const form = panel?.parentElement?.firstElementChild;
