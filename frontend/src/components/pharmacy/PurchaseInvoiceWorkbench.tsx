@@ -3956,6 +3956,8 @@ function PurchaseInvoiceEditor({
     <PurchaseSourceContext.Provider
       value={{
         enabled: showSourcePreview,
+        documentId: previewDocument?.id,
+        targets: sourceTargets,
         fieldIds: sourceTargets.map((target) => target.id),
         selectedId: selectedSourceId,
         select: (id) => selectSource(id),
