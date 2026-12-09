@@ -11,11 +11,17 @@ const SOURCE_LABEL: Record<FixSource, string> = {
   'check digit': 'Check digit', pack: 'Pack', scan: 'Scan', credit: 'Credit', cash: 'Cash',
 };
 
-const spansLines = (fix: SuggestedFix) => fix.choices.some(({ patch }) => patch?.target === 'lines');
+const spansLines = (fix: SuggestedFix) => fix.choices.some(({ patch }) => patch?.target === 'lines' && Object.keys(patch.values).length > 1);
 const evidenceTarget = (fix: SuggestedFix) => fix.id.endsWith(':product') && fix.choices.some(({ patch }) => patch?.target === 'product')
   ? `${fix.id.slice(0, -':product'.length)}-${LINE_SOURCE_IDS.productName}`
   : fix.target;
 
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-fix-evidence-per-line
+ * A fix MUST show where the scan read its value, or the no-reliable-location line, only when it changes at most one
+ * line. A fix that changes several lines MUST list them as `Changes {lines}` and show no crop, because one crop
+ * cannot stand for several rows.
+ */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-bulk-match-shown-first
  * Applying several suggested fixes at once MUST show each bill value beside its suggested value and the known

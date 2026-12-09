@@ -44,6 +44,10 @@ const unitFix = () => suggestedFixes(input({}, 6, {
   })),
 }))[0];
 
+const unitLines = (turned: number[], over: Partial<LineForm> = {}) => Array.from({ length: 6 }, (_, index) => ({
+  line: turned.includes(index) ? { ...lineAt(index), packUnitType: 'BTL.', productName: 'REGA NP SERUM', packSize: '60 ML', ...over } : lineAt(index), flags: [],
+}));
+const unitFixOver = (turned: number[]) => suggestedFixes(input({}, 6, { lines: unitLines(turned) }))[0];
 const box = (page: number, x1: number, y1: number, x2: number, y2: number): SourceBox => [page, x1, y1, x2, y2];
 const sourceMap = (): PurchaseSourceMap => ({
   version: 1,
@@ -52,7 +56,7 @@ const sourceMap = (): PurchaseSourceMap => ({
   rows: [0, 1, 2, 3, 4, 5].map(index => ({
     index, values: { purchaseRate: '100', productName: `Azithral ${index + 1} Tablet` },
     regions: {
-      ...(index === 2 ? { purchaseRate: box(1, 700, 400, 780, 420) } : {}),
+      ...(index === 2 ? { purchaseRate: box(1, 700, 400, 780, 420), packUnitType: box(1, 600, 400, 640, 420) } : {}),
       ...(index === 4 ? { productName: box(1, 100, 700, 400, 730) } : {}),
       ...(index === 5 ? { productName: box(1, 100, 720, 400, 750) } : {}),
     },
@@ -60,6 +64,7 @@ const sourceMap = (): PurchaseSourceMap => ({
 });
 const targets: SourceTarget[] = [0, 1, 2, 3, 4, 5].flatMap(index => [
   { id: `line-${index + 1}-rate`, field: 'purchaseRate', label: `Line ${index + 1}: Rate`, value: '100', sourceRef: `doc:${index}`, row: { batchNumber: `B${index + 1}` } },
+  { id: `line-${index + 1}-unit`, field: 'packUnitType', label: `Line ${index + 1}: Stock unit`, value: 'BTL.', sourceRef: `doc:${index}`, row: { batchNumber: `B${index + 1}` } },
   { id: `line-${index + 1}-product`, field: 'productName', label: `Line ${index + 1}: Product`, value: 'x', sourceRef: `doc:${index}`, row: { batchNumber: `B${index + 1}` } },
 ]);
 
@@ -225,6 +230,33 @@ describe('suggested fixes: where the scan read the value', () => {
     renderFixes([rateFix()]);
     expect(await screen.findByText(NO_LOCATION)).toBeInTheDocument();
     expect(screen.queryByRole('img')).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('shows where the scan read the printed unit when a stock unit fix changes one line', async () => {
+    const fix = unitFixOver([2]);
+    expect(fix.where).toBe('Line 3');
+    renderFixes([fix]);
+    expect(await screen.findByRole('img', { name: 'Where the scan read Line 3 Stock unit' })).toBeInTheDocument();
+    expect(screen.getByText('Where the scan read this · approximate')).toBeInTheDocument();
+    expect(screen.queryByText(/^Changes /)).toBeNull();
+    expect(fetch).toHaveBeenCalledWith('/api/pharmacy/purchase-invoices/documents/doc/pages/1', expect.anything());
+  });
+
+  it('says there is no reliable location when the one line a stock unit fix changes has no printed unit region', async () => {
+    renderFixes([unitFixOver([1])]);
+    expect(await screen.findByText(NO_LOCATION)).toBeInTheDocument();
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.queryByText(/^Changes /)).toBeNull();
+  });
+
+  it('lists the lines instead of cropping when a stock unit fix changes two', async () => {
+    const fix = unitFixOver([1, 2]);
+    expect(Object.keys((fix.choices[0].patch as { values: object }).values)).toHaveLength(2);
+    renderFixes([fix]);
+    expect(await screen.findByText('Changes Lines 2–3')).toBeInTheDocument();
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.queryByText(NO_LOCATION)).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
   });
 });
