@@ -67,7 +67,7 @@ export class PharmacyPrescriptionQueueController {
     'pharmacy:drug:autocomplete',
   ])
   async suggestions(@Query('q') q: string, @Request() req: any) {
-    return this.queueService.inventorySuggestions(q, req.user.branchId);
+    return this.queueService.inventorySuggestions(q, req.user.branchId, req.user.id);
   }
 
   @Post(':prescriptionId/link-inventory')

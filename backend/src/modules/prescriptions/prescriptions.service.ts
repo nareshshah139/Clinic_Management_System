@@ -4,6 +4,7 @@ import { displayClinicDate } from '../../common/date-display';
 import { Prisma } from '@prisma/client';
 import { medicineRegimenDefaults } from './medicine-regimen-defaults';
 import { searchPrescriptionDrugs } from './prescription-drug-search';
+import { recentViewer, recordRecentView } from '../../shared/search/recent-views';
 import { mergeClinicalData } from '../visits/clinical-data';
 import { ConsultationType, TELE_VIDEO_DISCLAIMER } from '../visits/consultation';
 import { VisitsService } from '../visits/visits.service';
@@ -705,9 +706,13 @@ export class PrescriptionsService {
     return medicineRegimenDefaults(this.prisma, drugId, branchId, doctorId, visitId);
   }
 
+  async recordDrugView(productId: string, branchId: string, userId: string) {
+    await recordRecentView(this.prisma, { userId, branchId }, productId);
+  }
+
   // Autocomplete lookup for drug names from local Drug table
-  async autocompleteDrugs(q: string, limit: number, branchId: string) {
-    return searchPrescriptionDrugs(this.prisma, q, limit, branchId);
+  async autocompleteDrugs(q: string, limit: number, branchId: string, userId?: string) {
+    return searchPrescriptionDrugs(this.prisma, q, limit, branchId, recentViewer(userId, branchId));
   }
 
   // Autocomplete for clinical fields using recent visits and prescription metadata

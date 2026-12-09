@@ -1529,11 +1529,11 @@ export class PharmacyAgentService implements OnModuleInit {
     const input = action.input || {};
     switch (action.actionType) {
       case 'create_drug':
-        return this.drugService.create(input, user.branchId);
+        return this.drugService.create(input, user.branchId, user.id);
       case 'update_drug':
         if (!action.targetId)
           throw new BadRequestException('targetId is required');
-        return this.drugService.update(action.targetId, input, user.branchId, user.role);
+        return this.drugService.update(action.targetId, input, user.branchId, user.role, user.id);
       case 'create_inventory_item': {
         const named = nameProposedItem(input);
         if ('question' in named) throw new BadRequestException(named.question);

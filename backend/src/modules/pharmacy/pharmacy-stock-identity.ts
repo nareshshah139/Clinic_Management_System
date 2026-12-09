@@ -4,6 +4,7 @@ import {
   matchProductSearch,
   type ProductSearchMatch,
 } from '../../shared/search/product-search';
+import { loadRecentViews, rankRecentFirst, type RecentViewer } from '../../shared/search/recent-views';
 import { inventoryNameAliases } from '../inventory/inventory-names';
 import { strengthMissing } from '../inventory/medicine-names';
 import { jsonObject } from '../inventory/inventory-stock';
@@ -69,6 +70,7 @@ export async function searchClinicInventory(
   raw: string,
   branchId: string,
   limit = 20,
+  viewer?: RecentViewer,
 ) {
   if (!branchId) throw new BadRequestException('Branch context is required');
   const q = checkedProductQuery(raw);
@@ -78,7 +80,7 @@ export async function searchClinicInventory(
   const items: InventorySearchRow[] = await prisma.$queryRaw`
     SELECT i.id, i.name, i."brandName", i."genericName", i.barcode, i.sku, i."itemCode",
       i."packUnit", i.strength, i.metadata, i.unit::text AS unit, i."packSize",
-      i.status::text AS status, i."expiryDate", i."currentStock", i."heldStock",
+      i.status::text AS status, i."expiryDate", i."currentStock", i."heldStock", i."updatedAt",
       coalesce((
         SELECT json_agg(json_build_object('id', d.id, 'name', d.name,
           'composition1', d.composition1, 'composition2', d.composition2) ORDER BY d.ctid)
@@ -90,7 +92,13 @@ export async function searchClinicInventory(
     ORDER BY i.id`;
   const groups = new Map<
     string,
-    { item: InventorySearchRow; totalStock: number; searchMatch: ProductSearchMatch | null }
+    {
+      item: InventorySearchRow;
+      totalStock: number;
+      searchMatch: ProductSearchMatch | null;
+      ids: Set<string>;
+      updatedAt: Date | null;
+    }
   >();
   for (const item of items) {
     const match = matchProductSearch(q, {
@@ -108,8 +116,12 @@ export async function searchClinicInventory(
     const key = stockIdentityKey(item),
       previous = groups.get(key);
     const quantity = availableStock(item);
+    const updatedAt = item.updatedAt ? new Date(item.updatedAt) : null;
+    const ids = [item.id, ...item.drugs.map((d) => d.id)];
     if (previous) {
       previous.totalStock += quantity;
+      ids.forEach((id) => previous.ids.add(id));
+      if (updatedAt && (!previous.updatedAt || updatedAt > previous.updatedAt)) previous.updatedAt = updatedAt;
       if (
         match &&
         (!previous.searchMatch || match.score > previous.searchMatch.score)
@@ -117,17 +129,16 @@ export async function searchClinicInventory(
         previous.searchMatch = match;
       continue;
     }
-    groups.set(key, { item, totalStock: quantity, searchMatch: match });
+    groups.set(key, { item, totalStock: quantity, searchMatch: match, ids: new Set(ids), updatedAt });
   }
-  const ranked = [...groups.values()]
-    .filter((group) => group.searchMatch)
-    .sort(
-      (a, b) =>
-        b.searchMatch!.score - a.searchMatch!.score ||
-        a.item.name.localeCompare(b.item.name) ||
-        a.item.id.localeCompare(b.item.id),
-    )
-    .slice(0, Math.min(50, Math.max(1, limit)));
+  const ranked = rankRecentFirst(
+    [...groups.values()].flatMap((group) =>
+      group.searchMatch
+        ? [{ row: group, name: group.item.name, match: group.searchMatch, ids: [...group.ids], updatedAt: group.updatedAt }]
+        : [],
+    ),
+    await loadRecentViews(prisma, viewer),
+  ).slice(0, Math.min(50, Math.max(1, limit)));
   if (!ranked.length) return [];
   const full = new Map<string, any>(
     (
@@ -195,6 +206,7 @@ type InventorySearchRow = {
   expiryDate: Date | null;
   currentStock: number;
   heldStock: number;
+  updatedAt?: Date | string | null;
   drugs: { id: string; name: string; composition1: string | null; composition2: string | null }[];
 };
 

@@ -8,10 +8,11 @@ import {
   ProductSearchMatch,
   SearchableProduct,
 } from './product-search';
+import { loadRecentViews, rankRecentFirst, RecentViewer } from './recent-views';
 
 type SearchDatabase = Pick<
   PrismaClient,
-  '$queryRaw' | 'drug' | 'inventoryItem'
+  '$queryRaw' | 'drug' | 'inventoryItem' | 'recentProductView'
 >;
 export type ReviewedProductAliases = Map<string, string[]>;
 export const drugSearchSelect = {
@@ -29,6 +30,7 @@ export const drugSearchSelect = {
   strength: true,
   barcode: true,
   sku: true,
+  updatedAt: true,
 } satisfies Prisma.DrugSelect;
 export type DrugSearchCandidate = Prisma.DrugGetPayload<{
   select: typeof drugSearchSelect;
@@ -43,6 +45,7 @@ export async function autocompleteDrugCatalog(
   prisma: SearchDatabase,
   query: { q?: string; limit?: number | string; mode?: string },
   branchId: string,
+  viewer?: RecentViewer,
 ): Promise<CatalogDrugSuggestion[]> {
   if (!branchId) throw new BadRequestException('Branch context is required');
   const limit = Math.min(50, Math.max(1, Math.floor(Number(query.limit) || 10)));
@@ -51,19 +54,34 @@ export async function autocompleteDrugCatalog(
   if (!['all', 'name', 'ingredient'].includes(mode)) {
     throw new BadRequestException('Unknown drug search mode');
   }
+  const views = await loadRecentViews(prisma, viewer);
   if (!q) {
-    return prisma.drug.findMany({
-      where: { branchId, isActive: true, isDiscontinued: false },
+    const active = { branchId, isActive: true, isDiscontinued: false };
+    const viewedIds = [...views.keys()];
+    const viewed = viewedIds.length
+      ? await prisma.drug.findMany({
+          where: { ...active, id: { in: viewedIds } },
+          select: drugSearchSelect,
+        })
+      : [];
+    const viewedFirst = viewed
+      .sort((a, b) => viewedIds.indexOf(a.id) - viewedIds.indexOf(b.id))
+      .slice(0, limit);
+    if (viewedFirst.length >= limit) return viewedFirst;
+    const rest = await prisma.drug.findMany({
+      where: { ...active, ...(viewedIds.length ? { id: { notIn: viewedIds } } : {}) },
       select: drugSearchSelect,
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
-      take: limit,
+      take: limit - viewedFirst.length,
     });
+    return [...viewedFirst, ...rest];
   }
   const candidates = await findDrugSearchCandidates(prisma, q, branchId, mode as ProductSearchMode);
-  return candidates
-    .map(drug => ({ drug, match: matchProductSearch(q, searchableDrug(drug), mode as ProductSearchMode) }))
-    .filter((row): row is typeof row & { match: NonNullable<typeof row.match> } => !!row.match)
-    .sort((a, b) => b.match.score - a.match.score || a.drug.name.localeCompare(b.drug.name) || a.drug.id.localeCompare(b.drug.id))
+  const hits = candidates.flatMap((drug) => {
+    const match = matchProductSearch(q, searchableDrug(drug), mode as ProductSearchMode);
+    return match ? [{ row: { drug, match }, name: drug.name, match, ids: [drug.id], updatedAt: drug.updatedAt }] : [];
+  });
+  return rankRecentFirst(hits, views)
     .slice(0, limit)
     .map(({ drug, match }) => {
       const { aliases, ...result } = drug;

@@ -11,6 +11,9 @@ export const RECENTLY_UPDATED_MS = 7 * 24 * 60 * 60 * 1000;
 export type RecentViews = Map<string, Date>;
 export type RecentViewer = { userId: string; branchId: string };
 
+export const recentViewer = (userId: string | undefined, branchId: string): RecentViewer | undefined =>
+  userId ? { userId, branchId } : undefined;
+
 export async function loadRecentViews(
   prisma: Pick<PrismaClient, 'recentProductView'>,
   viewer: RecentViewer | undefined,
