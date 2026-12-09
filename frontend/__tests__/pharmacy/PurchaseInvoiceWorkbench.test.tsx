@@ -3663,6 +3663,21 @@ describe('PurchaseInvoiceWorkbench', () => {
         expect(batch).toHaveFocus();
       });
 
+      it('lets Tab move on normally from a check whose field is disabled', async () => {
+        const user = userEvent.setup();
+        renderSavedInvoice({ ...scannedWithChecks([]), billType: 'CASH', dueDate: null, ocrFlags: ['uncertain_dueDate'], unresolvedOcrFlags: 1 });
+        await editSelectedInvoice();
+        await settled();
+        const due = screen.getByLabelText('Due Date') as HTMLInputElement;
+        expect(due).toBeDisabled();
+        await user.keyboard('j');
+        expect(due.labels![0]).toHaveFocus();
+        await user.tab();
+        expect(due.labels![0]).not.toHaveFocus();
+        expect(document.activeElement).not.toBe(document.body);
+        noWrites();
+      });
+
       it('goes from the check to its field on Tab even when a source link sits between them', async () => {
         mockPurchaseAccess = { ...mockPurchaseAccess, sourceHighlights: true } as typeof mockPurchaseAccess;
         (global.fetch as jest.Mock).mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
