@@ -2895,3 +2895,15 @@ model PharmacyPurchaseImportAttempt {
   @@index([branchId, userId, createdAt])
   @@map("pharmacy_purchase_import_attempts")
 }
+
+// The products a user picked, opened or edited, so their drug searches list them first.
+// productId is the Drug or InventoryItem id the search returned; both live in branchId.
+model RecentProductView {
+  userId    String
+  branchId  String
+  productId String
+  viewedAt  DateTime @default(now())
+  @@id([userId, branchId, productId])
+  @@index([userId, branchId, viewedAt])
+  @@map("recent_product_views")
+}

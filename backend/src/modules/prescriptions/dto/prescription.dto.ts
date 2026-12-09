@@ -1,6 +1,8 @@
 import { UpdateVisitDto } from '../../visits/dto/create-visit.dto';
 import {
   IsString,
+  IsNotEmpty,
+  MaxLength,
   IsOptional,
   IsUUID,
   IsObject,
@@ -508,4 +510,11 @@ export class CreatePrescriptionPadDto {
   @IsOptional()
   @IsString()
   reason?: string;
+}
+
+export class RecordDrugViewDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  id: string;
 }

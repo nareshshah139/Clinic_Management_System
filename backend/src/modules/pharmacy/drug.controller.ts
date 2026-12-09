@@ -48,7 +48,7 @@ export class DrugController {
     description: 'Drug with barcode/SKU already exists',
   })
   async create(@Body() createDrugDto: CreateDrugDto, @Request() req: any) {
-    return this.drugService.create(createDrugDto, req.user.branchId);
+    return this.drugService.create(createDrugDto, req.user.branchId, req.user.id);
   }
 
   @Get()
@@ -57,7 +57,7 @@ export class DrugController {
   @ApiOperation({ summary: 'Get all drugs with filtering and pagination' })
   @ApiResponse({ status: 200, description: 'Drugs retrieved successfully' })
   async findAll(@Query() query: QueryDrugDto, @Request() req: any) {
-    return this.drugService.findAll(query, req.user.branchId);
+    return this.drugService.findAll(query, req.user.branchId, req.user.id);
   }
 
   @Get('autocomplete')
@@ -69,7 +69,7 @@ export class DrugController {
     description: 'Autocomplete results retrieved successfully',
   })
   async autocomplete(@Query() query: DrugAutocompleteDto, @Request() req: any) {
-    return this.drugService.autocomplete(query, req.user.branchId);
+    return this.drugService.autocomplete(query, req.user.branchId, req.user.id);
   }
 
   @Get('categories')
@@ -256,6 +256,7 @@ export class DrugController {
       updateDrugDto,
       req.user.branchId,
       req.user.role,
+      req.user.id,
     );
   }
 

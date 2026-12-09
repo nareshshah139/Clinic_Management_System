@@ -7,6 +7,8 @@ import { createPortal, flushSync } from 'react-dom';
 import { placeDrugDropdown, samePlacement, type DropdownPlacement } from './drug-dropdown-position';
 import type { VisitDetails } from '@/lib/types';
 import { encounterTime } from '@/lib/patient-history';
+import { recordDrugView } from '@/lib/drug-views';
+import { matchBadge } from '@/lib/search-badge';
 import { PRESCRIPTION_LETTERHEAD_URL, prescriptionLetterheadUrl, prescriptionPageMargin } from '@/lib/prescription-letterhead';
 import { compactClinicalPatch, useClinicalState, acknowledgedVisitVersion } from '@/lib/clinical-patch';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -1734,9 +1736,11 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
   };
 
   // Get relevance badge for search results
-  const getRelevanceBadge = (drug: any, query: string, index: number) => {
-    if (index === 0) return <Badge variant="default" className="text-xs ml-2 bg-success-soft text-success-text">Best Match</Badge>;
-    if (index < 3) return <Badge variant="secondary" className="text-xs ml-2 bg-info-soft text-info-text">High Match</Badge>;
+  const getRelevanceBadge = (results: any[], index: number) => {
+    const badge = matchBadge(results, index);
+    if (badge === 'recent') return <Badge variant="secondary" className="text-xs ml-2 bg-muted text-muted-foreground">Recent</Badge>;
+    if (badge === 'best') return <Badge variant="default" className="text-xs ml-2 bg-success-soft text-success-text">Best Match</Badge>;
+    if (badge === 'high') return <Badge variant="secondary" className="text-xs ml-2 bg-info-soft text-info-text">High Match</Badge>;
     return null;
   };
 
@@ -2489,6 +2493,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     showToast?: boolean;
   }) => {
     const selection = nextRegimenSelection();
+    recordDrugView(drug?.inventoryItemId ?? drug?.id);
     recordHistory();
     setItems(prev => {
       const next = rowIdx < prev.length
@@ -3135,6 +3140,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
       return;
     }
     lastNewTplAddRef.current = { key, at: now };
+    recordDrugView(drug?.inventoryItemId ?? drug?.id);
     const base: PrescriptionItemForm = {
       drugName: drug.name,
       genericName: drug.genericName,
@@ -7373,7 +7379,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
                     <div className="font-medium">
                       {highlightMatch(d.name, rowDrugQueries[activeSearchRow])}
                     </div>
-                    {getRelevanceBadge(d, rowDrugQueries[activeSearchRow], index)}
+                    {getRelevanceBadge(activeDrugMatches ?? [], index)}
                   </div>
                   {d.strengthMissing && <div className="text-xs text-warning-text">Strength missing</div>}
                   <div className="text-xs text-muted-foreground">

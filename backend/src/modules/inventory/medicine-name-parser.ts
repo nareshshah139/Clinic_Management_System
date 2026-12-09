@@ -2,6 +2,7 @@ import {
   MEDICINE_FORMS,
   MedicineFormKey,
   normalizeStrength,
+  PACK_SIZE,
   standardMedicineName,
   strengthMissing,
 } from './medicine-names';
@@ -103,7 +104,7 @@ export function parseRecordedName(recorded: string, hints: RecordedNameHints = {
       return ' ';
     })
     .replace(/\((?:pc|pcs|strip|strips)\)/gi, ' ')
-    .replace(/(?<![\w./])\d+\s*['’]?s\b/gi, ' ')
+    .replace(PACK_SIZE, ' ')
     .replace(/(?<![\w./])\d+\s*[x×]\s*\d+\b/gi, ' ');
   const form =
     formIn(text) ??

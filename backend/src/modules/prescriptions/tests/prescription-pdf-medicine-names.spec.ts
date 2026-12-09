@@ -45,6 +45,7 @@ it('prints catalogue names typed in capitals in title case, with the same abbrev
     { ...rx, drugName: 'PHOTODERM XDEF INVISIBLE SUNSCREEN' },
     { ...rx, drugName: 'TYRODIN FSR 500MG TABLET', instructions: 'START AFTER NOSE PIERCING' },
     { ...rx, drugName: 'ZOCEF CV 500 TABLET', instructions: 'Start after nose piercing' },
+    { ...rx, drugName: 'HALONEXT 3S LOTION' },
   ]);
   const suffix = ' 1 TABLET — ONCE_DAILY x 30 DAYS';
   expect(text.split('\n').filter((line) => /^\d\. /.test(line))).toEqual([
@@ -53,6 +54,7 @@ it('prints catalogue names typed in capitals in title case, with the same abbrev
     `3. Photoderm XDEF Invisible Sunscreen${suffix}`,
     `4. Tyrodin FSR 500 mg Tablet${suffix}`,
     `5. Zocef CV 500 Tablet${suffix}`,
+    `6. Halonext 3S Lotion${suffix}`,
   ]);
   expect(text.split('\n').filter((line) => line.startsWith('Notes: '))).toEqual(['Notes: Start After Nose Piercing', 'Notes: Start after nose piercing']);
 });

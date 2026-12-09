@@ -4,6 +4,7 @@ import { BillingInventory, billingQuantity, LineNeed, normalizeToken, prescribed
 import { availableStock, inventoryIdentityInclude, prescriptionSourceKey, resolvePrescriptionInventory, searchClinicInventory } from './pharmacy-stock-identity';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../shared/database/prisma.service';
+import { recentViewer } from '../../shared/search/recent-views';
 import { DrugService } from './drug.service';
 import {
   PrescriptionQueueStatus,
@@ -1349,8 +1350,8 @@ export class PharmacyPrescriptionQueueService {
     return this.stockCheckMedication({ drugName: '', inventoryItemId } as QueueMedication, branchId);
   }
 
-  async inventorySuggestions(query: string, branchId: string) {
-    return searchClinicInventory(this.prisma, query, branchId);
+  async inventorySuggestions(query: string, branchId: string, userId?: string) {
+    return searchClinicInventory(this.prisma, query, branchId, undefined, recentViewer(userId, branchId));
   }
 
   /**

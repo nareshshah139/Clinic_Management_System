@@ -426,8 +426,10 @@ it('starts a new patient bill after prescription checkout without the previous c
   fireEvent.click(
     await screen.findByRole('button', { name: 'Confirm Invoice' })
   );
-  await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
-  expect(api.post.mock.calls[1]).toEqual([
+  const checkouts = () => api.post.mock.calls.filter(([url]) => url === '/pharmacy/invoices/checkout');
+  await waitFor(() => expect(checkouts()).toHaveLength(2));
+  expect(api.post).toHaveBeenCalledWith('/prescriptions/drugs/recent-views', { id: drugs.find((d) => d.name === names[1])!.id });
+  expect(checkouts()[1]).toEqual([
     '/pharmacy/invoices/checkout',
     expect.objectContaining({
       patientId: secondPatient.id,

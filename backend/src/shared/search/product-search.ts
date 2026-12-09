@@ -195,6 +195,13 @@ export function ocrProductSearchQuery(original: string): {
   };
 }
 
+const exactAliasScore = 8500 + 80 * 5;
+
+/** A scanned code, or the query equal to a product name or reviewed alias: never outranked by recency. */
+export function isIdentityMatch(match: ProductSearchMatch): boolean {
+  return match.score >= exactAliasScore;
+}
+
 /**
  * @cc [owner:nareshshah139,label:product] product-search-shared-ranking
  * Exact codes and names MUST outrank aliases, prefixes, word matches and typo suggestions.

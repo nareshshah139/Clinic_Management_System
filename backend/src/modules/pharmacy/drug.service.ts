@@ -1,4 +1,5 @@
 import { autocompleteDrugCatalog } from '../../shared/search/drug-search';
+import { loadRecentViews, recentViewer, recordRecentView, RecentViewer } from '../../shared/search/recent-views';
 import { loadInventoryGstRates } from './pharmacy-inventory-gst';
 import { purchaseCatalogIssues } from './purchase-product-catalog';
 import { writeStockMovement } from '../inventory/inventory-stock';
@@ -6,6 +7,7 @@ import { availableStock, drugStockNames, drugStockPrices, stockIdentityKey } fro
 import { isDeepStrictEqual } from 'node:util';
 import {
   Injectable,
+  Logger,
   NotFoundException,
   ConflictException,
   BadRequestException,
@@ -28,15 +30,86 @@ import {
   UserRole,
 } from '@prisma/client';
 
+type DrugListArgs = {
+  where: Prisma.DrugWhereInput;
+  skip?: number;
+  take?: number;
+  orderBy?: Prisma.DrugOrderByWithRelationInput | Prisma.DrugOrderByWithRelationInput[];
+};
+
 @Injectable()
 export class DrugService {
+  private readonly logger = new Logger(DrugService.name);
+
   constructor(private prisma: PrismaService) {}
+
+  /**
+   * @cc [owner:nareshshah139,label:product] drug-list-recent-sort
+   * The `recent` sort MUST list drugs named exactly as the search first, then the caller's
+   * recently viewed drugs that match the filters, latest view first, then the other matches by last change;
+   * paging MUST run over that one combined list.
+   */
+  private async findRecentFirst<T extends { id: string }>(
+    where: Prisma.DrugWhereInput,
+    search: string | undefined,
+    skip: number,
+    take: number,
+    viewer: RecentViewer | undefined,
+    list: (args: DrugListArgs) => Promise<T[]>,
+  ): Promise<[T[], number]> {
+    const term = search?.trim();
+    const [viewedIds, exact] = await Promise.all([
+      loadRecentViews(this.prisma, viewer).then((views) => [...views.keys()]),
+      term
+        ? this.prisma.drug
+            .findMany({
+              where: { AND: [where, { name: { contains: term, mode: 'insensitive' } }] },
+              select: { id: true, name: true },
+              orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+            })
+            .then((rows) => rows.filter((row) => row.name.toLowerCase() === term.toLowerCase()))
+        : [],
+    ]);
+    const matching = viewedIds.length
+      ? new Set(
+          (await this.prisma.drug.findMany({ where: { AND: [where, { id: { in: viewedIds } }] }, select: { id: true } })).map(
+            (drug) => drug.id,
+          ),
+        )
+      : new Set<string>();
+    const pinned = [...new Set([...exact.map((drug) => drug.id), ...viewedIds.filter((id) => matching.has(id))])];
+    const pinnedPage = pinned.slice(skip, skip + take);
+    const [pinnedRows, otherRows, total] = await Promise.all([
+      pinnedPage.length ? list({ where: { id: { in: pinnedPage } } }) : [],
+      pinnedPage.length < take
+        ? list({
+            where: { AND: [where, { id: { notIn: pinned } }] },
+            skip: Math.max(0, skip - pinned.length),
+            take: take - pinnedPage.length,
+            orderBy: [{ updatedAt: 'desc' }, { name: 'asc' }, { id: 'asc' }],
+          })
+        : [],
+      this.prisma.drug.count({ where }),
+    ]);
+    const byId = new Map(pinnedRows.map((row) => [row.id, row]));
+    return [[...pinnedPage.flatMap((id) => byId.get(id) ?? []), ...otherRows], total];
+  }
+
+  private async noteRecentView(userId: string | undefined, branchId: string, drugId: string) {
+    const viewer = recentViewer(userId, branchId);
+    if (!viewer) return;
+    try {
+      await recordRecentView(this.prisma, viewer, drugId);
+    } catch (error) {
+      this.logger.warn(`Could not record a recent view of drug ${drugId}: ${(error as Error).message}`);
+    }
+  }
 
   /**
    * @cc [owner:nareshshah139,label:reliability] optional-drug-identifiers
    * Creating a drug MUST store blank barcode and SKU values as null and check trimmed nonblank identifiers for duplicates.
    */
-  async create(createDrugDto: CreateDrugDto, branchId: string) {
+  async create(createDrugDto: CreateDrugDto, branchId: string, userId?: string) {
     try {
       this.assertProductMasterComplete(createDrugDto);
       const barcode = createDrugDto.barcode?.trim() || null;
@@ -98,6 +171,7 @@ export class DrugService {
         },
       });
 
+      await this.noteRecentView(userId, branchId, drug.id);
       return drug;
     } catch (error) {
       if (
@@ -110,7 +184,7 @@ export class DrugService {
     }
   }
 
-  async findAll(query: QueryDrugDto, branchId: string) {
+  async findAll(query: QueryDrugDto, branchId: string, userId?: string) {
     const {
       search,
       category,
@@ -171,52 +245,54 @@ export class DrugService {
       if (maxPrice !== undefined) where.price.lte = maxPrice;
     }
 
-    const orderBy = {
-      [this.normalizeDrugSortBy(sortBy)]: sortOrder === 'desc' ? 'desc' : 'asc',
-    } as Prisma.DrugOrderByWithRelationInput;
+    const sort = this.normalizeDrugSortBy(sortBy);
+    const include = {
+      branch: {
+        select: {
+          id: true,
+          name: true,
+        },
+      },
+      _count: {
+        select: {
+          invoiceItems: true,
+          inventoryItems: true,
+        },
+      },
+      inventoryItems: {
+        where: {
+          branchId,
+          status: InventoryStatus.ACTIVE,
+        },
+        select: {
+          id: true,
+          currentStock: true,
+          stockStatus: true,
+          reorderLevel: true,
+          minStockLevel: true,
+          expiryDate: true,
+          updatedAt: true,
+        },
+        orderBy: {
+          updatedAt: 'desc',
+        },
+      },
+    } satisfies Prisma.DrugInclude;
+    const list = (args: DrugListArgs) => this.prisma.drug.findMany({ ...args, include });
 
     try {
-      const [drugs, total] = await Promise.all([
-        this.prisma.drug.findMany({
-          where,
-          skip,
-          take: limit,
-          orderBy,
-          include: {
-            branch: {
-              select: {
-                id: true,
-                name: true,
-              },
-            },
-            _count: {
-              select: {
-                invoiceItems: true,
-                inventoryItems: true,
-              },
-            },
-            inventoryItems: {
-              where: {
-                branchId,
-                status: InventoryStatus.ACTIVE,
-              },
-              select: {
-                id: true,
-                currentStock: true,
-                stockStatus: true,
-                reorderLevel: true,
-                minStockLevel: true,
-                expiryDate: true,
-                updatedAt: true,
-              },
-              orderBy: {
-                updatedAt: 'desc',
-              },
-            },
-          },
-        }),
-        this.prisma.drug.count({ where }),
-      ]);
+      const [drugs, total] =
+        sort === 'recent'
+          ? await this.findRecentFirst(where, search, skip, limit, recentViewer(userId, branchId), list)
+          : await Promise.all([
+              list({
+                where,
+                skip,
+                take: limit,
+                orderBy: { [sort]: sortOrder === 'desc' ? 'desc' : 'asc' } as Prisma.DrugOrderByWithRelationInput,
+              }),
+              this.prisma.drug.count({ where }),
+            ]);
 
       const gstRates = await loadInventoryGstRates(this.prisma, drugs.map(drug => drug.id), branchId);
       const stockNames = await drugStockNames(this.prisma, branchId, drugs.map(drug => drug.id));
@@ -334,6 +410,7 @@ export class DrugService {
     updateDrugDto: UpdateDrugDto,
     branchId: string,
     actorRole?: UserRole | string,
+    userId?: string,
   ) {
     try {
       // Check if drug exists
@@ -394,6 +471,7 @@ export class DrugService {
         },
       });
 
+      await this.noteRecentView(userId, branchId, drug.id);
       return drug;
     } catch (error) {
       if (
@@ -749,8 +827,8 @@ export class DrugService {
    * rank before limiting results and MUST NOT change products, prices, mappings or stock. Each product carries
    * its stock's standard name and the units available to sell in the branch.
    */
-  async autocomplete(query: DrugAutocompleteDto, branchId: string) {
-    const drugs = await autocompleteDrugCatalog(this.prisma, query, branchId);
+  async autocomplete(query: DrugAutocompleteDto, branchId: string, userId?: string) {
+    const drugs = await autocompleteDrugCatalog(this.prisma, query, branchId, recentViewer(userId, branchId));
     const ids = drugs.map(drug => drug.id);
     const [gstRates, stockNames, stockPrices, batches] = await Promise.all([
       loadInventoryGstRates(this.prisma, ids, branchId),
@@ -1383,6 +1461,7 @@ export class DrugService {
       'price',
       'manufacturerName',
       'category',
+      'recent',
     ]);
     if (!sortBy) return 'name';
     if (!allowed.has(sortBy)) {
