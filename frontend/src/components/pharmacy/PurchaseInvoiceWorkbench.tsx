@@ -3651,7 +3651,7 @@ function PurchaseInvoiceEditor({
   const productHandoff = !access.editProduct && catalogueBlockers.some(row => row.resolution.state === 'incomplete');
   const panelEligible = !showIntakeHome && !!(recovery || comparison || pendingMismatch || unknownStockInvoiceId || sourceDocument || (activeInvoice && !stockAdded) || (needsHandoff && !!error) || productHandoff);
   const panelHasMessage = !!(recovery || comparison || pendingMismatch || unknownStockInvoiceId || (needsHandoff && !!error) || productHandoff || rejectedImportId
-    || (historicalStockHold && !stockAdded && !stockStatusUnknown) || (catalogueIssue && !stockAdded && !stockStatusUnknown) || recoveryIssues.length > 0);
+    || (historicalStockHold && !stockAdded && !stockStatusUnknown) || recoveryIssues.length > 0);
   const fallbackActions = !panelEligible ? [] : [
     catalogueIssue && !stockAdded && !stockStatusUnknown && !savedFormLocked && access.create && <Button key="fix-products" variant="outline" onClick={openProductRecovery} disabled={busy || draftWriteBlocked}>Fix products on this invoice</Button>,
     (needsHandoff || productHandoff || (recovery && (recovery.kind === 'duplicate' || recovery.kind === 'receipt') && !recovery.existingInvoiceId)) && <Button key="handoff" variant="outline" onClick={copyHandoff}>Copy handoff details</Button>,

@@ -144,6 +144,18 @@ describe('a scanned one-product bill that needs nothing from the reviewer', () =
   });
 });
 
+describe('a scanned bill whose product is not saved yet', () => {
+  it('raises no Finish this purchase card for the product check alone, and keeps Fix products under More options', async () => {
+    api.suggestPharmacyPurchaseMasterMatches.mockImplementation(async ({ items }: any) => ({ matches: items.map((item: any, lineIndex: number) => ({
+      lineIndex, ocr: item, candidates: [], recommendedAction: 'CREATE_NEW', catalogueResolution: { state: 'missing' } })) }) as never);
+    await openIntake();
+    await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenCalled());
+    const menu = openMoreOptions();
+    expect(await within(menu).findByRole('button', { name: 'Fix products on this invoice' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Finish this purchase' })).not.toBeInTheDocument();
+  });
+});
+
 describe('a scanned bill whose reading left pages out', () => {
   it('says how many pages were read', async () => {
     await openIntake(intake({}, { ocrSummary: { fileName: scan.fileName, pageCount: 3, includedPageCount: 2 } }));
