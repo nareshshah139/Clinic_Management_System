@@ -82,7 +82,11 @@ export async function autocompleteDrugCatalog(
     return match ? [{ row: { drug, match }, name: drug.name, match, ids: [drug.id], updatedAt: drug.updatedAt }] : [];
   });
   // Purchase lookup never comes back empty while the branch has products: the closest spellings stand in.
-  const rows = hits.length || !query.partial ? rankRecentFirst(hits, views) : candidates.slice(0, limit).map(drug => ({ drug,
+  const partial = hits.filter((hit) => hit.match.kind === 'partial');
+  const strict = hits.filter((hit) => hit.match.kind !== 'partial');
+  const rows = hits.length || !query.partial
+    ? [...rankRecentFirst(strict, views), ...rankRecentFirst(partial, views)]
+    : candidates.slice(0, limit).map(drug => ({ drug,
     match: { score: 0, quality: 0, kind: 'nearest' as const, matchedText: drug.name, corrections: ['closest spelling only'] } }));
   return rows
     .slice(0, limit)

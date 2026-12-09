@@ -495,4 +495,15 @@ databaseTests('Clinic inventory search over a realistic branch', () => {
     expect(nonsense.every((row) => row.searchMatch.kind === 'nearest')).toBe(true);
     expect(await lookup('zzzzqq')).toEqual([]);
   });
+
+  it('keeps a strict purchase match ahead of a partial one the user viewed recently', async () => {
+    const drug = (id: string, name: string) => db.drug.create({ data: { id, branchId: 'clinic', name, price: 10, manufacturerName: 'Synthetic', packSizeLabel: '10 tablets' } });
+    await drug('zentrova-strict', 'Zentrova Gentle 50 Tablet');
+    await drug('zentrova-partial', 'Zentrova 50');
+    await db.recentProductView.create({ data: { userId: 'buyer', branchId: 'clinic', productId: 'zentrova-partial' } });
+    const rows = await autocompleteDrugCatalog(db, { q: 'Zentrova Gentl 50', mode: 'name', limit: 1, partial: true }, 'clinic', { userId: 'buyer', branchId: 'clinic' });
+    expect(rows.map((row) => [row.id, row.searchMatch.kind])).toEqual([['zentrova-strict', 'words']]);
+    const both = await autocompleteDrugCatalog(db, { q: 'Zentrova Gentl 50', mode: 'name', limit: 5, partial: true }, 'clinic', { userId: 'buyer', branchId: 'clinic' });
+    expect(both.map((row) => [row.id, row.searchMatch.kind])).toEqual([['zentrova-strict', 'words'], ['zentrova-partial', 'partial']]);
+  });
 });

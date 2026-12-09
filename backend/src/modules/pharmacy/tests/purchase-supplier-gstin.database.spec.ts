@@ -67,6 +67,15 @@ databaseTests('Supplier GSTIN correction transactions', () => {
     expect(JSON.parse(events[0].newValues!)).toMatchObject({ gstNumber: newGstin, reason: 'Original checked' });
   });
 
+  it('returns the supplier with its credit days from save, correction and a repeated correction', async () => {
+    await db.supplier.update({ where: { id: supplier.id }, data: { creditDays: 21 } });
+    supplier = await db.supplier.findUniqueOrThrow({ where: { id: supplier.id } });
+    expect(await correct()).toMatchObject({ gstNumber: newGstin, creditDays: 21 });
+    expect(await correct()).toMatchObject({ gstNumber: newGstin, creditDays: 21 });
+    expect(await service.savePurchaseSupplier({ name: supplier.name, gstNumber: newGstin, verified: true }, branchId)).toMatchObject({ id: supplier.id, creditDays: 21 });
+    expect(await service.savePurchaseSupplier({ name: 'New Synthetic Agency', gstNumber: '36AAOFS9803M1ZF', verified: true }, branchId)).toMatchObject({ creditDays: 30 });
+  });
+
   it('rolls back the supplier change when the audit insert fails', async () => {
     await db.$executeRawUnsafe(`ALTER TABLE audit_logs ADD CONSTRAINT synthetic_audit_failure CHECK (action <> 'GSTIN_CORRECTED')`);
     try {

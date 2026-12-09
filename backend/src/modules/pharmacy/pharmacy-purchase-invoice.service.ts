@@ -106,6 +106,8 @@ type MasterMatchDrug = {
   strength?: string | null;
 };
 
+const PURCHASE_SUPPLIER = { id: true, name: true, gstNumber: true, creditDays: true, updatedAt: true } as const;
+
 @Injectable()
 export class PharmacyPurchaseInvoiceService {
   /**
@@ -152,7 +154,7 @@ export class PharmacyPurchaseInvoiceService {
    */
   async purchaseSuppliers(branchId: string) {
     return this.prisma.supplier.findMany({ where: { branchId, isActive: true },
-      select: { id: true, name: true, gstNumber: true, creditDays: true, updatedAt: true }, orderBy: { name: 'asc' } });
+      select: PURCHASE_SUPPLIER, orderBy: { name: 'asc' } });
   }
 
   /**
@@ -177,8 +179,7 @@ export class PharmacyPurchaseInvoiceService {
     }
     return this.prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`purchase-supplier:${branchId}`}))`;
-      const supplier = await tx.supplier.findFirst({ where: { id, branchId, isActive: true },
-        select: { id: true, name: true, gstNumber: true, updatedAt: true } });
+      const supplier = await tx.supplier.findFirst({ where: { id, branchId, isActive: true }, select: PURCHASE_SUPPLIER });
       if (!supplier) throw new NotFoundException('Active supplier not found in this branch.');
       if (supplier.gstNumber === gstNumber) return supplier;
       if (supplier.updatedAt.getTime() !== expectedAt.getTime() || (supplier.gstNumber || '') !== dto.expectedGstNumber) {
@@ -198,7 +199,7 @@ export class PharmacyPurchaseInvoiceService {
         oldValues: JSON.stringify({ branchId, name: supplier.name, gstNumber: supplier.gstNumber }),
         newValues: JSON.stringify({ branchId, name: supplier.name, gstNumber, reason, verified: true }),
       } });
-      return tx.supplier.findFirstOrThrow({ where: { id, branchId }, select: { id: true, name: true, gstNumber: true, updatedAt: true } });
+      return tx.supplier.findFirstOrThrow({ where: { id, branchId }, select: PURCHASE_SUPPLIER });
     });
   }
 
@@ -219,19 +220,18 @@ export class PharmacyPurchaseInvoiceService {
       // reuse the supplier rather than creating ambiguous duplicate matches.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`purchase-supplier:${branchId}`}))`;
       const suppliers = await tx.supplier.findMany({ where: { branchId },
-        select: { id: true, name: true, gstNumber: true, isActive: true, updatedAt: true } });
+        select: { ...PURCHASE_SUPPLIER, isActive: true } });
       const related = suppliers.filter(supplier => normalizedIdentity(supplier.name) === normalizedIdentity(name) ||
         supplier.gstNumber?.trim().toUpperCase() === gstNumber);
       const exact = related.filter(supplier => supplier.isActive && normalizedIdentity(supplier.name) === normalizedIdentity(name) &&
         supplier.gstNumber?.trim().toUpperCase() === gstNumber);
       if (exact.length === 1) {
-        const { id, name, gstNumber, updatedAt } = exact[0];
-        return { id, name, gstNumber, updatedAt };
+        const { id, name, gstNumber, creditDays, updatedAt } = exact[0];
+        return { id, name, gstNumber, creditDays, updatedAt };
       }
       if (related.length) throw new ConflictException(
         'A supplier with this name or GSTIN already exists. Select the matching active supplier here, or ask a supplier administrator to correct or reactivate its record. You can still verify this invoice through manual review.');
-      return tx.supplier.create({ data: { branchId, name, gstNumber, isActive: true },
-        select: { id: true, name: true, gstNumber: true, updatedAt: true } });
+      return tx.supplier.create({ data: { branchId, name, gstNumber, isActive: true }, select: PURCHASE_SUPPLIER });
     });
   }
 
