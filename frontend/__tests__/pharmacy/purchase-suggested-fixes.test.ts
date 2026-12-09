@@ -1,4 +1,4 @@
-import { appliedFixes, fixCoverage, fixKey, formatFixDate, pickedIndex, planFixes, suggestedFixes, type SavedSupplier, type SuggestedFix, type SuggestedFixInput } from '@/lib/purchase-suggested-fixes';
+import { appliedFixes, fixCoverage, fixKey, formatFixDate, pickedIndex, pickFix, planFixes, suggestedFixes, type SavedSupplier, type SuggestedFix, type SuggestedFixInput } from '@/lib/purchase-suggested-fixes';
 import type { HeaderForm, LineForm, MasterCandidate, MasterMatch } from '@/lib/purchase-invoice-types';
 import type { LearnedCorrection } from '@/lib/purchase-learning';
 
@@ -492,7 +492,7 @@ describe('suggested fixes: stock unit', () => {
     const fix = only(unitFixes(cream, cream, cream, cream));
     expect(fix).toMatchObject({ where: 'Lines 1–4', preselect: null, target: 'line-0-unit', covers: ['line-0:packUnitType', 'line-1:packUnitType', 'line-2:packUnitType', 'line-3:packUnitType'] });
     expect(fix.choices.map(choice => choice.text)).toEqual(['Tube']);
-    expect(planFixes(appliedFixes([fix], { [fixKey(fix)]: 0 })).lines).toEqual({
+    expect(planFixes(appliedFixes([fix], pickFix({}, fix, 0))).lines).toEqual({
       'line-0': { packUnitType: 'Tube' }, 'line-1': { packUnitType: 'Tube' }, 'line-2': { packUnitType: 'Tube' }, 'line-3': { packUnitType: 'Tube' },
     });
   });
@@ -521,7 +521,7 @@ describe('suggested fixes: stock unit', () => {
     expect(fixes.map(fix => [fix.where, fix.choices[0].source, fix.choices[0].text, fix.preselect])).toEqual([
       ['Lines 1, 3', 'scan', 'Bottle', 0], ['Line 2', 'scan', 'Vial', 0], ['Line 4', 'pack', 'Tube', null],
     ]);
-    expect(planFixes(appliedFixes([fixes[0]], { [fixKey(fixes[0])]: 0 })).lines).toEqual({ 'line-0': { packUnitType: 'Bottle' }, 'line-2': { packUnitType: 'Bottle' } });
+    expect(planFixes(appliedFixes([fixes[0]], pickFix({}, fixes[0], 0))).lines).toEqual({ 'line-0': { packUnitType: 'Bottle' }, 'line-2': { packUnitType: 'Bottle' } });
   });
 
   it.each([
@@ -534,15 +534,31 @@ describe('suggested fixes: stock unit', () => {
 
   it('ticks the scan judgement when the printed package word agrees', () => {
     expect(only(unitFixes({ productName: 'Ceftriaxone Injection', packSize: '1 VIAL', likelyPackUnitType: 'Vial' })).preselect).toBe(0);
+    expect(only(unitFixes({ productName: 'Ceftriaxone Injection', packSize: 'BOX OF 10 VIALS', likelyPackUnitType: 'Box' })).choices[0])
+      .toMatchObject({ source: 'scan', text: 'Box' });
+  });
+
+  it('infers no unit from a pack size that names an outer and an inner package', () => {
+    expect(unitFixes({ productName: 'Ceftriaxone Injection', packSize: 'BOX OF 10 VIALS' })).toEqual([]);
   });
 
   it('keeps an untick on scanned units after a line leaves the group', () => {
     const lotion = { productName: 'Lacto Calamine', packSize: '120 ML', likelyPackUnitType: 'Bottle' };
     const [group] = unitFixes(lotion, lotion, lotion);
-    const picks = { [fixKey(group)]: null };
+    const picks = pickFix({}, group, null);
     const [rest] = unitFixes({ ...lotion, packUnitType: 'Tube' }, lotion, lotion);
     expect(rest.where).toBe('Lines 2–3');
     expect(pickedIndex(rest, picks)).toBeNull();
+  });
+
+  it('keeps a tick on grouped units from reaching a line that joins later', () => {
+    const serum = { productName: 'REGA-NP SERUM', packSize: '30ML' };
+    const [alone] = unitFixes(serum, { productName: 'Folitrax 5MG', packSize: '10' });
+    const picks = pickFix({}, alone, 0);
+    const [grown] = unitFixes(serum, serum);
+    expect(grown.where).toBe('Lines 1–2');
+    expect(pickedIndex(grown, picks)).toBeNull();
+    expect(pickedIndex(alone, picks)).toBe(0);
   });
 
   it.each(['productName', 'packSize'])('holds the unit while the %s second read is open', field => {

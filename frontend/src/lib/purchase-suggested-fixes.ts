@@ -64,8 +64,8 @@ const MEASURES: readonly [RegExp, readonly string[]][] = [
   [/\d\s*MLS?\b/, ['Bottle']],
   [/\d\s*(?:G|GMS?|GRAMS?)\b/, ['Tube', 'Piece']],
 ];
-const PACKAGE_WORDS = new Map(STOCK_UNITS.filter(unit => !['BOXES', 'PACKS', 'PIECES'].includes(unit.stored))
-  .flatMap(({ stored, label }) => [[label.toUpperCase(), label], [stored, label]] as const));
+const UNIT_WORDS = new Map(STOCK_UNITS.flatMap(({ stored, label }) => [[label.toUpperCase(), label], [stored, label]] as const));
+const OUTER_UNITS = new Set(['Box', 'Pack', 'Piece']);
 const EXPIRY_READS = ['expiryMonth', 'expiryYear'];
 const AMOUNT_READS = new Set(['quantityPurchased', 'purchaseRate']);
 const DEFAULT_CREDIT_DAYS = 30;
@@ -91,7 +91,7 @@ const LINE_READS: Record<string, { field: LineField; what: string; kind: ValueKi
 };
 
 function printedPackUnits(line: LineForm) {
-  return line.packSize.toUpperCase().split(/[^A-Z]+/).flatMap(word => PACKAGE_WORDS.get(word) ?? []);
+  return line.packSize.toUpperCase().split(/[^A-Z]+/).flatMap(word => UNIT_WORDS.get(word) ?? []);
 }
 
 function inferredStockUnit(line: LineForm) {
@@ -100,7 +100,8 @@ function inferredStockUnit(line: LineForm) {
     return distinct.size === 1 ? [...distinct][0] || undefined : undefined;
   };
   const printed = printedPackUnits(line);
-  if (printed.length) return one(printed);
+  const inner = printed.filter(unit => !OUTER_UNITS.has(unit));
+  if (inner.length) return inner.length === printed.length ? one(inner) : undefined;
   const text = `${line.productName} ${line.packSize}`.toUpperCase();
   const hinted = UNIT_HINTS.filter(([pattern]) => pattern.test(text)).map(([, unit]) => unit);
   const measures = MEASURES.filter(([pattern]) => pattern.test(text)).map(([, fits]) => fits);
@@ -226,8 +227,8 @@ const NEW_SUPPLIER_FIX = 'header:new-supplier';
  * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, a round-off of at most Rs 1, the one GSTIN whose
  * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
  * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed), or the stock unit the scan
- * judged most likely for a line whose bill prints no unit and no other package word, while its product and pack
- * have no open second read. A supplier saved from the bill MUST
+ * judged most likely for a line whose bill prints no unit and whose pack size names no other package, while its
+ * product and pack have no open second read. A pick on a row that groups lines MUST NOT reach a line that joined it later. A supplier saved from the bill MUST
  * carry the GSTIN its row shows. A second read, any amount, identity or other stock change, and any other date MUST start
  * unpicked. A round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be
  * offered. Applying fixes MUST NOT save the invoice for review or add stock.
@@ -356,7 +357,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     if (stockUnitFor(line.packUnitType) || claimed.has(`${line.localId}:packUnitType`)) return;
     if (['productName', 'packSize'].some(field => secondReads(flags).has(field))) return;
     const printed = printedPackUnits(line);
-    const scanned = line.packUnitType.trim() || printed.some(unit => unit !== line.likelyPackUnitType)
+    const scanned = line.packUnitType.trim() || (printed.length && !printed.some(unit => unit === line.likelyPackUnitType))
       ? undefined : STOCK_UNITS.find(({ label }) => label === line.likelyPackUnitType)?.label;
     const unit = scanned ?? inferredStockUnit(line);
     if (!unit) return;
@@ -498,9 +499,20 @@ export function fixKey(fix: SuggestedFix) {
 
 export type FixPicks = Record<string, number | null>;
 
-export function pickedIndex(fix: SuggestedFix, picks: FixPicks) {
+function pickKeys(fix: SuggestedFix) {
   const key = fixKey(fix);
-  const picked = Object.hasOwn(picks, key) ? picks[key] : fix.preselect;
+  const lineIds = [...new Set(fix.choices.flatMap(({ patch }) => patch?.target === 'lines' ? Object.keys(patch.values) : []))];
+  return lineIds.length ? lineIds.map(id => `${key}@${id}`) : [key];
+}
+
+export function pickFix(picks: FixPicks, fix: SuggestedFix, index: number | null): FixPicks {
+  return { ...picks, ...Object.fromEntries(pickKeys(fix).map(key => [key, index])) };
+}
+
+export function pickedIndex(fix: SuggestedFix, picks: FixPicks) {
+  const keys = pickKeys(fix);
+  const stored = keys.filter(key => Object.hasOwn(picks, key)).map(key => picks[key]);
+  const picked = !stored.length ? fix.preselect : stored.length === keys.length && new Set(stored).size === 1 ? stored[0] : null;
   return picked !== null && picked >= 0 && picked < fix.choices.length ? picked : null;
 }
 
