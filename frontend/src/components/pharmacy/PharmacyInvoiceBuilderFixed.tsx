@@ -1083,6 +1083,15 @@ export function PharmacyInvoiceBuilderFixed({
   // Get relevance badge for search results
   const getRelevanceBadge = (index: number) => {
     const badge = matchBadge(searchResults, index);
+    if (badge === 'recent')
+      return (
+        <Badge
+          variant="secondary"
+          className="text-xs ml-2 whitespace-nowrap bg-muted text-muted-foreground"
+        >
+          Recent
+        </Badge>
+      );
     if (badge === 'best')
       return (
         <Badge

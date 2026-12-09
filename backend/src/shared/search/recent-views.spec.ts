@@ -54,6 +54,21 @@ describe('rankRecentFirst', () => {
     expect(ranked).toEqual(['Azee 500', 'Azithral 500']);
   });
 
+  it('does not treat a query equal to an ingredient as an exact product name', () => {
+    const differin = {
+      row: 'Differin Cream',
+      name: 'Differin Cream',
+      match: matchProductSearch('adapalene', { names: ['Differin Cream'], ingredients: ['Adapalene'] })!,
+      ids: ['Differin Cream'],
+      updatedAt: daysAgo(60),
+    };
+    expect(differin.match.kind).toBe('exact');
+    expect(rankRecentFirst([differin, hit('Adapalene Gel', 'adapalene')], new Map(), now)).toEqual([
+      'Adapalene Gel',
+      'Differin Cream',
+    ]);
+  });
+
   it('treats a change older than seven days as not recent', () => {
     const stale = new Date(now - RECENTLY_UPDATED_MS - 1);
     expect(
@@ -65,7 +80,7 @@ describe('rankRecentFirst', () => {
 describe('recordRecentView', () => {
   const prisma = (drugs: number, items: number) => ({
     drug: { count: jest.fn().mockResolvedValue(drugs) },
-    inventoryItem: { count: jest.fn().mockResolvedValue(items) },
+    inventoryItem: { findFirst: jest.fn().mockResolvedValue(items ? { drugs: [] } : null) },
     recentProductView: { upsert: jest.fn().mockResolvedValue({}) },
   });
 
@@ -73,7 +88,7 @@ describe('recordRecentView', () => {
     const db = prisma(0, 1);
     const at = daysAgo(0);
     await recordRecentView(db as any, { userId: 'u1', branchId: 'b1' }, ' item-1 ', at);
-    expect(db.inventoryItem.count).toHaveBeenCalledWith({ where: { id: 'item-1', branchId: 'b1' } });
+    expect(db.inventoryItem.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'item-1', branchId: 'b1' } }));
     expect(db.recentProductView.upsert).toHaveBeenCalledWith({
       where: { userId_branchId_productId: { userId: 'u1', branchId: 'b1', productId: 'item-1' } },
       create: { userId: 'u1', branchId: 'b1', productId: 'item-1', viewedAt: at },

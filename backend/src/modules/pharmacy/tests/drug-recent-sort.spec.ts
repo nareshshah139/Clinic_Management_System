@@ -27,21 +27,24 @@ const matches = (row: any, where: any): boolean =>
   (where.AND ?? []).every((part: any) => matches(row, part)) &&
   Object.entries(where).every(([key, value]: [string, any]) => {
     if (key === 'AND') return true;
+    if (key === 'OR') return value.some((part: any) => matches(row, part));
+    if (value?.contains !== undefined) return String(row[key] ?? '').toLowerCase().includes(value.contains.toLowerCase());
+    if (value?.equals !== undefined) return String(row[key]).toLowerCase() === value.equals.toLowerCase();
     if (key === 'id') return (!value.in || value.in.includes(row.id)) && (!value.notIn || !value.notIn.includes(row.id));
     return row[key] === value;
   });
 
-function database(viewed: string[]) {
+function database(viewed: string[], rowsInStore = store) {
   const recentRows = viewed.map((productId, i) => ({ productId, viewedAt: new Date(Date.UTC(2026, 11, 9) - i * 1000) }));
   return {
     drug: {
       findMany: jest.fn(async ({ where, skip = 0, take, orderBy, select }: any) => {
-        let rows = store.filter((row) => matches(row, where));
+        let rows = rowsInStore.filter((row) => matches(row, where));
         if (orderBy) rows = [...rows].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || a.name.localeCompare(b.name));
         rows = rows.slice(skip, take === undefined ? undefined : skip + take);
         return select ? rows.map(({ id }) => ({ id })) : rows;
       }),
-      count: jest.fn(async ({ where }: any) => store.filter((row) => matches(row, where)).length),
+      count: jest.fn(async ({ where }: any) => rowsInStore.filter((row) => matches(row, where)).length),
     },
     inventoryItem: { findMany: jest.fn().mockResolvedValue([]) },
     recentProductView: { findMany: jest.fn().mockResolvedValue(recentRows) },
@@ -81,6 +84,20 @@ describe('drug list sorted by recent', () => {
     const result = await page(database(['off', 'inventory-batch', 'd2']), 1, 10);
     expect(ids(result)).toEqual(['d2', 'd1', 'd4', 'd6', 'd3', 'd5']);
     expect(result.pagination.total).toBe(6);
+  });
+  it('keeps a drug named exactly as the search on top of newer partial matches and my picks', async () => {
+    const dolo = [
+      drug('exact', 'Dolo 650', 90),
+      drug('plus', 'Dolo 650 Plus', 1),
+      drug('kids', 'Dolo 650 Kids', 2),
+    ];
+    const result = await new DrugService(database(['kids'], dolo) as any).findAll(
+      { sortBy: 'recent', search: 'dolo 650', page: 1, limit: 2 } as any,
+      'clinic',
+      'pharmacist',
+    );
+    expect(ids(result)).toEqual(['exact', 'kids']);
+    expect(result.pagination.total).toBe(3);
   });
   it('orders by latest change when nobody is signed in', async () => {
     const db = database(['d5']);

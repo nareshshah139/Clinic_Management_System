@@ -1738,6 +1738,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
   // Get relevance badge for search results
   const getRelevanceBadge = (results: any[], index: number) => {
     const badge = matchBadge(results, index);
+    if (badge === 'recent') return <Badge variant="secondary" className="text-xs ml-2 bg-muted text-muted-foreground">Recent</Badge>;
     if (badge === 'best') return <Badge variant="default" className="text-xs ml-2 bg-success-soft text-success-text">Best Match</Badge>;
     if (badge === 'high') return <Badge variant="secondary" className="text-xs ml-2 bg-info-soft text-info-text">High Match</Badge>;
     return null;

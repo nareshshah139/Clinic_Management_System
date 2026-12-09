@@ -45,17 +45,29 @@ export class DrugService {
 
   /**
    * @cc [owner:nareshshah139,label:product] drug-list-recent-sort
-   * The `recent` sort MUST list the caller's recently viewed drugs that match the filters first, latest
-   * view first, then the other matches by last change; paging MUST run over that one combined list.
+   * The `recent` sort MUST list drugs named exactly as the search first, then the caller's
+   * recently viewed drugs that match the filters, latest view first, then the other matches by last change;
+   * paging MUST run over that one combined list.
    */
   private async findRecentFirst<T extends { id: string }>(
     where: Prisma.DrugWhereInput,
+    search: string | undefined,
     skip: number,
     take: number,
     viewer: RecentViewer | undefined,
     list: (args: DrugListArgs) => Promise<T[]>,
   ): Promise<[T[], number]> {
-    const viewedIds = [...(await loadRecentViews(this.prisma, viewer)).keys()];
+    const term = search?.trim();
+    const [viewedIds, exact] = await Promise.all([
+      loadRecentViews(this.prisma, viewer).then((views) => [...views.keys()]),
+      term
+        ? this.prisma.drug.findMany({
+            where: { AND: [where, { name: { equals: term, mode: 'insensitive' } }] },
+            select: { id: true },
+            orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+          })
+        : [],
+    ]);
     const matching = viewedIds.length
       ? new Set(
           (await this.prisma.drug.findMany({ where: { AND: [where, { id: { in: viewedIds } }] }, select: { id: true } })).map(
@@ -63,22 +75,22 @@ export class DrugService {
           ),
         )
       : new Set<string>();
-    const viewed = viewedIds.filter((id) => matching.has(id));
-    const viewedPage = viewed.slice(skip, skip + take);
-    const [viewedRows, otherRows, total] = await Promise.all([
-      viewedPage.length ? list({ where: { id: { in: viewedPage } } }) : [],
-      viewedPage.length < take
+    const pinned = [...new Set([...exact.map((drug) => drug.id), ...viewedIds.filter((id) => matching.has(id))])];
+    const pinnedPage = pinned.slice(skip, skip + take);
+    const [pinnedRows, otherRows, total] = await Promise.all([
+      pinnedPage.length ? list({ where: { id: { in: pinnedPage } } }) : [],
+      pinnedPage.length < take
         ? list({
-            where: { AND: [where, { id: { notIn: viewed } }] },
-            skip: Math.max(0, skip - viewed.length),
-            take: take - viewedPage.length,
+            where: { AND: [where, { id: { notIn: pinned } }] },
+            skip: Math.max(0, skip - pinned.length),
+            take: take - pinnedPage.length,
             orderBy: [{ updatedAt: 'desc' }, { name: 'asc' }, { id: 'asc' }],
           })
         : [],
       this.prisma.drug.count({ where }),
     ]);
-    const byId = new Map(viewedRows.map((row) => [row.id, row]));
-    return [[...viewedPage.flatMap((id) => byId.get(id) ?? []), ...otherRows], total];
+    const byId = new Map(pinnedRows.map((row) => [row.id, row]));
+    return [[...pinnedPage.flatMap((id) => byId.get(id) ?? []), ...otherRows], total];
   }
 
   private async noteRecentView(userId: string | undefined, branchId: string, drugId: string) {
@@ -269,7 +281,7 @@ export class DrugService {
     try {
       const [drugs, total] =
         sort === 'recent'
-          ? await this.findRecentFirst(where, skip, limit, recentViewer(userId, branchId), list)
+          ? await this.findRecentFirst(where, search, skip, limit, recentViewer(userId, branchId), list)
           : await Promise.all([
               list({
                 where,

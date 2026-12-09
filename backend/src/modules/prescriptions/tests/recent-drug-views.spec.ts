@@ -4,10 +4,13 @@ import { PrescriptionsController } from '../prescriptions.controller';
 import { PrescriptionsService } from '../prescriptions.service';
 
 const req = { user: { id: 'doctor', branchId: 'clinic', role: 'DOCTOR' } };
-function endpoint(known: { drugs?: string[]; items?: string[] } = {}) {
+function endpoint(known: { drugs?: string[]; items?: Record<string, { id: string; branchId: string }[]> } = {}) {
   const db = {
     drug: { count: jest.fn(async ({ where }: any) => (where.branchId === 'clinic' && known.drugs?.includes(where.id) ? 1 : 0)) },
-    inventoryItem: { count: jest.fn(async ({ where }: any) => (where.branchId === 'clinic' && known.items?.includes(where.id) ? 1 : 0)) },
+    inventoryItem: {
+      findFirst: jest.fn(async ({ where }: any) =>
+        where.branchId === 'clinic' && known.items?.[where.id] ? { drugs: known.items[where.id] } : null),
+    },
     recentProductView: { upsert: jest.fn().mockResolvedValue({}) },
   };
   return { db, controller: new PrescriptionsController(new PrescriptionsService(db as any, {} as any)) };
@@ -21,9 +24,25 @@ describe('POST /prescriptions/drugs/recent-views', () => {
     expect(saved(db)).toEqual([expect.objectContaining({ userId: 'doctor', branchId: 'clinic', productId: 'drug-1' })]);
   });
   it('records an inventory item, as the prescription picker returns', async () => {
-    const { db, controller } = endpoint({ items: ['item-1'] });
+    const { db, controller } = endpoint({ items: { 'item-1': [] } });
     await controller.recordDrugView({ id: 'item-1' }, req);
     expect(saved(db)).toEqual([expect.objectContaining({ productId: 'item-1' })]);
+  });
+  it('also records the one drug a stock item is linked to, so catalogue searches see the pick', async () => {
+    const { db, controller } = endpoint({ items: { 'item-1': [{ id: 'drug-9', branchId: 'clinic' }] } });
+    await controller.recordDrugView({ id: 'item-1' }, req);
+    expect(saved(db).map((row: any) => row.productId)).toEqual(['item-1', 'drug-9']);
+  });
+  it('records only the stock item when its drug link is ambiguous or from another branch', async () => {
+    const { db, controller } = endpoint({
+      items: {
+        two: [{ id: 'drug-1', branchId: 'clinic' }, { id: 'drug-2', branchId: 'clinic' }],
+        foreign: [{ id: 'drug-x', branchId: 'other' }],
+      },
+    });
+    await controller.recordDrugView({ id: 'two' }, req);
+    await controller.recordDrugView({ id: 'foreign' }, req);
+    expect(saved(db).map((row: any) => row.productId)).toEqual(['two', 'foreign']);
   });
   it('refuses a product that is not in the branch', async () => {
     const { db, controller } = endpoint({ drugs: ['drug-1'] });

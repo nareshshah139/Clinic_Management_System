@@ -1,6 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
-import { ProductSearchMatch } from './product-search';
+import { isIdentityMatch, ProductSearchMatch } from './product-search';
 
 type RecentViewDatabase = Pick<PrismaClient, 'recentProductView' | 'drug' | 'inventoryItem'>;
 
@@ -29,9 +29,10 @@ export async function loadRecentViews(
 }
 
 /**
- * @cc [owner:nareshshah139,label:product] recent-product-views-branch-scoped
+* @cc [owner:nareshshah139,label:product] recent-product-views-branch-scoped
  * A recent view MUST name a Drug or InventoryItem of the viewer's branch, and recording one again
- * MUST only move its time forward. Views MUST only reorder that user's own searches.
+ * MUST only move its time forward. A stock item with exactly one linked drug of the branch also
+ * records that drug, so catalogue searches see the pick. Views MUST only reorder that user's own searches.
  */
 export async function recordRecentView(
   prisma: RecentViewDatabase,
@@ -40,18 +41,25 @@ export async function recordRecentView(
   viewedAt = new Date(),
 ): Promise<void> {
   const id = String(productId ?? '').trim();
-  const known =
-    !!id &&
-    ((await prisma.drug.count({ where: { id, branchId: viewer.branchId } })) > 0 ||
-      (await prisma.inventoryItem.count({ where: { id, branchId: viewer.branchId } })) > 0);
-  if (!known) throw new NotFoundException('Product not found in this branch');
-  await prisma.recentProductView.upsert({
-    where: {
-      userId_branchId_productId: { userId: viewer.userId, branchId: viewer.branchId, productId: id },
-    },
-    create: { userId: viewer.userId, branchId: viewer.branchId, productId: id, viewedAt },
-    update: { viewedAt },
-  });
+  const isDrug = !!id && (await prisma.drug.count({ where: { id, branchId: viewer.branchId } })) > 0;
+  const item =
+    id && !isDrug
+      ? await prisma.inventoryItem.findFirst({
+          where: { id, branchId: viewer.branchId },
+          select: { drugs: { select: { id: true, branchId: true } } },
+        })
+      : null;
+  if (!isDrug && !item) throw new NotFoundException('Product not found in this branch');
+  const linked = item?.drugs.length === 1 && item.drugs[0].branchId === viewer.branchId ? [item.drugs[0].id] : [];
+  await Promise.all(
+    [id, ...linked].map((productId) =>
+      prisma.recentProductView.upsert({
+        where: { userId_branchId_productId: { userId: viewer.userId, branchId: viewer.branchId, productId } },
+        create: { userId: viewer.userId, branchId: viewer.branchId, productId, viewedAt },
+        update: { viewedAt },
+      }),
+    ),
+  );
 }
 
 export type RankedHit<T> = {
@@ -81,7 +89,7 @@ export function rankRecentFirst<T>(
     const viewedAt = Math.max(0, ...hit.ids.map((id) => views.get(id)?.getTime() ?? 0));
     const updatedAt = hit.updatedAt?.getTime() ?? 0;
     const tier =
-      hit.match.kind === 'exact' || hit.match.kind === 'alias' || hit.match.score >= 10000
+      isIdentityMatch(hit.match)
         ? Tier.Identity
         : viewedAt
           ? Tier.Viewed

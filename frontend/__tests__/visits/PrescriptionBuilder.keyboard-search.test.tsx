@@ -102,6 +102,24 @@ describe('medicine search keyboard', () => {
     expect(medicineInputs().map((el) => el.value)).toEqual(['Amoxicillin 500', '']);
   });
 
+  it('Enter with no highlighted option takes the recent pick listed above a closer match, labelled Recent', async () => {
+    get.mockImplementation((url: string) => Promise.resolve(url === '/prescriptions/drugs/autocomplete'
+      ? [
+        { id: 'clav', name: 'Amoxiclav 625', dosageForm: 'TABLET', searchMatch: { score: 8450, quality: 0.94 } },
+        { id: 'amox', name: 'Amoxicillin 500', dosageForm: 'CAPSULE', searchMatch: { score: 8460, quality: 0.94 } },
+      ]
+      : []));
+    const input = await typeMedicine('amo');
+
+    const [first, second] = screen.getAllByRole('option');
+    expect(first).toHaveTextContent(/Amoxiclav 625.*Recent/);
+    expect(second).toHaveTextContent(/Amoxicillin 500.*Best Match/);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await tick();
+
+    expect(medicineInputs().map((el) => el.value)).toEqual(['Amoxiclav 625', '']);
+  });
+
   it('Escape closes the list and keeps the typed text, then Enter moves to the next row', async () => {
     const input = await typeMedicine('Custom compound');
 
