@@ -371,7 +371,7 @@ export class PharmacyPurchaseInvoiceController {
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
   @Permissions(['pharmacy:purchase-invoice:create', 'inventory:po:create'])
   searchMasterProducts(@Query('q') q: string, @Request() req: any) {
-    return this.purchaseInvoiceService.searchMasterProducts(q || '', req.user.branchId);
+    return this.purchaseInvoiceService.searchMasterProducts(q || '', req.user.branchId, req.user.id);
   }
 
   @Get()
