@@ -66,7 +66,9 @@ export function verifyPurchaseRead(draft: any, verification: any) {
   }
   if (verification?.complete !== true) flags.push('document_completeness_unconfirmed');
   if (verification?.netPayable == null || Number(verification.netPayable) !== Number(draft.netPayable)) flags.push(secondReadFlag('netPayable', verification?.netPayable));
-  if (!Array.isArray(verification?.items) || verification.items.length !== draft.items.length) flags.push('independent_read_disagrees_row_count');
+  const aligned = Array.isArray(verification?.items) && verification.items.length === draft.items.length;
+  if (!aligned) flags.push('independent_read_disagrees_row_count');
+  const rowFlag = (key: string, value: unknown) => aligned ? secondReadFlag(key, value) : `independent_read_disagrees_${key}`;
   const items = draft.items.map((item: any, index: number) => {
     const other = verification?.items?.[index];
     const itemFlags = [...(item.ocrFlags || [])];
@@ -74,13 +76,13 @@ export function verifyPurchaseRead(draft: any, verification: any) {
       const normalize = key === 'packSize' ? canonicalPurchasePack
         : key === 'productName' ? normalizedProductName : normalizedIdentity;
       const read = key === 'packSize' ? canonicalPurchasePack(String(item.packSize ?? ''), String(item.packUnitType ?? '')) : normalize(String(item[key] ?? ''));
-      if (!other?.[key] || read !== normalize(String(other[key]))) itemFlags.push(secondReadFlag(key, other?.[key]));
+      if (!other?.[key] || read !== normalize(String(other[key]))) itemFlags.push(rowFlag(key, other?.[key]));
     }
     for (const key of ['batchNumber', 'expiryMonth', 'expiryYear', 'quantityPurchased', 'freeQuantity', 'mrp', 'purchaseRate']) {
       const equal = key === 'batchNumber'
         ? normalizedIdentity(item[key]) === normalizedIdentity(other?.[key])
         : Number(item[key] ?? 0) === Number(other?.[key]);
-      if (other?.[key] == null || String(other[key]).trim() === '' || !equal) itemFlags.push(secondReadFlag(key, other?.[key]));
+      if (other?.[key] == null || String(other[key]).trim() === '' || !equal) itemFlags.push(rowFlag(key, other?.[key]));
     }
     return { ...item, ocrFlags: [...new Set(itemFlags)] };
   });

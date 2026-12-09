@@ -1281,6 +1281,19 @@ describe('PurchaseInvoiceWorkbench', () => {
       noInvoiceWrites();
     });
 
+    it('keeps the bill GSTIN when saving the supplier under its corrected GSTIN fails', async () => {
+      mockPurchaseAccess = { ...mockPurchaseAccess, saveSupplier: true } as typeof mockPurchaseAccess;
+      savedSuppliers([{ id: 's2', name: 'Zenith Pharma', gstNumber: '36ZZZZZ9999Z1Z1' }]);
+      api.post.mockImplementation(async (url: string) => { if (url === '/pharmacy/purchase-invoices/suppliers') throw new Error('A supplier with this name or GSTIN already exists.'); return {}; });
+      renderSavedInvoice({ ...draftInvoice, distributorGstin: '36AERFS5763B1Z0' }); await editSelectedInvoice();
+      const panel = await fixes();
+      fireEvent.click(within(panel).getByRole('checkbox', { name: 'Save Apex Distributors · 36AERFS5763B1ZO as a new supplier' }));
+      apply(panel, 1);
+      expect(await screen.findByText(/A supplier with this name or GSTIN already exists/)).toBeInTheDocument();
+      expect(screen.getByLabelText('GSTIN')).toHaveValue('36AERFS5763B1Z0');
+      noInvoiceWrites();
+    });
+
     it('does not offer to save a supplier without permission', async () => {
       savedSuppliers([{ id: 's2', name: 'Zenith Pharma', gstNumber: '36ZZZZZ9999Z1Z1' }]);
       renderSavedInvoice(); await editSelectedInvoice();
@@ -2810,7 +2823,7 @@ describe('PurchaseInvoiceWorkbench', () => {
   it('opens only the product rows that still need a check, beside one review checklist', async () => {
     const invoice = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 2,
       ocrFlags: ['uncertain_bill_type'], items: [draftInvoice.items[0], { ...draftInvoice.items[0], id: 'line-2',
-        lineNumber: 2, productName: 'Ceftriaxone Injection', packUnitType: '', ocrFlags: ['missing_packUnitType'] }] };
+        lineNumber: 2, productName: 'Ceftriaxone Injection', packSize: '1 g', packUnitType: '', ocrFlags: ['missing_packUnitType'] }] };
     api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [invoice] });
     renderSavedInvoice(invoice);
     await editSelectedInvoice();

@@ -15,7 +15,7 @@ describe('PurchaseManualMatchSearch', () => {
     get.mockResolvedValue([product]);
     const onSelect = jest.fn();
     render(<PurchaseManualMatchSearch lineNumber={1} disabled={false} onSelect={onSelect} />);
-    fireEvent.change(screen.getByLabelText('Search saved products manually'), { target: { value: 'Abzorb' } });
+    fireEvent.change(screen.getByLabelText('Search saved products'), { target: { value: 'Abzorb' } });
     const match = await screen.findByRole('button', { name: 'Match Abzorb 1% Cream' });
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(match);

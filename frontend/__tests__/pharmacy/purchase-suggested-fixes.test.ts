@@ -46,11 +46,23 @@ describe('suggested fixes: second read', () => {
 
   it.each([
     ['productName', 'Azithral%20250%20Tablet', 'Azithral 250 Tablet'], ['hsnCode', '3005', '3005'], ['packSize', 'Strip%20of%2010', 'Strip of 10'],
-    ['expiryMonth', '11', '11'], ['expiryYear', '2028', '2028'], ['quantityPurchased', '12', '12'], ['freeQuantity', '2', '2'], ['mrp', '121.5', '121.5'], ['purchaseRate', '99', '99'],
+    ['quantityPurchased', '12', '12'], ['freeQuantity', '2', '2'], ['mrp', '121.5', '121.5'], ['purchaseRate', '99', '99'],
   ])('offers the second read of %s', (field, encoded, value) => {
     const fix = only(read(`independent_read_disagrees_${field}=${encoded}`));
     expect(fix.preselect).toBeNull();
     expect(patchOf(fix, 1)).toEqual({ target: 'line', localId: 'line-a', values: { [field]: value } });
+  });
+
+  it('offers the expiry as one month and year, so one pick settles both reads', () => {
+    const fix = only(suggestedFixes(input({ lines: [{ line: line(), flags: ['independent_read_disagrees_expiryMonth=11', 'independent_read_disagrees_expiryYear=2028'] }] })));
+    expect(fix).toMatchObject({ id: 'line-a:expiry', what: 'Expiry', preselect: null, check: { scope: 'line-a', field: 'expiryMonth' }, target: 'line-a-expiry-month' });
+    expect(fix.choices.map(choice => [choice.text, choice.patch])).toEqual([
+      ['12/2027', null], ['11/2028', { target: 'line', localId: 'line-a', values: { expiryMonth: '11', expiryYear: '2028' } }],
+    ]);
+  });
+
+  it('keeps the bill month when only the expiry year was read differently', () => {
+    expect(patchOf(only(read('independent_read_disagrees_expiryYear=2028')), 1)).toEqual({ target: 'line', localId: 'line-a', values: { expiryMonth: '12', expiryYear: '2028' } });
   });
 
   it('resolves an expiry year check through the expiry check, since year and month share one', () => {
@@ -151,7 +163,7 @@ describe('suggested fixes: product', () => {
   const row = (lineIndex: number, localId = 'line-a', state: 'missing' | 'ready' = 'missing') => ({ localId, lineIndex, name: 'REGA NP SERUM', resolution: state === 'missing' ? { state } as const : { state, product: { id: 'x', name: 'x', price: 0, manufacturerName: '', packSizeLabel: '' } } });
 
   it('picks a match that differs only in the spelling of its name', () => {
-    const fix = only(suggestedFixes(input({ catalogue: [row(0)], masterMatches: [match(0, candidate())] })));
+    const fix = only(suggestedFixes(input({ lines: [{ line: line({ manufacturer: 'Rega Pharma Ltd' }), flags: [] }], catalogue: [row(0)], masterMatches: [match(0, candidate())] })));
     expect(fix).toMatchObject({ id: 'line-a:product', where: 'Line 1', what: 'Product', preselect: 0, notes: ['Product names differ'], target: 'purchase-product-search-1' });
     expect(fix.choices).toHaveLength(1);
     expect(fix.choices[0]).toMatchObject({ source: 'saved product', text: 'REGA NP SERUM → REGA-NP SERUM · 60 ml · Rega Pharma' });
@@ -413,7 +425,7 @@ describe('picks and the plan to apply them', () => {
     const plan = planFixes(appliedFixes(fixes, Object.fromEntries(fixes.map(fix => [fixKey(fix), fix.choices.length - 1]))));
     expect(plan.amounts).toEqual({ netPayable: '1150' });
     expect(plan.newSupplier).toEqual({ name: 'Apex Distributors', gstNumber: GSTIN });
-    expect(plan.header).toEqual({ distributorGstin: GSTIN });
+    expect(plan.header).toEqual({});
   });
 });
 
@@ -450,7 +462,7 @@ describe('suggested fixes: GSTIN check digit', () => {
     expect(fix).toMatchObject({ id: 'header:new-supplier', preselect: null, notes: ['Not in saved suppliers', `Bill reads ${MISREAD}, which fails the GSTIN check`] });
     expect(fix.choices[0].text).toBe(`Save Sidac Pharma · ${VALID} as a new supplier`);
     const plan = planFixes(appliedFixes([fix], { [fixKey(fix)]: 0 }));
-    expect([plan.newSupplier, plan.header]).toEqual([{ name: 'Sidac Pharma', gstNumber: VALID }, { distributorGstin: VALID }]);
+    expect(plan.newSupplier).toEqual({ name: 'Sidac Pharma', gstNumber: VALID });
   });
 
   it('picks the saved supplier whose GSTIN the look-alike swap matches', () => {
@@ -537,5 +549,46 @@ describe('suggested fixes: payment terms', () => {
     ['a cash bill', { billType: 'CASH' }], ['a credit bill with a due date', { dueDate: '2027-01-02' }], ['a credit bill with no invoice date', { invoiceDate: '' }],
   ])('offers nothing for %s', (_, overrides) => {
     expect(credit({ creditDays: 30 }, overrides)).toBeUndefined();
+  });
+});
+
+describe('suggested fixes that wait for another pick', () => {
+  it('offers no round-off while a quantity or rate second read is unpicked, since either changes the lines', () => {
+    const fixes = suggestedFixes(input({ printedAmounts: { netPayable: 1120.4 }, lines: [{ line: line(), flags: ['independent_read_disagrees_purchaseRate=100.04'] }] }));
+    expect(fixes.map(fix => fix.id)).toEqual(['line-a:purchaseRate']);
+  });
+
+  it('offers no due date or goods date while the invoice date is undecided', () => {
+    const fixes = suggestedFixes(input({
+      header: header({ billType: 'CREDIT', invoiceDate: '2026-12-03', goodsReceivedDate: '2026-12-01' }), headerFlags: ['independent_read_disagrees_invoiceDate=2026-12-08'],
+    }));
+    expect(fixes.map(fix => fix.id)).toEqual(['header:invoiceDate']);
+  });
+});
+
+describe('suggested fixes: evidence that keeps a row unpicked', () => {
+  it('leaves a product match unpicked, with a note, when the saved maker differs from the bill', () => {
+    const fix = only(suggestedFixes(input({
+      catalogue: [{ localId: 'line-a', lineIndex: 0, name: 'REGA NP SERUM', resolution: { state: 'missing' } }],
+      masterMatches: [{ lineIndex: 0, ocr: {}, recommendedAction: 'REVIEW_MATCHES', candidates: [{ drug: { id: 'rega', name: 'REGA-NP SERUM', price: 559, manufacturerName: 'Zenith Labs', packSizeLabel: '60 ml' }, score: 40, confidence: 'LOW', sameName: false, differences: [], mismatches: ['Product names differ'] }] } as unknown as MasterMatch],
+    })));
+    expect(fix).toMatchObject({ preselect: null, notes: ['Product names differ', 'Maker differs: Alembic on the bill, Zenith Labs saved'] });
+  });
+
+  it('leaves a saved supplier found through a look-alike GSTIN unpicked when its name differs from the bill', () => {
+    const fixes = suggestedFixes(input({ header: header({ billType: 'CREDIT', distributorName: 'Northside Medical', distributorGstin: '36AERFS5763B1Z0', goodsReceivedDate: '2026-05-01' }), suppliers: [{ id: 's1', name: 'Sidac Pharma', gstNumber: '36AERFS5763B1ZO', creditDays: 21 }] }));
+    expect(fixes.find(fix => fix.id === 'header:supplier')).toMatchObject({ preselect: null, notes: ['Bill reads 36AERFS5763B1Z0, which fails the GSTIN check', 'Supplier names differ'] });
+    expect(fixes.find(fix => fix.id === 'header:dueDate')).toMatchObject({ preselect: null });
+  });
+
+  it.each([
+    ['Hand Sanitizer Gel', '100 ML Bottle', 'Bottle'], ['Clobetasol Cream', '1 Tube of 30 G', 'Tube'],
+  ])('takes the unit printed in the pack of %s over the product-name hint', (productName, packSize, unit) => {
+    const fixes = suggestedFixes(input({ lines: [{ line: line({ productName, packSize, packUnitType: '' }), flags: [] }] }));
+    expect(only(fixes).choices[0].text).toBe(unit);
+  });
+
+  it('suggests no unit when the product name and pack point to different units', () => {
+    expect(suggestedFixes(input({ lines: [{ line: line({ productName: 'Moisturising Cream', packSize: '100 ML', packUnitType: '' }), flags: [] }] }))).toEqual([]);
   });
 });

@@ -4,7 +4,7 @@ import type { HeaderField, HeaderForm, LineField, LineForm, MasterCandidate, Mas
 import type { ReportedAmountKey } from './purchase-invoice-totals';
 import { HEADER_SOURCE_IDS, LINE_SOURCE_IDS } from './purchase-invoice-source';
 import { gstinFormatOk, gstinLookAlike, gstinOf, gstinValid } from './gstin';
-import { stockUnitFor } from './stock-unit';
+import { STOCK_UNITS, stockUnitFor } from './stock-unit';
 import { isLearnedFlag, learnedFormKey, readLearnedCorrections, type LearnedCorrection } from './purchase-learning';
 
 export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'credit' | 'cash';
@@ -60,6 +60,10 @@ const UNIT_HINTS: readonly [RegExp, string][] = [
   [/\b(?:SERUM|SYRUP|SYP|LOTION|DROPS?|SUSP|SUSPENSION|SOLUTION|SHAMPOO|OIL|WASH|TONIC|LIQUID|SPRAY)\b|\d\s*ML\b/, 'Bottle'],
   [/\b(?:SOAP|BAR)\b/, 'Piece'],
 ];
+const PACKAGE_WORDS = new Map(STOCK_UNITS.filter(unit => !['BOXES', 'PACKS', 'PIECES'].includes(unit.stored))
+  .flatMap(({ stored, label }) => [[label.toUpperCase(), label], [stored, label]] as const));
+const EXPIRY_READS = ['expiryMonth', 'expiryYear'];
+const AMOUNT_READS = new Set(['quantityPurchased', 'purchaseRate']);
 const DEFAULT_CREDIT_DAYS = 30;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -83,8 +87,11 @@ const LINE_READS: Record<string, { field: LineField; what: string; kind: ValueKi
 };
 
 function inferredStockUnit(line: LineForm) {
+  const printed = new Set(line.packSize.toUpperCase().split(/[^A-Z]+/).flatMap(word => PACKAGE_WORDS.get(word) ?? []));
   const text = `${line.productName} ${line.packSize}`.toUpperCase();
-  return UNIT_HINTS.find(([pattern]) => pattern.test(text))?.[1] || undefined;
+  const hinted = new Set(UNIT_HINTS.filter(([pattern]) => pattern.test(text)).map(([, unit]) => unit));
+  const units = printed.size ? printed : hinted;
+  return units.size === 1 ? [...units][0] || undefined : undefined;
 }
 
 function addDays(iso: string, days: number) {
@@ -224,7 +231,9 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     const candidate = match?.candidates[0];
     if (!match || !candidate) continue;
     claim(...PRODUCT_FIELDS.map(field => `${line.localId}:${field}`));
-    const differences = [...new Set([...(candidate.mismatches || []), ...(candidate.differences || [])])];
+    const maker = candidate.drug.manufacturerName || '';
+    const makerDiffers = !!line.manufacturer.trim() && !!maker && nameSimilarity(line.manufacturer, maker) < SUPPLIER_NAME_THRESHOLD;
+    const differences = [...new Set([...(candidate.mismatches || []), ...(candidate.differences || []), ...(makerDiffers ? [`Maker differs: ${line.manufacturer.trim()} on the bill, ${maker} saved`] : [])])];
     const spellingOnly = differences.every(difference => difference === 'Product names differ');
     const product = [candidate.drug.name, candidate.drug.packSizeLabel, candidate.drug.manufacturerName].filter(Boolean).join(' · ');
     perLine[row.lineIndex].push({
@@ -292,6 +301,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   lines.forEach(({ line, flags }, index) => {
     const reads = secondReads(flags);
     for (const [name, spec] of Object.entries(LINE_READS)) {
+      if (EXPIRY_READS.includes(name)) continue;
       const read = reads.get(name);
       const other = read?.value === undefined ? undefined : usable(spec.kind, read.value);
       const current = line[spec.field];
@@ -305,6 +315,21 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
         check: { scope: line.localId, field: purchaseReviewIssue(read.flag, index).field || spec.field }, target: `${line.localId}-${LINE_SOURCE_IDS[spec.field]}`,
       });
     }
+    const [month, year] = EXPIRY_READS.map(name => reads.get(name));
+    const otherMonth = month?.value === undefined ? undefined : usable('month', month.value);
+    const otherYear = year?.value === undefined ? undefined : usable('year', year.value);
+    if ((!month && !year) || (month && otherMonth === undefined) || (year && otherYear === undefined)) return;
+    const next = { expiryMonth: otherMonth ?? line.expiryMonth, expiryYear: otherYear ?? line.expiryYear };
+    if (sameValue('month', line.expiryMonth, next.expiryMonth) && sameValue('year', line.expiryYear, next.expiryYear)) return;
+    if (!claim(...EXPIRY_READS.map(field => `${line.localId}:${field}`))) return;
+    perLine[index].push({
+      id: `${line.localId}:expiry`, where: `Line ${index + 1}`, what: 'Expiry', notes: [], preselect: null,
+      choices: [
+        { source: 'bill', text: `${shown(line.expiryMonth)}/${shown(line.expiryYear)}`, patch: null },
+        { source: 'second read', text: `${next.expiryMonth}/${next.expiryYear}`, patch: { target: 'line', localId: line.localId, values: next } },
+      ],
+      check: { scope: line.localId, field: 'expiryMonth' }, target: `${line.localId}-${LINE_SOURCE_IDS.expiryMonth}`,
+    });
   });
 
   const unitless = new Map<string, number[]>();
@@ -332,11 +357,12 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   if (input.suppliers && (name || gstin) && !resolved) {
     const found = savedSupplierFor(name, gstin, input.suppliers);
     if (found && found !== 'ambiguous' && claim('header:distributorName', 'header:distributorGstin')) {
-      billSupplier = found;
       const { supplier, sameGstin } = found;
+      const trusted = sameGstin && (!lookAlike || nameSimilarity(name, supplier.name) >= SUPPLIER_NAME_THRESHOLD);
+      billSupplier = { supplier, sameGstin: trusted };
       header.push({
-        id: SUPPLIER_FIX, where: 'Bill', what: 'Supplier', preselect: sameGstin ? 1 : null,
-        notes: sameGstin ? lookAlikeNotes : [!gstin ? 'Bill has no GSTIN' : gstinOf(supplier.gstNumber) ? 'GSTIN differs from the saved supplier' : 'Saved supplier has no GSTIN'],
+        id: SUPPLIER_FIX, where: 'Bill', what: 'Supplier', preselect: trusted ? 1 : null,
+        notes: sameGstin ? [...lookAlikeNotes, ...(trusted ? [] : ['Supplier names differ'])] : [!gstin ? 'Bill has no GSTIN' : gstinOf(supplier.gstNumber) ? 'GSTIN differs from the saved supplier' : 'Saved supplier has no GSTIN'],
         choices: [
           { source: 'bill', text: supplierText(name, readGstin), patch: null },
           { source: 'saved supplier', text: supplierText(supplier.name, gstinOf(supplier.gstNumber)), patch: { target: 'header', values: { distributorName: supplier.name, distributorGstin: gstinOf(supplier.gstNumber) } } },
@@ -361,7 +387,8 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   }
 
   const { invoiceDate, goodsReceivedDate, billType, dueDate } = input.header;
-  if (billType === 'CREDIT' && !dueDate && ISO_DATE.test(invoiceDate) && claim('header:dueDate', 'header:billType')) {
+  const invoiceDateSettled = ISO_DATE.test(invoiceDate) && !claimed.has('header:invoiceDate');
+  if (billType === 'CREDIT' && !dueDate && invoiceDateSettled && claim('header:dueDate', 'header:billType')) {
     const saved = billSupplier?.supplier;
     const days = saved?.creditDays ?? DEFAULT_CREDIT_DAYS;
     const due = addDays(invoiceDate, days);
@@ -376,7 +403,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     });
   }
 
-  if (ISO_DATE.test(invoiceDate) && ISO_DATE.test(goodsReceivedDate) && goodsReceivedDate < invoiceDate && invoiceDate <= input.today && claim('header:goodsReceivedDate')) {
+  if (invoiceDateSettled && ISO_DATE.test(goodsReceivedDate) && goodsReceivedDate < invoiceDate && invoiceDate <= input.today && claim('header:goodsReceivedDate')) {
     header.push({
       id: 'header:goodsReceivedDate', where: 'Bill', what: 'Goods received date', notes: ['Received before the invoice date'], preselect: null, covers: ['header:goodsReceivedDate'],
       choices: [
@@ -388,7 +415,8 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   }
 
   const printed = finite(input.printedAmounts?.netPayable);
-  if (printed !== undefined) {
+  const amountsSettled = !lines.some(({ line }) => [...AMOUNT_READS].some(field => claimed.has(`${line.localId}:${field}`)));
+  if (printed !== undefined && amountsSettled) {
     const { taxableAmount, totalGst, tcsAmount, rounding } = input.totals;
     const before = round2(taxableAmount + totalGst + tcsAmount);
     const gap = round2(printed - before);
@@ -478,7 +506,7 @@ export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
       case 'lines': for (const [localId, values] of Object.entries(patch.values)) plan.lines[localId] = { ...plan.lines[localId], ...values }; break;
       case 'amounts': Object.assign(plan.amounts, patch.values); break;
       case 'product': plan.products.push({ lineIndex: patch.lineIndex, match: patch.match, candidate: patch.candidate }); break;
-      case 'new-supplier': plan.newSupplier = { name: patch.name, gstNumber: patch.gstNumber }; plan.header.distributorGstin = patch.gstNumber; break;
+      case 'new-supplier': plan.newSupplier = { name: patch.name, gstNumber: patch.gstNumber }; break;
       case 'undo-learning': plan.undos.push({ scope: patch.scope, correction: patch.correction }); break;
     }
   }

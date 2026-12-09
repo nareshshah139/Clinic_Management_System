@@ -156,6 +156,13 @@ describe('Purchase identity and access', () => {
       expect(checked.ocrFlags.filter((flag: string) => flag.includes('='))).toEqual([]);
     });
 
+    it('offers no row value when the reads have different row counts, since rows may not line up', () => {
+      const rows = [item, { ...item, batchNumber: 'B2' }, { ...item, batchNumber: 'C3' }];
+      const checked = verifyPurchaseRead({ ...first, items: rows }, { ...first, complete: true, items: [rows[0], rows[2]] });
+      expect(checked.items[1].ocrFlags).toEqual(['independent_read_disagrees_batchNumber']);
+      expect(checked.items.flatMap((row: { ocrFlags: string[] }) => row.ocrFlags).filter((flag: string) => flag.includes('='))).toEqual([]);
+    });
+
     it('does not carry a value when the two reads agree', () => {
       expect(check({}).ocrFlags).toEqual([]);
       expect(check({}).items[0].ocrFlags).toEqual([]);

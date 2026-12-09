@@ -1890,6 +1890,7 @@ function PurchaseInvoiceEditor({
       if (plan.newSupplier) {
         try {
           await supplierDirectory.create(plan.newSupplier.name, plan.newSupplier.gstNumber);
+          plan.header.distributorGstin = plan.newSupplier.gstNumber;
         } catch (err) {
           failures.push(`Supplier: ${getErrorMessage(err)}`);
         }
