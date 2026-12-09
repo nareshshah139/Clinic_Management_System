@@ -895,6 +895,35 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
+  it('shows which step a running scan has reached, never steps back, and clears when the scan ends', async () => {
+    let finish!: (value: unknown) => void;
+    const replies = [{ ok: true, json: async () => ({ stage: 'reading' }) }, { ok: true, json: async () => ({ stage: 'matching' }) }];
+    (global.fetch as jest.Mock).mockImplementation((url: string) => url.includes('/ocr/progress/')
+      ? Promise.resolve(replies.shift() ?? { ok: false, status: 404, json: async () => ({}) })
+      : new Promise(resolve => { finish = resolve; }));
+    render(<PurchaseInvoiceWorkbench />);
+    fireEvent.change(screen.getByLabelText('Received on'), { target: { value: '2026-10-02' } });
+    fireEvent.change(screen.getByLabelText('Upload invoice PDF or image'), { target: { files: [new File(['test'], 'invoice.jpg', { type: 'image/jpeg' })] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Scan bill' }));
+
+    const bar = screen.getByRole('progressbar', { name: 'Bill scan' });
+    expect(bar).toHaveAttribute('aria-valuetext', 'Step 1 of 4: Uploading');
+    await waitFor(() => expect(bar).toHaveAttribute('aria-valuetext', 'Step 2 of 4: Reading the bill'), { timeout: 2500 });
+    await waitFor(() => expect(bar).toHaveAttribute('aria-valuetext', 'Step 4 of 4: Matching products'), { timeout: 2500 });
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    expect(bar).toHaveAttribute('aria-valuetext', 'Step 4 of 4: Matching products');
+
+    const calls = (global.fetch as jest.Mock).mock.calls as [string, RequestInit?][];
+    const [, upload] = calls.find(([url]) => url === '/api/pharmacy/purchase-invoices/ocr/extract')!;
+    const scanId = (upload!.headers as Record<string, string>)['X-Scan-Id'];
+    expect(calls.filter(([url]) => url.includes('/ocr/progress/')).map(([url]) => url))
+      .toEqual(expect.arrayContaining([`/api/pharmacy/purchase-invoices/ocr/progress/${scanId}`]));
+
+    finish({ ok: true, json: async () => ({ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02' } }) });
+    await screen.findByDisplayValue('APX-001');
+    expect(screen.queryByRole('progressbar', { name: 'Bill scan' })).not.toBeInTheDocument();
+  }, 10000);
+
   it('keeps the bill on screen and asks to sign in again when the scan upload gets a 401', async () => {
     const { subscribeToSessionRecovery, getSessionState } = jest.requireActual('@/lib/authRedirect');
     const unsubscribe = subscribeToSessionRecovery(() => {});

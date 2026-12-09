@@ -5,6 +5,7 @@ import { recentViewer } from '../../shared/search/recent-views';
 import { hasPurchaseNameEvidence, identityWords, purchaseFormsConflict, purchaseFormsShared, purchaseMatchMismatches } from './purchase-match-safety';
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
+import { markScan } from './purchase-scan-progress';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
 import { batchUnitLabel, canonicalPurchasePack, isPackContentUnit, normalizedIdentity, purchaseNameKey, purchasePackLabel, siblingUnitLabel, verifyPurchaseRead } from './purchase-invoice-identity';
 import { compactNameMatches, sameNameDifferences } from './purchase-name-lookup';
@@ -390,6 +391,7 @@ export class PharmacyPurchaseInvoiceService {
   private async extractArchivedDocument(file: Express.Multer.File, branchId: string, sourceDocument: Awaited<ReturnType<PharmacyPurchaseInvoiceService['archiveOriginal']>>) {
     try {
       const extracted = await this.extractDocumentDraft(file, branchId);
+      markScan('matching');
       let sourceMap = extracted.sourceMap;
       if (sourceMap) {
         const updated = await this.prisma.pharmacyPurchaseInvoiceDocument.updateMany({
@@ -762,6 +764,7 @@ export class PharmacyPurchaseInvoiceService {
     const raw = await rawPromise;
     let draft = this.normalizeExtractedPurchaseDraft(raw, document.flags);
     if (verify) try {
+      markScan('checking');
       const verificationText = await extractWithCodexOAuth(
         PURCHASE_INVOICE_VERIFICATION_PROMPT,
         document.imageDataUrls,

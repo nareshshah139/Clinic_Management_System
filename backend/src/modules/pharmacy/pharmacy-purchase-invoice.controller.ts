@@ -3,6 +3,8 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -31,6 +33,7 @@ import { Roles } from '../../shared/decorators/roles.decorator';
 import { Permissions } from '../../shared/decorators/permissions.decorator';
 import { AI_THROTTLE } from '../../shared/http/throttling';
 import { PharmacyPurchaseInvoiceService } from './pharmacy-purchase-invoice.service';
+import { scanProgress, trackScan } from './purchase-scan-progress';
 import {
   ConfirmPharmacyPurchaseMasterDto,
   CreatePharmacyPurchaseInvoiceDto,
@@ -167,14 +170,14 @@ export class PharmacyPurchaseInvoiceController {
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
   @Permissions(['pharmacy:purchase-invoice:create', 'inventory:po:create'])
   @UseInterceptors(FilesInterceptor('files',10,{storage:memoryStorage(),limits:{fileSize:PURCHASE_OCR_UPLOAD_LIMIT_BYTES},fileFilter:purchaseInvoiceDocumentFilter}))
-  extractPages(@UploadedFiles() files:Express.Multer.File[],@Request() req:any){return this.purchaseInvoiceService.extractMany(files,req.user.branchId,req.user.id);}
+  extractPages(@UploadedFiles() files:Express.Multer.File[],@Headers('x-scan-id') scanId:string|undefined,@Request() req:any){return trackScan(scanId,req.user.branchId,req.user.id,()=>this.purchaseInvoiceService.extractMany(files,req.user.branchId,req.user.id));}
 
   @Post('ocr/pages/import')
   @AI_THROTTLE
   @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
   @Permissions(['pharmacy:purchase-invoice:create','inventory:po:create'],['pharmacy:purchase-invoice:review','inventory:po:update'],['pharmacy:purchase-invoice:commit-stock','inventory:transaction:create'])
   @UseInterceptors(FilesInterceptor('files',10,{storage:memoryStorage(),limits:{fileSize:PURCHASE_OCR_UPLOAD_LIMIT_BYTES},fileFilter:purchaseInvoiceDocumentFilter}))
-  async importPages(@UploadedFiles() files:Express.Multer.File[],@Body() dto:ImportPharmacyPurchaseInvoiceDto,@Request() req:any){return this.purchaseInvoiceService.importWithRecovery(files,dto.attemptId,req.user.branchId,req.user.id,dto.goodsReceivedDate,(await this.purchaseInvoiceService.capabilities(req.user)).read);}
+  async importPages(@UploadedFiles() files:Express.Multer.File[],@Body() dto:ImportPharmacyPurchaseInvoiceDto,@Headers('x-scan-id') scanId:string|undefined,@Request() req:any){const read=(await this.purchaseInvoiceService.capabilities(req.user)).read;return trackScan(scanId,req.user.branchId,req.user.id,()=>this.purchaseInvoiceService.importWithRecovery(files,dto.attemptId,req.user.branchId,req.user.id,dto.goodsReceivedDate,read));}
 
   @Post('ocr/extract')
   @AI_THROTTLE
@@ -202,13 +205,24 @@ export class PharmacyPurchaseInvoiceController {
   )
   extractFromDocument(
     @UploadedFile() file: Express.Multer.File,
+    @Headers('x-scan-id') scanId: string | undefined,
     @Request() req: any,
   ) {
-    return this.purchaseInvoiceService.extractDraftFromDocument(
+    return trackScan(scanId, req.user.branchId, req.user.id, () => this.purchaseInvoiceService.extractDraftFromDocument(
       file,
       req.user.branchId,
       req.user.id,
-    );
+    ));
+  }
+
+  @Get('ocr/progress/:scanId')
+  @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
+  @Permissions(['pharmacy:purchase-invoice:create', 'inventory:po:create'])
+  @ApiOperation({ summary: 'Read which step a running bill scan has reached' })
+  scanProgress(@Param('scanId') scanId: string, @Request() req: any) {
+    const progress = scanProgress(scanId, req.user.branchId, req.user.id);
+    if (!progress) throw new NotFoundException('No running scan with this id');
+    return progress;
   }
 
   @Get('documents')
@@ -309,8 +323,9 @@ export class PharmacyPurchaseInvoiceController {
     storage: memoryStorage(), fileFilter: purchaseInvoiceDocumentFilter,
     limits: { fileSize: PURCHASE_OCR_UPLOAD_LIMIT_BYTES, files: 1 },
   }))
-  async importFromDocument(@UploadedFile() file: Express.Multer.File, @Body() dto: ImportPharmacyPurchaseInvoiceDto, @Request() req: any) {
-    return this.purchaseInvoiceService.importWithRecovery([file], dto.attemptId, req.user.branchId, req.user.id, dto.goodsReceivedDate, (await this.purchaseInvoiceService.capabilities(req.user)).read);
+  async importFromDocument(@UploadedFile() file: Express.Multer.File, @Body() dto: ImportPharmacyPurchaseInvoiceDto, @Headers('x-scan-id') scanId: string | undefined, @Request() req: any) {
+    const read = (await this.purchaseInvoiceService.capabilities(req.user)).read;
+    return trackScan(scanId, req.user.branchId, req.user.id, () => this.purchaseInvoiceService.importWithRecovery([file], dto.attemptId, req.user.branchId, req.user.id, dto.goodsReceivedDate, read));
   }
 
   @Post(':id/process')

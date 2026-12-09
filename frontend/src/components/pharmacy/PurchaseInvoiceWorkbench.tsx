@@ -45,6 +45,7 @@ import { usePurchaseSuppliers } from "./usePurchaseSuppliers";
 import { PurchaseLearnedChips } from "./PurchaseLearnedChip";
 import { parseLearnedCorrections, readLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, flagsAfterUndo, undoConflicts, type LearnedCorrection } from "@/lib/purchase-learning";
 import { applyFixPlan, withoutLearnedCheck, withoutStaleScanUnit } from "./purchase-fix-apply";
+import { PurchaseScanProgress } from "./PurchaseScanProgress";
 import { appliedFixes, fixCoverage, pickFix, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import { AgreedTermHint, AgreedTermsPanel, useAgreedTerms } from "./AgreedTerms";
 import { PurchaseOcrChecklist } from "./PurchaseOcrChecklist";
@@ -310,6 +311,13 @@ function makeLocalId() {
     return crypto.randomUUID();
   }
   return `line-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function randomUuid() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
 
 function toDateInput(date: Date) {
@@ -1237,6 +1245,7 @@ function PurchaseInvoiceEditor({
   const [reviewDate, setReviewDate] = useState(todayInput());
   const [loadingList, setLoadingList] = useState(false);
   const [extracting, setExtracting] = useState(false);
+  const [scanId, setScanId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -2270,10 +2279,7 @@ function PurchaseInvoiceEditor({
       if (automate && importReceivedDate)
         form.append("goodsReceivedDate", importReceivedDate);
       if (automate) {
-        const bytes = crypto.getRandomValues(new Uint8Array(16));
-        bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
-        const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
-        dispatchedAttemptId = `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+        dispatchedAttemptId = randomUuid();
         // Persist before dispatch, so reload and a lost response keep the same recovery identity.
         if (!recoveryKey) throw new Error('Sign in before importing stock.');
         const stored = JSON.parse(sessionStorage.getItem(recoveryKey) || '{}');
@@ -2286,12 +2292,15 @@ function PurchaseInvoiceEditor({
         setUnknownStockInvoiceId('unconfirmed-import'); setShowIntakeHome(false);
       }
       automaticDispatched = automate;
+      const scan = randomUuid();
+      setScanId(scan);
       const response = await fetch(
         `/api/pharmacy/purchase-invoices/ocr/${ocrFiles.length > 1 ? "pages/" : ""}${automate ? "import" : "extract"}`,
         {
           method: "POST",
           body: form,
           credentials: "include",
+          headers: { "X-Scan-Id": scan },
         },
       );
 
@@ -2396,6 +2405,7 @@ function PurchaseInvoiceEditor({
     } finally {
       importLock.current = false;
       setExtracting(false);
+      setScanId(null);
       void loadUnlinkedUploads();
     }
   };
@@ -4488,6 +4498,8 @@ function PurchaseInvoiceEditor({
                     </div>
                   </div>
                 </details>
+
+                {scanId && <PurchaseScanProgress scanId={scanId} />}
 
                 {sourceDocument && !showIntakeHome && !savedFormLocked && (
                   <div className="rounded-md border p-3 text-sm">
