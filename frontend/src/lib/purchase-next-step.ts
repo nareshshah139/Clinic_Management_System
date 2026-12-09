@@ -5,7 +5,7 @@ export type NextStep = { kind: NextStepKind; label: string };
 /**
  * @cc [owner:nareshshah139,label:product] purchase-next-step-order
  * The step MUST be the first that applies: apply the picked fixes; go to the suggested fixes once
- * while some are shown; go to the next check while one has not been offered; then the final action
+ * per reading while some are shown; go to the next check while one has not been offered; then the final action
  * under its own label. Declining a fix or walking past a check MUST never leave the final action
  * out of reach. The label MUST name the picked or open count.
  */

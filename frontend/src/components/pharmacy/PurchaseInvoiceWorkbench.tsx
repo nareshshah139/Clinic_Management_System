@@ -1588,8 +1588,16 @@ function PurchaseInvoiceEditor({
     });
   };
 
+  /**
+   * @cc [owner:nareshshah139,label:product] purchase-next-step-walk-restarts
+   * Replacing the bill's reading (a rescan, opening another draft or saved bill, restoring a saved
+   * intake, or a new invoice) MUST start the next-step walk over. A fix or check offered for the
+   * earlier reading MUST be offered again, even when it names the same field.
+   */
+  const restartWalkthrough = () => { setCheckCursor(null); setOffered(new Set()); };
+
   const resetDraft = () => {
-    setBatchState({ kind: 'idle' }); setSelectedRows([]); setBatchOpen(false); setCheckCursor(null); setOffered(new Set());
+    setBatchState({ kind: 'idle' }); setSelectedRows([]); setBatchOpen(false); restartWalkthrough();
     invalidatePending();
     setCheckedOcr({});
     setShowIntakeHome(false);
@@ -1635,6 +1643,7 @@ function PurchaseInvoiceEditor({
   ) => {
     invalidatePending();
     setCheckedOcr({});
+    restartWalkthrough();
 
     const defaults = defaultHeader();
     setShowIntakeHome(false);
@@ -2656,7 +2665,7 @@ function PurchaseInvoiceEditor({
   };
 
   const editSavedDraft = (invoice: PurchaseInvoice) => {
-    setBatchState({ kind: 'idle' }); setSelectedRows([]); setCheckCursor(null); setOffered(new Set());
+    setBatchState({ kind: 'idle' }); setSelectedRows([]);
     invalidatePending();
     setCatalogueIssue(false);
     applyExtractedDraft({
@@ -2772,6 +2781,7 @@ function PurchaseInvoiceEditor({
     if (importLock.current || processLock.current || unknownStockRef.current) return;
     invalidatePending();
     setCheckedOcr({});
+    restartWalkthrough();
 
     const p = saved.payload;
     const revision =

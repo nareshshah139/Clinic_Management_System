@@ -3636,6 +3636,53 @@ describe('PurchaseInvoiceWorkbench', () => {
       noWrites();
     });
 
+    describe('when the bill\'s reading is replaced', () => {
+      const secondRead = (read: string) => ({ ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1, ocrFlags: [`independent_read_disagrees_invoiceNumber=${read}`] });
+      const visitFix = async () => {
+        await screen.findByRole('region', { name: 'Suggested fixes' });
+        await settled();
+        expect(mainButton()).toHaveAccessibleName('Go to suggested fixes');
+        fireEvent.click(mainButton());
+        await waitFor(() => expect(mainButton()).toHaveAccessibleName('Confirm reviewed values & add stock'));
+      };
+      const offersTheNewFix = async () => {
+        await waitFor(() => expect(screen.getByRole('radio', { name: 'Second read: APX-003' })).toBeInTheDocument());
+        await settled();
+        expect(mainButton()).toHaveAccessibleName('Go to suggested fixes');
+      };
+
+      it('offers the new fix for a field it already visited after a rescan', async () => {
+        api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [draftInvoice] });
+        (global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ draft: { ...secondRead('APX-003'), invoiceNumber: 'REPLACEMENT-002', invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02' } }) });
+        renderSavedInvoice(secondRead('APX-002')); await editSelectedInvoice();
+        await visitFix();
+        fireEvent.click(screen.getByText('Replace invoice file'));
+        fireEvent.change(screen.getByLabelText('Upload invoice PDF or image'), { target: { files: [new File(['synthetic'], 'replacement.pdf', { type: 'application/pdf' })] } });
+        fireEvent.click(screen.getByRole('button', { name: 'Scan bill' }));
+        await screen.findByDisplayValue('REPLACEMENT-002');
+        await offersTheNewFix();
+        noWrites();
+      });
+
+      it('offers the new fix after a saved unfinished intake replaces the reading', async () => {
+        const line = { localId: 'restored-1', serialNumber: '1', productName: 'Azithral 500 Tablet', manufacturer: 'Alembic', packSize: 'Strip of 3', packUnitType: 'Strip', hsnCode: '3004', batchNumber: 'AZT2401',
+          expiryMonth: '12', expiryYear: '2027', quantityPurchased: '1', freeQuantity: '0', mrp: '120', oldMrp: '', discountPercent: '0', specialDiscountPercent: '0', schemeAmount: '0', purchaseRate: '100',
+          cgstPercent: '6', sgstPercent: '6', igstPercent: '0', ocrConfidence: '', ocrFlags: '' };
+        const header = { distributorName: 'Apex Distributors', distributorAddress: '', distributorGstin: '36ABCDE1234F1Z5', distributorDlNo: 'DL-TEST', distributorFoodLicense: '', invoiceNumber: 'RESTORED-007', invoiceDate: '2026-05-01',
+          goodsReceivedDate: '2026-05-02', billType: 'CASH', dueDate: '', eWayBillNo: '', casesTransport: '', lrNo: '', salesmanName: '', salesmanContact: '', buyerCode: '', doctorNameOrRegNo: '', urcCode: '', handwrittenNotes: '',
+          source: 'OCR', tradeDiscount: '0', specialDiscount: '0', cashDiscount: '0', damageAdjustment: '0', visibilityAmount: '0', creditDebitAdjustment: '0', tcsAmount: '0', rounding: '0' };
+        api.get.mockImplementation((async (url: string) => url === '/inventory/workspace/intake'
+          ? [{ id: 'intake-1', requestKey: 'restored-key', version: 1, updatedAt: '2026-11-03T00:00:00Z', documentIds: [], payload: { header, lines: [line], headerFlags: 'independent_read_disagrees_invoiceNumber=APX-003' } }]
+          : []) as any);
+        render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...secondRead('APX-002'), invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02' } }} />);
+        await visitFix();
+        fireEvent.click(await screen.findByRole('button', { name: /^RESTORED-007 · / }));
+        await screen.findByDisplayValue('RESTORED-007');
+        await offersTheNewFix();
+        noWrites();
+      });
+    });
+
     it('walks every open check without confirming any, then offers the final action under its own label', async () => {
       renderSavedInvoice(scannedWithChecks(['uncertain_batchNumber', 'uncertain_hsnCode'])); await editSelectedInvoice();
       const checks = screen.getByRole('navigation', { name: 'Invoice checks' });
