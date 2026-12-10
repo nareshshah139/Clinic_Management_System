@@ -596,7 +596,16 @@ function PurchaseInvoiceEditor({
   const recoveredIntake = useRef<string | null>(null);
   const [review, dispatchReview] = useReducer(reviewReducer, undefined, () => loadReview(freshLoad()));
   const { header, lines } = review;
-  const loadInto = (input: ReviewLoad) => dispatchReview({ type: "load", input });
+  /** Products created from this bill's lines since it was loaded; the cosmetic shortcut may look past them. */
+  const [createdProducts, setCreatedProducts] = useState<ReadonlySet<string>>(() => new Set());
+  const noteCreated = (responses: readonly MasterConfirmationResponse[]) => {
+    const ids = responses.filter(response => response.action === "CREATE_NEW").map(response => response.drug.id);
+    if (ids.length) setCreatedProducts(current => new Set([...current, ...ids]));
+  };
+  const loadInto = (input: ReviewLoad) => {
+    setCreatedProducts(new Set());
+    dispatchReview({ type: "load", input });
+  };
   const [editingId, setEditingId] = useState<string | null>(null);
   const [sourceDocument, setSourceDocument] = useState<OriginalDocument | null>(
     null,
@@ -686,6 +695,8 @@ function PurchaseInvoiceEditor({
   const [pendingMismatch, setPendingMismatch] = useState<{
     attempt: PurchaseAttempt; match: MasterMatch; candidate: MasterCandidate; line: LineForm; mismatches: string[]; reference?: string;
   } | null>(null);
+  /** A refusal from a group create, shown once the product check that linking the other lines started has answered. */
+  const heldMismatch = useRef<NonNullable<typeof pendingMismatch> | null>(null);
   const editorGeneration = useRef(0);
   const catalogueIdentity = { generation: editorGeneration.current, scope: recoveryKey || 'purchase', invoiceId: editingId || activeInvoice?.id, fingerprint: catalogueFingerprint(lines), sequence: catalogueSequence.current };
   const catalogueIdentityRef = useRef(catalogueIdentity);
@@ -1142,6 +1153,9 @@ function PurchaseInvoiceEditor({
         ...(header.distributorGstin.trim() && { supplierGstin: header.distributorGstin.trim().toUpperCase() }),
       });
       if (!catalogueCurrent(request)) return false;
+      const held = heldMismatch.current;
+      heldMismatch.current = null;
+      if (held && attemptCurrent(held.attempt)) setPendingMismatch(held);
       const rows = assessCatalogue(sourceLines, response);
       const matches = Array.isArray(response?.matches) ? response.matches : [];
       setMasterMatches(matches.filter(match => match && Number.isInteger(match.lineIndex) && sourceLines[match.lineIndex] && Array.isArray(match.candidates) && matches.filter(other => other?.lineIndex === match.lineIndex).length === 1).map(match => ({
@@ -1243,6 +1257,7 @@ function PurchaseInvoiceEditor({
       }
       if (!attemptCurrent(attempt) || request !== matchRequest.current) return null;
       setPendingMismatch(null);
+      if (action === "CREATE_NEW") noteCreated([response]);
       applyLinePatch(match.lineIndex, response.linePatch);
       setMasterStatuses((current) => ({
         ...current,
@@ -1266,7 +1281,10 @@ function PurchaseInvoiceEditor({
     }
   };
 
-  /** Creates one cosmetic product for every identical line of the group, then links the others to it. */
+  /**
+   * Creates one cosmetic product for every identical line of the group, then links the others to it through the server's
+   * match. A line the server reports as a different product stays unresolved behind the mismatch warning.
+   */
   const createCosmeticGroup = async (group: CosmeticCreateGroup) => {
     if (!access.create || !access.catalogDetails || masterConfirming !== null) return;
     const indexes = group.localIds.map(id => lines.findIndex(line => line.localId === id)).filter(index => index >= 0);
@@ -1277,22 +1295,41 @@ function PurchaseInvoiceEditor({
     setNotice(null);
     setError(null);
     const confirmed: [number, MasterConfirmationResponse][] = [];
+    let refused: { index: number; drug: MasterDrug; mismatches: string[]; reference?: string } | undefined;
     try {
       const created = await apiClient.confirmPharmacyPurchaseMaster<MasterConfirmationResponse>({ action: "CREATE_NEW", catalog: COSMETIC_CATALOG, item: linePayload(lines[indexes[0]]) });
       if (!attemptCurrent(attempt) || request !== matchRequest.current) return;
       confirmed.push([indexes[0], created]);
       for (const index of indexes.slice(1)) {
-        confirmed.push([index, await apiClient.confirmPharmacyPurchaseMaster<MasterConfirmationResponse>({ action: "MATCH_EXISTING", drugId: created.drug.id, item: linePayload(lines[index]), mismatchAcknowledged: true })]);
+        try {
+          confirmed.push([index, await apiClient.confirmPharmacyPurchaseMaster<MasterConfirmationResponse>({ action: "MATCH_EXISTING", drugId: created.drug.id, item: linePayload(lines[index]) })]);
+        } catch (err) {
+          const conflict = err as { status?: number; body?: { code?: string; mismatches?: unknown[] } };
+          if (conflict.status !== 409 || conflict.body?.code !== "PURCHASE_PRODUCT_MISMATCH") throw err;
+          refused ??= { index, drug: created.drug, reference: purchaseRecovery(err, attempt).reference,
+            mismatches: Array.isArray(conflict.body.mismatches) ? conflict.body.mismatches.filter((value): value is string => typeof value === "string") : [] };
+        }
         if (!attemptCurrent(attempt) || request !== matchRequest.current) return;
       }
-      setNotice(`Created ${created.drug.name} as cosmetic / skin care for ${group.lineNumbers.length === 1 ? "line" : "lines"} ${group.lineNumbers.join(", ")}. Stock has not changed.`);
+      const covered = confirmed.map(([index]) => index + 1);
+      setNotice(`Created ${created.drug.name} as cosmetic / skin care for ${covered.length === 1 ? "line" : "lines"} ${covered.join(", ")}. Stock has not changed.`);
     } catch (err) {
       if (attemptCurrent(attempt)) captureRecovery(err, attempt);
     } finally {
       if (attemptCurrent(attempt)) {
         setMasterConfirming(null);
+        noteCreated(confirmed.map(([, response]) => response));
         for (const [index, response] of confirmed) applyLinePatch(index, response.linePatch);
         if (confirmed.length) setMasterStatuses(current => ({ ...current, ...Object.fromEntries(confirmed.map(([index, response]) => [index, { action: response.action, drug: response.drug, message: response.message }])) }));
+        const match = refused && masterMatches.find(entry => entry.lineIndex === refused?.index);
+        if (refused && match) {
+          // Linking the other lines starts a new edit and a product check that clears warnings, so the warning and its
+          // retry belong to that edit and wait for the check.
+          const mismatch = { attempt: captureAttempt(), reference: refused.reference, match: structuredClone(match), line: { ...lines[refused.index] }, mismatches: refused.mismatches,
+            candidate: { drug: structuredClone(refused.drug), score: 0, confidence: "LOW" as const, mismatches: refused.mismatches } };
+          if (mismatch.attempt.generation === attempt.generation) setPendingMismatch(mismatch);
+          else heldMismatch.current = mismatch;
+        }
       }
     }
   };
@@ -3770,6 +3807,7 @@ function PurchaseInvoiceEditor({
                       locked={tableLocked}
                       source={tableSource}
                       matches={matchesByLine}
+                      createdProducts={createdProducts}
                       mismatches={pendingMismatch ? { [pendingMismatch.line.localId]: "These look like different products. Compare them under Finish this purchase." } : undefined}
                       title={[header.distributorName, header.invoiceNumber, `${lines.length} ${lines.length === 1 ? "line" : "lines"}`].filter(Boolean).join(" · ")}
                       newLine={() => emptyLine(lines.length + 1)}

@@ -38,6 +38,8 @@ export type ReviewTableProps = {
   matches?: readonly (MasterMatch | undefined)[];
   /** Catalogue mismatch warnings by line. */
   mismatches?: Readonly<Record<LocalId, string>>;
+  /** Saved products the reviewer created from this bill's lines since it was loaded. */
+  createdProducts?: ReadonlySet<string>;
   title?: ReactNode;
   /** A fresh empty line for + Add line; the Workbench owns local ids. */
   newLine: () => LineForm;
@@ -104,10 +106,10 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
     const kindLines = state.lines.flatMap((line, index) => state.products[line.localId]?.state !== "missing" ? [] : [{
       localId: line.localId, lineNumber: index + 1, productName: line.productName, packSize: line.packSize, packUnitType: line.packUnitType,
       manufacturer: line.manufacturer, hsnCode: line.hsnCode, recommendedAction: props.matches?.[index]?.recommendedAction,
-      candidateCount: props.matches?.[index]?.candidates.length ?? 0,
+      candidates: (props.matches?.[index]?.candidates ?? []).map(candidate => ({ drugId: candidate.drug.id, namesDiffer: !!candidate.mismatches?.includes("Product names differ") })),
     }]);
-    return new Map(cosmeticCreateGroups(kindLines).flatMap(group => group.localIds.map(id => [id, group] as const)));
-  }, [state.lines, state.products, props.matches]);
+    return new Map(cosmeticCreateGroups(kindLines, props.createdProducts).flatMap(group => group.localIds.map(id => [id, group] as const)));
+  }, [state.lines, state.products, props.matches, props.createdProducts]);
 
   useLayoutEffect(() => {
     if (!focus) return;

@@ -1,8 +1,9 @@
 import { cosmeticCreateGroups, isCosmeticHsn, type KindLine } from '@/lib/purchase-product-kind';
 
+const saved = { drugId: 'saved-1', namesDiffer: true };
 const line = (n: number, over: Partial<KindLine> = {}): KindLine => ({
   localId: `l${n}`, lineNumber: n, productName: 'TESTCREAM', packSize: '50G', packUnitType: 'Tube',
-  manufacturer: 'Testco', hsnCode: '33049990', recommendedAction: 'CREATE_NEW', candidateCount: 0, ...over,
+  manufacturer: 'Testco', hsnCode: '33049990', recommendedAction: 'CREATE_NEW', candidates: [], ...over,
 });
 
 describe('isCosmeticHsn', () => {
@@ -38,13 +39,14 @@ describe('cosmeticCreateGroups', () => {
     expect(cosmeticCreateGroups([line(1, { hsnCode: '3308' })])).toEqual([]);
   });
   it('offers nothing when a candidate is present or the server did not answer CREATE_NEW', () => {
-    expect(cosmeticCreateGroups([line(1, { candidateCount: 1 })])).toEqual([]);
+    expect(cosmeticCreateGroups([line(1, { candidates: [saved] })])).toEqual([]);
+    expect(cosmeticCreateGroups([line(1, { recommendedAction: 'REVIEW_MATCHES', candidates: [saved] })])).toEqual([]);
     expect(cosmeticCreateGroups([line(1, { recommendedAction: 'REVIEW_MATCHES' })])).toEqual([]);
     expect(cosmeticCreateGroups([line(1, { recommendedAction: 'MATCH_EXISTING' })])).toEqual([]);
     expect(cosmeticCreateGroups([line(1, { recommendedAction: undefined })])).toEqual([]);
   });
   it('keeps an ineligible line out of its look-alike group', () => {
-    const groups = cosmeticCreateGroups([line(1), line(2, { candidateCount: 2 }), line(3)]);
+    const groups = cosmeticCreateGroups([line(1), line(2, { candidates: [saved, saved] }), line(3)]);
     expect(groups.map(g => g.lineNumbers)).toEqual([[1, 3]]);
   });
   it('offers nothing for a line with no product name', () => {
@@ -55,5 +57,16 @@ describe('cosmeticCreateGroups', () => {
     const copy = JSON.parse(JSON.stringify(input));
     expect(cosmeticCreateGroups(input).map(g => g.lineNumbers)).toEqual([[1, 3], [2]]);
     expect(input).toEqual(copy);
+  });
+  it('looks past differently named products created on this bill for other lines', () => {
+    const created = new Set(['made-1', 'made-2']);
+    const review = (candidates: KindLine['candidates']) => line(1, { recommendedAction: 'REVIEW_MATCHES', candidates });
+    expect(cosmeticCreateGroups([review([{ drugId: 'made-1', namesDiffer: true }, { drugId: 'made-2', namesDiffer: true }])], created)[0].label)
+      .toBe('Create as cosmetic / skin care');
+    expect(cosmeticCreateGroups([review([{ drugId: 'made-1', namesDiffer: false }])], created)).toEqual([]);
+    expect(cosmeticCreateGroups([review([{ drugId: 'made-1', namesDiffer: true }, saved])], created)).toEqual([]);
+    expect(cosmeticCreateGroups([review([{ drugId: 'made-1', namesDiffer: true }])])).toEqual([]);
+    expect(cosmeticCreateGroups([line(1, { recommendedAction: 'MATCH_EXISTING', candidates: [{ drugId: 'made-1', namesDiffer: true }] })], created)).toEqual([]);
+    expect(cosmeticCreateGroups([line(1, { hsnCode: '30049099', recommendedAction: 'REVIEW_MATCHES', candidates: [{ drugId: 'made-1', namesDiffer: true }] })], created)).toEqual([]);
   });
 });

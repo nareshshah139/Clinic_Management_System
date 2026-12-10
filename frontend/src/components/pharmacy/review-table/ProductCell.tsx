@@ -30,8 +30,10 @@ type ProductCellProps = {
 /**
  * @cc [owner:nareshshah139,label:product] purchase-cosmetic-create-shortcut
  * A one-press product kind MAY be offered only for a line whose HSN is in headings 3303 to 3307 and
- * whose server answer is CREATE_NEW with no candidate. The label MUST name the kind. A line with a
- * missing or other HSN, any candidate, or another server answer MUST get none, so medicines never do.
+ * whose server answer is CREATE_NEW with no candidate, or REVIEW_MATCHES whose every candidate has a
+ * different name and was created on this bill for another line. The label MUST name the kind, and a
+ * candidate MUST stay shown with Confirm Match beside it. A line with a missing or other HSN, a
+ * candidate saved before this bill or with the same name, or another server answer MUST get none.
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-create-for-identical-lines

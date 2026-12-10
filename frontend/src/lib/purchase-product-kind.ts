@@ -8,7 +8,8 @@ export type KindLine = {
   manufacturer: string;
   hsnCode: string;
   recommendedAction?: 'MATCH_EXISTING' | 'REVIEW_MATCHES' | 'CREATE_NEW';
-  candidateCount: number;
+  /** The saved products the server offered, with whether it reported their names as different. */
+  candidates: readonly { drugId: string; namesDiffer: boolean }[];
 };
 
 export type CosmeticCreateGroup = {
@@ -30,10 +31,22 @@ export function isCosmeticHsn(hsn: string | undefined | null): boolean {
 }
 
 /**
+ * A line has no saved product to weigh: the server found none, or it only offered differently named
+ * products the reviewer created from other lines of this bill.
+ */
+function noSavedCandidate(line: KindLine, createdOnBill: ReadonlySet<string>): boolean {
+  if (line.recommendedAction === 'CREATE_NEW') return line.candidates.length === 0;
+  return line.recommendedAction === 'REVIEW_MATCHES' && line.candidates.length > 0
+    && line.candidates.every(candidate => candidate.namesDiffer && createdOnBill.has(candidate.drugId));
+}
+
+/**
  * @cc [owner:nareshshah139,label:product] purchase-cosmetic-create-shortcut
  * A one-press product kind MAY be offered only for a line whose HSN is in headings 3303 to 3307 and
- * whose server answer is CREATE_NEW with no candidate. The label MUST name the kind. A line with a
- * missing or other HSN, any candidate, or another server answer MUST get none, so medicines never do.
+ * whose server answer is CREATE_NEW with no candidate, or REVIEW_MATCHES whose every candidate has a
+ * different name and was created on this bill for another line. The label MUST name the kind. A line
+ * with a missing or other HSN, a candidate saved before this bill or with the same name, or another
+ * server answer MUST get none, so medicines never do.
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-create-for-identical-lines
@@ -41,10 +54,10 @@ export function isCosmeticHsn(hsn: string | undefined | null): boolean {
  * trimming and case folding. A group label MUST name every line it covers, and a line that differs in
  * any of those four MUST NOT join the group. The function MUST NOT change its input.
  */
-export function cosmeticCreateGroups(lines: readonly KindLine[]): CosmeticCreateGroup[] {
+export function cosmeticCreateGroups(lines: readonly KindLine[], createdOnBill: ReadonlySet<string> = new Set()): CosmeticCreateGroup[] {
   const groups = new Map<string, CosmeticCreateGroup & { hsn: string }>();
   for (const line of lines) {
-    if (line.recommendedAction !== 'CREATE_NEW' || line.candidateCount > 0) continue;
+    if (!noSavedCandidate(line, createdOnBill)) continue;
     if (!isCosmeticHsn(line.hsnCode) || !fold(line.productName)) continue;
     const key = [line.productName, line.packSize, line.packUnitType, line.manufacturer].map(fold).join('\u0001');
     const group = groups.get(key);
