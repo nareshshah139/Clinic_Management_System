@@ -265,11 +265,14 @@ async timeline(actor: WorkflowActor, q: Record<string, any> = {}) {
    * @cc [owner:nareshshah139,label:product] partial-intake-recovery
    * Incomplete invoice fields MUST be savable independently of posting validation. Source links
    * MUST refer to this branch's retained files; saving intake MUST NOT affect stock or payables.
+   * A draft under a `review:` key MUST be refused unless the key names the invoice it links to, so a
+   * review record never appears among unfinished intakes.
    */
   async intake(actor:WorkflowActor,input?:Record<string,any>) {
     await this.require(actor,input?'inventory:po:create':'inventory:po:read');
     if(!input)return this.prisma.inventoryIntakeDraft.findMany({where:{branchId:actor.branchId,invoiceId:null},orderBy:{updatedAt:'desc'}});
     if(!input.requestKey||JSON.stringify(input.payload).length>1000000)throw new BadRequestException('A draft key and payload under 1 MB are required');
+    if(String(input.requestKey).startsWith('review:')&&input.requestKey!==`review:${input.invoiceId}`)throw new BadRequestException('A review record must be saved for its own invoice');
     const ids=[...new Set<string>(input.documentIds||[])];
     if((await this.prisma.pharmacyPurchaseInvoiceDocument.count({where:{branchId:actor.branchId,id:{in:ids}}}))!==ids.length)throw new BadRequestException('Original file does not belong to this branch');
     if(input.invoiceId&&!await this.prisma.pharmacyPurchaseInvoice.findFirst({where:{id:input.invoiceId,branchId:actor.branchId}}))throw new BadRequestException('Invoice does not belong to this branch');
@@ -279,6 +282,17 @@ async timeline(actor: WorkflowActor, q: Record<string, any> = {}) {
       const data={payload:input.payload,documentIds:ids,channel:['MANUAL','OCR','CSV','GMAIL'].includes(input.channel)?input.channel:'MANUAL',invoiceId:input.invoiceId||null};
       return old?tx.inventoryIntakeDraft.update({where:{id:old.id,version:old.version},data:{...data,version:{increment:1}}}):tx.inventoryIntakeDraft.create({data:{...data,branchId:actor.branchId,requestKey:input.requestKey,createdBy:actor.id}});
     });
+  }
+  /**
+   * @cc [owner:nareshshah139,label:product] intake-review-evidence-read
+   * Reading review evidence MUST require purchase read permission, MUST return only this branch's
+   * evidence for that invoice (null when none was saved), and MUST NOT change the invoice, stock or payables.
+   */
+  async reviewEvidence(actor:WorkflowActor,invoiceId:string) {
+    await this.require(actor,'inventory:po:read');
+    if(!await this.prisma.pharmacyPurchaseInvoice.findFirst({where:{id:invoiceId,branchId:actor.branchId},select:{id:true}}))throw new NotFoundException('Invoice does not belong to this branch');
+    const draft=await this.prisma.inventoryIntakeDraft.findUnique({where:{branchId_requestKey:{branchId:actor.branchId,requestKey:`review:${invoiceId}`}}});
+    return draft&&draft.invoiceId===invoiceId?draft:null;
   }
   /**
    * @cc [owner:nareshshah139,label:product] supplier-credit-current-payment-balance

@@ -276,6 +276,9 @@ export class InventoryWorkflowController {
   @Get('intake') intakeList(@Request() r: any) {
     return this.workspace.intake(r.user);
   }
+  @Get('intake/review/:invoiceId') intakeReview(@Request() r: any, @Param('invoiceId') invoiceId: string) {
+    return this.workspace.reviewEvidence(r.user, invoiceId);
+  }
   @Post('intake') intake(@Request() r: any, @Body() b: Record<string, any>) {
     return this.workspace.intake(r.user, b);
   }
