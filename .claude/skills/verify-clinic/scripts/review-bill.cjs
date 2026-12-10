@@ -10,7 +10,7 @@ const MEDS = [
   { name: "Pan 40 Tablet", price: "150", manufacturerName: "Alkem", packSizeLabel: "strip of 15 tablets", composition1: "Pantoprazole (40mg)", category: "Antacids", dosageForm: "Tablet", strength: "40mg" },
 ];
 
-const SUPPLIER = { name: "Sri Sai Pharma Distributors", gstNumber: "36ABCDE1234F1Z5" };
+const SUPPLIER = { name: "Sri Sai Pharma Distributors", gstNumber: "36ABCDE1234F1Z1" };
 
 async function ensureDrugs(browser, state) {
   const setup = await L.openPage(browser, state, "pharmacist", { viewport: { width: 1280, height: 800 } });
@@ -62,7 +62,13 @@ function billOf(tag) {
   return { header, lines, originalAmounts: { taxableAmount: 4000, totalGst: 480, netPayable: 4480.4 }, invoiceNumber: header.invoiceNumber, batches: lines.map((row) => row.batchNumber) };
 }
 
-const newSupplierGstin = () => `29FRESH${String(Date.now() % 10000).padStart(4, "0")}A1Z5`;
+const GSTIN_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const withCheckDigit = (first14) => {
+  let sum = 0;
+  for (let i = 0; i < 14; i++) { const p = GSTIN_CHARS.indexOf(first14[i]) * (i % 2 ? 2 : 1); sum += Math.floor(p / 36) + (p % 36); }
+  return first14 + GSTIN_CHARS[(36 - (sum % 36)) % 36];
+};
+const newSupplierGstin = () => withCheckDigit(`29FRESH${String(Date.now() % 10000).padStart(4, "0")}A1Z`);
 
 // A one-line bill from a supplier that is not saved yet, so the only suggestion is "Save <name> as a new supplier".
 function newSupplierBillOf(tag) {

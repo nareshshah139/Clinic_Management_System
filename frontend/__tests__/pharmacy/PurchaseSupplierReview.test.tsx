@@ -12,7 +12,8 @@ const Review = (props: Omit<React.ComponentProps<typeof PurchaseSupplierReview>,
   const directory = usePurchaseSuppliers(props.canLoad);
   return <PurchaseSupplierReview {...props} directory={directory} />;
 };
-const supplier = { id: 'supplier-1', name: 'Apex Distributors', gstNumber: '36ABCDE1234F1Z5' };
+const supplier = { id: 'supplier-1', name: 'Apex Distributors', gstNumber: '36ABCDE1234F1Z1' };
+const FAILS_CHECK = '36ABCDE1234F1Z5';
 const props = () => ({ name: supplier.name, gstNumber: supplier.gstNumber, canLoad: true, canSave: true,
   readOnly: false, disabled: false, onChange: jest.fn(), onSaved: jest.fn(), onBusy: jest.fn() });
 const confirmation = () => screen.getByRole('checkbox', { name: /I checked the supplier/ });
@@ -49,6 +50,29 @@ it('invalidates verification after changing either identity field', async () => 
   view.rerender(<Review {...callbacks} gstNumber="bad" />);
   expect(confirmation()).toBeDisabled();
   expect(api.post).not.toHaveBeenCalled();
+});
+
+it('keeps a GSTIN that fails its check digit from being saved as a supplier, and says why', async () => {
+  const callbacks = props();
+  render(<Review {...callbacks} gstNumber={FAILS_CHECK} />);
+  await screen.findByText(/fails its check digit/);
+  expect(confirmation()).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Save verified supplier' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Save verified supplier' }));
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('allows the save once the GSTIN is corrected so it passes the check digit', async () => {
+  const callbacks = props();
+  const view = render(<Review {...callbacks} gstNumber={FAILS_CHECK} />);
+  await screen.findByText(/fails its check digit/);
+  view.rerender(<Review {...callbacks} gstNumber={supplier.gstNumber} />);
+  await waitFor(() => expect(confirmation()).toBeEnabled());
+  expect(screen.queryByText(/fails its check digit/)).not.toBeInTheDocument();
+  fireEvent.click(confirmation());
+  fireEvent.click(screen.getByRole('button', { name: 'Save verified supplier' }));
+  await screen.findByText(/Supplier saved/);
+  expect(api.post).toHaveBeenCalledWith('/pharmacy/purchase-invoices/suppliers', { name: supplier.name, gstNumber: supplier.gstNumber, verified: true });
 });
 
 it('selects an existing supplier instead of creating a duplicate identity', async () => {
@@ -136,6 +160,17 @@ it('corrects a verified saved GSTIN once without changing invoice fields or stoc
   expect(callbacks.onBusy.mock.calls).toEqual([[true], [false]]);
   expect(callbacks.onChange).not.toHaveBeenCalled();
   expect(api.post).not.toHaveBeenCalled();
+});
+
+it('will not correct a saved GSTIN to one that fails its check digit', async () => {
+  api.get.mockResolvedValue([savedWrong]);
+  render(<Review {...props()} canEdit gstNumber={FAILS_CHECK} />);
+  const correct = await screen.findByRole('button', { name: `Correct saved GSTIN ${savedWrong.gstNumber}` });
+  expect(correct).toBeDisabled();
+  expect(screen.getByText(/fails its check digit/)).toBeVisible();
+  fireEvent.click(correct);
+  expect(screen.queryByRole('button', { name: 'Update saved GSTIN' })).not.toBeInTheDocument();
+  expect(api.patch).not.toHaveBeenCalled();
 });
 
 it('keeps correction unavailable without update permission', async () => {
