@@ -3908,7 +3908,7 @@ function PurchaseInvoiceEditor({
         <ReviewStatus tone="error">Nothing added</ReviewStatus>
         <span className="text-sm">{duplicateRefusal.existingInvoice ? `Already on ${duplicateRefusal.existingInvoice.invoiceNumber} · ${purchaseInvoiceStatusLabel(duplicateRefusal.existingInvoice)}` : 'Already on a saved invoice'}</span>
       </div>}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 max-sm:gap-x-2 max-sm:gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 max-sm:gap-x-2 max-sm:gap-y-0.5">
         <div className="min-w-0 flex-1 basis-24 space-y-1 empty:hidden max-sm:contents sm:basis-48">
           {!duplicateRefusal && !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden max-sm:order-1 max-sm:basis-full max-sm:truncate max-sm:text-xs max-sm:leading-tight">{editingChecks && postingBlocker ? <>{postingBlocker}{!checkStops.length && !shownFixes.length && <> <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusPurchaseField('purchase-review-checklist'); }}>Review checks</a></>}</> : <>{!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : ''}</>}</p>}
           {checkStops.length > 0 && <nav aria-label="Invoice checks" className="flex items-center gap-x-1 max-sm:order-2 sm:flex-wrap sm:gap-x-2 sm:gap-y-1">
@@ -3936,7 +3936,7 @@ function PurchaseInvoiceEditor({
           ) : !activeInvoice || editingSelectedInvoice ? (
             <>
               <span className="sr-only" role="status">{step.label}</span>
-              <Button key={step.kind} data-purchase-next-step={step.kind} className="h-auto min-h-10 max-w-full whitespace-normal text-left aria-disabled:opacity-50 max-sm:min-h-8 max-sm:flex-1 max-sm:py-1"
+              <Button key={step.kind} data-purchase-next-step={step.kind} className="h-auto min-h-10 max-w-full whitespace-normal text-left aria-disabled:opacity-50 max-sm:flex-1"
                 onClick={runStep} disabled={busy || (step.kind === 'final' && !!postingBlocker)} aria-disabled={stepSettling || undefined}
                 aria-busy={step.kind === 'final' ? busy : undefined} aria-label={step.kind === 'final' ? confirmLabel : undefined}
                 aria-describedby={step.kind === 'final' ? 'purchase-posting-guidance' : undefined} aria-keyshortcuts={step.kind === 'next-check' ? 'J' : undefined}>
@@ -3950,14 +3950,14 @@ function PurchaseInvoiceEditor({
         </div>
         <div className="flex basis-full flex-wrap items-center gap-2 empty:hidden max-sm:order-4 max-sm:gap-x-3 sm:contents">
           {!stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice) && (
-            <Button variant="outline" className="max-sm:min-h-7 max-sm:py-0.5" disabled={editsLocked || draftWriteBlocked} onClick={() => {
+            <Button variant="outline" disabled={editsLocked || draftWriteBlocked} onClick={() => {
               const errors = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts)];
               setValidationErrors(errors);
               return errors.length ? saveIncompleteDraft() : saveDraft();
             }}>Save draft</Button>
           )}
           {(processOption || moreOptionsHeld.length > 0) && <details className="relative text-sm">
-            <summary className="cursor-pointer py-2 max-sm:py-1">More options</summary>
+            <summary className="cursor-pointer py-2">More options</summary>
             <div className="absolute bottom-full left-0 z-10 w-72 space-y-2 rounded-md border bg-background p-3">
               {processOption && <>
                 <p className="text-muted-foreground">Automatic processing saves corrections and adds stock if every check passes.</p>
