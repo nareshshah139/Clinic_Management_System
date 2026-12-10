@@ -1,4 +1,4 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { InventoryWorkspaceService } from '../inventory-workspace.service';
 
 const actor = { id: 'u1', branchId: 'clinic' } as any;
@@ -83,5 +83,17 @@ describe('saved intake list', () => {
     expect(prisma.inventoryIntakeDraft.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { branchId: 'clinic', invoiceId: null } }),
     );
+  });
+});
+
+describe('saving under the review key', () => {
+  it.each([
+    ['without an invoice', { requestKey: 'review:inv1' }],
+    ['for a different invoice', { requestKey: 'review:inv1', invoiceId: 'inv2' }],
+  ])('refuses a review key %s, so it can never appear as an unfinished intake', async (_label, input) => {
+    const { service, prisma } = build(['inventory:po:create'], [], [{ id: 'inv1', branchId: 'clinic' }, { id: 'inv2', branchId: 'clinic' }]);
+    await expect(service.intake(actor, { ...input, payload: {}, documentIds: [] })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.inventoryIntakeDraft.create).not.toHaveBeenCalled();
+    expect(prisma.inventoryIntakeDraft.update).not.toHaveBeenCalled();
   });
 });
