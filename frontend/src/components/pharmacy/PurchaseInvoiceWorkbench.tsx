@@ -18,7 +18,6 @@ import {
   CheckCircle2,
   FileSearch,
   RefreshCw,
-  Send,
 } from "lucide-react";
 import { PurchaseSourcePreview } from "./PurchaseSourcePreview";
 import {
@@ -42,7 +41,7 @@ import { resolvedServerIssues } from "@/lib/purchase-current-issues";
 import { AgreedTermHint, useAgreedTerms } from "./AgreedTerms";
 import { ReviewStatus, reviewColors } from "@/components/ui/ReviewStatus";
 import { PurchaseHelp } from "./PurchaseHelp";
-import { ReviewTable, type ReviewTableHandle } from "./review-table/ReviewTable";
+import { ReviewTable, type ReviewTableHandle, type Settled } from "./review-table/ReviewTable";
 import type { CosmeticCreateGroup } from "@/lib/purchase-product-kind";
 import {
   focusPurchaseField,
@@ -87,14 +86,6 @@ import {
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { useConfirm, usePrompt } from "@/components/ui/confirm-dialog";
 import { NativeSelect } from '@/components/ui/native-select';
 import type { BillType, HeaderForm, LineForm, MasterCandidate, MasterDrug, MasterMatch, SourceType } from '@/lib/purchase-invoice-types';
@@ -245,10 +236,6 @@ const currency = new Intl.NumberFormat("en-IN", {
   style: "currency",
   currency: "INR",
   minimumFractionDigits: 2,
-});
-
-const numberFormat = new Intl.NumberFormat("en-IN", {
-  maximumFractionDigits: 2,
 });
 
 function makeLocalId() {
@@ -2921,6 +2908,9 @@ function PurchaseInvoiceEditor({
     ? { documentId: previewDocument.id, map: sourceView.map, pages: sourceView.pages, loadPage: sourceView.loadPage }
     : undefined;
   const tableLocked = draftWriteBlocked || stockStatusUnknown || stockAdded || (!!activeInvoice && (!editingSelectedInvoice || ["REVIEWED", "STOCK_COMMITTED", "CANCELLED"].includes(activeInvoice.status)));
+  /** The bill on view as the server last reported it settled; a hold on the draft or an unknown outcome is not settled. */
+  const tableSettled: Settled | undefined = !activeInvoice || !editingSelectedInvoice || stockStatusUnknown || draftWriteBlocked ? undefined
+    : stockAdded ? "committed" : activeInvoice.status === "REVIEWED" ? "reviewed" : activeInvoice.status === "CANCELLED" ? "cancelled" : undefined;
   const tableAccess = {
     edit: access.create && !savedFormLocked,
     verify: access.review,
@@ -3744,7 +3734,12 @@ function PurchaseInvoiceEditor({
 
                 {scanId && <PurchaseScanProgress scanId={scanId} />}
 
-                {sourceDocument && !showIntakeHome && !savedFormLocked && !(showSourcePreview && previewDocument?.id === sourceDocument.id) && (
+                {savedFormLocked && activeInvoice?.documents?.length && !showIntakeHome ? (
+                  <div className="space-y-1 rounded-md border p-3 text-sm">
+                    <p className="font-medium">{activeInvoice.documents.length === 1 ? "Original file" : "Original files"}</p>
+                    {access.read && activeInvoice.documents.map(document => <OriginalDocumentLink key={document.id} document={document} />)}
+                  </div>
+                ) : sourceDocument && !showIntakeHome && !savedFormLocked && !(showSourcePreview && previewDocument?.id === sourceDocument.id) && (
                   <div className="rounded-md border p-3 text-sm">
                     <p className="mb-1 font-medium">Original file saved</p>
                     {access.read && (
@@ -3805,6 +3800,7 @@ function PurchaseInvoiceEditor({
                       ctx={reviewCtx}
                       access={tableAccess}
                       locked={tableLocked}
+                      settled={tableSettled}
                       source={tableSource}
                       matches={matchesByLine}
                       createdProducts={createdProducts}
@@ -3898,105 +3894,6 @@ function PurchaseInvoiceEditor({
                   </details>
                 )}
 
-                {activeInvoice && !showIntakeHome && (
-                  <details className="rounded-lg border p-4">
-                    <summary className="cursor-pointer text-sm font-medium">
-                      Saved invoice details
-                    </summary>
-                    <div className="mt-4 space-y-4">
-                      {!!activeInvoice.documents?.length && (
-                        <div className="space-y-2 text-sm">
-                          <p className="font-medium">Original documents</p>
-                          {activeInvoice.documents.map((document) => (
-                            <OriginalDocumentLink
-                              key={document.id}
-                              document={document}
-                            />
-                          ))}
-                        </div>
-                      )}
-                      {activeInvoice.stockCommitReference && (
-                        <div className="rounded-md border px-3 py-2 text-sm">
-                          <span className="text-muted-foreground">
-                            Reference:{" "}
-                          </span>
-                          <span className="font-medium">
-                            {activeInvoice.stockCommitReference}
-                          </span>
-                        </div>
-                      )}
-
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <h5 className="text-sm font-medium">Lines</h5>
-                          <Badge variant="outline">
-                            {activeInvoice.items?.length || 0}
-                          </Badge>
-                        </div>
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>Product</TableHead>
-                              <TableHead className="text-right">Qty</TableHead>
-                              <TableHead className="text-right">
-                                Total
-                              </TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {!activeInvoice.items?.length ? (
-                              <TableRow>
-                                <TableCell
-                                  colSpan={3}
-                                  className="h-16 text-center text-muted-foreground"
-                                >
-                                  No lines
-                                </TableCell>
-                              </TableRow>
-                            ) : (
-                              activeInvoice.items.map((item) => (
-                                <TableRow key={item.id || item.lineNumber}>
-                                  <TableCell>
-                                    <div className="font-medium">
-                                      {item.productName}
-                                    </div>
-                                    <div className="text-xs text-muted-foreground">
-                                      {item.batchNumber} · Exp{" "}
-                                      {item.expiryMonth}/{item.expiryYear}
-                                    </div>
-                                  </TableCell>
-                                  <TableCell className="text-right">
-                                    {numberFormat.format(
-                                      (item.quantityPurchased || 0) +
-                                        (item.freeQuantity || 0),
-                                    )}
-                                  </TableCell>
-                                  <TableCell className="text-right">
-                                    {currency.format(item.lineTotal || 0)}
-                                  </TableCell>
-                                </TableRow>
-                              ))
-                            )}
-                          </TableBody>
-                        </Table>
-                      </div>
-
-                      {activeInvoice.committedItems?.length ? (
-                        <Alert>
-                          <Send className="h-4 w-4" />
-                          <AlertTitle>Committed Items</AlertTitle>
-                          <AlertDescription>
-                            {activeInvoice.committedItems.length} line
-                            {activeInvoice.committedItems.length === 1
-                              ? ""
-                              : "s"}{" "}
-                            posted to inventory.
-                          </AlertDescription>
-                        </Alert>
-                      ) : null}
-                    </div>
-                  </details>
-                )}
               </aside>
             </div>
           </div>

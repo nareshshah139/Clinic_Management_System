@@ -11,10 +11,10 @@ import type { SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import type { SourcePageImage } from "../usePurchaseSource";
 import { BillWideFixes } from "./BillWideFixes";
 import { amount, type InlineChoice } from "./ReviewCell";
-import { HeaderRow, LINE_GRID, LineRow, TotalsRows, type ReviewAccess, type RowUi } from "./ReviewRow";
+import { HeaderRow, LINE_GRID, LineRow, TotalsRows, type ReviewAccess, type RowShow, type RowUi, type Settled } from "./ReviewRow";
 import { RowCrop } from "./RowCrop";
 
-export type { ReviewAccess };
+export type { ReviewAccess, Settled };
 export type ReviewSource = { documentId: string; map: PurchaseSourceMap | null; pages: Readonly<Record<number, SourcePageImage>>; loadPage: (page: number) => void };
 export type ReviewTableHandle = {
   /**
@@ -30,8 +30,10 @@ export type ReviewTableProps = {
   dispatch: Dispatch<ReviewAction>;
   ctx: ReviewContext;
   access: ReviewAccess;
-  /** A stale revision or a posted, reviewed or cancelled bill: nothing edits, verifies or walks. */
+  /** A stale revision, an unknown stock outcome or another bill on view: nothing edits, verifies or walks. */
   locked?: boolean;
+  /** The server reports this bill reviewed, posted or cancelled: locked, and every row shows that status. */
+  settled?: Settled;
   /** The retained scan. Without it there is no View crop. */
   source?: ReviewSource;
   /** Catalogue answers by line position, as the Workbench holds them. */
@@ -84,11 +86,19 @@ const detailKey = (ref: CellRef) => ref.row;
  * move down the column. Esc MUST restore the value the cell had when it was focused.
  */
 /**
+ * @cc [owner:nareshshah139,label:product] review-table-settled-view
+ * A bill the server reports reviewed, posted or cancelled MUST render read-only, with no fix, Verify, undo, add, remove or
+ * product action. Its rows MUST read Reviewed or Posted in green only from that server status, never from saved row
+ * checks, and a cancelled bill's rows MUST read Cancelled, neither verified nor needing verification. Its cells MUST NOT
+ * show open checks.
+ */
+/**
  * @cc [owner:nareshshah139,label:accessibility] review-row-focus-visible
  * The row the walk focuses MUST show a visible focus ring, and its crop MUST open beside it.
  */
 export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(function ReviewTable(props, handle) {
-  const { state, dispatch, ctx, source, locked } = props;
+  const { state, dispatch, ctx, source, settled } = props;
+  const locked = props.locked || !!settled;
   const access: ReviewAccess = locked ? { edit: false, verify: false, catalogDetails: false, sourceHighlights: props.access.sourceHighlights } : props.access;
   const root = useRef<HTMLDivElement>(null);
   const [crop, setCrop] = useState<string | null>(null);
@@ -97,10 +107,10 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
   const [focus, setFocus] = useState<FocusRequest | null>(null);
 
   const rows = reviewRows(state);
-  const status = Object.fromEntries(rows.map(row => [row, rowStatus(state, row, ctx)]));
+  const status: Record<string, RowShow> = Object.fromEntries(rows.map(row => [row, settled ?? rowStatus(state, row, ctx)]));
   const canCrop = !!source && access.sourceHighlights;
   const fixes = ctx.fixes ?? [];
-  const billWide = fixes.filter(fix => isBillWide(state, fix) && (state.billWide[fix.id] || offeredChoices(state, fix).length));
+  const billWide = settled ? [] : fixes.filter(fix => isBillWide(state, fix) && (state.billWide[fix.id] || offeredChoices(state, fix).length));
 
   const groups = useMemo(() => {
     const kindLines = state.lines.flatMap((line, index) => state.products[line.localId]?.state !== "missing" ? [] : [{
@@ -239,8 +249,11 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
   }));
 
   const ui: RowUi = {
-    state, ctx, access, status, canCrop, crop, productChecking: props.productChecking ?? true,
-    view: ref => cellView(state, ref, ctx),
+    state, ctx, access, status, settled, canCrop, crop, productChecking: props.productChecking ?? true,
+    view: ref => {
+      const view = cellView(state, ref, ctx);
+      return settled && ref.row !== "totals" ? { ...view, hot: false, why: undefined, fixes: [] } : view;
+    },
     choices: view => view.fixes.flatMap(fix => offeredChoices(state, fix).map((choice): InlineChoice => ({
       fix, choice, label: `→ ${fix.choices[choice].text}`, title: fix.notes.join(" · "),
       note: fix.choices[choice].patch?.target === "product" && fix.notes.length ? fix.notes.join(" · ") : undefined,

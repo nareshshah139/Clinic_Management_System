@@ -324,6 +324,31 @@ describe('ReviewTable: the design departures and owner rules', () => {
     expect(screen.queryByRole('button', { name: '+ Add line' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^→/ })).not.toBeInTheDocument();
   });
+
+  it.each([['committed', 'Posted'], ['reviewed', 'Reviewed']] as const)('shows a %s bill\'s rows green as %s, with no fix, shortcut or open check', (settled, words) => {
+    render(<ReviewHost bill={BILLS.skin} settled={settled} />);
+    const rows = screen.getAllByRole('group').filter(row => row.dataset.reviewRow && row.dataset.reviewRow !== 'totals');
+    expect(rows).toHaveLength(11);
+    for (const row of rows) {
+      expect(row).toHaveAttribute('data-status', settled);
+      expect(row).toHaveTextContent(words);
+      expect(row).not.toHaveTextContent(/Needs verification|Not in inventory|open/);
+      expect(row.querySelector('[data-hot]')).toBeNull();
+    }
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^→|^Verify|Create as cosmetic|Create new item|Save as new supplier|\+ Add line/ })).not.toBeInTheDocument();
+    expect(cell(`l1-batch`)).toHaveAttribute('readonly');
+  });
+
+  it('shows a cancelled bill\'s rows as Cancelled, neither green nor needing verification', () => {
+    render(<ReviewHost bill={BILLS.serum} settled="cancelled" />);
+    for (const row of [headerRow(), lineRow(1)]) {
+      expect(row).toHaveAttribute('data-status', 'cancelled');
+      expect(row).toHaveTextContent('Cancelled');
+      expect(row).not.toHaveTextContent(/Needs verification|Verified/);
+    }
+    expect(screen.queryByRole('button', { name: /^Verify/ })).not.toBeInTheDocument();
+  });
 });
 
 describe('ReviewTable: amounts and whole text', () => {

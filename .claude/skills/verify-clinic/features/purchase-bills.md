@@ -22,7 +22,7 @@ Preconditions:
 - `doctor.cjs` OK; logged in as `pharmacist`; at least one posted bill and one saved draft exist (create them with [manual-bill](./manual-bill.md); "Save draft" makes a draft).
 
 - **Posted bill is listed.** Open the register route and wait for `getByRole('button', { name: /Open bill <billNo>/ })`. The `readback` step of `drive-manual-bill.cjs` already proves this for every bill it posts.
-- **Open it.** (Read from source; not yet observed.) Click `Open bill <billNo>`. The intake form opens with `invoice=<id>` in the URL, `[aria-label="Stock status"]` reads "Stock added" and the fields are locked.
+- **Open it.** (Read from source; not yet observed.) Click `Open bill <billNo>`. The intake form opens with `invoice=<id>` in the URL, `[aria-label="Stock status"]` reads "Stock added", and the verification table is locked: every cell is read-only, there is no fix, Verify, undo, + Add line or Remove line, and each row reads Posted with `data-status="committed"`. A reviewed bill's rows read Reviewed (`data-status="reviewed"`) and a cancelled bill's rows read Cancelled (`data-status="cancelled"`). The colour comes from the server's status, not from saved row checks. The bill's original files are linked above the table.
 - **Resume a draft.** On the intake route, expand `Recent invoices`, choose the draft and confirm it opens editable with the saved values. Posting it must produce one review and one commit (no second draft save of a new id).
 - **Proof artifacts.** Register screenshot, opened-bill screenshot and resumed-draft screenshot under `output/verify-clinic/evidence/<stamp>-purchase-bills/`.
 

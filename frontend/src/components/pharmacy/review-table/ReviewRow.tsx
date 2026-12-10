@@ -25,12 +25,21 @@ export type ReviewAccess = {
   sourceHighlights: boolean;
 };
 
+/** What the server says of a saved bill that nobody may change any more. */
+export type Settled = "reviewed" | "committed" | "cancelled";
+/** A row's status as shown: the review's own, or the server's for a settled bill. */
+export type RowShow = RowStatus | Settled;
+const SETTLED_WORDS: Record<Settled, string> = { reviewed: "Reviewed", committed: "Posted", cancelled: "Cancelled" };
+const isSettled = (status: RowShow | "agree" | "differ"): status is Settled => status in SETTLED_WORDS;
+
 /** What every row needs from the table: the review, its derived views, and the table's own open crop and details. */
 export type RowUi = {
   state: ReviewState;
   ctx: ReviewContext;
   access: ReviewAccess;
-  status: Readonly<Record<string, RowStatus>>;
+  status: Readonly<Record<string, RowShow>>;
+  /** Set for a bill the server reports reviewed, posted or cancelled: rows show that, and no cell is hot. */
+  settled?: Settled;
   view: (ref: CellRef) => CellView;
   choices: (view: CellView) => InlineChoice[];
   edit: (ref: CellRef, value: string) => void;
@@ -61,12 +70,12 @@ const TOTALS_GRID = "grid-cols-[1.6em_1.8em_minmax(5.5em,.6fr)_repeat(5,minmax(7
 
 const ROW_BUTTON = "inline-flex min-h-[1.75em] h-auto py-px items-center whitespace-nowrap rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] @max-[64em]:min-h-10 @max-[64em]:w-10 @max-[64em]:justify-center @max-[64em]:rounded-lg @max-[64em]:px-0 @max-[64em]:font-semibold";
 
-export function rowShell(status: RowStatus | "agree" | "differ") {
-  const green = status === "verified" || status === "entered" || status === "agree";
+export function rowShell(status: RowShow | "agree" | "differ") {
+  const green = status === "verified" || status === "entered" || status === "agree" || status === "reviewed" || status === "committed";
   return cn(
     "relative border-b border-border outline-none last:border-b-0 focus:z-[1] focus:shadow-[inset_0_0_0_2px_var(--ring)]",
     "before:absolute before:inset-y-0 before:left-0 before:z-[1] before:w-1 before:content-['']",
-    green ? "bg-success-soft/45 before:bg-success" : "bg-destructive-soft/35 before:bg-destructive",
+    status === "cancelled" ? "bg-muted/40 before:bg-muted-foreground/40" : green ? "bg-success-soft/45 before:bg-success" : "bg-destructive-soft/35 before:bg-destructive",
   );
 }
 
@@ -108,7 +117,7 @@ type ActionsProps = {
 function RowActions({ ui, row, name, checks, layout }: ActionsProps) {
   const status = ui.status[row];
   const verified = status === "verified";
-  const green = verified || status === "entered";
+  const green = verified || status === "entered" || status === "reviewed" || status === "committed";
   const counted = !verified && checks.length > 0;
   const line = layout === "line";
   const evidence = ui.state.evidence[row]?.verified;
@@ -131,11 +140,11 @@ function RowActions({ ui, row, name, checks, layout }: ActionsProps) {
   const statusText = (
     <span className={cn(
       "mr-auto whitespace-nowrap pt-0.5 text-[calc(0.71875rem+var(--app-text-increase))] font-semibold leading-tight @max-[64em]:mr-0 @max-[64em]:pt-0 @max-[64em]:pl-6 @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))]",
-      green ? "text-success-text" : "text-destructive",
+      status === "cancelled" ? "text-muted-foreground" : green ? "text-success-text" : "text-destructive",
       line ? "@min-[64em]:basis-full @min-[64em]:whitespace-normal @max-[64em]:order-[20] @max-[64em]:basis-full" : "@max-[64em]:order-2 @max-[64em]:col-span-full",
     )}>
-      <i aria-hidden="true" className={cn("mr-1 inline-block size-2.5 rounded-[2px] align-[-1px]", green ? "bg-success" : "bg-destructive")} />
-      <span className={cn(line && counted && "@min-[64em]:sr-only")}>{verified ? "Verified" : status === "entered" ? "Entered" : "Needs verification"}</span>
+      <i aria-hidden="true" className={cn("mr-1 inline-block size-2.5 rounded-[2px] align-[-1px]", status === "cancelled" ? "bg-muted-foreground/40" : green ? "bg-success" : "bg-destructive")} />
+      <span className={cn(line && counted && "@min-[64em]:sr-only")}>{isSettled(status) ? SETTLED_WORDS[status] : verified ? "Verified" : status === "entered" ? "Entered" : "Needs verification"}</span>
       {(verified || counted) && (
         <small className={cn(
           "@max-[64em]:inline @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))] @max-[64em]:font-semibold @max-[64em]:text-inherit @max-[64em]:before:content-['_·_']",
@@ -178,7 +187,7 @@ const ROW_HEADER_CELLS = HEADER_CELLS.filter(spec => spec.place === "row");
 
 export function HeaderRow({ ui, detail, onSaveSupplier }: { ui: RowUi; detail?: ReactNode; onSaveSupplier?: (supplier: { name: string; gstNumber: string }) => void }) {
   const { state, ctx } = ui;
-  const checks = openChecks(state, "header", ctx);
+  const checks = ui.settled ? [] : openChecks(state, "header", ctx);
   const gstin = gstinOf(state.header.distributorGstin);
   const saved = ctx.suppliers?.find(supplier => gstin ? gstinOf(supplier.gstNumber) === gstin : supplier.name.trim().toUpperCase() === state.header.distributorName.trim().toUpperCase());
   const newSupplier = (ctx.fixes ?? []).find(fix => fix.choices[0]?.patch?.target === "new-supplier");
@@ -272,7 +281,7 @@ type LineRowProps = {
 export function LineRow({ ui, line, n, ...props }: LineRowProps) {
   const { state, ctx } = ui;
   const id = line.localId;
-  const checks = openChecks(state, id, ctx);
+  const checks = ui.settled ? [] : openChecks(state, id, ctx);
   const calc = calculateLine(line);
   const printedTotal = state.printed.lines[id]?.lineTotal ?? null;
   const totalDiffers = checks.some(check => check.kind === "amount" && check.cell?.field === "lineTotal");
@@ -301,7 +310,7 @@ export function LineRow({ ui, line, n, ...props }: LineRowProps) {
         <ProductCell
           cell={cellProps(ui, ref("productName"), lineSpec("productName"), { why: productWhy, className: "@min-[64em]:mt-0.5 @max-[64em]:order-2 @max-[64em]:min-w-[min(100%,11em)] @max-[64em]:flex-1" })}
           resolution={props.resolution} match={props.match} group={props.group} mismatch={props.mismatch}
-          canCreate={ui.access.edit && ui.access.catalogDetails} canEdit={ui.access.edit} checking={ui.productChecking}
+          canCreate={ui.access.edit && ui.access.catalogDetails} canEdit={ui.access.edit} checking={ui.productChecking} settled={!!ui.settled}
           onCreateCosmetic={props.onCreateCosmetic} onCreateNew={props.onCreateNew} onConfirmMatch={props.onConfirmMatch} onCompleteDetails={props.onCompleteDetails}
           onOpenDetail={() => ui.setDetail(id, true)}
         />

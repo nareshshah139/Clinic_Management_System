@@ -1657,7 +1657,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(link).toHaveAttribute('href', '/api/pharmacy/purchase-invoices/documents/document-1');
     saveCurrentInvoice();
     await waitFor(() => expect(api.createPharmacyPurchaseInvoiceDraft).toHaveBeenCalledWith(expect.objectContaining({ sourceDocumentId: 'document-1' })));
-    expect(await screen.findByText('Original documents')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /Download original: original.pdf/ })).toHaveAttribute('href', '/api/pharmacy/purchase-invoices/documents/document-1');
   });
 
   it('retains a saved original after OCR failure and recovers its link on remount', async () => {
@@ -3860,4 +3860,55 @@ describe('PurchaseInvoiceWorkbench', () => {
     });
   });
 
+  describe('a settled bill opens as the locked table', () => {
+    const settled = {
+      committed: { ...draftInvoice, status: 'STOCK_COMMITTED', stockCommittedAt: '2026-10-19T00:00:00Z', stockCommitReference: 'LOCKED-VIEW' },
+      reviewed: { ...draftInvoice, status: 'REVIEWED' },
+      cancelled: { ...draftInvoice, status: 'CANCELLED' },
+    };
+    const flagged = (invoice: object) => ({ ...invoice, unresolvedOcrFlags: 1, ocrFlags: ['uncertain_distributorGstin'], items: [{ ...draftInvoice.items[0], ocrFlags: ['uncertain_batchNumber'] }],
+      documents: [{ id: 'locked-original', fileName: 'locked.pdf', mimeType: 'application/pdf', sizeBytes: 1024 }] });
+    const rows = () => [screen.getByRole('group', { name: 'Bill header' }), lineRow()];
+    const expectLocked = () => {
+      for (const row of rows()) {
+        expect(verifyOf(row)).not.toBeInTheDocument();
+        expect(within(row).queryByRole('button', { name: /needing verification again|^→|Create as cosmetic|Create new item|Confirm Match/ })).not.toBeInTheDocument();
+      }
+      expect(screen.getByLabelText('Distributor')).toHaveAttribute('readonly');
+      expect(screen.getByLabelText('Batch')).toHaveAttribute('readonly');
+      expect(screen.queryByRole('button', { name: /Add line|Remove line/ })).not.toBeInTheDocument();
+      expect(screen.queryByText('Saved invoice details')).not.toBeInTheDocument();
+    };
+
+    it.each([['committed', 'Posted'], ['reviewed', 'Reviewed']] as const)('shows every row of a %s bill green as %s from the server status, with OCR flags still on it', async (kind, words) => {
+      renderSavedInvoice(flagged(settled[kind]));
+      await screen.findByRole('status', { name: 'Stock status' });
+      await waitFor(() => expect(lineRow()).toHaveAttribute('data-status', kind));
+      for (const row of rows()) {
+        expect(row).toHaveAttribute('data-status', kind);
+        expect(row).toHaveTextContent(words);
+        expect(row).not.toHaveTextContent(/Needs verification|Verified|open/);
+      }
+      expectLocked();
+      expect(screen.getByRole('link', { name: /Download original: locked.pdf/ })).toHaveAttribute('href', '/api/pharmacy/purchase-invoices/documents/locked-original');
+    });
+
+    it('shows a cancelled bill\'s rows as Cancelled, neither verified nor needing verification', async () => {
+      renderSavedInvoice(flagged(settled.cancelled));
+      await screen.findByRole('status', { name: 'Stock status' });
+      await waitFor(() => expect(lineRow()).toHaveAttribute('data-status', 'cancelled'));
+      for (const row of rows()) {
+        expect(row).toHaveTextContent('Cancelled');
+        expect(row).not.toHaveTextContent(/Needs verification|Verified|Reviewed|Posted/);
+      }
+      expectLocked();
+    });
+
+    it('keeps a draft\'s rows needing verification, so only the server status turns a saved bill green', async () => {
+      renderSavedInvoice(flagged(draftInvoice));
+      await screen.findByRole('status', { name: 'Stock status' });
+      await waitFor(() => expect(lineRow()).toHaveAttribute('data-status', 'open'));
+      expect(verifyOf(lineRow())).toBeInTheDocument();
+    });
+  });
 });

@@ -24,6 +24,8 @@ type ProductCellProps = {
   /** Opens the saved product's form on its first missing field; the table's own detail opens first. */
   onCompleteDetails?: () => void;
   checking?: boolean;
+  /** A settled bill: the catalogue is not checked again, so the cell shows only the product as saved. */
+  settled?: boolean;
   onOpenDetail: () => void;
 };
 
@@ -52,6 +54,7 @@ export function ProductCell(props: ProductCellProps) {
   const state = resolution?.state ?? "unchecked";
   const best = match && match.recommendedAction !== "CREATE_NEW" && state !== "ready" ? match.candidates[0] : undefined;
   const hot = props.cell.view.hot || state !== "ready";
+  if (props.settled) return <ReviewCell {...props.cell} hot={false} />;
   return (
     <div className="min-w-0 @min-[64em]:block @max-[64em]:contents">
       <ReviewCell {...props.cell} hot={hot} className={cn(props.cell.className, hot && "@min-[64em]:rounded-b-none")} />
