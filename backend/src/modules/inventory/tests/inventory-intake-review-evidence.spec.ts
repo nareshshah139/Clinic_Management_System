@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { InventoryWorkspaceService } from '../inventory-workspace.service';
+import { InventoryWorkflowController } from '../inventory-workflow.controller';
 
 const actor = { id: 'u1', branchId: 'clinic' } as any;
 const sidecar = (over: Record<string, any> = {}) => ({
@@ -95,5 +96,34 @@ describe('saving under the review key', () => {
     await expect(service.intake(actor, { ...input, payload: {}, documentIds: [] })).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.inventoryIntakeDraft.create).not.toHaveBeenCalled();
     expect(prisma.inventoryIntakeDraft.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET intake/review/:invoiceId', () => {
+  const reader = { id: 'u1', branchId: 'clinic' };
+  const route = (drafts: any[]) => {
+    const { service } = build(['inventory:po:read'], drafts);
+    const none = {} as never;
+    const controller = new InventoryWorkflowController(
+      none,
+      none,
+      service,
+      none,
+      none,
+      none,
+      none,
+      none,
+    );
+    return (id: string) => controller.intakeReview({ user: reader }, id);
+  };
+
+  it('answers a JSON object even when nothing was saved, so the client can tell no record from a failed read', async () => {
+    await expect(route([])('inv1')).resolves.toEqual({ record: null });
+  });
+
+  it('answers the saved record with its version, which the next write must send', async () => {
+    const { record } = await route([sidecar()])('inv1');
+    expect(record?.version).toBe(3);
+    expect(record?.payload).toEqual(sidecar().payload);
   });
 });
