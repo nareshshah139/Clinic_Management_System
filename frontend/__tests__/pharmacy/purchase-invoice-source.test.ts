@@ -152,7 +152,7 @@ describe('rowCrop', () => {
   });
 
   it('frames the row boxes on a page turned 270 degrees', () => {
-    expect(rowCrop(mapOf(sideways(40), at(270)), line(0), 'doc')?.view).toEqual({ x: 0, y: 440, width: 1800, height: 100 });
+    expect(rowCrop(mapOf(sideways(40), at(270)), line(0), 'doc')).toMatchObject({ kind: 'precise', view: { x: 0, y: 440, width: 1800, height: 100 } });
   });
 
   it('shows the row band across the table, labelled approximate, when a neighbour overlaps (0 degrees)', () => {
