@@ -2,6 +2,12 @@
 // Proves the verification table fits: it opens bills in the table at 1440x900 and 390x844, once at the default text size and
 // once with larger text, and fails when
 //   - a value cell is cut off: a field whose value overflows its box by more than 1px in either direction (text cells wrap),
+//     or a date or select narrower than its whole date or option,
+//   - any text in the table or the bar can be cut by an ellipsis or a line clamp, or runs past an edge that hides it,
+//   - a label (column heading, caption) breaks inside a word, or, at 1440 with default text, any value or text token of up
+//     to 16 characters (a typical batch, invoice number, quantity or amount) wraps at all,
+//   - an amount is not in the table's one format, en-IN with two decimals, in a money cell or in the table's text,
+//   - page text shows below the pinned bar, with the table scrolled to its top and with the totals row behind the bar,
 //   - the table is wider than the box that holds it (or the page is wider than the window), or
 //   - the action bar at 390px is taller than 120px, scaled by the text size (150px at a 20px root).
 // Larger text sets the root font-size to 20px, as a browser's "Large" font setting does; the app adds its own screen
@@ -20,7 +26,9 @@ const VIEWPORTS = [{ name: "1440", width: 1440, height: 900 }, { name: "390", wi
 const TEXT = [{ name: "default text" }, { name: "larger text", rootSize: "20px" }];
 const MAX_PHONE_BAR = 120;
 const barLimit = (text) => Math.round(MAX_PHONE_BAR * (parseFloat(text.rootSize ?? "16px") / 16));
-const tag = Date.now().toString(36).toUpperCase();
+// Ten characters, so the fixes bill's batches are 12 characters ("B1" + tag), its second-read batch fix 13 and its invoice
+// number 14: the lengths a typical bill prints, which must sit on one line at 1440 with default text.
+const tag = `${Date.now().toString(36).toUpperCase()}Q7`.slice(-10);
 
 /** Opens every closed row detail through its own button; the phone shows only the line buttons. */
 async function openDetails(page) {
@@ -60,9 +68,28 @@ async function measure(browser, state, dir, bill, billName, view, text, c) {
     const wide = await T.tableWidth(page);
     const spill = await overflowing(page);
     c.ok(`${label} the table is no wider than its box`, wide.table.scrollWidth <= wide.table.clientWidth + 1 && wide.section.scrollWidth <= wide.section.clientWidth + 1 && wide.page.scrollWidth <= wide.page.innerWidth && spill.length === 0, { ...wide, spill });
+    const clipped = await T.clippedText(page);
+    c.ok(`${label} no text is cut by an ellipsis or hidden past an edge`, clipped.length === 0, clipped.slice(0, 8));
+    const broken = await T.brokenWords(page, { values: !view.phone && !text.rootSize });
+    c.ok(`${label} no label breaks inside a word${!view.phone && !text.rootSize ? " and no value of up to 16 characters wraps" : ""}`, broken.length === 0, broken);
+    const raw = await T.rawAmounts(page);
+    c.ok(`${label} every amount shows as en-IN with two decimals`, raw.length === 0, raw);
+    const under = [];
+    for (const place of ["table top", "totals behind the bar"]) {
+      await page.evaluate((place) => {
+        const main = document.querySelector("main");
+        const target = place === "table top" ? document.querySelector("#purchase-line-items") : document.querySelector("#review-row-totals");
+        const top = target.getBoundingClientRect().top;
+        main.scrollTop += place === "table top" ? top : top - (innerHeight - 24);
+      }, place);
+      await page.waitForTimeout(150);
+      under.push(...(await T.underBar(page)).map((hit) => ({ place, ...hit })));
+    }
+    c.ok(`${label} no page text shows below the pinned bar`, under.length === 0, under.slice(0, 6));
     const bar = await T.barState(page);
     if (view.phone) c.ok(`${label} the bar is at most ${barLimit(text)}px tall`, bar.height !== null && bar.height <= barLimit(text), bar);
-    out.push({ state, cutOff: cut.length, cutCells: cut.map((cell) => `${cell.field} "${cell.value}" ${cell.scrollWidth}/${cell.clientWidth}`), tableScroll: wide.table.scrollWidth, tableClient: wide.table.clientWidth, spill: spill.length, barHeight: bar.height });
+    out.push({ state, clipped: clipped.length, brokenWords: broken.length, rawAmounts: raw.length, underBar: under.length, cutOff: cut.length, cutCells: cut.map((cell) => `${cell.field} "${cell.value}" ${cell.scrollWidth}/${cell.clientWidth}`), tableScroll: wide.table.scrollWidth, tableClient: wide.table.clientWidth, spill: spill.length, barHeight: bar.height });
+    await page.locator("#purchase-line-items").evaluate((el) => el.scrollIntoView({ block: "start" }));
     await T.bill(page).locator("[data-review-row]").first().locator("xpath=..").screenshot({ path: path.join(dir, `${billName}-${view.name}-${text.name.replace(/\s+/g, "-")}-${state.replace(/\s+/g, "-")}.png`) }).catch(() => {});
   }
   await context.close();
@@ -87,11 +114,11 @@ async function measure(browser, state, dir, bill, billName, view, text, c) {
     await browser.close();
   }
   fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify({ instance: state.name, base: state.base, gitHead: state.gitHead, checks: c.checks, results }, null, 2));
-  const rows = results.flatMap((r) => (r.states ?? []).map((s) => `| ${r.bill} | ${r.viewport} | ${r.text} | ${s.state} | ${s.cutOff} | ${s.tableScroll} / ${s.tableClient} | ${s.spill} | ${s.barHeight ?? "n/a"} |`));
+  const rows = results.flatMap((r) => (r.states ?? []).map((s) => `| ${r.bill} | ${r.viewport} | ${r.text} | ${s.state} | ${s.cutOff} | ${s.clipped} | ${s.brokenWords} | ${s.rawAmounts} | ${s.underBar} | ${s.tableScroll} / ${s.tableClient} | ${s.spill} | ${s.barHeight ?? "n/a"} |`));
   fs.writeFileSync(path.join(dir, "summary.md"), [
     `# Review fit — ${c.failed.length ? `FAIL (${c.failed.length}/${c.checks.length})` : `PASS (${c.checks.length} checks)`}`, "",
     `Stack ${state.base} · git ${state.gitHead ?? "unknown"}`, "",
-    "| bill | width | text | rows | cut-off cells | table scroll / client width | controls past the table | bar height |", "|---|---|---|---|---|---|---|---|", ...rows, "",
+    "| bill | width | text | rows | cut-off cells | clipped text | broken words | raw amounts | text below bar | table scroll / client width | controls past the table | bar height |", "|---|---|---|---|---|---|---|---|---|---|---|---|", ...rows, "",
     ...c.checks.map((k) => `- ${k.ok ? "PASS" : "**FAIL**"} ${k.label}${k.ok ? "" : ` — \`${JSON.stringify(k.detail)}\``}`),
   ].join("\n"));
   console.log(`${c.failed.length ? "FAIL" : "PASS"} ${c.checks.length - c.failed.length}/${c.checks.length} checks · evidence ${dir}`);

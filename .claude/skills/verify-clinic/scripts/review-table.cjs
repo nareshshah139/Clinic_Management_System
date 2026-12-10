@@ -64,10 +64,150 @@ async function verifyRows(page, { wait = 20000 } = {}) {
   }
 }
 
-/** Value cells whose value does not fit the cell: scroll size more than 1px over client size in either direction (a text cell wraps, so a cut-off value shows as extra height). Cells in a closed detail are not shown, so they are not counted. */
-const cutOffCells = (page) => page.evaluate(() => [...document.querySelectorAll("#purchase-line-items :is(input, textarea)[data-review-cell]")]
-  .filter((input) => input.value !== "" && input.getBoundingClientRect().width > 0 && !input.closest("details:not([open])") && (input.scrollWidth > input.clientWidth + 1 || input.scrollHeight > input.clientHeight + 1))
-  .map((input) => ({ id: input.id, field: input.dataset.reviewCell, value: input.value, scrollWidth: input.scrollWidth, clientWidth: input.clientWidth, scrollHeight: input.scrollHeight, clientHeight: input.clientHeight })));
+/**
+ * Value cells whose value does not fit the cell: scroll size more than 1px over client size in either direction (a text cell
+ * wraps, so a cut-off value shows as extra height). A date keeps its text in the browser's own shadow tree, which scroll sizes
+ * do not see, so its text (the date, or the "dd/mm/yyyy" pattern when blank, in the browser's date order) is laid out in a
+ * hidden text field of the same size, font and padding, and measured there. Cells in a closed detail are not shown, so they
+ * are not counted.
+ */
+const cutOffCells = (page) => page.evaluate(() => {
+  const pattern = { day: "dd", month: "mm", year: "yyyy" };
+  const dateText = (value) => {
+    const date = value ? new Date(`${value}T00:00:00Z`) : new Date(Date.UTC(2026, 11, 28));
+    return new Intl.DateTimeFormat(undefined, { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }).formatToParts(date)
+      .map((part) => (value || part.type === "literal" ? part.value : pattern[part.type] ?? part.value)).join("");
+  };
+  const measured = (input) => {
+    if (input.type !== "date") return input;
+    const copy = document.createElement("input");
+    copy.type = "text";
+    copy.className = input.className;
+    const box = input.getBoundingClientRect();
+    copy.style.cssText = `position:absolute;visibility:hidden;left:0;top:0;width:${box.width}px;height:${box.height}px`;
+    input.parentElement.append(copy);
+    copy.value = dateText(input.value);
+    return copy;
+  };
+  return [...document.querySelectorAll("#purchase-line-items :is(input, textarea)[data-review-cell]")]
+    .filter((input) => input.getBoundingClientRect().width > 0 && !input.closest("details:not([open])"))
+    .map((input) => {
+      const field = measured(input);
+      const size = { shown: field.value, scrollWidth: field.scrollWidth, clientWidth: field.clientWidth, scrollHeight: field.scrollHeight, clientHeight: field.clientHeight };
+      if (field !== input) field.remove();
+      const cut = size.shown !== "" && (size.scrollWidth > size.clientWidth + 1 || size.scrollHeight > size.clientHeight + 1);
+      return cut && { id: input.id, field: input.dataset.reviewCell, value: input.value, ...size };
+    })
+    .filter(Boolean);
+});
+
+/**
+ * Visible text in the table that an ellipsis or a line clamp may cut, or that runs past an edge that hides it. In the bar,
+ * whose guidance line is one truncated line on phones by design (purchase-primary-names-next-step), only text actually cut.
+ */
+const clippedText = (page) => page.evaluate(() => {
+  const table = document.querySelector("#purchase-line-items");
+  const bar = document.querySelector('section[aria-label="Invoice actions"]');
+  const out = [];
+  for (const el of [table, bar].filter(Boolean).flatMap((root) => [root, ...root.querySelectorAll("*")])) {
+    const box = el.getBoundingClientRect();
+    if (box.width <= 1 || box.height <= 1 || el.closest("details:not([open]) > :not(summary), .sr-only, [data-field-mirror]") || ["TEXTAREA", "INPUT", "SELECT", "svg"].includes(el.tagName)) continue;
+    const text = (el.innerText || "").trim();
+    if (!text) continue;
+    const style = getComputedStyle(el);
+    const over = el.scrollWidth > el.clientWidth + 1;
+    const inBar = !!bar?.contains(el);
+    const ellipsis = style.textOverflow === "ellipsis" && (!inBar || over);
+    const clamp = !!style.webkitLineClamp && style.webkitLineClamp !== "none" && (!inBar || el.scrollHeight > el.clientHeight + 1);
+    const hides = ["hidden", "clip"].includes(style.overflowX) && over;
+    if (ellipsis || clamp || hides) out.push({ text: text.slice(0, 60), ellipsis, clamp: !!clamp, hides, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
+  }
+  return out;
+});
+
+/**
+ * Words that break across lines. Labels (column headings, captions, every aria-hidden label) never break inside a word.
+ * With `values` set, nor does any value or text token of up to 16 characters, even at a hyphen: that is the rule at
+ * desktop width and default text, where typical batches, invoice numbers, quantities and amounts all fit one line. A longer
+ * token may break only after a hyphen or a slash. A value is read from the copy of the field that sizes it.
+ */
+const brokenWords = (page, { values = false } = {}) => page.evaluate(({ values }) => {
+  const root = document.querySelector("#purchase-line-items");
+  const out = [];
+  const lineCount = (node, start, end) => {
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    const tops = [];
+    for (const r of range.getClientRects()) if (r.width > 0.5 && !tops.some((top) => Math.abs(top - r.top) < 3)) tops.push(r.top);
+    return tops.length;
+  };
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walker.nextNode());) {
+    const parent = node.parentElement;
+    const box = parent.getBoundingClientRect();
+    if (!box.width || parent.closest("details:not([open]) > :not(summary), .sr-only, textarea")) continue;
+    const mirror = !!parent.closest("[data-field-mirror]");
+    const label = !mirror && !!parent.closest('[aria-hidden="true"]');
+    if (!label && !values) continue;
+    for (const match of node.textContent.matchAll(/[^\s\u200b]+/g)) {
+      const word = match[0];
+      const parts = label || word.length <= 16 ? [[match.index, word]] : [...word.matchAll(/[^-/]+[-/]?/g)].map((part) => [match.index + part.index, part[0]]);
+      for (const [at, part] of parts) {
+        if (lineCount(node, at, at + part.length) > 1) out.push({ kind: label ? "label" : mirror ? "value" : "text", word: part, in: word.slice(0, 40), cell: parent.closest("[data-review-cell-box]")?.querySelector("[data-review-cell]")?.id ?? null });
+      }
+    }
+  }
+  return out.slice(0, 12);
+}, { values });
+
+/** Money fields: printed and typed amounts, rates and adjustments. */
+const AMOUNT_FIELDS = ["purchaseRate", "mrp", "oldMrp", "schemeAmount", "lineTotal", "taxableAmount", "gstAmount", "grossAmount", "totalGst", "totalCgst", "totalSgst", "totalIgst", "netPayable",
+  "tradeDiscount", "specialDiscount", "cashDiscount", "damageAdjustment", "visibilityAmount", "creditDebitAdjustment", "tcsAmount", "rounding"];
+
+/**
+ * Amounts not shown in the table's one format, en-IN with two decimals ("1,120.00", "17,48,12,280.00", "−0.01"): money cells
+ * that are not being edited, and every number in the table's text (notes, fix labels, status lines) written like money, with
+ * a thousands comma or two or more decimals. A number with one decimal is taken as a quantity ("1.5" free units).
+ */
+const rawAmounts = (page) => page.evaluate((fields) => {
+  const root = document.querySelector("#purchase-line-items");
+  const FORMAT = /^[−-]?(?:\d{1,3}|\d{1,2}(?:,\d{2})*,\d{3})\.\d{2}$/;
+  const out = [];
+  for (const cell of root.querySelectorAll("[data-review-cell]")) {
+    if (!fields.includes(cell.dataset.reviewCell) || cell === document.activeElement || !cell.getBoundingClientRect().width || cell.closest("details:not([open])")) continue;
+    if (cell.value.trim() !== "" && Number.isFinite(Number(cell.value.replace(/,/g, "").replace("−", "-"))) && !FORMAT.test(cell.value.trim())) out.push({ cell: cell.id, value: cell.value });
+  }
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walker.nextNode());) {
+    const parent = node.parentElement;
+    if (!parent.getBoundingClientRect().width || parent.closest("details:not([open]) > :not(summary), .sr-only, [data-field-mirror], textarea")) continue;
+    for (const [word] of node.textContent.matchAll(/[−-]?\d[\d,]*\.\d+/g)) if ((word.includes(",") || /\.\d{2,}$/.test(word)) && !FORMAT.test(word)) out.push({ text: node.textContent.trim().slice(0, 60), value: word });
+  }
+  return out.slice(0, 12);
+}, AMOUNT_FIELDS);
+
+/**
+ * Page text that shows below the pinned bar: text placed before the bar in the page that sits between the bar's bottom edge
+ * and the bottom of the window, across the bar's width. The bar pinned flush to the window bottom leaves no such band.
+ */
+const underBar = (page) => page.evaluate(() => {
+  const bar = document.querySelector('section[aria-label="Invoice actions"]');
+  if (!bar) return [];
+  const b = bar.getBoundingClientRect();
+  const out = [];
+  if (b.bottom >= innerHeight - 0.5) return out;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walker.nextNode()) && out.length < 6;) {
+    const parent = node.parentElement;
+    if (!node.textContent.trim() || !(bar.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING) || getComputedStyle(parent).visibility !== "visible" || parent.closest("details:not([open]) > :not(summary), .sr-only, textarea")) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const hit = [...range.getClientRects()].find((r) => r.width > 0 && r.bottom > b.bottom + 0.5 && r.top < innerHeight && r.right > b.left && r.left < b.right);
+    if (hit) out.push({ text: node.textContent.trim().slice(0, 48), textTop: Math.round(hit.top), barBottom: Math.round(b.bottom), windowHeight: innerHeight });
+  }
+  return out;
+});
 
 /** Whether the table (or the page) is wider than the box that holds it. */
 const tableWidth = (page) => page.evaluate(() => {
@@ -77,4 +217,4 @@ const tableWidth = (page) => page.evaluate(() => {
   return { section: box(root), table: box(table), page: { scrollWidth: document.documentElement.scrollWidth, innerWidth } };
 });
 
-module.exports = { TABLE, FINAL, bill, header, totals, line, cell, mainButton, bar, openDetail, rows, barState, verifyRows, cutOffCells, tableWidth };
+module.exports = { TABLE, FINAL, AMOUNT_FIELDS, bill, header, totals, line, cell, mainButton, bar, openDetail, rows, barState, verifyRows, cutOffCells, clippedText, brokenWords, rawAmounts, underBar, tableWidth };
