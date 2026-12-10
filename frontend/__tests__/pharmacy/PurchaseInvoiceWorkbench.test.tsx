@@ -3751,4 +3751,113 @@ describe('PurchaseInvoiceWorkbench', () => {
     });
   });
 
+  describe('verified rows across Save draft', () => {
+    const before = '2026-12-01T08:00:00.000Z';
+    const after = '2026-12-01T09:00:00.000Z';
+    const twoLines = {
+      ...draftInvoice, updatedAt: before, grossAmount: 200, taxableAmount: 200, totalGst: 24, netPayable: 224,
+      items: [draftInvoice.items[0], { ...draftInvoice.items[0], id: 'line-2', lineNumber: 2, productName: 'Dolo 650 Tablet', batchNumber: 'DL650A' }],
+    };
+    const saved = { ...twoLines, updatedAt: after };
+    const sessionKey = 'purchase-intake:branch-1:user-1:pinv-1';
+    let stored: any;
+    const sidecarWrites = () => api.post.mock.calls.filter(([url, body]: any[]) => url === '/inventory/workspace/intake' && body?.requestKey === 'review:pinv-1');
+    const statuses = () => [headerRow(), lineRow(1), lineRow(2)].map(row => row.dataset.status);
+    const allGreen = () => waitFor(() => expect(statuses()).toEqual(['verified', 'verified', 'verified']));
+    async function allRed() {
+      await settle();
+      await waitFor(() => expect(lineRow(2)).toBeInTheDocument());
+      await settle();
+      expect(statuses().filter(status => status === 'verified')).toEqual([]);
+    }
+
+    beforeEach(() => {
+      stored = null;
+      api.get.mockImplementation(async (url: string) => url === '/inventory/workspace/intake/review/pinv-1' ? { record: stored } : []);
+      api.post.mockImplementation(async (url: string, body: any) => {
+        if (url !== '/inventory/workspace/intake') return {};
+        if (body.requestKey === 'review:pinv-1') {
+          if ((stored?.version ?? undefined) !== body.version) throw new Error('The recovered intake draft changed in another tab. Reload before saving.');
+          stored = { ...body, id: 'review-1', version: (stored?.version ?? 0) + 1 };
+          return stored;
+        }
+        return { ...body, id: 'intake-1', version: 1 };
+      });
+      api.updatePharmacyPurchaseInvoiceDraft.mockResolvedValue(saved);
+    });
+
+    async function verifyAndSave() {
+      const view = renderSavedInvoice(twoLines);
+      await editSelectedInvoice();
+      await waitFor(() => { verifyAllRows(); expect(statuses()).toEqual(['verified', 'verified', 'verified']); });
+      fireEvent.click(screen.getByRole('button', { name: /^Save draft$/ }));
+      await screen.findByText(/Invoice APX-001 saved/);
+      return view;
+    }
+
+    /** A fresh browser context: nothing in sessionStorage, the bill opened by its id as Recent invoices does. */
+    async function reopenElsewhere(view: { unmount(): void }, invoice: any = saved) {
+      view.unmount();
+      sessionStorage.clear();
+      api.getPharmacyPurchaseInvoiceById.mockResolvedValue(invoice);
+      render(<PurchaseInvoiceWorkbench invoiceId="pinv-1" />);
+      await editSelectedInvoice();
+    }
+
+    it('keeps 3 verified rows green when the saved bill is reopened in a new browser', async () => {
+      const view = await verifyAndSave();
+      expect(sidecarWrites()).toHaveLength(1);
+      expect(sidecarWrites()[0][1]).toEqual(expect.objectContaining({ invoiceId: 'pinv-1', payload: expect.objectContaining({ version: 1, revision: after }) }));
+      await reopenElsewhere(view);
+      await allGreen();
+    });
+
+    it('reads the saved checks when a recovered tab confirms its revision', async () => {
+      const view = await verifyAndSave();
+      const recovered = JSON.parse(sessionStorage.getItem(sessionKey)!);
+      delete recovered.evidence;
+      view.unmount();
+      sessionStorage.setItem(sessionKey, JSON.stringify(recovered));
+      api.getPharmacyPurchaseInvoiceById.mockResolvedValue(saved);
+      render(<PurchaseInvoiceWorkbench invoiceId="pinv-1" />);
+      await allGreen();
+    });
+
+    it.each([
+      ['the invoice was saved again since', (record: any) => record, { ...saved, updatedAt: '2026-12-01T10:00:00.000Z' }],
+      ['the record has an unknown version', (record: any) => ({ ...record, payload: { ...record.payload, version: 2 } }), saved],
+      ['the record is unreadable', (record: any) => ({ ...record, payload: 'not a record' }), saved],
+    ])('opens every row needing verification when %s', async (_case, alter, invoice) => {
+      const view = await verifyAndSave();
+      stored = alter(stored);
+      await reopenElsewhere(view, invoice);
+      await allRed();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('still saves the bill when the checks cannot be saved, says so, and reopens every row needing verification', async () => {
+      api.post.mockImplementation(async (url: string, body: any) => {
+        if (body?.requestKey === 'review:pinv-1') throw new Error('Network unavailable');
+        return url === '/inventory/workspace/intake' ? { ...body, id: 'intake-1', version: 1 } : {};
+      });
+      const view = await verifyAndSave();
+      expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/Invoice APX-001 saved\. Stock not added\..*Row checks were not saved, so rows will need verifying again when this bill is reopened\./)).toBeInTheDocument();
+      await reopenElsewhere(view);
+      await allRed();
+    });
+
+    it('reopens with the saved checks for a user who can review but not create, and writes nothing', async () => {
+      const view = await verifyAndSave();
+      mockPurchaseAccess = { read: true, create: false, review: true, commit: false, automate: false };
+      api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...saved, status: 'REVIEWED' });
+      await reopenElsewhere(view);
+      await allGreen();
+      fireEvent.click(await reviewOnlyConfirmation());
+      await waitFor(() => expect(api.reviewPharmacyPurchaseInvoice).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ expectedUpdatedAt: after })));
+      expect(sidecarWrites()).toHaveLength(1);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+
 });

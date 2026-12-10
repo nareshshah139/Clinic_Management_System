@@ -185,6 +185,20 @@ describe('review model: evidence across save and recovery', () => {
     expect(red(changed)).toEqual(['a']);
   });
 
+  it('applies a record that arrives after loading by the same rules, and keeps a verification made in the meantime', () => {
+    const verified = act(loaded(), verify('header'), verify('a'), verify('b'));
+    const record = decodeEvidence(JSON.parse(JSON.stringify(encodeEvidence(verified, revision))));
+    const withProducts = (state: ReviewState) => act(state, ...verified.lines.map(entry => ({ type: 'productResolved' as const, id: entry.localId, resolution: verified.products[entry.localId] })));
+    const meantime = { type: 'verify' as const, row: 'b', crop: true, at: '2026-12-10T11:00:00.000Z' };
+    const opened = act(withProducts(loaded({ revision })), { type: 'edit', ref: { row: 'a', field: 'batchNumber' }, value: 'TB-z' }, meantime);
+
+    const restored = act(opened, { type: 'restoreEvidence', record });
+    expect(red(restored)).toEqual(['a']);
+    expect(restored.evidence.b.verified).toEqual({ crop: true, at: meantime.at });
+    expect(red(act(withProducts(loaded({ revision: '2026-12-02T08:00:00.000Z' })), { type: 'restoreEvidence', record }))).toEqual(['header', 'a', 'b']);
+    expect(red(act(withProducts(loaded({ revision: null })), { type: 'restoreEvidence', record }))).toEqual(['header', 'a', 'b']);
+  });
+
   it('decodes a malformed record to nothing', () => {
     for (const raw of [null, {}, { version: 2, revision: 'r', rows: [] }, { version: 1, revision: 'r', rows: [{ key: -1, base: {}, verified: null }] }, { version: 1, revision: 'r', rows: [{ key: 0, base: { a: 1 }, verified: null }] }]) {
       expect(decodeEvidence(raw)).toBeNull();

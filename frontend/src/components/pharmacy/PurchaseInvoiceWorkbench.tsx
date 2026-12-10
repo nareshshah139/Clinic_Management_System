@@ -318,6 +318,7 @@ function reportedFromPrinted(printed: Printed, lines: readonly LineForm[]): Reco
 
 /** Evidence kept in this tab belongs to the saved revision it was verified on, or to the unsaved draft. */
 const evidenceRevision = (revision: string | null | undefined) => revision || "unsaved";
+const reviewRecordUrl = (invoiceId: string) => `/inventory/workspace/intake/review/${encodeURIComponent(invoiceId)}`;
 
 const NO_ROWS: CatalogueRow[] = [];
 
@@ -1018,6 +1019,7 @@ function PurchaseInvoiceEditor({
     extraction?: OcrExtractionResponse["extraction"],
     matches?: MasterMatchResponse,
     overrides: Partial<HeaderForm> = {},
+    revision: string | null = null,
   ) => {
     invalidatePending();
 
@@ -1094,6 +1096,7 @@ function PurchaseInvoiceEditor({
       headerFlags: purchaseBlockingIssues(draft.ocrFlags || extraction?.flags || []),
       headerLearned: parseLearnedCorrections(draft.learnedCorrections),
       reported: draft as Record<string, unknown>,
+      revision,
     });
     setOcrSummary(extraction || null);
     setMasterMatches(matches?.matches || []);
@@ -1779,6 +1782,39 @@ function PurchaseInvoiceEditor({
   };
 
   /**
+   * @cc [owner:nareshshah139,label:product] saved-review-evidence-write
+   * After a draft save, verified rows MUST be saved under `review:<invoiceId>`, keyed to the revision that save
+   * returned. A failed write MUST NOT fail the save and MUST be reported, so rows reopen needing verification.
+   */
+  const keepReviewEvidence = async (invoice: PurchaseInvoice, state: typeof review) => {
+    const record = encodeEvidence(state, invoice.updatedAt || "");
+    if (!record.rows.some(row => row.verified)) return true;
+    if (!invoice.updatedAt) return false;
+    try {
+      const saved = await apiClient.get<{ record: { version: number } | null }>(reviewRecordUrl(invoice.id));
+      await apiClient.post("/inventory/workspace/intake", { requestKey: `review:${invoice.id}`, invoiceId: invoice.id, version: saved?.record?.version, documentIds: [], payload: record });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /**
+   * @cc [owner:nareshshah139,label:state] saved-review-evidence-read
+   * Opening a saved invoice MUST read the review record saved beside it for any user who can read purchases. A missing,
+   * unreadable or stale record, or one that arrives after the editor moved on, MUST change no row.
+   */
+  const restoreSavedEvidence = (invoiceId: string) => {
+    if (!access.read) return;
+    const generation = editorGeneration.current;
+    apiClient
+      .get<{ record: { payload: unknown } | null }>(reviewRecordUrl(invoiceId))
+      .then(saved => {
+        if (mounted.current && generation === editorGeneration.current) dispatchReview({ type: "restoreEvidence", record: decodeEvidence(saved?.record?.payload) });
+      })
+      .catch(() => {});
+  };
+
+  /**
    * @cc [owner:nareshshah139,label:product] draft-review-intent
    * Ordinary draft saves MUST preserve pending checks and row verifications and stay stock neutral. A confirmed
    * submission MUST supply its values and checks to the same revision-checked save without reading newer state.
@@ -1842,6 +1878,7 @@ function PurchaseInvoiceEditor({
           setServerDraft(null);
         } catch {}
       }
+      const checksKept = await keepReviewEvidence(created, review);
       if (!attemptCurrent(attempt)) return;
       setEditingId(created.id);
       setDraftServerRevision(created.updatedAt || null);
@@ -1857,7 +1894,7 @@ function PurchaseInvoiceEditor({
       setNotice(
         created.status === "STOCK_COMMITTED" || created.stockCommittedAt
           ? `Invoice ${created.invoiceNumber}: ${purchaseInvoiceStatusLabel(created)}.`
-          : `Invoice ${created.invoiceNumber} saved. Stock not added. Check the bill before adding stock.`,
+          : `Invoice ${created.invoiceNumber} saved. Stock not added. Check the bill before adding stock.${checksKept ? "" : " Row checks were not saved, so rows will need verifying again when this bill is reopened."}`,
       );
       return created;
     } catch (err) {
@@ -1979,7 +2016,8 @@ function PurchaseInvoiceEditor({
       goodsReceivedDate: dateInputFromIso(invoice.goodsReceivedDate),
       dueDate: dateInputFromIso(invoice.dueDate),
       ocrFlags: invoice.ocrFlags || [],
-    } as ExtractedPurchaseDraft);
+    } as ExtractedPurchaseDraft, undefined, undefined, {}, invoice.updatedAt || null);
+    restoreSavedEvidence(invoice.id);
     setEditingId(invoice.id);
     setDraftServerRevision(invoice.updatedAt || null);
     setRevisionConflict(null);
@@ -2154,8 +2192,10 @@ function PurchaseInvoiceEditor({
       setRevisionConflict(
         "Your local corrections are retained, but the saved invoice changed or its earlier version cannot be verified. Compare with the saved version before saving or adding stock.",
       );
-
-    } else setRevisionConflict(null);
+    } else {
+      setRevisionConflict(null);
+      restoreSavedEvidence(invoice.id);
+    }
   };
   /**
    * @cc [owner:nareshshah139,label:state] purchase-comparison-preserves-local

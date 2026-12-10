@@ -324,19 +324,28 @@ export function loadReview(input: ReviewLoad): ReviewState {
     revision: input.revision ?? null,
   };
   const rows: RowId[] = ['header', ...lines.map(line => line.localId)];
-  const evidence = Object.fromEntries(rows.map(row => [row, freshEvidence(base, row)]));
-  const record = input.evidence;
-  if (record && input.revision && record.revision === input.revision) {
-    for (const entry of record.rows) {
-      const row = entry.key === 'header' ? 'header' : lines[entry.key]?.localId;
-      if (row && sameValues(withoutProduct(evidence[row].base), withoutProduct(entry.base))) evidence[row] = { base: entry.base, verified: entry.verified };
-    }
+  return restoreEvidence({ ...base, evidence: Object.fromEntries(rows.map(row => [row, freshEvidence(base, row)])) }, input.evidence);
+}
+
+/**
+ * @cc [owner:nareshshah139,label:state] restored-evidence-never-overrides
+ * A saved record that arrives after loading MUST follow the same revision and value rules as one given at load,
+ * and MUST NOT replace a verification the reviewer made in the meantime.
+ */
+function restoreEvidence(state: ReviewState, record: EvidenceRecord | null | undefined): ReviewState {
+  if (!record || !state.revision || record.revision !== state.revision) return state;
+  const evidence = { ...state.evidence };
+  for (const entry of record.rows) {
+    const row = entry.key === 'header' ? 'header' : state.lines[entry.key]?.localId;
+    if (!row || !evidence[row] || evidence[row].verified) continue;
+    if (sameValues(withoutProduct(rowValues(state, row)), withoutProduct(entry.base))) evidence[row] = { base: entry.base, verified: entry.verified };
   }
-  return { ...base, evidence };
+  return { ...state, evidence };
 }
 
 export type ReviewAction =
   | { type: 'load'; input: ReviewLoad }
+  | { type: 'restoreEvidence'; record: EvidenceRecord | null }
   | { type: 'edit'; ref: CellRef; value: string }
   | { type: 'applyChoice'; fix: SuggestedFix; choice: number }
   | { type: 'pickBillWide'; fix: SuggestedFix; choice: number | null }
@@ -435,6 +444,8 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
   switch (action.type) {
     case 'load':
       return loadReview(action.input);
+    case 'restoreEvidence':
+      return restoreEvidence(state, action.record);
     case 'edit':
       return writeCell(state, action.ref, action.value);
     case 'applyChoice': {
