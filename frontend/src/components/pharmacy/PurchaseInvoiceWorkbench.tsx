@@ -51,6 +51,7 @@ import { applyFixPlan, withoutLearnedCheck, withoutStaleScanUnit } from "./purch
 import { PurchaseScanProgress } from "./PurchaseScanProgress";
 import { appliedFixes, fixCoverage, pickFix, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import { nextStep } from "@/lib/purchase-next-step";
+import { resolvedServerIssues } from "@/lib/purchase-current-issues";
 import { AgreedTermHint, AgreedTermsPanel, useAgreedTerms } from "./AgreedTerms";
 import { PurchaseOcrChecklist } from "./PurchaseOcrChecklist";
 import { PurchaseReviewSummary, checksLeftLabel, invoiceTotalState, reviewLeftLabel } from "./PurchaseReviewSummary";
@@ -3368,20 +3369,25 @@ function PurchaseInvoiceEditor({
         ),
       ]
     : [];
+  // View-only: the saved issues stay as saved; the server re-checks every save.
+  const savedTotalsResolved = editingChecks && activeIssues.length > 0
+    ? resolvedServerIssues(activeIssues, preserveInvoiceTotals(buildDraftPayload(header, lines), originalAmounts))
+    : new Set<string>();
+  const currentIssues = activeIssues.filter(issue => !savedTotalsResolved.has(issue));
   const flaggedFields = new Set([
     ...currentHeaderFlags.map(flag => purchaseReviewIssue(flag)),
     ...currentLineFlags.flatMap((flags, index) => flags.map(flag => purchaseReviewIssue(flag, index))),
-    ...activeIssues.map(raw => purchaseReviewIssue(raw)),
+    ...currentIssues.map(raw => purchaseReviewIssue(raw)),
   ].filter(issue => issue.field).map(issue => `${issue.lineIndex ?? "header"}:${issue.field}`));
   const otherReviewIssues = uniquePurchaseReviewIssues([
-    ...activeIssues,
+    ...currentIssues,
     ...missingStockFields.filter(raw => {
       const issue = purchaseReviewIssue(raw);
       return !flaggedFields.has(`${issue.lineIndex ?? "header"}:${issue.field}`);
     }),
   ]).filter((issue) => !coveredOcrKeys.has(issue.key) && !covered.fields.has(`${issue.lineIndex === undefined ? "header" : lines[issue.lineIndex]?.localId}:${issue.field}`));
   const manualIssueKeys = new Set(
-    activeIssues
+    currentIssues
       .filter(manualReviewOnlyIssue)
       .map((issue) => purchaseReviewIssue(issue).key),
   );
@@ -3893,23 +3899,26 @@ function PurchaseInvoiceEditor({
    * action. Only the final action may save for review or post. One activation MUST NOT run two steps,
    * and a press on the bar straight after a step changes MUST NOT take focus from where that step put it.
    * J and K MUST only move between checks, and never inside an editable field.
+   * Under 640 px wide it MUST stay near 120 px tall: guidance on one truncated line, the check count and
+   * arrows beside a full-width main button, the last field still scrollable clear of it.
    */
   const invoiceActions = (
-    <section aria-label="Invoice actions" className="sticky bottom-0 z-20 space-y-2 border-t bg-background py-2 sm:py-3" onMouseDown={event => { if (stepSettling) event.preventDefault(); }}>
+    <section aria-label="Invoice actions" className="sticky bottom-0 z-20 space-y-2 border-t bg-background py-1.5 sm:py-3" onMouseDown={event => { if (stepSettling) event.preventDefault(); }}>
       {duplicateRefusal && <div role="alert" className="flex flex-wrap items-center gap-2">
         <ReviewStatus tone="error">Nothing added</ReviewStatus>
         <span className="text-sm">{duplicateRefusal.existingInvoice ? `Already on ${duplicateRefusal.existingInvoice.invoiceNumber} · ${purchaseInvoiceStatusLabel(duplicateRefusal.existingInvoice)}` : 'Already on a saved invoice'}</span>
       </div>}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="min-w-0 flex-1 basis-24 space-y-1 empty:hidden sm:basis-48">
-          {!duplicateRefusal && !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden">{editingChecks && postingBlocker ? <>{postingBlocker}{!checkStops.length && !shownFixes.length && <> <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusPurchaseField('purchase-review-checklist'); }}>Review checks</a></>}</> : <>{!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : ''}</>}</p>}
-          {checkStops.length > 0 && <nav aria-label="Invoice checks" className="flex items-center gap-x-1 sm:flex-wrap sm:gap-x-2 sm:gap-y-1">
-            <span className="mr-auto min-w-0 text-sm text-muted-foreground" aria-live="polite">{!activeCheck ? checksLeftLabel(checkStops.length) : `Check ${activeCheckIndex + 1} of ${checkStops.length} · ${activeCheck.lineIndex === undefined ? '' : `Line ${activeCheck.lineIndex + 1} `}${activeCheck.label}`}</span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 max-sm:gap-x-2 max-sm:gap-y-1">
+        <div className="min-w-0 flex-1 basis-24 space-y-1 empty:hidden max-sm:contents sm:basis-48">
+          {!duplicateRefusal && !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden max-sm:order-1 max-sm:basis-full max-sm:truncate max-sm:text-xs">{editingChecks && postingBlocker ? <>{postingBlocker}{!checkStops.length && !shownFixes.length && <> <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusPurchaseField('purchase-review-checklist'); }}>Review checks</a></>}</> : <>{!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : ''}</>}</p>}
+          {checkStops.length > 0 && <nav aria-label="Invoice checks" className="flex items-center gap-x-1 max-sm:order-2 sm:flex-wrap sm:gap-x-2 sm:gap-y-1">
+            <span className="mr-auto min-w-0 text-sm text-muted-foreground max-sm:sr-only" aria-live="polite">{!activeCheck ? checksLeftLabel(checkStops.length) : `Check ${activeCheckIndex + 1} of ${checkStops.length} · ${activeCheck.lineIndex === undefined ? '' : `Line ${activeCheck.lineIndex + 1} `}${activeCheck.label}`}</span>
+            {activeCheck && <span aria-hidden="true" className="text-xs tabular-nums text-muted-foreground sm:hidden">{activeCheckIndex + 1}/{checkStops.length}</span>}
             <Button type="button" size="sm" variant="ghost" aria-label="Previous check" aria-keyshortcuts="K" className="max-sm:size-8 max-sm:px-0" disabled={busy || !adjacentCheck(-1)} onClick={() => navigateCheck(-1)}><ChevronLeft aria-hidden="true" className="sm:hidden" /><span className="max-sm:sr-only">Previous</span></Button>
             {step.kind !== 'next-check' && <Button type="button" size="sm" variant="outline" className="max-sm:size-8 max-sm:px-0" disabled={busy} onClick={() => navigateCheck(1)}>{adjacentCheck(1) ? <><ChevronRight aria-hidden="true" className="sm:hidden" /><span className="max-sm:sr-only">Next check</span></> : <><ChevronUp aria-hidden="true" className="sm:hidden" /><span className="max-sm:sr-only">Back to review</span></>}</Button>}
           </nav>}
         </div>
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 empty:hidden">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 empty:hidden max-sm:order-3 max-sm:flex-1">
           {stockStatusUnknown ? (
             <Button variant="outline" onClick={() => unknownStockInvoiceId && refreshStockStatus(unknownStockInvoiceId)} disabled={busy}>Refresh stock status</Button>
           ) : duplicateRefusal ? (
@@ -3927,7 +3936,7 @@ function PurchaseInvoiceEditor({
           ) : !activeInvoice || editingSelectedInvoice ? (
             <>
               <span className="sr-only" role="status">{step.label}</span>
-              <Button key={step.kind} data-purchase-next-step={step.kind} className="h-auto min-h-10 max-w-full whitespace-normal text-left aria-disabled:opacity-50 max-sm:max-w-[13rem]"
+              <Button key={step.kind} data-purchase-next-step={step.kind} className="h-auto min-h-10 max-w-full whitespace-normal text-left aria-disabled:opacity-50 max-sm:flex-1"
                 onClick={runStep} disabled={busy || (step.kind === 'final' && !!postingBlocker)} aria-disabled={stepSettling || undefined}
                 aria-busy={step.kind === 'final' ? busy : undefined} aria-label={step.kind === 'final' ? confirmLabel : undefined}
                 aria-describedby={step.kind === 'final' ? 'purchase-posting-guidance' : undefined} aria-keyshortcuts={step.kind === 'next-check' ? 'J' : undefined}>
@@ -3939,16 +3948,16 @@ function PurchaseInvoiceEditor({
             <Button disabled={!access.create || busy} onClick={() => editSavedDraft(activeInvoice)}>Review issues</Button>
           )}
         </div>
-        <div className="flex basis-full flex-wrap items-center gap-2 empty:hidden sm:contents">
+        <div className="flex basis-full flex-wrap items-center gap-2 empty:hidden max-sm:order-4 max-sm:gap-x-3 sm:contents">
           {!stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice) && (
-            <Button variant="outline" disabled={editsLocked || draftWriteBlocked} onClick={() => {
+            <Button variant="outline" className="max-sm:h-8" disabled={editsLocked || draftWriteBlocked} onClick={() => {
               const errors = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts)];
               setValidationErrors(errors);
               return errors.length ? saveIncompleteDraft() : saveDraft();
             }}>Save draft</Button>
           )}
           {(processOption || moreOptionsHeld.length > 0) && <details className="relative text-sm">
-            <summary className="cursor-pointer py-2">More options</summary>
+            <summary className="cursor-pointer py-2 max-sm:py-1">More options</summary>
             <div className="absolute bottom-full left-0 z-10 w-72 space-y-2 rounded-md border bg-background p-3">
               {processOption && <>
                 <p className="text-muted-foreground">Automatic processing saves corrections and adds stock if every check passes.</p>

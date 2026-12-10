@@ -7,7 +7,8 @@ export type NextStep = { kind: NextStepKind; label: string };
  * The step MUST be the first that applies: apply the picked fixes; go to the suggested fixes once
  * per reading while some are shown; go to the next check while one has not been offered; then the final action
  * under its own label. Declining a fix or walking past a check MUST never leave the final action
- * out of reach. The label MUST name the picked or open count.
+ * out of reach. The label MUST name the picked or open count. A check counts only while its issue is
+ * current: one the values to be saved already satisfy MUST NOT count, offer or require a press.
  */
 export function nextStep({ fixes, picked, fixesSeen, checks, checksAhead, finalLabel }: {
   fixes: number;

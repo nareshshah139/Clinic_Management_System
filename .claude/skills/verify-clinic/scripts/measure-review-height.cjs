@@ -72,6 +72,7 @@ function oneLineBill() {
     const around = (text, levels = 1) => { let el = heading(text); for (let i = 0; el && i < levels; i += 1) el = el.parentElement; return el ? Math.round(el.getBoundingClientRect().height) : null; };
     return {
       scrollHeight: main.scrollHeight,
+      actionBarHeight: height('section[aria-label="Invoice actions"]'),
       pageOverflowsX: document.documentElement.scrollWidth > window.innerWidth,
       buttons: main.querySelectorAll("button").length,
       inputs: main.querySelectorAll("input, select, textarea").length,

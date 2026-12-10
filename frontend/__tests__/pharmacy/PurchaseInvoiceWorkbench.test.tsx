@@ -1046,7 +1046,7 @@ describe('PurchaseInvoiceWorkbench', () => {
   });
 
   it('opens the bill total under a saved GST subtotal error even when the net payable matches', async () => {
-    renderSavedInvoice({ ...draftInvoice, status: 'RECONCILIATION_FAILED', reconciliationIssues: [
+    renderSavedInvoice({ ...draftInvoice, totalGst: 15, status: 'RECONCILIATION_FAILED', reconciliationIssues: [
       'Header GST mismatch: CGST+SGST+IGST is 12, supplied total GST is 15',
     ] });
     await editSelectedInvoice();
@@ -3011,9 +3011,10 @@ describe('PurchaseInvoiceWorkbench', () => {
   });
 
   it('keeps unknown automatic exceptions blocked instead of treating them as manual-review-only checks', async () => {
-    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [{ ...draftInvoice, status: 'RECONCILIATION_FAILED',
-      reconciliationIssues: ['AUTO: Line GST sum does not match header GST'] }] });
-    renderSavedInvoice({ ...draftInvoice, status: 'RECONCILIATION_FAILED', reconciliationIssues: ['AUTO: Line GST sum does not match header GST'] });
+    const unreconciled = { ...draftInvoice, status: 'RECONCILIATION_FAILED', items: [{ ...draftInvoice.items[0], gstAmount: 20 }],
+      reconciliationIssues: ['AUTO: Line GST sum does not match header GST'] };
+    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [unreconciled] });
+    renderSavedInvoice(unreconciled);
     await editSelectedInvoice();
     expectPostingBlocked();
     const checklist = screen.getByRole('region', { name: 'Check before adding stock' });
@@ -3089,17 +3090,11 @@ describe('PurchaseInvoiceWorkbench', () => {
   });
 
   it('shows backend reconciliation problems and keeps review disabled', async () => {
-    api.getPharmacyPurchaseInvoices.mockResolvedValue({
-      data: [
-        {
-          ...draftInvoice,
-          status: 'RECONCILIATION_FAILED',
-          reconciliationIssues: ['Line GST sum does not match header GST'],
-        },
-      ],
-    });
+    const unreconciled = { ...draftInvoice, status: 'RECONCILIATION_FAILED', items: [{ ...draftInvoice.items[0], gstAmount: 20 }],
+      reconciliationIssues: ['Line GST sum does not match header GST'] };
+    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [unreconciled] });
 
-    renderSavedInvoice({ ...draftInvoice, status: 'RECONCILIATION_FAILED', reconciliationIssues: ['Line GST sum does not match header GST'] });
+    renderSavedInvoice(unreconciled);
 
     expect(await screen.findByRole('region', { name: 'Check before adding stock' })).toBeInTheDocument();
     expect(await screen.findByText('Line GST sum does not match header GST')).toBeInTheDocument();
@@ -3572,6 +3567,39 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(screen.getByRole('status', { name: 'Stock status' })).toHaveTextContent('Stock not added');
       noWrites();
       expect(bar()).toHaveClass('sticky');
+    });
+
+    describe('saved totals issues the current values already satisfy', () => {
+      const staleTotals = (extra: string[] = []) => ({ ...draftInvoice, status: 'RECONCILIATION_FAILED',
+        reconciliationIssues: ['Header GST mismatch: CGST+SGST+IGST is 12, supplied total GST is 0', 'Line GST sum 12 does not match header GST 0', 'Line 1: line total mismatch, taxable plus GST is 112', ...extra] });
+      const correctButtons = () => screen.queryAllByRole('button', { name: /^Correct (invoice totals|line \d+ product amounts)$/ });
+
+      it('offers the final action, not a next check, and lists no stale correction button', async () => {
+        renderSavedInvoice(staleTotals()); await editSelectedInvoice();
+        await settled();
+        expect(mainButton()).toHaveAccessibleName('Confirm reviewed values & add stock');
+        expect(screen.queryByRole('navigation', { name: 'Invoice checks' })).not.toBeInTheDocument();
+        expect(correctButtons()).toHaveLength(0);
+        noWrites();
+      });
+
+      it('still lists an issue the values do not satisfy, and any other issue text', async () => {
+        renderSavedInvoice({ ...staleTotals(['Something the server added']), items: [{ ...draftInvoice.items[0], lineTotal: 150 }] });
+        await editSelectedInvoice();
+        await settled();
+        expect(mainButton()).toHaveAccessibleName(/^Next check · \d+ left$/);
+        expect(correctButtons().length).toBeGreaterThan(0);
+        noWrites();
+      });
+
+      it('leaves the saved issues unchanged and shows no green evidence for a hidden issue', async () => {
+        const invoice = staleTotals();
+        renderSavedInvoice(invoice); await editSelectedInvoice();
+        await settled();
+        expect(invoice.reconciliationIssues).toHaveLength(3);
+        expect(document.getElementById('purchase-totals')!.querySelector('summary')).not.toHaveTextContent('Amounts need checking');
+        expect(document.querySelector('#purchase-totals input.border-success')).toBeNull();
+      });
     });
 
     it('lets the final action run once the main button has settled', async () => {
