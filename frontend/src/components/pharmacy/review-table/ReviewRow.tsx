@@ -272,7 +272,7 @@ export function LineRow({ ui, line, n, ...props }: LineRowProps) {
         </button>
         <div aria-hidden="true" className="pt-[5px] pr-1 text-right text-muted-foreground @max-[64em]:hidden">{n}</div>
         <ProductCell
-          cell={cellProps(ui, ref("productName"), lineSpec("productName"), { why: productWhy, className: "@min-[64em]:mt-0.5 @max-[64em]:order-2 @max-[64em]:min-w-0 @max-[64em]:flex-1" })}
+          cell={cellProps(ui, ref("productName"), lineSpec("productName"), { why: productWhy, className: "@min-[64em]:mt-0.5 @max-[64em]:order-2 @max-[64em]:min-w-[min(100%,11em)] @max-[64em]:flex-1" })}
           resolution={props.resolution} match={props.match} group={props.group} mismatch={props.mismatch}
           canCreate={ui.access.edit && ui.access.catalogDetails} canEdit={ui.access.edit} checking={ui.productChecking}
           onCreateCosmetic={props.onCreateCosmetic} onCreateNew={props.onCreateNew} onConfirmMatch={props.onConfirmMatch} onCompleteDetails={props.onCompleteDetails}
