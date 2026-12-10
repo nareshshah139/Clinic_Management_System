@@ -57,7 +57,7 @@ import { PurchaseOcrChecklist } from "./PurchaseOcrChecklist";
 import { PurchaseReviewSummary, checksLeftLabel, invoiceTotalState, reviewLeftLabel } from "./PurchaseReviewSummary";
 import { PurchaseReviewSection, useReviewDisclosure } from "./PurchaseReviewSection";
 import { ReviewStatus, ReviewLegend, reviewColors, type ReviewTone } from "@/components/ui/ReviewStatus";
-import { PurchaseFieldReviewContext, PurchaseFieldStatus, usePurchaseFieldTone, purchaseCheckInvalid, purchaseExpiryInvalid, pendingPurchaseOcrFlags, purchaseCheckSnapshot, confirmPurchaseChecks, type PurchaseCheckedFields } from "./PurchaseFieldReview";
+import { PurchaseFieldReviewContext, PurchaseFieldStatus, usePurchaseFieldTone, pendingPurchaseOcrFlags, purchaseCheckSnapshot, confirmPurchaseChecks, type PurchaseCheckedFields } from "./PurchaseFieldReview";
 import { PurchaseHelp, PurchaseStatusCue } from "./PurchaseHelp";
 import {
   TYPING_TARGET,
@@ -77,12 +77,27 @@ import {
 import { purchaseRecovery, purchaseRecoveryTarget, purchaseDifferences, isPurchaseReadback, canCorrectPurchase, type PurchaseAttempt, type PurchaseRecovery } from "@/lib/purchase-invoice-recovery";
 import { useDashboardUser } from "@/components/layout/dashboard-user-context";
 import {
-  preserveInvoiceTotals,
+  amountDiffMessage,
+  amountDiffs,
+  buildDraftPayload,
+  calculateLine,
+  calculateReceiptSummary,
+  calculateTotals,
+  draftWarnings,
   headerReviewValues,
-  reportedAmountErrors,
+  missingStockFields as missingStockFieldIssues,
+  money,
+  numeric,
+  optionalString,
+  preserveInvoiceTotals as preservePrintedTotals,
+  purchaseExpiryInvalid,
+  reportedAmountErrors as printedAmountErrors,
   reportedHeaderAmounts,
   reportedLineAmounts,
-} from "@/lib/purchase-invoice-totals";
+  validateDraft,
+} from "@/lib/purchase-review/calc";
+import { defaultHeader as newHeader, emptyLine as newLine, formString, lineFromExtracted as readLine, printedFromReported, type ExtractedPurchaseLine } from "@/lib/purchase-review/model";
+import { purchaseCheckInvalid } from "@/lib/purchase-review/checks";
 import { usePurchasePermissions } from "@/hooks/usePurchasePermissions";
 import { previewPurchaseTerms, applyPurchaseTerms, undoPurchaseTerms, type SharedTerms, type SharedTermPreview } from "@/lib/purchase-invoice-batch";
 import { apiClient } from "@/lib/api";
@@ -209,36 +224,6 @@ type PurchaseListResponse = {
   };
 };
 
-type ExtractedPurchaseLine = Partial<{
-  productKind: PurchaseProductCatalog["productKind"];
-  ocrSourceRef: string;
-  ocrLineKey: string;
-  learnedCorrections: unknown;
-  serialNumber: number | string;
-  productName: string;
-  manufacturer: string;
-  packSize: string;
-  packUnitType: string;
-  likelyPackUnitType: string | null;
-  hsnCode: string;
-  batchNumber: string;
-  expiryMonth: number | string;
-  expiryYear: number | string;
-  quantityPurchased: number | string;
-  freeQuantity: number | string;
-  mrp: number | string;
-  oldMrp: number | string;
-  discountPercent: number | string;
-  specialDiscountPercent: number | string;
-  schemeAmount: number | string;
-  purchaseRate: number | string;
-  cgstPercent: number | string;
-  sgstPercent: number | string;
-  igstPercent: number | string;
-  ocrConfidence: number | string;
-  ocrFlags: string[];
-}>;
-
 type ExtractedPurchaseDraft = Partial<HeaderForm> &
   Partial<{
     ocrFlags: string[];
@@ -284,16 +269,6 @@ type MasterStatus = {
   message?: string;
 };
 
-type LineAmounts = {
-  gross: number;
-  taxable: number;
-  cgst: number;
-  sgst: number;
-  igst: number;
-  gst: number;
-  total: number;
-};
-
 type ImportAttemptOutcome = { attemptId?: string; outcome?: string; invoiceId?: string | null };
 
 function liveImportAgreesWithAttempt(data: OcrExtractionResponse, attempt: ImportAttemptOutcome, attemptId: string) {
@@ -302,8 +277,6 @@ function liveImportAgreesWithAttempt(data: OcrExtractionResponse, attempt: Impor
   if (data.automation?.status === "DUPLICATE") return ["DRAFT_SAVED", "STOCK_COMMITTED"].includes(attempt.outcome || "") && !!data.invoice?.id && attempt.invoiceId === data.invoice.id;
   return false;
 }
-
-const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 const currency = new Intl.NumberFormat("en-IN", {
   style: "currency",
@@ -350,26 +323,6 @@ function nextExpiryYear() {
   return String(new Date().getFullYear() + 1);
 }
 
-function money(value: number) {
-  return Math.round(value * 100) / 100;
-}
-
-function numeric(value: string | number | undefined | null) {
-  if (value === "" || value === null || value === undefined) return 0;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function optionalString(value: string) {
-  const trimmed = value.trim();
-  return trimmed ? trimmed : undefined;
-}
-
-function formString(value: unknown, fallback = "") {
-  if (value === null || value === undefined) return fallback;
-  return String(value);
-}
-
 function patchedLine(line: LineForm, patch: NonNullable<MasterConfirmationResponse["linePatch"]>): LineForm {
   return withoutStaleScanUnit(line, {
     ...line,
@@ -384,461 +337,15 @@ function patchedLine(line: LineForm, patch: NonNullable<MasterConfirmationRespon
 }
 
 function defaultHeader(): HeaderForm {
-  const today = todayInput();
-  return {
-    distributorName: "",
-    distributorAddress: "",
-    distributorGstin: "",
-    distributorDlNo: "",
-    distributorFoodLicense: "",
-    invoiceNumber: "",
-    invoiceDate: today,
-    goodsReceivedDate: today,
-    billType: "CASH",
-    dueDate: "",
-    eWayBillNo: "",
-    casesTransport: "",
-    lrNo: "",
-    salesmanName: "",
-    salesmanContact: "",
-    buyerCode: "",
-    doctorNameOrRegNo: "",
-    urcCode: "",
-    handwrittenNotes: "",
-    source: "MANUAL",
-    tradeDiscount: "0",
-    specialDiscount: "0",
-    cashDiscount: "0",
-    damageAdjustment: "0",
-    visibilityAmount: "0",
-    creditDebitAdjustment: "0",
-    tcsAmount: "0",
-    rounding: "0",
-  };
+  return newHeader(todayInput());
 }
 
 function emptyLine(serialNumber: number): LineForm {
-  return {
-    localId: makeLocalId(),
-    serialNumber: String(serialNumber),
-    productName: "",
-    manufacturer: "",
-    packSize: "",
-    packUnitType: "Strip",
-    hsnCode: "",
-    batchNumber: "",
-    expiryMonth: "12",
-    expiryYear: nextExpiryYear(),
-    quantityPurchased: "1",
-    freeQuantity: "0",
-    mrp: "0",
-    oldMrp: "",
-    discountPercent: "0",
-    specialDiscountPercent: "0",
-    schemeAmount: "0",
-    purchaseRate: "0",
-    cgstPercent: "6",
-    sgstPercent: "6",
-    igstPercent: "0",
-    ocrConfidence: "",
-    ocrFlags: "",
-  };
+  return newLine(makeLocalId(), serialNumber, nextExpiryYear());
 }
 
-function calculateLine(line: LineForm): LineAmounts {
-  const purchasedQty = numeric(line.quantityPurchased);
-  const rate = numeric(line.purchaseRate);
-  const discountPercent = Math.min(
-    100,
-    Math.max(0, numeric(line.discountPercent)),
-  );
-  const specialDiscountPercent = Math.min(
-    100,
-    Math.max(0, numeric(line.specialDiscountPercent)),
-  );
-  const discountMultiplier = Math.max(
-    0,
-    1 - (discountPercent + specialDiscountPercent) / 100,
-  );
-  const gross = money(purchasedQty * rate);
-  const taxable = money(
-    gross * discountMultiplier - numeric(line.schemeAmount),
-  );
-  const cgst = money((taxable * numeric(line.cgstPercent)) / 100);
-  const sgst = money((taxable * numeric(line.sgstPercent)) / 100);
-  const igst = money((taxable * numeric(line.igstPercent)) / 100);
-  const gst = money(cgst + sgst + igst);
-  return {
-    gross,
-    taxable,
-    cgst,
-    sgst,
-    igst,
-    gst,
-    total: money(taxable + gst),
-  };
-}
-
-function headerDiscountTotal(header: HeaderForm) {
-  return money(
-    numeric(header.tradeDiscount) +
-      numeric(header.specialDiscount) +
-      numeric(header.cashDiscount) +
-      numeric(header.damageAdjustment) +
-      numeric(header.visibilityAmount) +
-      numeric(header.creditDebitAdjustment),
-  );
-}
-
-function calculateTotals(header: HeaderForm, lines: LineForm[]) {
-  const lineAmounts = lines.map(calculateLine);
-  const taxableAmount = money(
-    lineAmounts.reduce((sum, line) => sum + line.taxable, 0),
-  );
-  const totalCgst = money(
-    lineAmounts.reduce((sum, line) => sum + line.cgst, 0),
-  );
-  const totalSgst = money(
-    lineAmounts.reduce((sum, line) => sum + line.sgst, 0),
-  );
-  const totalIgst = money(
-    lineAmounts.reduce((sum, line) => sum + line.igst, 0),
-  );
-  const totalGst = money(totalCgst + totalSgst + totalIgst);
-  const adjustments = headerDiscountTotal(header);
-  const grossAmount = money(taxableAmount + adjustments);
-  const tcsAmount = money(numeric(header.tcsAmount));
-  const rounding = money(numeric(header.rounding));
-  const netPayable = money(taxableAmount + totalGst + tcsAmount + rounding);
-
-  return {
-    grossAmount,
-    taxableAmount,
-    totalCgst,
-    totalSgst,
-    totalIgst,
-    totalGst,
-    tcsAmount,
-    rounding,
-    netPayable,
-  };
-}
-
-/**
- * @cc [owner:nareshshah139,label:calculation] purchase-receipt-margin-basis
- * Quantity summaries MUST use paid plus free quantities in each declared stock unit, without
- * multiplying by pack contents. Indicative margin MUST compare tax-exclusive MRP sales for
- * those received units with taxable line cost; missing MRP MUST remain unknown.
- */
-function calculateReceiptSummary(lines: LineForm[]) {
-  const paid = lines.reduce(
-    (sum, line) => sum + numeric(line.quantityPurchased),
-    0,
-  );
-  const free = lines.reduce((sum, line) => sum + numeric(line.freeQuantity), 0);
-  let expectedSales = 0;
-  let taxableCost = 0;
-  let marginKnown = lines.length > 0;
-  for (const line of lines) {
-    const quantity =
-      Number(line.quantityPurchased) + Number(line.freeQuantity || 0);
-    const mrp = Number(line.mrp);
-    const gstRate =
-      Number(line.cgstPercent || 0) +
-      Number(line.sgstPercent || 0) +
-      Number(line.igstPercent || 0);
-    const cost = calculateLine(line).taxable;
-    if (
-      !Number.isFinite(quantity) ||
-      quantity <= 0 ||
-      Number(line.quantityPurchased) < 0 ||
-      Number(line.freeQuantity || 0) < 0 ||
-      !Number.isFinite(mrp) ||
-      mrp <= 0 ||
-      !Number.isFinite(gstRate) ||
-      gstRate < 0 ||
-      !Number.isFinite(cost) ||
-      cost < 0
-    ) {
-      marginKnown = false;
-      continue;
-    }
-    expectedSales += (quantity * mrp) / (1 + gstRate / 100);
-    taxableCost += cost;
-  }
-  return {
-    paid,
-    free,
-    received: paid + free,
-    marginPercent:
-      marginKnown && expectedSales > 0
-        ? ((expectedSales - taxableCost) / expectedSales) * 100
-        : null,
-  };
-}
-
-function parseDateInput(value: string) {
-  const parsed = new Date(`${value}T00:00:00`);
-  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
-}
-
-function isExpiredLine(line: LineForm) {
-  const month = numeric(line.expiryMonth);
-  const year = numeric(line.expiryYear);
-  if (!Number.isInteger(month) || !Number.isInteger(year)) return false;
-  const expiry = new Date(year, month, 0, 23, 59, 59, 999);
-  return expiry.getTime() < Date.now();
-}
-
-function validateDraft(header: HeaderForm, lines: LineForm[]) {
-  const errors: string[] = [];
-  const requiredHeader: Array<[keyof HeaderForm, string]> = [
-    ["distributorName", "Distributor name"],
-    ["distributorGstin", "Distributor GSTIN"],
-    ["invoiceNumber", "Invoice number"],
-    ["invoiceDate", "Invoice date"],
-  ];
-
-  for (const [key, label] of requiredHeader) {
-    if (!header[key].trim()) errors.push(`${label} is required`);
-  }
-
-  if (!["CASH", "CREDIT"].includes(header.billType))
-    errors.push("Select the verified bill type");
-  const gstin = header.distributorGstin.trim().toUpperCase();
-  if (gstin && !GSTIN_PATTERN.test(gstin)) {
-    errors.push("Distributor GSTIN must be a valid 15-character GSTIN");
-  }
-
-  const invoiceDate = parseDateInput(header.invoiceDate);
-  const goodsDate = header.goodsReceivedDate
-    ? parseDateInput(header.goodsReceivedDate)
-    : undefined;
-  const dueDate = header.dueDate ? parseDateInput(header.dueDate) : undefined;
-  if (!invoiceDate) errors.push("Invoice date must be valid");
-  if (header.goodsReceivedDate && !goodsDate) {
-    errors.push("Goods received date must be valid");
-  }
-  if (header.dueDate && !dueDate) errors.push("Due date must be valid");
-  if (invoiceDate && goodsDate && goodsDate < invoiceDate) {
-    errors.push("Goods received date cannot be before invoice date");
-  }
-  if (invoiceDate && dueDate && dueDate < invoiceDate) {
-    errors.push("Due date cannot be before invoice date");
-  }
-  if (Math.abs(numeric(header.rounding)) > 1) {
-    errors.push("Rounding adjustment cannot exceed Rs. 1");
-  }
-
-  if (lines.length === 0) {
-    errors.push("At least one purchase line is required");
-  }
-
-  lines.forEach((line, index) => {
-    const prefix = `Line ${index + 1}`;
-    const requiredLine: Array<[keyof LineForm, string]> = [
-      ["productName", "product"],
-    ];
-    for (const [key, label] of requiredLine) {
-      if (!line[key]?.trim()) errors.push(`${prefix}: ${label} is required`);
-    }
-
-    for (const field of ['quantityPurchased', 'freeQuantity', 'purchaseRate', 'mrp', 'discountPercent', 'specialDiscountPercent', 'schemeAmount', 'cgstPercent', 'sgstPercent', 'igstPercent'] as const) {
-      if (line[field].trim() && !Number.isFinite(Number(line[field]))) errors.push(`${prefix}: ${field} must be a finite number`);
-    }
-    if (Number(line.igstPercent) > 0 && (Number(line.cgstPercent) > 0 || Number(line.sgstPercent) > 0)) errors.push(`${prefix}: use either IGST or CGST and SGST, not both`);
-    const purchased = numeric(line.quantityPurchased);
-    const free = numeric(line.freeQuantity);
-    if (!Number.isInteger(purchased) || !Number.isInteger(free)) {
-      errors.push(
-        `${prefix}: purchase and free quantities must be whole numbers`,
-      );
-    }
-    if (purchased < 0 || free < 0)
-      errors.push(`${prefix}: quantities cannot be negative`);
-    if (purchased + free <= 0) {
-      errors.push(
-        `${prefix}: purchased plus free quantity must be greater than zero`,
-      );
-    }
-    if (numeric(line.purchaseRate) < 0 || numeric(line.mrp) < 0) {
-      errors.push(`${prefix}: purchase rate and MRP cannot be negative`);
-    }
-    if (purchaseExpiryInvalid(line.expiryMonth, line.expiryYear)) {
-      errors.push(`${prefix}: expiry month/year is invalid`);
-    }
-    if (numeric(line.schemeAmount) < 0 || calculateLine(line).taxable < 0)
-      errors.push(
-        `${prefix}: scheme amount must be nonnegative and cannot exceed discounted line value`,
-      );
-    const discount = numeric(line.discountPercent);
-    const specialDiscount = numeric(line.specialDiscountPercent);
-    if (
-      discount < 0 ||
-      discount > 100 ||
-      specialDiscount < 0 ||
-      specialDiscount > 100
-    ) {
-      errors.push(`${prefix}: discount percentages must be between 0 and 100`);
-    }
-    if (discount + specialDiscount > 100) {
-      errors.push(`${prefix}: combined discounts cannot exceed 100%`);
-    }
-    for (const [field, label] of [
-      [line.cgstPercent, "CGST"],
-      [line.sgstPercent, "SGST"],
-      [line.igstPercent, "IGST"],
-    ] as Array<[string, string]>) {
-      const rate = numeric(field);
-      if (rate < 0 || rate > 100)
-        errors.push(`${prefix}: ${label} must be 0 to 100`);
-    }
-    if (line.ocrConfidence.trim()) {
-      const confidence = numeric(line.ocrConfidence);
-      if (confidence < 0 || confidence > 1) {
-        errors.push(`${prefix}: OCR confidence must be between 0 and 1`);
-      }
-    }
-  });
-
-  return errors;
-}
-
-function draftWarnings(lines: LineForm[]) {
-  return lines
-    .map((line, index) =>
-      isExpiredLine(line)
-        ? `Line ${index + 1}: expired batches can be saved for correction but cannot be reviewed or committed`
-        : undefined,
-    )
-    .filter(Boolean) as string[];
-}
-
-function buildDraftPayload(header: HeaderForm, lines: LineForm[]) {
-  const totals = calculateTotals(header, lines);
-  const payload: Record<string, unknown> = {
-    distributorName: header.distributorName.trim(),
-    distributorAddress: optionalString(header.distributorAddress),
-    distributorGstin: header.distributorGstin.trim().toUpperCase(),
-    distributorDlNo: header.distributorDlNo.trim(),
-    distributorFoodLicense: optionalString(header.distributorFoodLicense),
-    invoiceNumber: header.invoiceNumber.trim(),
-    invoiceDate: header.invoiceDate,
-    goodsReceivedDate: optionalString(header.goodsReceivedDate),
-    billType: header.billType,
-    dueDate:
-      header.billType === "CREDIT" ? optionalString(header.dueDate) : undefined,
-    eWayBillNo: optionalString(header.eWayBillNo),
-    casesTransport: optionalString(header.casesTransport),
-    lrNo: optionalString(header.lrNo),
-    salesmanName: optionalString(header.salesmanName),
-    salesmanContact: optionalString(header.salesmanContact),
-    buyerCode: optionalString(header.buyerCode),
-    doctorNameOrRegNo: header.doctorNameOrRegNo.trim(),
-    urcCode: optionalString(header.urcCode),
-    handwrittenNotes: optionalString(header.handwrittenNotes),
-    source: header.source,
-    grossAmount: totals.grossAmount,
-    tradeDiscount: money(numeric(header.tradeDiscount)),
-    specialDiscount: money(numeric(header.specialDiscount)),
-    cashDiscount: money(numeric(header.cashDiscount)),
-    damageAdjustment: money(numeric(header.damageAdjustment)),
-    visibilityAmount: money(numeric(header.visibilityAmount)),
-    creditDebitAdjustment: money(numeric(header.creditDebitAdjustment)),
-    taxableAmount: totals.taxableAmount,
-    totalCgst: totals.totalCgst,
-    totalSgst: totals.totalSgst,
-    totalIgst: totals.totalIgst,
-    totalGst: totals.totalGst,
-    tcsAmount: totals.tcsAmount,
-    rounding: totals.rounding,
-    netPayable: totals.netPayable,
-    items: lines.map((line, index) => {
-      const amounts = calculateLine(line);
-      return {
-        ocrSourceRef: line.ocrSourceRef,
-        ocrLineKey: line.ocrLineKey,
-        serialNumber: Number(line.serialNumber || index + 1),
-        recordPackOnProduct: line.recordPackOnProduct || undefined,
-        productName: line.productName.trim(),
-        manufacturer: line.manufacturer.trim(),
-        packSize: line.packSize.trim(),
-        packUnitType: line.packUnitType.trim(),
-        likelyPackUnitType: line.likelyPackUnitType || undefined,
-        hsnCode: line.hsnCode.trim(),
-        batchNumber: line.batchNumber.trim(),
-        expiryMonth: Number(line.expiryMonth),
-        expiryYear: Number(line.expiryYear),
-        quantityPurchased: money(numeric(line.quantityPurchased)),
-        freeQuantity: money(numeric(line.freeQuantity)),
-        mrp: money(numeric(line.mrp)),
-        oldMrp: line.oldMrp.trim() ? money(numeric(line.oldMrp)) : undefined,
-        discountPercent: money(numeric(line.discountPercent)),
-        specialDiscountPercent: money(numeric(line.specialDiscountPercent)),
-        schemeAmount: money(numeric(line.schemeAmount)),
-        purchaseRate: money(numeric(line.purchaseRate)),
-        taxableAmount: amounts.taxable,
-        cgstPercent: money(numeric(line.cgstPercent)),
-        sgstPercent: money(numeric(line.sgstPercent)),
-        igstPercent: money(numeric(line.igstPercent)),
-        gstAmount: amounts.gst,
-        lineTotal: amounts.total,
-        ocrConfidence: line.ocrConfidence.trim()
-          ? numeric(line.ocrConfidence)
-          : undefined,
-        ocrFlags: splitFlags(line.ocrFlags) || [],
-      };
-    }),
-  };
-
-  Object.keys(payload).forEach((key) => {
-    if (payload[key] === undefined) delete payload[key];
-  });
-
-  return payload;
-}
-
-function lineFromExtracted(
-  item: ExtractedPurchaseLine,
-  index: number,
-): LineForm {
-  const base = emptyLine(index + 1);
-  return {
-    ...base,
-    ocrSourceRef: item.ocrSourceRef,
-    ocrLineKey: item.ocrLineKey,
-    learnedCorrections: serializeLearnedCorrections(parseLearnedCorrections(item.learnedCorrections)),
-    productKind: item.productKind,
-    serialNumber: formString(item.serialNumber, String(index + 1)),
-    productName: formString(item.productName),
-    manufacturer: formString(item.manufacturer),
-    packSize: formString(item.packSize),
-    packUnitType: formString(item.packUnitType),
-    likelyPackUnitType: item.likelyPackUnitType || undefined,
-    hsnCode: formString(item.hsnCode),
-    batchNumber: formString(item.batchNumber),
-    expiryMonth: formString(item.expiryMonth),
-    expiryYear: formString(item.expiryYear),
-    quantityPurchased: formString(
-      item.quantityPurchased,
-      base.quantityPurchased,
-    ),
-    freeQuantity: formString(item.freeQuantity, base.freeQuantity),
-    mrp: formString(item.mrp, base.mrp),
-    oldMrp: formString(item.oldMrp),
-    discountPercent: formString(item.discountPercent, base.discountPercent),
-    schemeAmount: formString(item.schemeAmount, "0"),
-    specialDiscountPercent: formString(
-      item.specialDiscountPercent,
-      base.specialDiscountPercent,
-    ),
-    purchaseRate: formString(item.purchaseRate, base.purchaseRate),
-    cgstPercent: formString(item.cgstPercent, base.cgstPercent),
-    sgstPercent: formString(item.sgstPercent, base.sgstPercent),
-    igstPercent: formString(item.igstPercent, base.igstPercent),
-    ocrConfidence: formString(item.ocrConfidence),
-    ocrFlags: purchaseBlockingIssues(item.ocrFlags || []).join(", "),
-  };
+function lineFromExtracted(item: ExtractedPurchaseLine, index: number): LineForm {
+  return readLine(item, index, emptyLine(index + 1));
 }
 
 function masterActionLabel(action: MasterStatus["action"]) {
@@ -2459,15 +1966,8 @@ function PurchaseInvoiceEditor({
       checks[line.localId] = review.checked;
       return { ...line, ocrFlags: review.flags.join(', ') };
     });
-    const errors = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts), ...draftWarnings(lines), ...missingStockFields];
-    const calculated = buildDraftPayload(header, lines) as Record<string, any>;
-    const compare = (printed: Record<string, unknown> | null, values: Record<string, any>, fields: Record<string, string>, prefix: string) => {
-      for (const [key, label] of Object.entries(fields)) {
-        if (printed?.[key] != null && printed[key] !== '' && Math.abs(Number(printed[key]) - Number(values[key])) > 1) errors.push(`${prefix}${label} differs from the calculated amount. Correct the printed value or line entries against the original.`);
-      }
-    };
-    compare(originalAmounts, calculated, reportedHeaderAmounts, 'Printed ');
-    if (Array.isArray(originalAmounts?.items)) originalAmounts.items.forEach((item, index) => { if (calculated.items[index]) compare(item, calculated.items[index], reportedLineAmounts, `Line ${index + 1} printed `); });
+    const errors = [...validateDraft(header, lines), ...printedAmountErrors(printedFromReported(originalAmounts, lines), lines), ...draftWarnings(lines), ...missingStockFields];
+    errors.push(...amountDiffs(header, lines, printedFromReported(originalAmounts, lines)).map(amountDiffMessage));
     if (!errors.length) {
       const confirmTotals = (flags: string[], values: Record<string, string>, scope: string, index?: number) => flags.filter(flag => {
         const issue = purchaseReviewIssue(flag, index);
@@ -2496,7 +1996,7 @@ function PurchaseInvoiceEditor({
     setError(null);
     const errors = [
       ...validateDraft(confirmed?.header || header, confirmed?.lines || lines),
-      ...reportedAmountErrors(confirmed ? confirmed.amounts : originalAmounts),
+      ...printedAmountErrors(printedFromReported(confirmed ? confirmed.amounts : originalAmounts, confirmed?.lines || lines), confirmed?.lines || lines),
     ];
     setValidationErrors(errors);
     if (errors.length > 0) {
@@ -2509,9 +2009,10 @@ function PurchaseInvoiceEditor({
     setSaving(true);
     try {
       const payload = {
-        ...preserveInvoiceTotals(
+        ...preservePrintedTotals(
           buildDraftPayload(confirmed?.header || header, confirmed?.lines || linesWithPendingChecks),
-          confirmed ? confirmed.amounts : originalAmounts,
+          printedFromReported(confirmed ? confirmed.amounts : originalAmounts, confirmed?.lines || linesWithPendingChecks),
+          confirmed?.lines || linesWithPendingChecks,
         ),
         expectedUpdatedAt: editingId
           ? draftServerRevision || undefined
@@ -3340,38 +2841,10 @@ function PurchaseInvoiceEditor({
         )
       : []),
   ]);
-  const missingStockFields = editingChecks
-    ? [
-        ...(!header.distributorDlNo.trim()
-          ? ["distributorDlNo is required before review"]
-          : []),
-        ...(!header.goodsReceivedDate
-          ? ["goodsReceivedDate is required before review"]
-          : []),
-        ...(header.billType === "CREDIT" && !header.dueDate
-          ? ["dueDate is required before review"]
-          : []),
-        ...lines.flatMap((line, index) =>
-          (
-            [
-              "productName",
-              "packSize",
-              "packUnitType",
-              "hsnCode",
-              "batchNumber",
-            ] as const
-          )
-            .filter((field) => field === "packUnitType" ? !stockUnitFor(line.packUnitType) : !line[field].trim())
-            .map(
-              (field) =>
-                `Line ${index + 1}: ${field} is required before review`,
-            ),
-        ),
-      ]
-    : [];
+  const missingStockFields = editingChecks ? missingStockFieldIssues(header, lines).map(issue => issue.message) : [];
   // View-only: the saved issues stay as saved; the server re-checks every save.
   const savedTotalsResolved = editingChecks && activeIssues.length > 0
-    ? resolvedServerIssues(activeIssues, preserveInvoiceTotals(buildDraftPayload(header, lines), originalAmounts))
+    ? resolvedServerIssues(activeIssues, preservePrintedTotals(buildDraftPayload(header, lines), printedFromReported(originalAmounts, lines), lines))
     : new Set<string>();
   const currentIssues = activeIssues.filter(issue => !savedTotalsResolved.has(issue));
   const flaggedFields = new Set([
@@ -3447,7 +2920,7 @@ function PurchaseInvoiceEditor({
   const totalsStatus = totalsFlagged ? { tone: Object.entries(fieldTones).some(([id, tone]) => tone === "error" && TOTALS_FIELD_ID.test(id)) ? "error" as const : "warning" as const, label: "Amounts need checking" } : totalsComparison;
   const reviewIsPopulated = !showIntakeHome && (hasDraftContent || manualEntry);
   const totalsNeedReview = reviewIsPopulated &&
-    (!totalsComparison.withinTolerance || totalsFlagged || reportedAmountErrors(originalAmounts).length > 0);
+    (!totalsComparison.withinTolerance || totalsFlagged || printedAmountErrors(printedFromReported(originalAmounts, lines), lines).length > 0);
   const lineNeedsYou = (line: LineForm, index: number) =>
     !line.productName.trim() || flagGroupsLeft(currentLineFlags[index], line.localId, index) > 0 ||
     readLearnedCorrections(line.learnedCorrections).some(correction => !covered.learned.has(`${line.localId}:${correction.field}`)) ||
@@ -3788,7 +3261,7 @@ function PurchaseInvoiceEditor({
     </section>
   );
 
-  const invalidReviewValues = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts), ...draftWarnings(lines), ...missingStockFields];
+  const invalidReviewValues = [...validateDraft(header, lines), ...printedAmountErrors(printedFromReported(originalAmounts, lines), lines), ...draftWarnings(lines), ...missingStockFields];
   const hardOcrFlags = [
     ...confirmPurchaseChecks(currentHeaderFlags, reviewHeader, checkedOcr.header).flags,
     ...lines.flatMap((line, index) => confirmPurchaseChecks(currentLineFlags[index], line, checkedOcr[line.localId], index).flags),
@@ -3951,7 +3424,7 @@ function PurchaseInvoiceEditor({
         <div className="flex basis-full flex-wrap items-center gap-2 empty:hidden max-sm:order-4 max-sm:gap-x-3 sm:contents">
           {!stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice) && (
             <Button variant="outline" className="max-sm:py-1" disabled={editsLocked || draftWriteBlocked} onClick={() => {
-              const errors = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts)];
+              const errors = [...validateDraft(header, lines), ...printedAmountErrors(printedFromReported(originalAmounts, lines), lines)];
               setValidationErrors(errors);
               return errors.length ? saveIncompleteDraft() : saveDraft();
             }}>Save draft</Button>

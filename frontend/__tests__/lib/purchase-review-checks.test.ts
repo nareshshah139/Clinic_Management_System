@@ -1,0 +1,224 @@
+import {
+  REVIEW_POLICY, canVerify, cellView, isBillWide, nextStep, offeredChoices, openChecks, pendingFlags, rowStatus, submission, totalsView, type ReviewContext,
+} from '@/lib/purchase-review/checks';
+import { lineAmountDiffs } from '@/lib/purchase-review/calc';
+import type { ReviewState } from '@/lib/purchase-review/model';
+import type { SuggestedFix } from '@/lib/purchase-suggested-fixes';
+import { FAILS_CHECK, GSTIN, act, header, line, loaded, verify } from './purchase-review.fixture';
+
+const allVerified = (state: ReviewState) => act(state, verify('header'), ...state.lines.map(entry => verify(entry.localId)));
+const kinds = (state: ReviewState, row: string, ctx?: ReviewContext) => openChecks(state, row, ctx).map(check => [check.kind, check.cell && `${check.cell.row}.${check.cell.field}`]);
+const typed = { verifyTypedRows: false };
+const asTyped = (state: ReviewState) => ({ ...state, header: { ...state.header, source: 'MANUAL' as const } });
+
+describe('review checks: what blocks Verify', () => {
+  it('blocks nothing on a clean bill, so every row can be verified', () => {
+    const state = loaded();
+    expect(['header', 'a', 'b'].map(row => openChecks(state, row))).toEqual([[], [], []]);
+    expect(canVerify(state, 'a')).toBe(true);
+  });
+
+  it('names an invalid value and its cell', () => {
+    const state = act(loaded(), { type: 'edit', ref: { row: 'a', field: 'freeQuantity' }, value: '1.5' });
+    expect(kinds(state, 'a')).toEqual([['invalid', 'a.freeQuantity']]);
+    expect(canVerify(state, 'a')).toBe(false);
+    expect(kinds(act(loaded(), { type: 'edit', ref: { row: 'a', field: 'expiry' }, value: '13/2028' }), 'a')).toEqual([['invalid', 'a.expiry']]);
+  });
+
+  it('blocks on an upload or unknown flag but lets Verify settle a known, valid field flag', () => {
+    const state = loaded({ lines: [line('a', { ocrFlags: 'uncertain_batchNumber, page_missing_upload_required' })], reported: null });
+    const checks = openChecks(state, 'a');
+    expect(checks.map(check => check.kind)).toEqual(['flag']);
+    expect(checks[0].issue).toBeDefined();
+    expect(openChecks(loaded({ lines: [line('a', { ocrFlags: 'uncertain_batchNumber' })], reported: null }), 'a')).toEqual([]);
+  });
+
+  it('blocks on a flagged field that is empty, and points at its cell', () => {
+    const state = loaded({ lines: [line('a', { ocrFlags: 'missing_packUnitType', packUnitType: '' })], reported: null });
+    expect(kinds(state, 'a')).toEqual([['flag', 'a.packUnitType']]);
+  });
+
+  it('blocks a line whose product is not exact-ready', () => {
+    expect(kinds(act(loaded(), { type: 'productResolved', id: 'a', resolution: { state: 'missing' } }), 'a')).toEqual([['product', 'a.productName']]);
+  });
+
+  it('blocks a printed line amount more than Rs 1 from its calculated amount, and not one within Rs 1', () => {
+    expect(kinds(act(loaded(), { type: 'edit', ref: { row: 'a', field: 'lineTotal' }, value: '1121' }), 'a')).toEqual([]);
+    const off = act(loaded(), { type: 'edit', ref: { row: 'a', field: 'lineTotal' }, value: '1122' });
+    expect(kinds(off, 'a')).toEqual([['amount', 'a.lineTotal']]);
+    expect(openChecks(off, 'a')[0].message).toBe('Printed Line total 1122.00 differs from the calculated 1120.00');
+  });
+
+  it('blocks the header on a GSTIN that fails its check digit, and on a supplier not saved yet', () => {
+    expect(kinds(loaded({ header: header({ distributorGstin: FAILS_CHECK }) }), 'header')).toEqual([['gstin', 'header.distributorGstin']]);
+    const suppliers = [{ id: 's1', name: 'Other Traders', gstNumber: '36ZZZZZ9999Z1Z1' }];
+    expect(kinds(loaded(), 'header', { suppliers })).toEqual([['supplier', 'header.distributorName']]);
+    expect(kinds(loaded(), 'header', { suppliers: [...suppliers, { id: 's2', name: 'Synthetic Traders Pvt Ltd', gstNumber: GSTIN }] })).toEqual([]);
+    expect(kinds(loaded(), 'header', { suppliers: null })).toEqual([]);
+  });
+
+  it('ignores a saved server issue the current values already satisfy', () => {
+    const stale = { serverIssues: ['Line 1: packUnitType must be a stock unit: Strip, Bottle, Tube'] };
+    expect(kinds(loaded(), 'a', stale)).toEqual([]);
+    expect(kinds(act(loaded(), { type: 'edit', ref: { row: 'a', field: 'packUnitType' }, value: 'Jar' }), 'a', stale)).toContainEqual(['server', 'a.packUnitType']);
+  });
+});
+
+describe('review checks: row status and the typed-bill policy', () => {
+  it('keeps a row with an open check red even when its evidence says verified', () => {
+    const state = act(loaded(), verify('a'), { type: 'productResolved', id: 'a', resolution: { state: 'ambiguous' } });
+    expect(rowStatus(state, 'a')).toBe('open');
+  });
+
+  it('needs Verify on every row of a scanned bill under either policy', () => {
+    for (const policy of [REVIEW_POLICY, typed]) expect(rowStatus(loaded(), 'a', { policy })).toBe('open');
+  });
+
+  it('needs Verify on every row of a typed bill by default, and on none when the policy says so', () => {
+    expect(REVIEW_POLICY.verifyTypedRows).toBe(true);
+    expect(rowStatus(asTyped(loaded()), 'a')).toBe('open');
+    expect(rowStatus(asTyped(loaded()), 'a', { policy: typed })).toBe('entered');
+    const broken = act(asTyped(loaded()), { type: 'edit', ref: { row: 'a', field: 'purchaseRate' }, value: '-1' });
+    expect(rowStatus(broken, 'a', { policy: typed })).toBe('open');
+  });
+});
+
+describe('review checks: totals', () => {
+  it('agrees when every printed total and line amount is within Rs 1, and shows the difference as information', () => {
+    const view = totalsView(act(loaded(), { type: 'edit', ref: { row: 'totals', field: 'netPayable' }, value: '2240.6' }));
+    expect(view.agree).toBe(true);
+    expect(view.comparisons.find(entry => entry.key === 'netPayable')).toMatchObject({ state: 'within', difference: -0.6, place: 'row' });
+  });
+
+  it('leaves a total the bill does not print unknown, never a difference', () => {
+    const view = totalsView(act(loaded(), { type: 'edit', ref: { row: 'totals', field: 'grossAmount' }, value: '' }));
+    expect(view.comparisons.find(entry => entry.key === 'grossAmount')).toMatchObject({ state: 'unknown', printed: null, difference: null });
+    expect(view.agree).toBe(true);
+  });
+
+  it('disagrees on a total more than Rs 1 off, or on any line more than Rs 1 off, and lists that line with both amounts', () => {
+    expect(totalsView(act(loaded(), { type: 'edit', ref: { row: 'totals', field: 'netPayable' }, value: '2250' })).agree).toBe(false);
+    const view = totalsView(act(loaded(), { type: 'edit', ref: { row: 'b', field: 'taxableAmount' }, value: '990' }));
+    expect(view.agree).toBe(false);
+    expect(view.lineDiffs).toEqual([{ scope: 'line', localId: 'b', position: 1, key: 'taxableAmount', printed: 990, calculated: 1000 }]);
+    expect(view.comparisons.every(entry => ['match', 'unknown'].includes(entry.state))).toBe(true);
+  });
+
+  it('makes totals agree after a bill-wide GST pick without verifying any row', () => {
+    const untaxed = loaded({
+      lines: [line('a', { cgstPercent: '0', sgstPercent: '0' }), line('b', { cgstPercent: '0', sgstPercent: '0' })],
+      reported: { taxableAmount: 2000, totalGst: 360, netPayable: 2360, items: [{ lineTotal: 1180 }, { lineTotal: 1180 }] },
+    });
+    expect(totalsView(untaxed).agree).toBe(false);
+    const fix: SuggestedFix = { id: 'lines:gst-rate', where: 'Lines 1–2', what: 'GST rate', notes: [], choices: [{ source: 'same state', text: 'CGST 9% + SGST 9%', patch: { target: 'lines', values: { a: { cgstPercent: '9', sgstPercent: '9' }, b: { cgstPercent: '9', sgstPercent: '9' } } } }] };
+    const picked = act(untaxed, { type: 'pickBillWide', fix, choice: 0 });
+    expect(totalsView(picked).agree).toBe(true);
+    expect(['header', 'a', 'b'].map(row => rowStatus(picked, row))).toEqual(['open', 'open', 'open']);
+  });
+
+  it('uses the same line comparison the final gate uses', () => {
+    const state = act(loaded(), { type: 'edit', ref: { row: 'a', field: 'gstAmount' }, value: '100' });
+    expect(totalsView(state).lineDiffs).toEqual(lineAmountDiffs(state.lines, state.printed));
+    expect(submission(allVerified(state)).errors).toContain('Line 1 printed GST differs from the calculated amount. Correct the printed value or line entries against the original.');
+  });
+});
+
+describe('review checks: the next step', () => {
+  it('walks red rows in order, naming how many are left, then totals, then the final action', () => {
+    const state = loaded();
+    expect(nextStep(state)).toMatchObject({ kind: 'next-row', row: 'header', left: 3, label: 'Next to verify · 3 left', cell: { row: 'header', field: 'distributorName' } });
+    expect(nextStep(state, {}, 'header')).toMatchObject({ row: 'a' });
+    expect(nextStep(state, {}, 'b')).toMatchObject({ row: 'header' });
+    const off = act(allVerified(loaded()), { type: 'edit', ref: { row: 'totals', field: 'netPayable' }, value: '2300' });
+    expect(nextStep(off)).toEqual({ kind: 'check-totals', label: 'Check totals' });
+    expect(nextStep(allVerified(loaded()))).toEqual({ kind: 'final' });
+  });
+
+  it('lands on the first cell with an open check', () => {
+    const state = act(loaded(), { type: 'edit', ref: { row: 'a', field: 'batchNumber' }, value: '' });
+    expect(nextStep(state, {}, 'header')).toMatchObject({ row: 'a', cell: { row: 'a', field: 'batchNumber' } });
+  });
+
+  it('skips typed rows only when the policy lets them through', () => {
+    const state = asTyped(loaded());
+    expect(nextStep(state)).toMatchObject({ kind: 'next-row', left: 3 });
+    expect(nextStep(state, { policy: typed })).toEqual({ kind: 'final' });
+  });
+});
+
+describe('review checks: pending flags and submission', () => {
+  const flagged = () => loaded({
+    headerFlags: ['uncertain_invoiceNumber'],
+    lines: [line('a', { ocrFlags: 'uncertain_batchNumber' }), line('b', { serialNumber: '2', ocrFlags: 'uncertain_taxableAmount' })],
+  });
+
+  it('keeps every flag pending until its row is verified, and never erases the flags as read', () => {
+    const state = flagged();
+    expect(pendingFlags(state)).toEqual({ header: ['uncertain_invoiceNumber'], lines: { a: ['uncertain_batchNumber'], b: ['uncertain_taxableAmount'] } });
+    const verified = act(state, verify('a'));
+    expect(pendingFlags(verified).lines.a).toEqual([]);
+    expect(verified.flags.lines.a).toEqual(['uncertain_batchNumber']);
+    const edited = act(verified, { type: 'edit', ref: { row: 'a', field: 'batchNumber' }, value: 'TB-q' });
+    expect(pendingFlags(edited).lines.a).toEqual(['uncertain_batchNumber']);
+  });
+
+  it('settles a totals reread on a verified row only while totals agree', () => {
+    const verified = allVerified(flagged());
+    expect(pendingFlags(verified).lines.b).toEqual([]);
+    expect(pendingFlags(act(verified, { type: 'edit', ref: { row: 'totals', field: 'netPayable' }, value: '2300' })).lines.b).toEqual(['uncertain_taxableAmount']);
+  });
+
+  it('yields no submission while a row is not verified at its current values', () => {
+    const result = submission(act(flagged(), verify('header'), verify('a')));
+    expect(result.draft).toBeNull();
+    expect(result.errors).toEqual(['1 row to verify']);
+  });
+
+  it('captures current values, every verification and the printed amounts together', () => {
+    const state = allVerified(flagged());
+    const result = submission(state);
+    expect(result.errors).toEqual([]);
+    expect(result.draft).toMatchObject({ headerFlags: [], printed: state.printed, evidence: state.evidence });
+    expect(result.draft!.lines.map(entry => entry.ocrFlags)).toEqual(['', '']);
+  });
+
+  it('lets a typed bill through without Verify only under the relaxed policy, confirming its known flags', () => {
+    const state = asTyped(flagged());
+    expect(submission(state).errors).toEqual(['3 rows to verify']);
+    expect(submission(state, { policy: typed })).toMatchObject({ errors: [], draft: { headerFlags: [] } });
+  });
+
+  it('keeps an upload check pending and blocks the submission', () => {
+    const state = allVerified(loaded({ lines: [line('a', { ocrFlags: 'page_missing_upload_required' })], reported: null }));
+    expect(submission(state).draft).toBeNull();
+    expect(pendingFlags(state).lines.a).toEqual(['page_missing_upload_required']);
+  });
+});
+
+describe('review checks: cells and fixes', () => {
+  const batchFix: SuggestedFix = {
+    id: 'a:batchNumber', where: 'Line 1', what: 'Batch', notes: [], check: { scope: 'a', field: 'batchNumber' },
+    choices: [{ source: 'bill', text: 'TB-a', patch: null }, { source: 'second read', text: 'TB-a2', patch: { target: 'line', localId: 'a', values: { batchNumber: 'TB-a2' } } }],
+  };
+  const gstFix: SuggestedFix = { id: 'lines:gst-rate', where: 'Lines 1–2', what: 'GST rate', notes: [], choices: [{ source: 'other state', text: 'IGST 12%', patch: { target: 'lines', values: { a: { cgstPercent: '0', sgstPercent: '0', igstPercent: '12' }, b: { cgstPercent: '0', sgstPercent: '0', igstPercent: '12' } } } }] };
+
+  it('marks a flagged cell hot with its reason until the row is verified', () => {
+    const state = loaded({ lines: [line('a', { ocrFlags: 'uncertain_batchNumber' })], reported: null });
+    expect(cellView(state, { row: 'a', field: 'batchNumber' })).toMatchObject({ hot: true, why: expect.stringContaining('batch') });
+    expect(cellView(act(state, verify('a')), { row: 'a', field: 'batchNumber' }).hot).toBe(false);
+  });
+
+  it('offers a one-row fix in its cell, and a fix across lines only above the table', () => {
+    const ctx = { fixes: [batchFix, gstFix] };
+    expect(cellView(loaded(), { row: 'a', field: 'batchNumber' }, ctx).fixes).toEqual([batchFix]);
+    expect(cellView(loaded(), { row: 'a', field: 'gst' }, ctx).fixes).toEqual([]);
+    expect([isBillWide(loaded(), batchFix), isBillWide(loaded(), gstFix)]).toEqual([false, true]);
+  });
+
+  it('stops offering a choice once the cell already shows its value, so typing it removes the suggestion', () => {
+    expect(offeredChoices(loaded(), batchFix)).toEqual([1]);
+    const typedIn = act(loaded(), { type: 'edit', ref: { row: 'a', field: 'batchNumber' }, value: 'TB-a2' });
+    expect(offeredChoices(typedIn, batchFix)).toEqual([]);
+    expect(cellView(typedIn, { row: 'a', field: 'batchNumber' }, { fixes: [batchFix] }).fixes).toEqual([]);
+  });
+});

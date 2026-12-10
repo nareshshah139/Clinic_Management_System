@@ -1,0 +1,387 @@
+import { resolvedServerIssues } from '../purchase-current-issues';
+import { gstinFormatOk, gstinOf, gstinValid } from '../gstin';
+import { purchaseReviewIssue, type PurchaseReviewIssue } from '../purchase-invoice-review';
+import type { HeaderForm, LineForm } from '../purchase-invoice-types';
+import { learnedFormKey, readLearnedCorrections, type LearnedCorrection } from '../purchase-learning';
+import type { SavedSupplier, SuggestedFix } from '../purchase-suggested-fixes';
+import { stockUnitFor } from '../stock-unit';
+import {
+  amountDiffMessage, amountDiffs, buildDraftPayload, calculateTotals, draftIssues, draftWarnings, lineAmountDiffs, missingStockFields,
+  preserveInvoiceTotals, printedNumber, purchaseExpiryInvalid, reportedAmountErrors, reportedHeaderAmounts, reportedLineAmounts,
+  type AmountDiff, type DraftIssue, type ReportedAmountKey,
+} from './calc';
+import {
+  EMPTY_PRINTED_LINE, HEADER_CELLS, LINE_CELLS, cellForField, readCell, reviewReducer, rowVerified,
+  type CellRef, type LocalId, type Printed, type PrintedLineKey, type ReviewState, type RowEvidence, type RowId,
+} from './model';
+
+/**
+ * @cc [owner:nareshshah139,label:validation] checked-field-eligibility
+ * Missing flagged fields, malformed GSTIN, incomplete credit terms, invalid expiry and invalid
+ * stock quantities or prices MUST remain unconfirmable even after a correction event.
+ */
+export function purchaseCheckInvalid(issue: PurchaseReviewIssue, values: Record<string, string>) {
+  const value = issue.field ? values[issue.field]?.trim() : undefined;
+  return !!issue.requiresUpload || (!!issue.field && issue.field !== 'manufacturer' && !value)
+    || (issue.field === 'expiryMonth' && purchaseExpiryInvalid(values.expiryMonth, values.expiryYear))
+    || (issue.field === 'packUnitType' && !stockUnitFor(value))
+    || (issue.field === 'distributorGstin' && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(value || ''))
+    || (issue.field === 'billType' && values.billType === 'CREDIT' && !values.dueDate)
+    || (!!issue.field && ['quantityPurchased', 'freeQuantity', 'purchaseRate', 'mrp', 'netPayable'].includes(issue.field) && (!Number.isFinite(Number(value)) || Number(value) < 0))
+    || (!!issue.field && ['quantityPurchased', 'freeQuantity'].includes(issue.field) && !Number.isInteger(Number(value)));
+}
+
+/** Owner question Q2: whether each row of a typed (manual) bill needs Verify. Flip `verifyTypedRows` to change it. */
+export type ReviewPolicy = { verifyTypedRows: boolean };
+export const REVIEW_POLICY: ReviewPolicy = { verifyTypedRows: true };
+
+export type ReviewContext = {
+  policy?: ReviewPolicy;
+  /** Saved suppliers, or null while they are not loaded or not readable. */
+  suppliers?: readonly SavedSupplier[] | null;
+  fixes?: readonly SuggestedFix[];
+  serverIssues?: readonly string[];
+};
+
+export type OpenCheck = {
+  kind: 'invalid' | 'flag' | 'product' | 'amount' | 'gstin' | 'supplier' | 'server';
+  cell: CellRef | null;
+  message: string;
+  issue?: PurchaseReviewIssue;
+};
+
+const REREAD = /^(?:(?:AUTO|OCR):\s*)*(?:uncertain|independent_read_disagrees)[_-]/i;
+type FlagKind = 'confirmable' | 'totals' | 'blocking';
+
+function flagKind(flag: string, values: Record<string, string>, lineIndex?: number): FlagKind {
+  const issue = purchaseReviewIssue(flag, lineIndex);
+  if (!issue.field && issue.category === 'totals' && REREAD.test(flag)) return 'totals';
+  const known = issue.field || issue.category === 'manual' || /independent_read_disagrees_row_count/i.test(flag);
+  return known && !issue.requiresUpload && !purchaseCheckInvalid(issue, values) ? 'confirmable' : 'blocking';
+}
+
+const position = (state: ReviewState, row: LocalId) => state.lines.findIndex(line => line.localId === row);
+
+function flagValues(state: ReviewState, row: RowId): Record<string, string> {
+  if (row === 'header') return { ...state.header, netPayable: state.printed.header.netPayable ?? '' } as Record<string, string>;
+  return { ...(state.lines.find(line => line.localId === row) as Record<string, string> | undefined) };
+}
+
+const savedPayload = (state: ReviewState) => preserveInvoiceTotals(buildDraftPayload(state.header, state.lines), state.printed, state.lines);
+
+function currentServerIssues(state: ReviewState, ctx: ReviewContext) {
+  const issues = ctx.serverIssues ?? [];
+  if (!issues.length) return [];
+  const resolved = resolvedServerIssues(issues, savedPayload(state));
+  return issues.filter(raw => !resolved.has(raw)).map(raw => purchaseReviewIssue(raw));
+}
+
+const issueOn = (issue: DraftIssue, row: RowId, index: number) => row === 'header' ? issue.scope === 'header' : issue.scope === index;
+
+function savedSupplier(header: HeaderForm, suppliers: readonly SavedSupplier[]) {
+  const gstin = gstinOf(header.distributorGstin);
+  const name = header.distributorName.trim().toUpperCase();
+  return suppliers.some(supplier => gstin ? gstinOf(supplier.gstNumber) === gstin : supplier.name.trim().toUpperCase() === name);
+}
+
+const PRODUCT_CHECK: Record<string, string> = {
+  missing: 'Not in inventory', ambiguous: 'More than one saved product could be this one',
+  incomplete: 'The saved product is missing details', unchecked: 'The product has not been checked against inventory yet',
+};
+
+/**
+ * @cc [owner:nareshshah139,label:product] review-row-open-checks
+ * Verify MUST be blocked while the row has an invalid value, an upload, catalogue, historical or unknown check, a
+ * product that is not exact-ready, a printed line amount more than Rs 1 from its calculated amount, a GSTIN that fails
+ * its check digit, or an unsaved supplier. Each check MUST name its cause and its cell.
+ */
+export function openChecks(state: ReviewState, row: RowId, ctx: ReviewContext = {}): OpenCheck[] {
+  const index = row === 'header' ? -1 : position(state, row);
+  if (row !== 'header' && index < 0) return [];
+  const checks: OpenCheck[] = [];
+  const add = (check: OpenCheck) => {
+    if (!checks.some(entry => entry.message === check.message)) checks.push(check);
+  };
+  const cellOf = (field?: string) => field ? cellForField(row, field) : null;
+
+  for (const issue of draftIssues(state.header, state.lines)) if (issueOn(issue, row, index)) add({ kind: 'invalid', cell: cellOf(issue.field), message: issue.message });
+  const values = flagValues(state, row);
+  const flags = row === 'header' ? state.flags.header : state.flags.lines[row] ?? [];
+  const flagged = new Set<string>();
+  for (const flag of flags) {
+    const issue = purchaseReviewIssue(flag, row === 'header' ? undefined : index);
+    if (issue.field) flagged.add(issue.field);
+    if (flagKind(flag, values, row === 'header' ? undefined : index) === 'blocking') add({ kind: 'flag', cell: cellOf(issue.field), message: issue.message, issue });
+  }
+  for (const issue of missingStockFields(state.header, state.lines)) {
+    if (issueOn(issue, row, index) && !flagged.has(issue.field ?? '')) add({ kind: 'invalid', cell: cellOf(issue.field), message: issue.message });
+  }
+
+  if (row === 'header') {
+    const gstin = gstinOf(state.header.distributorGstin);
+    if (gstinFormatOk(gstin) && !gstinValid(gstin)) add({ kind: 'gstin', cell: { row, field: 'distributorGstin' }, message: `GSTIN ${gstin} fails its check digit` });
+    if (ctx.suppliers && state.header.distributorName.trim() && !savedSupplier(state.header, ctx.suppliers)) {
+      add({ kind: 'supplier', cell: { row, field: 'distributorName' }, message: 'The supplier is not saved yet' });
+    }
+  } else {
+    const resolution = state.products[row];
+    if (resolution?.state !== 'ready') add({ kind: 'product', cell: { row, field: 'productName' }, message: PRODUCT_CHECK[resolution?.state ?? 'unchecked'] });
+    const printed = state.printed.lines[row] ?? EMPTY_PRINTED_LINE;
+    for (const key of Object.keys(reportedLineAmounts) as PrintedLineKey[]) {
+      const value = printed[key];
+      if (value !== null && (printedNumber(value) === undefined || Number(value) < 0)) {
+        add({ kind: 'invalid', cell: { row, field: key }, message: `Line ${index + 1} reported ${reportedLineAmounts[key]}: enter a non-negative amount from the invoice.` });
+      }
+    }
+    for (const diff of lineAmountDiffs(state.lines, state.printed)) {
+      if (diff.localId === row) add({ kind: 'amount', cell: { row, field: diff.key }, message: `Printed ${reportedLineAmounts[diff.key]} ${diff.printed.toFixed(2)} differs from the calculated ${diff.calculated.toFixed(2)}` });
+    }
+  }
+
+  for (const issue of currentServerIssues(state, ctx)) {
+    const onRow = row === 'header' ? issue.lineIndex === undefined : issue.lineIndex === index;
+    if (!onRow || (issue.field && !purchaseCheckInvalid(issue, values))) continue;
+    add({ kind: 'server', cell: cellOf(issue.field), message: issue.message, issue });
+  }
+  return checks;
+}
+
+export function requiresVerification(state: Pick<ReviewState, 'header'>, policy: ReviewPolicy = REVIEW_POLICY) {
+  return state.header.source !== 'MANUAL' || policy.verifyTypedRows;
+}
+
+/** `entered`: a typed row the policy lets through without Verify. */
+export type RowStatus = 'verified' | 'entered' | 'open';
+
+/**
+ * @cc [owner:nareshshah139,label:product] review-row-status
+ * A row MUST count as verified only when the reviewer verified it at its current values and it has no open check. A row
+ * with an open check MUST stay open whatever its evidence says. Rows of scanned or imported bills MUST need Verify; rows
+ * of a typed bill MUST need it exactly when the review policy says so.
+ */
+export function rowStatus(state: ReviewState, row: RowId, ctx: ReviewContext = {}): RowStatus {
+  if (openChecks(state, row, ctx).length) return 'open';
+  if (rowVerified(state, row)) return 'verified';
+  return requiresVerification(state, ctx.policy) ? 'open' : 'entered';
+}
+
+export const canVerify = (state: ReviewState, row: RowId, ctx: ReviewContext = {}) => !!state.evidence[row] && !openChecks(state, row, ctx).length;
+
+export const reviewRows = (state: Pick<ReviewState, 'lines'>): RowId[] => ['header', ...state.lines.map(line => line.localId)];
+
+function rowOf(ref: CellRef): RowId | null {
+  return ref.row === 'totals' ? null : ref.row;
+}
+
+/** Every cell a fix's choices would change, or the flagged cell it settles. */
+export function fixCells(state: ReviewState, fix: SuggestedFix): CellRef[] {
+  const cells: CellRef[] = [];
+  const add = (cell: CellRef | null) => {
+    if (cell && !cells.some(entry => entry.row === cell.row && entry.field === cell.field)) cells.push(cell);
+  };
+  for (const { patch } of fix.choices) {
+    if (!patch) continue;
+    switch (patch.target) {
+      case 'header': Object.keys(patch.values).forEach(key => add(cellForField('header', key))); break;
+      case 'line': Object.keys(patch.values).forEach(key => add(cellForField(patch.localId, key))); break;
+      case 'lines':
+        for (const [id, values] of Object.entries(patch.values)) Object.keys(values).forEach(key => add(cellForField(id, key)));
+        for (const [id, keys] of Object.entries(patch.reported?.lines ?? {})) Object.keys(keys).forEach(key => add(cellForField(id, key)));
+        break;
+      case 'amounts': Object.keys(patch.values).forEach(key => add({ row: 'totals', field: key as ReportedAmountKey })); break;
+      case 'product': { const id = state.lines[patch.lineIndex]?.localId; if (id) add({ row: id, field: 'productName' }); break; }
+      case 'new-supplier': add({ row: 'header', field: 'distributorName' }); break;
+      case 'undo-learning': add(cellForField(patch.scope, learnedFormKey(patch.correction.field))); break;
+    }
+  }
+  if (fix.check) add(cellForField(fix.check.scope, fix.check.field));
+  for (const key of fix.covers ?? []) {
+    const split = key.lastIndexOf(':');
+    add(cellForField(key.slice(0, split), key.slice(split + 1)));
+  }
+  return cells;
+}
+
+export function isBillWide(state: ReviewState, fix: SuggestedFix) {
+  return new Set(fixCells(state, fix).map(rowOf).filter(row => row !== null && row !== 'header')).size > 1;
+}
+
+/** Choices that would change something. A choice equal to what the cells already show is not offered. */
+export function offeredChoices(state: ReviewState, fix: SuggestedFix): number[] {
+  return fix.choices.flatMap((choice, index) => {
+    if (!choice.patch) return [];
+    if (choice.patch.target === 'product' || choice.patch.target === 'new-supplier') return [index];
+    const after = reviewReducer(state, { type: 'applyChoice', fix, choice: index });
+    return fixCells(state, fix).some(cell => readCell(after, cell) !== readCell(state, cell)) ? [index] : [];
+  });
+}
+
+export type CellView = {
+  value: string;
+  /** The value read or last verified, struck through, when the cell no longer shows it. */
+  was?: string;
+  hot: boolean;
+  why?: string;
+  fixes: SuggestedFix[];
+  learned?: LearnedCorrection;
+};
+
+function learnedFor(state: ReviewState, ref: CellRef): LearnedCorrection | undefined {
+  if (ref.row === 'totals') return undefined;
+  const corrections = ref.row === 'header' ? state.headerLearned : readLearnedCorrections(state.lines.find(line => line.localId === ref.row)?.learnedCorrections);
+  return corrections.find(correction => correction.tier !== 'SUGGEST' && learnedFormKey(correction.field) === ref.field);
+}
+
+const sameCell = (a: CellRef | null, b: CellRef) => !!a && a.row === b.row && a.field === b.field;
+
+export function cellView(state: ReviewState, ref: CellRef, ctx: ReviewContext = {}): CellView {
+  const value = readCell(state, ref);
+  const row = rowOf(ref);
+  const checks = row ? openChecks(state, row, ctx).filter(check => sameCell(check.cell, ref)) : [];
+  const fixes = (ctx.fixes ?? []).filter(fix => !isBillWide(state, fix) && fixCells(state, fix).some(cell => sameCell(cell, ref)) && offeredChoices(state, fix).length);
+  const learned = learnedFor(state, ref);
+  const base = row ? state.evidence[row]?.base[ref.field] : undefined;
+  const was = learned && value === learned.to ? learned.from : base !== undefined && base !== value ? base : undefined;
+  const flagged = row && !rowVerified(state, row)
+    ? (row === 'header' ? state.flags.header : state.flags.lines[row] ?? [])
+      .map(flag => purchaseReviewIssue(flag, row === 'header' ? undefined : position(state, row)))
+      .filter(issue => issue.field && sameCell(cellForField(row, issue.field), ref))
+    : [];
+  const why = checks[0]?.message ?? flagged[0]?.message;
+  return { value, was, hot: !!(checks.length || flagged.length || fixes.length), why, fixes, learned };
+}
+
+export type TotalsComparison = {
+  key: ReportedAmountKey;
+  place: 'row' | 'detail';
+  calculated: number;
+  printed: number | null;
+  difference: number | null;
+  state: 'unknown' | 'match' | 'within' | 'differs';
+};
+export type TotalsView = {
+  comparisons: TotalsComparison[];
+  lineDiffs: Extract<AmountDiff, { scope: 'line' }>[];
+  /** Problems with the bill as a whole: invalid printed totals, rounding over Rs 1, no lines. */
+  issues: string[];
+  agree: boolean;
+};
+
+const TOTALS_ROW: readonly ReportedAmountKey[] = ['grossAmount', 'taxableAmount', 'totalGst', 'netPayable'];
+
+/**
+ * @cc [owner:nareshshah139,label:calculation] invoice-total-tolerance
+ * Differences up to and including Rs 1 MUST show their amount as informational, not as an error and not as
+ * verification. Larger differences MUST request correction. A missing printed total MUST stay unknown. Totals MUST show
+ * as agreeing only when every printed total (gross, taxable, GST and net, and any printed CGST, SGST or IGST) agrees
+ * within that tolerance and no line's printed amount differs from its calculated amount by more than Rs 1. Each
+ * differing line MUST be listed with both amounts. Totals MUST be computed and MUST NOT be verified by a click.
+ */
+export function totalsView(state: ReviewState): TotalsView {
+  const totals = calculateTotals(state.header, state.lines);
+  const comparisons = (Object.keys(reportedHeaderAmounts) as ReportedAmountKey[]).map((key): TotalsComparison => {
+    const printed = printedNumber(state.printed.header[key]) ?? null;
+    const difference = printed === null ? null : (Math.round(totals[key] * 100) - Math.round(printed * 100)) / 100;
+    const comparison = difference === null ? 'unknown' : difference === 0 ? 'match' : Math.abs(difference) <= 1 ? 'within' : 'differs';
+    return { key, place: TOTALS_ROW.includes(key) ? 'row' : 'detail', calculated: totals[key], printed, difference, state: comparison };
+  });
+  const lineDiffs = lineAmountDiffs(state.lines, state.printed);
+  const headerPrintedErrors = reportedAmountErrors({ header: state.printed.header, lines: {} }, []);
+  const issues = [...draftIssues(state.header, state.lines).filter(issue => issue.scope === 'bill').map(issue => issue.message), ...headerPrintedErrors];
+  return { comparisons, lineDiffs, issues, agree: !comparisons.some(entry => entry.state === 'differs') && !lineDiffs.length };
+}
+
+export type NextStep =
+  | { kind: 'next-row'; row: RowId; cell: CellRef; left: number; label: string }
+  | { kind: 'check-totals'; label: string }
+  | { kind: 'final' };
+
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-next-step-order
+ * The step MUST be the first that applies: the next row needing verification, then the first totals difference, then
+ * the final action under its own label. The label MUST name the count of rows left. A server issue counts only while it
+ * is current: one the values to be saved already satisfy MUST NOT block. Walking past a row MUST never leave the final
+ * action out of reach once every row is verified and totals agree.
+ */
+export function nextStep(state: ReviewState, ctx: ReviewContext = {}, after?: RowId): NextStep {
+  const rows = reviewRows(state);
+  const open = rows.filter(row => rowStatus(state, row, ctx) === 'open');
+  if (open.length) {
+    const start = after === undefined ? -1 : rows.indexOf(after);
+    const row = open.find(entry => rows.indexOf(entry) > start) ?? open[0];
+    const first = openChecks(state, row, ctx).find(check => check.cell && check.cell.row !== 'totals')?.cell;
+    const cell = first ?? (row === 'header' ? { row, field: HEADER_CELLS[0].field } : { row, field: LINE_CELLS[0].field });
+    return { kind: 'next-row', row, cell, left: open.length, label: `Next to verify · ${open.length} left` };
+  }
+  const totals = totalsView(state);
+  if (!totals.agree || totals.issues.length) return { kind: 'check-totals', label: 'Check totals' };
+  return { kind: 'final' };
+}
+
+function reviewedFlags(state: ReviewState, ctx: ReviewContext, settleEntered: boolean) {
+  const agree = totalsView(state).agree;
+  const settle = (row: RowId, flags: readonly string[]) => {
+    const status = rowStatus(state, row, ctx);
+    const settled = status === 'verified' || (settleEntered && status === 'entered');
+    const values = flagValues(state, row);
+    const index = row === 'header' ? undefined : position(state, row);
+    return flags.filter(flag => {
+      const kind = flagKind(flag, values, index);
+      return kind === 'blocking' || (kind === 'confirmable' && !settled) || (kind === 'totals' && !(agree && settled));
+    });
+  };
+  return {
+    header: settle('header', state.flags.header),
+    lines: Object.fromEntries(state.lines.map(line => [line.localId, settle(line.localId, state.flags.lines[line.localId] ?? [])])) as Record<LocalId, string[]>,
+  };
+}
+
+/**
+ * @cc [owner:nareshshah139,label:state] changed-checks-remain-pending
+ * Flags of a row not verified at its current values MUST stay pending for counts, cell colours, approval guards and
+ * saved drafts. Existing server flags MUST stay pending until their row is verified. Verifying MUST NOT erase the flags
+ * as read.
+ */
+export function pendingFlags(state: ReviewState, ctx: ReviewContext = {}) {
+  return reviewedFlags(state, ctx, false);
+}
+
+export type ReviewedDraft = {
+  header: HeaderForm;
+  lines: LineForm[];
+  headerFlags: string[];
+  printed: Printed;
+  evidence: Record<RowId, RowEvidence>;
+};
+
+const REMAINING_CHECKS = 'Resolve the remaining upload or invoice checks before confirming. Unknown checks require correction and another scan, or complete manual entry from the original.';
+
+/**
+ * @cc [owner:nareshshah139,label:state] current-reviewed-submission
+ * Final confirmation MUST capture current values, every row's verification, and printed amounts together. Invalid
+ * values, unknown checks, rows not verified at their current values, and unreconciled amounts MUST yield no submission.
+ */
+export function submission(state: ReviewState, ctx: ReviewContext = {}): { draft: ReviewedDraft; errors: [] } | { draft: null; errors: string[] } {
+  const errors = [
+    ...draftIssues(state.header, state.lines).map(issue => issue.message),
+    ...reportedAmountErrors(state.printed, state.lines),
+    ...draftWarnings(state.lines),
+    ...missingStockFields(state.header, state.lines).map(issue => issue.message),
+    ...amountDiffs(state.header, state.lines, state.printed).map(amountDiffMessage),
+  ];
+  const left = reviewRows(state).filter(row => rowStatus(state, row, ctx) === 'open').length;
+  if (left) errors.push(`${left} ${left === 1 ? 'row' : 'rows'} to verify`);
+  const flags = reviewedFlags(state, ctx, true);
+  if (!left && (flags.header.length || Object.values(flags.lines).some(entry => entry.length))) errors.push(REMAINING_CHECKS);
+  if (errors.length) return { draft: null, errors };
+  return {
+    draft: {
+      header: { ...state.header },
+      lines: state.lines.map(line => ({ ...line, ocrFlags: (flags.lines[line.localId] ?? []).join(', ') })),
+      headerFlags: flags.header,
+      printed: state.printed,
+      evidence: state.evidence,
+    },
+    errors: [],
+  };
+}

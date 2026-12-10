@@ -1,7 +1,7 @@
 'use client';
 
 import { reviewColors } from '@/components/ui/ReviewStatus';
-import { purchaseCheckInvalid } from './PurchaseFieldReview';
+import { purchaseCheckInvalid } from '@/lib/purchase-review/checks';
 import { focusPurchaseField, groupPurchaseOcrFlags, purchaseBlockingIssues, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
 
 /**

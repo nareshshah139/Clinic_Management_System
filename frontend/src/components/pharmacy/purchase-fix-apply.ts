@@ -1,6 +1,6 @@
 import { confirmPurchaseChecks, pendingPurchaseOcrFlags, type PurchaseCheckedFields } from './PurchaseFieldReview';
 import { splitFlags } from '@/lib/purchase-invoice-review';
-import { headerReviewValues } from '@/lib/purchase-invoice-totals';
+import { headerReviewValues } from '@/lib/purchase-review/calc';
 import type { HeaderForm, LineField, LineForm } from '@/lib/purchase-invoice-types';
 import { flagsAfterUndo, isLearnedFlag, learnedFormKey, undoLearnedCorrection, type LearnedCorrection } from '@/lib/purchase-learning';
 import type { FixPlan } from '@/lib/purchase-suggested-fixes';

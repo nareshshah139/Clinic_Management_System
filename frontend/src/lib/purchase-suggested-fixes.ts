@@ -1,7 +1,7 @@
 import type { CatalogueRow } from './purchase-invoice-catalogue';
 import { purchaseReviewIssue } from './purchase-invoice-review';
 import type { HeaderField, HeaderForm, LineField, LineForm, MasterCandidate, MasterMatch } from './purchase-invoice-types';
-import type { ReportedAmountKey, reportedLineAmounts } from './purchase-invoice-totals';
+import type { ReportedAmountKey, reportedLineAmounts } from './purchase-review/calc';
 import { HEADER_SOURCE_IDS, LINE_SOURCE_IDS } from './purchase-invoice-source';
 import { gstinFormatOk, gstinLookAlike, gstinOf, gstinValid } from './gstin';
 import { STOCK_UNITS, stockUnitFor } from './stock-unit';

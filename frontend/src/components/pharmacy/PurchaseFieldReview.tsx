@@ -3,7 +3,7 @@
 import { createContext, useContext } from 'react';
 import { ReviewStatus, reviewColors, type ReviewTone } from '@/components/ui/ReviewStatus';
 import { purchaseReviewIssue, type PurchaseReviewIssue } from '@/lib/purchase-invoice-review';
-import { stockUnitFor } from '@/lib/stock-unit';
+import { purchaseCheckInvalid } from '@/lib/purchase-review/checks';
 
 export const PurchaseFieldReviewContext = createContext<Record<string, ReviewTone>>({});
 export const usePurchaseFieldTone = (id: string) => useContext(PurchaseFieldReviewContext)[id];
@@ -12,32 +12,6 @@ export { reviewColors };
 export function PurchaseFieldStatus({ id }: { id: string }) {
   const tone = usePurchaseFieldTone(id);
   return tone ? <ReviewStatus id={`${id}-review-state`} tone={tone} /> : null;
-}
-
-/**
- * @cc [owner:nareshshah139,label:validation] purchase-expiry-bounds
- * Expiry checks and draft saves MUST reject missing, noninteger or out-of-range dates:
- * month 1–12 and year 2020–2100 inclusive. Invalid expiry MUST never be confirmable.
- */
-export function purchaseExpiryInvalid(month: string, year: string) {
-  const m = Number(month), y = Number(year);
-  return !Number.isInteger(m) || m < 1 || m > 12 || !Number.isInteger(y) || y < 2020 || y > 2100;
-}
-
-/**
- * @cc [owner:nareshshah139,label:validation] checked-field-eligibility
- * Missing flagged fields, malformed GSTIN, incomplete credit terms, invalid expiry and invalid
- * stock quantities or prices MUST remain unconfirmable even after a correction event.
- */
-export function purchaseCheckInvalid(issue: PurchaseReviewIssue, values: Record<string, string>) {
-  const value = issue.field ? values[issue.field]?.trim() : undefined;
-  return !!issue.requiresUpload || (!!issue.field && issue.field !== 'manufacturer' && !value)
-    || (issue.field === 'expiryMonth' && purchaseExpiryInvalid(values.expiryMonth, values.expiryYear))
-    || (issue.field === 'packUnitType' && !stockUnitFor(value))
-    || (issue.field === 'distributorGstin' && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(value || ''))
-    || (issue.field === 'billType' && values.billType === 'CREDIT' && !values.dueDate)
-    || (!!issue.field && ['quantityPurchased', 'freeQuantity', 'purchaseRate', 'mrp', 'netPayable'].includes(issue.field) && (!Number.isFinite(Number(value)) || Number(value) < 0))
-    || (!!issue.field && ['quantityPurchased', 'freeQuantity'].includes(issue.field) && !Number.isInteger(Number(value)));
 }
 
 /**
