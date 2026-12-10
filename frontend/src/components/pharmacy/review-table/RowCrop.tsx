@@ -45,6 +45,8 @@ type RowCropProps = {
   /** Absent for the computed totals, which are never verified by a click. */
   onVerify?: () => void;
   onClose: () => void;
+  /** Opens the whole bill centred on this row. */
+  onShowWhole?: () => void;
   id?: string;
   className?: string;
 };
@@ -56,7 +58,12 @@ type RowCropProps = {
  * no-reliable-location line. Rows added by hand MUST say that nothing on the scan corresponds. Viewing a crop MUST NOT
  * change values. Matches the bill · verify MUST be the same Verify, blocked by the same open checks.
  */
-export function RowCrop({ name, crop, image, addedByHand, compare, blockers, verified, next, onVerify, onClose, id, className }: RowCropProps) {
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-crop-click-shows-field
+ * Clicking a crop MUST show its row in the whole-bill viewer, on the row's page and centred, even when that row was
+ * shown before and the reviewer has since browsed to another page.
+ */
+export function RowCrop({ name, crop, image, addedByHand, compare, blockers, verified, next, onVerify, onClose, onShowWhole, id, className }: RowCropProps) {
   const lower = name.charAt(0).toLowerCase() + name.slice(1);
   let body: ReactNode;
   if (addedByHand) body = <p className={cn(NOTE, "p-2")}>This line was added by hand. There is nothing on the scan to compare it with.</p>;
@@ -89,7 +96,9 @@ export function RowCrop({ name, crop, image, addedByHand, compare, blockers, ver
         )}
         {crop && !addedByHand && <span className={NOTE}>{crop.kind === "approximate" ? "This band shows the row with the rows around it. Find the row by its values." : "Outlined: where the scan read this row."}</span>}
       </div>
-      <div className="flex flex-col gap-[3px] overflow-hidden rounded-md bg-foreground/85 p-[3px]">{body}</div>
+      {crop && !addedByHand && image?.status === "ready" && onShowWhole
+        ? <button type="button" aria-label={`Show ${lower} on the whole bill`} className="flex w-full cursor-zoom-in flex-col gap-[3px] overflow-hidden rounded-md bg-foreground/85 p-[3px]" onClick={onShowWhole}>{body}</button>
+        : <div className="flex flex-col gap-[3px] overflow-hidden rounded-md bg-foreground/85 p-[3px]">{body}</div>}
       {compare && <p className={cn(NOTE, "mt-1.5")}>{compare}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-2 text-[calc(0.75rem+var(--app-text-increase))] text-muted-foreground">
         <span className="mr-auto">{footnote}</span>

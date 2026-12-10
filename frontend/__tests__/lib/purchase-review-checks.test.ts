@@ -222,3 +222,92 @@ describe('review checks: cells and fixes', () => {
     expect(cellView(typedIn, { row: 'a', field: 'batchNumber' }, { fixes: [batchFix] }).fixes).toEqual([]);
   });
 });
+
+/** The flag rules the old per-field checklist enforced, now settled by Verify on the row. */
+describe('review checks: which flags Verify may settle', () => {
+  const lineFlags = (ocrFlags: string, values: Partial<Parameters<typeof line>[1]> = {}) => loaded({ lines: [line('a', { ocrFlags, ...values })], reported: null });
+  const headerFlags = (flags: string[], values: Partial<ReturnType<typeof header>> = {}, reported: Record<string, unknown> | null = null) => loaded({ header: header(values), headerFlags: flags, lines: [line('a')], reported });
+  const blocked = (state: ReviewState, row: string) => openChecks(state, row).some(check => check.kind === 'flag' || check.kind === 'invalid');
+  const settled = (state: ReviewState, row: string) => {
+    const pending = pendingFlags(act(state, verify(row)));
+    return row === 'header' ? pending.header : pending.lines[row];
+  };
+
+  it('settles duplicate uncertainties about one valid field with one Verify', () => {
+    const state = lineFlags('missing_packUnitType, uncertain_packUnitType', { packUnitType: 'Tube' });
+    expect(blocked(state, 'a')).toBe(false);
+    expect(settled(state, 'a')).toEqual([]);
+  });
+
+  it.each(['', 'b', 'ML', 'x1'])('keeps a stock unit check open for %p, which is not a stock unit', packUnitType => {
+    expect(blocked(lineFlags('missing_packUnitType', { packUnitType }), 'a')).toBe(true);
+  });
+
+  it.each(['Bottle', 'STRIPS', 'tube', 'Tablet'])('lets Verify settle a stock unit check for %p', packUnitType => {
+    const state = lineFlags('missing_packUnitType', { packUnitType });
+    expect(blocked(state, 'a')).toBe(false);
+    expect(settled(state, 'a')).toEqual([]);
+  });
+
+  it('settles a manufacturer disagreement even when the manufacturer is blank', () => {
+    expect(settled(lineFlags('independent_read_disagrees_manufacturer', { manufacturer: '' }), 'a')).toEqual([]);
+  });
+
+  it('settles a second-read flag with its value, and brings it back once the batch changes', () => {
+    const flags = ['independent_read_disagrees_batchNumber=B12A46', 'uncertain_batchNumber'];
+    const state = act(lineFlags(flags.join(', '), { batchNumber: 'B12A45' }), verify('a'));
+    expect(pendingFlags(state).lines.a).toEqual([]);
+    const edited = act(state, { type: 'edit', ref: { row: 'a', field: 'batchNumber' }, value: 'B12A99' });
+    expect(pendingFlags(edited).lines.a).toEqual(flags);
+  });
+
+  it.each([
+    ['13', '2028'], ['0', '2028'], ['1.5', '2028'], ['', '2028'],
+    ['12', ''], ['12', '2019'], ['12', '2101'], ['12', '2028.5'], ['NaN', '2028'],
+  ])('keeps an expiry check open for the invalid expiry %s/%s', (expiryMonth, expiryYear) => {
+    expect(blocked(lineFlags('uncertain_expiry', { expiryMonth, expiryYear }), 'a')).toBe(true);
+  });
+
+  it.each([['1', '2020'], ['12', '2100']])('lets Verify settle the boundary expiry %s/%s', (expiryMonth, expiryYear) => {
+    expect(settled(lineFlags('uncertain_expiry', { expiryMonth, expiryYear }), 'a')).toEqual([]);
+  });
+
+  it('settles a net payable disagreement only while the printed net is a valid amount', () => {
+    const flag = 'independent_read_disagrees_netPayable=1698.5';
+    expect(settled(headerFlags([flag], {}, { netPayable: '1698.50' }), 'header')).toEqual([]);
+    for (const netPayable of [null, 'abc', '-5']) expect(blocked(headerFlags([flag], {}, { netPayable }), 'header')).toBe(true);
+  });
+
+  it('keeps an unreadable GSTIN and credit terms without a due date open', () => {
+    const state = headerFlags(['independent_read_disagrees_distributorGstin', 'uncertain_bill_type'], { distributorGstin: 'UNREADABLE', billType: 'CREDIT', dueDate: '' });
+    expect(blocked(state, 'header')).toBe(true);
+    expect(pendingFlags(act(state, verify('header'))).header).toEqual(['independent_read_disagrees_distributorGstin', 'uncertain_bill_type']);
+  });
+
+  it.each(['missing_pages', 'pdf_truncated_to_5_pages', 'not_a_purchase_invoice', 'new_unknown_server_obligation', 'Confirm the product master record'])('never lets Verify settle %p', flag => {
+    const state = headerFlags([flag]);
+    expect(blocked(state, 'header')).toBe(true);
+    expect(pendingFlags(act(state, verify('header'))).header).toEqual([flag]);
+  });
+
+  it('settles a learned product flag only once the product name is present', () => {
+    expect(settled(lineFlags('learned_product_needs_confirmation', { productName: 'Dolo 650mg Tablet' }), 'a')).toEqual([]);
+    expect(blocked(lineFlags('learned_product_needs_confirmation', { productName: '  ' }), 'a')).toBe(true);
+  });
+
+  it('settles the learned supplier flag against the supplier it was verified with, and brings it back when the name changes', () => {
+    const verified = act(headerFlags(['learned_distributor_needs_confirmation'], { distributorName: 'Apex Pharma' }), verify('header'));
+    expect(pendingFlags(verified).header).toEqual([]);
+    expect(pendingFlags(act(verified, { type: 'edit', ref: { row: 'header', field: 'distributorName' }, value: 'Apex Pharmaceuticals' })).header).toEqual(['learned_distributor_needs_confirmation']);
+  });
+
+  it('settles a GST rate taken from the bill total on Verify, and brings it back when the header changes', () => {
+    const flag = 'gst_rate_inferred_from_bill_total';
+    const state = headerFlags([flag]);
+    expect(blocked(state, 'header')).toBe(false);
+    expect(pendingFlags(state).header).toEqual([flag]);
+    const verified = act(state, verify('header'));
+    expect(pendingFlags(verified).header).toEqual([]);
+    expect(pendingFlags(act(verified, { type: 'edit', ref: { row: 'header', field: 'invoiceNumber' }, value: 'INV-2' })).header).toEqual([flag]);
+  });
+});

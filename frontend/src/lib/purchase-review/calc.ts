@@ -338,8 +338,3 @@ export function amountDiffMessage(diff: AmountDiff) {
   const subject = diff.scope === 'header' ? `Printed ${reportedHeaderAmounts[diff.key]}` : `Line ${diff.position + 1} printed ${reportedLineAmounts[diff.key]}`;
   return `${subject} differs from the calculated amount. Correct the printed value or line entries against the original.`;
 }
-
-export function headerReviewValues<T extends Record<string, unknown>>(header: T, printed: Record<string, unknown> | null) {
-  const net = printed?.netPayable;
-  return { ...header, printedAmounts: JSON.stringify(printed), netPayable: net === undefined || net === null ? '' : String(net) } as Record<string, string>;
-}

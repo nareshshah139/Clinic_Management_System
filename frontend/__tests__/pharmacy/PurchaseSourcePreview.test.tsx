@@ -1,10 +1,6 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import {
-  PurchaseSourcePreview,
-  PurchaseSourceContext,
-  SourceFieldLink,
-} from "@/components/pharmacy/PurchaseSourcePreview";
+import { PurchaseSourcePreview } from "@/components/pharmacy/PurchaseSourcePreview";
 import {
   sourceRegion,
   sourceValueChanged,
@@ -152,19 +148,3 @@ it("never remaps a removed/reordered row by array position, or crosses documents
   expect(sourceValueChanged("6.00", "6")).toBe(false);
 });
 
-it("keeps source navigation usable after the invoice form is locked", () => {
-  const select = jest.fn();
-  render(
-    <PurchaseSourceContext.Provider value={{ enabled: true, select }}>
-      <fieldset disabled>
-        <SourceFieldLink id="invoice-number" label="Invoice number" />
-      </fieldset>
-    </PurchaseSourceContext.Provider>,
-  );
-  const link = screen.getByRole("button", {
-    name: "Show source for Invoice number",
-  });
-  expect(link).not.toBeDisabled();
-  fireEvent.click(link);
-  expect(select).toHaveBeenCalledWith("invoice-number");
-});

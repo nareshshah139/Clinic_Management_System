@@ -1,17 +1,9 @@
 import { purchaseInvoiceReviewTone } from '@/lib/purchase-invoice-review';
-import { focusPurchaseField, purchaseCheckStops, purchaseInvoiceStatusLabel, purchaseIssueText, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
+import { focusPurchaseField, purchaseInvoiceStatusLabel, purchaseIssueText, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
 
 const confidence = 'AUTO: Line 1: OCR confidence must be at least 98% for automatic stock intake; review this line manually.';
 
-describe('invoice check navigation', () => {
-  it('deduplicates product validation wording against the current required product field', () => {
-    const stops = purchaseCheckStops([], [{ localId: 'first', flags: [] }], [
-      purchaseReviewIssue('Line 1: productName is required before review'),
-      purchaseReviewIssue('Line 1: product is required'),
-    ]);
-    expect(stops.map(stop => [stop.id, stop.issue.target])).toEqual([['first:productName', 'product']]);
-  });
-
+describe('invoice check routing', () => {
   it('routes an expired batch to expiry while retaining the restriction on review and stock', () => {
     const message = 'Line 1: expired batches can be saved for correction but cannot be reviewed or committed';
     expect(purchaseReviewIssue(message)).toMatchObject({ field: 'expiryMonth', target: 'expiry-month', lineIndex: 0, message });
@@ -31,35 +23,6 @@ describe('invoice check navigation', () => {
     const issue = purchaseReviewIssue(`Line 1: ${body}`);
     expect(issue).toMatchObject({ target: 'purchase-line-items', category: 'totals', message: `Line 1: ${body}` });
     expect(issue.field).toBeUndefined();
-  });
-
-  it('orders current header and row checks and merges repeated field flags without approving them', () => {
-    const rows = [
-      { localId: 'first', flags: ['uncertain_batchNumber', 'missing_batchNumber', 'uncertain_hsnCode'] },
-      { localId: 'second', flags: ['uncertain_expiry'] },
-    ];
-    const stops = purchaseCheckStops(['uncertain_distributorGstin'], rows, [purchaseReviewIssue('Line 1: batchNumber is required')]);
-    expect(stops.map(stop => [stop.id, stop.issue.target])).toEqual([
-      ['header:distributorGstin', 'distributor-gstin'], ['first:batchNumber', 'batch'],
-      ['first:hsnCode', 'hsn'], ['second:expiryMonth', 'expiry-month'],
-    ]);
-    expect(rows[0].flags).toEqual(['uncertain_batchNumber', 'missing_batchNumber', 'uncertain_hsnCode']);
-  });
-
-  it('keeps a row identity after removal or reorder, including old ordinal text in a row flag', () => {
-    const first = { localId: 'first', flags: ['uncertain_batchNumber'] };
-    const second = { localId: 'second', flags: ['Line 2: uncertain_batchNumber'] };
-    expect(purchaseCheckStops([], [first, second], []).map(stop => stop.id)).toEqual(['first:batchNumber', 'second:batchNumber']);
-    expect(purchaseCheckStops([], [second], []).map(stop => [stop.id, stop.issue.lineIndex])).toEqual([['second:batchNumber', 0]]);
-    expect(purchaseCheckStops([], [second, first], []).map(stop => [stop.id, stop.issue.lineIndex])).toEqual([['second:batchNumber', 0], ['first:batchNumber', 1]]);
-    expect(purchaseCheckStops([], [], [purchaseReviewIssue('Line 3: missing_batchNumber')])).toEqual([]);
-  });
-
-  it('retains upload and explanation stops while an empty invoice has no navigation', () => {
-    expect(purchaseCheckStops(['missing_pages', 'unexpected_document_note'], [], []).map(stop => [stop.id, stop.issue.target])).toEqual([
-      ['header:pages', 'purchase-invoice-upload'], ['header:unexpected_document_note', undefined],
-    ]);
-    expect(purchaseCheckStops([], [{ localId: 'clear', flags: [] }], [])).toEqual([]);
   });
 
   it('opens nested details to focus a field and leaves current focus when its target is absent', () => {

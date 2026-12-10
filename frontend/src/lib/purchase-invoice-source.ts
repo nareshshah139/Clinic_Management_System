@@ -58,14 +58,6 @@ export function sourceRegion(
     : undefined;
 }
 type Rect = { x: number; y: number; width: number; height: number };
-export type SourceCrop = {
-  page: number;
-  rotation: 0 | 90 | 180 | 270;
-  width: number;
-  height: number;
-  box: Rect;
-  view: Rect;
-};
 const CROP_MARGIN = { across: 1, down: 2 };
 const OVERLAP_LIMIT = 0.25;
 function overlapsNeighbour(
@@ -97,70 +89,6 @@ export function pageTransform(
       : rotation === 270
         ? `translate(0 ${width}) rotate(270)`
         : undefined;
-}
-/**
- * @cc [owner:nareshshah139,label:product] purchase-source-crop-unambiguous
- * A crop MUST be offered only for a region that `sourceRegion` resolves on a page the map describes, with a box
- * that has area. For a line field it MUST NOT be offered when the same field's box on the previous or next row,
- * on the same page, shares its column and overlaps it by more than a quarter of the shorter box's height as the
- * page is displayed. Boxes keep the supplied image orientation, so on a page turned 90 or 270 degrees that height
- * is the box's x extent and the column is its y extent. It MUST return nothing, never a guessed box, when any of
- * that fails.
- */
-export function sourceCrop(
-  map: PurchaseSourceMap | null,
-  target: SourceTarget | undefined,
-  documentId: string,
-): SourceCrop | undefined {
-  const region = sourceRegion(map, target, documentId);
-  if (!map || !target || !region) return;
-  const [pageNumber, x1, y1, x2, y2] = region.box;
-  const page = map.pages.find((item) => item.page === pageNumber);
-  if (!page || ![x1, y1, x2, y2].every(Number.isFinite) || x2 <= x1 || y2 <= y1)
-    return;
-  const rotation = ([90, 180, 270] as const).find((turn) => turn === page.rotation) ?? 0;
-  if (
-    "rowIndex" in region &&
-    overlapsNeighbour(map, region.rowIndex, target.field, region.box, rotation === 90 || rotation === 270)
-  )
-    return;
-  const { width, height } = page;
-  const box = {
-    x: (x1 * width) / 1000,
-    y: (y1 * height) / 1000,
-    width: ((x2 - x1) * width) / 1000,
-    height: ((y2 - y1) * height) / 1000,
-  };
-  const turn = (x: number, y: number): [number, number] =>
-    rotation === 90
-      ? [height - y, x]
-      : rotation === 180
-        ? [width - x, height - y]
-        : rotation === 270
-          ? [y, width - x]
-          : [x, y];
-  const [ax, ay] = turn(box.x, box.y),
-    [bx, by] = turn(box.x + box.width, box.y + box.height);
-  const shown = {
-    x: Math.min(ax, bx),
-    y: Math.min(ay, by),
-    width: Math.abs(bx - ax),
-    height: Math.abs(by - ay),
-  };
-  const [shownWidth, shownHeight] =
-    rotation === 90 || rotation === 270 ? [height, width] : [width, height];
-  const left = Math.max(0, shown.x - CROP_MARGIN.across * shown.width),
-    right = Math.min(shownWidth, shown.x + (1 + CROP_MARGIN.across) * shown.width),
-    top = Math.max(0, shown.y - CROP_MARGIN.down * shown.height),
-    bottom = Math.min(shownHeight, shown.y + (1 + CROP_MARGIN.down) * shown.height);
-  return {
-    page: pageNumber,
-    rotation,
-    width,
-    height,
-    box,
-    view: { x: left, y: top, width: right - left, height: bottom - top },
-  };
 }
 export type RowCrop =
   | {

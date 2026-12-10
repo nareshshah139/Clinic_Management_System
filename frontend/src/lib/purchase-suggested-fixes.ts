@@ -287,7 +287,6 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     const maker = candidate.drug.manufacturerName || '';
     const makerDiffers = !!line.manufacturer.trim() && !!maker && nameSimilarity(line.manufacturer, maker) < SUPPLIER_NAME_THRESHOLD;
     const differences = [...new Set([...(candidate.mismatches || []), ...(candidate.differences || []), ...(makerDiffers ? [`Maker differs: ${line.manufacturer.trim()} on the bill, ${maker} saved`] : [])])];
-    const spellingOnly = differences.every(difference => difference === 'Product names differ');
     const product = [candidate.drug.name, candidate.drug.packSizeLabel, candidate.drug.manufacturerName].filter(Boolean).join(' · ');
     perLine[row.lineIndex].push({
       id: `${line.localId}:product`, where: `Line ${row.lineIndex + 1}`, what: 'Product', notes: differences,
@@ -543,106 +542,4 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   }
 
   return [...header, ...perLine.flat()];
-}
-
-export type FixCoverage = {
-  fields: ReadonlySet<string>;
-  productLines: ReadonlySet<number>;
-  learned: ReadonlySet<string>;
-  supplier: boolean;
-};
-
-export function fixCoverage(fixes: readonly SuggestedFix[]): FixCoverage {
-  const coverage = { fields: new Set<string>(), productLines: new Set<number>(), learned: new Set<string>(), supplier: false };
-  for (const fix of fixes) {
-    if (fix.check) coverage.fields.add(`${fix.check.scope}:${fix.check.field}`);
-    fix.covers?.forEach(key => coverage.fields.add(key));
-    if (fix.id === SUPPLIER_FIX || fix.id === NEW_SUPPLIER_FIX) coverage.supplier = true;
-    for (const { patch } of fix.choices) {
-      if (patch?.target === 'product') coverage.productLines.add(patch.lineIndex);
-      if (patch?.target === 'undo-learning') coverage.learned.add(`${patch.scope}:${patch.correction.field}`);
-    }
-  }
-  return coverage;
-}
-
-function patchSignature(patch: FixPatch | null): unknown {
-  if (!patch) return null;
-  switch (patch.target) {
-    case 'product': return [patch.lineIndex, patch.candidate.drug.id];
-    case 'undo-learning': return [patch.scope, patch.correction.field, patch.correction.from, patch.correction.to];
-    case 'new-supplier': return [patch.name, patch.gstNumber];
-    case 'lines': {
-      const distinct = (values: Record<string, object>) => [...new Set(Object.values(values).map(value => JSON.stringify(value)))].sort();
-      const changes = distinct(patch.values);
-      return patch.reported ? [changes, patch.reported.header ?? {}, distinct(patch.reported.lines ?? {})] : changes;
-    }
-    default: return patch;
-  }
-}
-
-export function fixKey(fix: SuggestedFix) {
-  return `${fix.id}#${JSON.stringify(fix.choices.map(choice => [choice.source, choice.text, patchSignature(choice.patch)]))}`;
-}
-
-export type FixPicks = Record<string, number | null>;
-
-function pickKeys(fix: SuggestedFix) {
-  const key = fixKey(fix);
-  const lineIds = [...new Set(fix.choices.flatMap(({ patch }) => patch?.target === 'lines' ? Object.keys(patch.values) : []))];
-  return lineIds.length ? lineIds.map(id => `${key}@${id}`) : [key];
-}
-
-export function pickFix(picks: FixPicks, fix: SuggestedFix, index: number | null): FixPicks {
-  return { ...picks, ...Object.fromEntries(pickKeys(fix).map(key => [key, index])) };
-}
-
-export function pickedIndex(fix: SuggestedFix, picks: FixPicks) {
-  const keys = pickKeys(fix);
-  const stored = keys.filter(key => Object.hasOwn(picks, key)).map(key => picks[key]);
-  const picked = stored.length === keys.length && new Set(stored).size === 1 ? stored[0] : null;
-  return picked !== null && picked >= 0 && picked < fix.choices.length ? picked : null;
-}
-
-export function appliedFixes(fixes: readonly SuggestedFix[], picks: FixPicks) {
-  return fixes.flatMap(fix => {
-    const index = pickedIndex(fix, picks);
-    const choice = index === null ? undefined : fix.choices[index];
-    return choice && (choice.patch || fix.check) ? [{ fix, choice }] : [];
-  });
-}
-
-export type FixPlan = {
-  count: number;
-  products: { lineIndex: number; match: MasterMatch; candidate: MasterCandidate }[];
-  newSupplier: { name: string; gstNumber: string } | null;
-  header: Partial<Record<HeaderField, string>>;
-  lines: Record<string, Partial<Record<LineField, string>>>;
-  amounts: Partial<Record<ReportedAmountKey, string | null>>;
-  reportedLines: Record<string, Partial<Record<ReportedLineKey, null>>>;
-  undos: { scope: string; correction: LearnedCorrection }[];
-  confirms: { scope: string; field: string }[];
-};
-
-export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
-  const plan: FixPlan = { count: applied.length, products: [], newSupplier: null, header: {}, lines: {}, amounts: {}, reportedLines: {}, undos: [], confirms: [] };
-  for (const { fix, choice } of applied) {
-    const patch = choice.patch;
-    if (fix.check && patch?.target !== 'undo-learning') plan.confirms.push(fix.check);
-    if (!patch) continue;
-    switch (patch.target) {
-      case 'header': Object.assign(plan.header, patch.values); break;
-      case 'line': plan.lines[patch.localId] = { ...plan.lines[patch.localId], ...patch.values }; break;
-      case 'lines':
-        for (const [localId, values] of Object.entries(patch.values)) plan.lines[localId] = { ...plan.lines[localId], ...values };
-        Object.assign(plan.amounts, patch.reported?.header);
-        for (const [localId, values] of Object.entries(patch.reported?.lines ?? {})) plan.reportedLines[localId] = { ...plan.reportedLines[localId], ...values };
-        break;
-      case 'amounts': Object.assign(plan.amounts, patch.values); break;
-      case 'product': plan.products.push({ lineIndex: patch.lineIndex, match: patch.match, candidate: patch.candidate }); break;
-      case 'new-supplier': plan.newSupplier = { name: patch.name, gstNumber: patch.gstNumber }; break;
-      case 'undo-learning': plan.undos.push({ scope: patch.scope, correction: patch.correction }); break;
-    }
-  }
-  return plan;
 }

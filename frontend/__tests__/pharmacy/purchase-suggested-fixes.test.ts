@@ -1,8 +1,9 @@
-import { appliedFixes, fixCoverage, fixKey, formatFixDate, pickedIndex, pickFix, planFixes, suggestedFixes, type SavedSupplier, type SuggestedFix, type SuggestedFixInput } from '@/lib/purchase-suggested-fixes';
+import { formatFixDate, suggestedFixes, type SavedSupplier, type SuggestedFix, type SuggestedFixInput } from '@/lib/purchase-suggested-fixes';
 import type { HeaderForm, LineForm, MasterCandidate, MasterMatch } from '@/lib/purchase-invoice-types';
 import type { LearnedCorrection } from '@/lib/purchase-learning';
 import { gstinValid } from '@/lib/gstin';
-import { applyFixPlan, type FixedForm } from '@/components/pharmacy/purchase-fix-apply';
+import { loadReview, reviewReducer, type ReviewAction, type ReviewState } from '@/lib/purchase-review/model';
+import { isBillWide, offeredChoices } from '@/lib/purchase-review/checks';
 
 const GSTIN = '36ABCDE1234F1Z1';
 const OTHER_GSTIN = '36ABCDE1234F2Z0';
@@ -36,6 +37,15 @@ const learnedCorrection = (overrides: Partial<LearnedCorrection> = {}): LearnedC
   field: 'product', from: 'AZITHRAL 500', to: 'Azithral 500 Tablet', support: 3, tier: 'APPLY',
   restore: { productName: 'AZITHRAL 500', manufacturer: '', packSize: '3' }, applied: { productName: 'Azithral 500 Tablet' }, restoreFlags: [], ...overrides,
 });
+
+/** The review as loaded from what a fix input describes, so a fix can be applied the way the table applies it. */
+const stateOf = (given: SuggestedFixInput): ReviewState => loadReview({
+  header: given.header, lines: given.lines.map(entry => ({ ...entry.line, ocrFlags: entry.flags.join(', ') })),
+  headerFlags: given.headerFlags, headerLearned: given.headerLearned, reported: given.printedAmounts,
+});
+const act = (state: ReviewState, ...actions: ReviewAction[]) => actions.reduce(reviewReducer, state);
+const choose = (state: ReviewState, fix: SuggestedFix, choice: number) => reviewReducer(state, { type: 'applyChoice', fix, choice });
+const unitsOf = (state: ReviewState) => state.lines.map(entry => entry.packUnitType);
 
 describe('suggested fixes: second read', () => {
   const read = (flag: string, overrides: Partial<LineForm> = {}) => suggestedFixes(input({ lines: [{ line: line(overrides), flags: [flag] }] }));
@@ -321,114 +331,61 @@ describe('suggested fixes: goods received date', () => {
   });
 });
 
-describe('what the rows cover', () => {
-  const candidate: MasterCandidate = { drug: { id: 'rega', name: 'REGA-NP SERUM', price: 559, manufacturerName: 'Rega Pharma', packSizeLabel: '60 ml' }, score: 40, confidence: 'LOW', sameName: false, differences: [], mismatches: ['Product names differ'] };
-  const missing = (lineIndex: number, localId: string) => ({ localId, lineIndex, name: 'REGA NP SERUM', resolution: { state: 'missing' } as const });
-  const matchOf = (lineIndex: number): MasterMatch => ({ lineIndex, ocr: {}, candidates: [candidate], recommendedAction: 'REVIEW_MATCHES', catalogueResolution: { state: 'missing' } });
-  const saved = [{ id: 's1', name: 'Apex Distributors Pvt Ltd', gstNumber: GSTIN }];
+describe('applying a fix through the review', () => {
+  const batchInput = () => input({ lines: [{ line: line(), flags: ['independent_read_disagrees_batchNumber=B12A46'] }] });
+  const batch = () => only(suggestedFixes(batchInput()));
 
-  it('covers nothing when there are no rows', () => {
-    const coverage = fixCoverage([]);
-    expect([coverage.fields.size, coverage.productLines.size, coverage.learned.size, coverage.supplier]).toEqual([0, 0, 0, false]);
+  it('offers a choice only while it would change what the cell shows', () => {
+    const fix = batch();
+    const state = stateOf(batchInput());
+    expect(offeredChoices(state, fix)).toEqual([1]);
+    const second = choose(state, fix, 1);
+    expect(second.lines[0].batchNumber).toBe('B12A46');
+    expect(offeredChoices(second, fix)).toEqual([]);
+    const typed = act(state, { type: 'edit', ref: { row: 'line-a', field: 'batchNumber' }, value: 'B12A46' });
+    expect(offeredChoices(typed, fix)).toEqual([]);
+    const edited = act(state, { type: 'edit', ref: { row: 'line-a', field: 'batchNumber' }, value: 'B99' });
+    expect(offeredChoices(edited, fix)).toEqual([1]);
   });
 
-  it('covers the flagged field of a second read and of a learned correction, by scope and field', () => {
-    const fixes = suggestedFixes(input({ lines: [{ line: line({ learnedCorrections: JSON.stringify([learnedCorrection()]) }), flags: ['learned_product_needs_confirmation', 'independent_read_disagrees_batchNumber=B12A46'] }], headerFlags: [`independent_read_disagrees_invoiceNumber=APX-002`] }));
-    const coverage = fixCoverage(fixes);
-    expect([...coverage.fields].sort()).toEqual(['header:invoiceNumber', 'line-a:batchNumber', 'line-a:productName']);
-    expect([...coverage.learned]).toEqual(['line-a:product']);
-    expect(coverage.supplier).toBe(false);
+  it('changes nothing for a choice that is the bill value or does not exist', () => {
+    const state = stateOf(batchInput());
+    expect(choose(state, batch(), 0)).toBe(state);
+    expect(choose(state, batch(), 5)).toBe(state);
   });
 
-  it('covers an expiry year read through the expiry check it resolves', () => {
-    const fixes = suggestedFixes(input({ lines: [{ line: line(), flags: ['independent_read_disagrees_expiryYear=2028'] }] }));
-    expect(fixCoverage(fixes).fields.has('line-a:expiryMonth')).toBe(true);
+  it('lands each applied choice where it belongs', () => {
+    const given = input({
+      printedAmounts: { netPayable: 1120.4 }, headerFlags: ['independent_read_disagrees_invoiceNumber=APX-009', 'learned_distributor_needs_confirmation'],
+      headerLearned: [learnedCorrection({ field: 'distributorName', from: 'APEX', to: 'Apex Distributors', restore: { distributorName: 'APEX' }, applied: { distributorName: 'Apex Distributors' } })],
+      lines: [{ line: line(), flags: ['independent_read_disagrees_batchNumber=B12A46'] }],
+    });
+    const fixes = suggestedFixes(given);
+    expect(fixes.map(fix => fix.id)).toEqual(['header:distributorName:learned', 'header:invoiceNumber', 'header:rounding', 'line-a:batchNumber']);
+    const applied = fixes.reduce((state, fix) => choose(state, fix, fix.choices.length - 1), stateOf(given));
+    expect(applied.header).toMatchObject({ distributorName: 'APEX', invoiceNumber: 'APX-009', rounding: '0.4' });
+    expect(applied.lines[0].batchNumber).toBe('B12A46');
+    expect(applied.printed.header.netPayable).toBe('1120.4');
   });
 
-  it('covers a line with a saved-product row, and only that line', () => {
-    const fixes = suggestedFixes(input({ catalogue: [missing(1, 'line-b')], masterMatches: [matchOf(1)], lines: [{ line: line(), flags: [] }, { line: line({ localId: 'line-b' }), flags: [] }] }));
-    expect([...fixCoverage(fixes).productLines]).toEqual([1]);
-  });
-
-  it('covers the supplier for a saved-supplier row and for a new-supplier row, but not for a learned supplier name', () => {
-    expect(fixCoverage(suggestedFixes(input({ suppliers: saved }))).supplier).toBe(true);
-    expect(fixCoverage(suggestedFixes(input({ suppliers: [{ id: 'z', name: 'Zenith Pharma', gstNumber: '36ZZZZZ9999Z1Z1' }] }))).supplier).toBe(true);
-    const learnedSupplier = suggestedFixes(input({
-      headerFlags: ['learned_distributor_needs_confirmation'],
-      headerLearned: [learnedCorrection({ field: 'distributorName', from: 'APEX DIST', to: 'Apex Distributors', restore: { distributorName: 'APEX DIST' }, applied: { distributorName: 'Apex Distributors' } })],
-    }));
-    expect(fixCoverage(learnedSupplier).supplier).toBe(false);
-  });
-
-  it('covers the goods received date, which a row fixes without confirming a flag', () => {
-    const fixes = suggestedFixes(input({ header: header({ invoiceDate: '2026-05-10', goodsReceivedDate: '2026-05-02' }) }));
-    expect(fixCoverage(fixes).fields.has('header:goodsReceivedDate')).toBe(true);
-  });
-
-  it('does not cover a field whose flag has no second value to offer', () => {
-    const fixes = suggestedFixes(input({ lines: [{ line: line(), flags: ['independent_read_disagrees_batchNumber', 'uncertain_hsnCode'] }] }));
-    expect(fixCoverage(fixes).fields.size).toBe(0);
-  });
-});
-
-describe('picks and the plan to apply them', () => {
-  const batch = () => only(suggestedFixes(input({ lines: [{ line: line(), flags: ['independent_read_disagrees_batchNumber=B12A46'] }] })));
-  const rounding = () => only(suggestedFixes(input({ printedAmounts: { netPayable: 1120.4 } })));
-
-  it('starts unpicked and lets a pick choose one choice or nothing', () => {
-    const fix = rounding();
-    expect(pickedIndex(fix, {})).toBeNull();
-    expect(pickedIndex(fix, { [fixKey(fix)]: 0 })).toBe(0);
-    expect(pickedIndex(fix, { [fixKey(fix)]: null })).toBeNull();
-    expect(pickedIndex(batch(), {})).toBeNull();
-    expect(pickedIndex(batch(), { [fixKey(batch())]: 1 })).toBe(1);
-  });
-
-  it('forgets a pick once the values it was made against change', () => {
-    const picks = { [fixKey(batch())]: 1 };
-    const edited = only(suggestedFixes(input({ lines: [{ line: line({ batchNumber: 'B99' }), flags: ['independent_read_disagrees_batchNumber=B12A46'] }] })));
-    expect(pickedIndex(edited, picks)).toBeNull();
-    const reread = only(suggestedFixes(input({ lines: [{ line: line(), flags: ['independent_read_disagrees_batchNumber=B12A47'] }] })));
-    expect(pickedIndex(reread, picks)).toBeNull();
-  });
-
-  it('ignores a pick that points at no choice', () => {
-    expect(pickedIndex(batch(), { [fixKey(batch())]: 5 })).toBeNull();
-  });
-
-  it('counts a confirmed bill value as applied, but not a pick that changes and confirms nothing', () => {
-    const bill = { [fixKey(batch())]: 0 };
-    expect(appliedFixes([batch()], bill)).toHaveLength(1);
-    const supplier = only(suggestedFixes(input({ suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: OTHER_GSTIN }] })));
-    expect(appliedFixes([supplier], { [fixKey(supplier)]: 0 })).toEqual([]);
-    expect(appliedFixes([supplier], { [fixKey(supplier)]: 1 })).toHaveLength(1);
-  });
-
-  it('merges every picked patch by where it lands', () => {
-    const second = batch();
-    const fixes = [
-      ...suggestedFixes(input({ printedAmounts: { netPayable: 1120.4 }, headerFlags: ['independent_read_disagrees_invoiceNumber=APX-009', 'learned_distributor_needs_confirmation'],
-        headerLearned: [learnedCorrection({ field: 'distributorName', from: 'APEX', to: 'Apex Distributors', restore: { distributorName: 'APEX' }, applied: { distributorName: 'Apex Distributors' } })] })),
-      second,
-    ];
-    const picks = Object.fromEntries(fixes.map(fix => [fixKey(fix), fix.choices.length - 1]));
-    const plan = planFixes(appliedFixes(fixes, picks));
-    expect(plan.count).toBe(4);
-    expect(plan.header).toEqual({ rounding: '0.4', invoiceNumber: 'APX-009' });
-    expect(plan.lines).toEqual({ 'line-a': { batchNumber: 'B12A46' } });
-    expect(plan.undos).toEqual([{ scope: 'header', correction: expect.objectContaining({ field: 'distributorName' }) }]);
-    expect(plan.confirms).toEqual([{ scope: 'header', field: 'invoiceNumber' }, { scope: 'line-a', field: 'batchNumber' }]);
-    expect(plan.products).toEqual([]);
-    expect(plan.newSupplier).toBeNull();
-  });
-
-  it('plans a net payable second read as a reported amount and a new supplier as a save', () => {
-    const fixes = suggestedFixes(input({ printedAmounts: { netPayable: 1120 }, headerFlags: ['independent_read_disagrees_netPayable=1150'], suppliers: [] }));
+  it('records a second read of the net payable as the printed amount, and leaves the header and lines alone', () => {
+    const given = input({ printedAmounts: { netPayable: 1120 }, headerFlags: ['independent_read_disagrees_netPayable=1150'], suppliers: [] });
+    const fixes = suggestedFixes(given);
     expect(fixes.map(fix => fix.id)).toEqual(['header:netPayable', 'header:new-supplier']);
-    const plan = planFixes(appliedFixes(fixes, Object.fromEntries(fixes.map(fix => [fixKey(fix), fix.choices.length - 1]))));
-    expect(plan.amounts).toEqual({ netPayable: '1150' });
-    expect(plan.newSupplier).toEqual({ name: 'Apex Distributors', gstNumber: GSTIN });
-    expect(plan.header).toEqual({});
+    const state = stateOf(given);
+    const applied = fixes.reduce((next, fix) => choose(next, fix, fix.choices.length - 1), state);
+    expect(applied.printed.header.netPayable).toBe('1150');
+    expect(applied.header).toEqual(state.header);
+    expect(applied.lines).toEqual(state.lines);
+  });
+
+  it('offers a new supplier as a save that the server makes, not as a change to the table', () => {
+    const given = input({ suppliers: [] });
+    const fix = only(suggestedFixes(given));
+    expect(patchOf(fix, 0)).toEqual({ target: 'new-supplier', name: 'Apex Distributors', gstNumber: GSTIN });
+    const state = stateOf(given);
+    expect(offeredChoices(state, fix)).toEqual([0]);
+    expect(choose(state, fix, 0).header).toEqual(state.header);
   });
 });
 
@@ -446,8 +403,6 @@ describe('suggested fixes: GSTIN check digit', () => {
     expect(gstin).toMatchObject({ notes: [`Second read ${MISREAD} fails the GSTIN check`], check: { scope: 'header', field: 'distributorGstin' } });
     expect(gstin.choices).toEqual([{ source: 'bill', text: VALID, patch: null }]);
     expect(fixes.find(fix => fix.id === 'header:new-supplier')?.choices[0].patch).toEqual({ target: 'new-supplier', name: 'Sidac Pharma', gstNumber: VALID });
-    expect(planFixes(appliedFixes([gstin], {})).confirms).toEqual([]);
-    expect(planFixes(appliedFixes([gstin], pickFix({}, gstin, 0))).confirms).toEqual([{ scope: 'header', field: 'distributorGstin' }]);
   });
 
   it('notes that the bill value fails when only the second read passes the check digit', () => {
@@ -466,8 +421,7 @@ describe('suggested fixes: GSTIN check digit', () => {
     const fix = only(suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [] })));
     expect(fix).toMatchObject({ id: 'header:new-supplier', notes: ['Not in saved suppliers', `Bill reads ${MISREAD}, which fails the GSTIN check`] });
     expect(fix.choices[0].text).toBe(`Save Sidac Pharma · ${VALID} as a new supplier`);
-    const plan = planFixes(appliedFixes([fix], { [fixKey(fix)]: 0 }));
-    expect(plan.newSupplier).toEqual({ name: 'Sidac Pharma', gstNumber: VALID });
+    expect(patchOf(fix, 0)).toEqual({ target: 'new-supplier', name: 'Sidac Pharma', gstNumber: VALID });
   });
 
   it('offers the saved supplier whose GSTIN the look-alike swap matches', () => {
@@ -492,8 +446,7 @@ describe('suggested fixes: GSTIN check digit', () => {
         id: 'header:gstin-check', where: 'Bill', what: 'Supplier GSTIN', choices: [], target: 'distributor-gstin',
         notes: [`Bill reads ${FAILS_CHECK}, which fails the GSTIN check`, 'Correct it against the bill to save this supplier'],
       });
-      expect(planFixes(appliedFixes([fix], Object.fromEntries([[fixKey(fix), 0]]))).newSupplier).toBeNull();
-      expect(fixCoverage([fix]).supplier).toBe(false);
+      expect(offeredChoices(stateOf(input({ header: header({ distributorName: 'Apex Medical Agencies', distributorGstin: FAILS_CHECK }), suppliers: [] })), fix)).toEqual([]);
     });
 
     it('is offered again once the GSTIN passes the check', () => {
@@ -518,12 +471,15 @@ describe('suggested fixes: GSTIN check digit', () => {
       expect(fixes.map(fix => fix.id)).toEqual(['header:gstin-check']);
     });
 
-    it('never plans a new supplier whose GSTIN fails the check, whatever is picked', () => {
+    it('never offers to save a new supplier whose GSTIN fails the check, whichever choice is picked', () => {
+      const saved: string[] = [];
       for (const gstin of [FAILS_CHECK, '36ABOAA7391K1Z0', '36BBQQN7788D8ZQ', GSTIN]) {
-        const fixes = billed(gstin);
-        const plan = planFixes(appliedFixes(fixes, Object.fromEntries(fixes.map(fix => [fixKey(fix), fix.choices.length - 1]))));
-        if (plan.newSupplier) expect(gstinValid(plan.newSupplier.gstNumber)).toBe(true);
+        for (const fix of billed(gstin)) {
+          for (const choice of fix.choices) if (choice.patch?.target === 'new-supplier') saved.push(choice.patch.gstNumber);
+        }
       }
+      expect(saved).toEqual(['36ABQAA7391K1Z0', GSTIN]);
+      expect(saved.every(gstinValid)).toBe(true);
     });
   });
 
@@ -533,18 +489,20 @@ describe('suggested fixes: GSTIN check digit', () => {
 });
 
 describe('suggested fixes: stock unit', () => {
-  const unitFixes = (...lines: Partial<LineForm>[]) => suggestedFixes(input({
+  const unitInput = (...lines: Partial<LineForm>[]) => input({
     lines: lines.map((overrides, index) => ({ line: line({ localId: `line-${index}`, packUnitType: '', ...overrides }), flags: [] })),
-  })).filter(fix => fix.what === 'Stock unit');
+  });
+  const unitFixes = (...lines: Partial<LineForm>[]) => suggestedFixes(unitInput(...lines)).filter(fix => fix.what === 'Stock unit');
 
   it('offers one unit for every line it fits, read from the product and pack', () => {
     const cream = { productName: 'MAXRICH YU CREAM', packSize: '100 G' };
     const fix = only(unitFixes(cream, cream, cream, cream));
     expect(fix).toMatchObject({ where: 'Lines 1–4', target: 'line-0-unit', covers: ['line-0:packUnitType', 'line-1:packUnitType', 'line-2:packUnitType', 'line-3:packUnitType'] });
     expect(fix.choices.map(choice => choice.text)).toEqual(['Tube']);
-    expect(planFixes(appliedFixes([fix], pickFix({}, fix, 0))).lines).toEqual({
-      'line-0': { packUnitType: 'Tube' }, 'line-1': { packUnitType: 'Tube' }, 'line-2': { packUnitType: 'Tube' }, 'line-3': { packUnitType: 'Tube' },
-    });
+    const state = stateOf(unitInput(cream, cream, cream, cream));
+    expect(isBillWide(state, fix)).toBe(true);
+    expect(unitsOf(choose(state, fix, 0))).toEqual(['Tube', 'Tube', 'Tube', 'Tube']);
+    expect(unitsOf(act(state, { type: 'pickBillWide', fix, choice: 0 }, { type: 'pickBillWide', fix, choice: null }))).toEqual(['', '', '', '']);
   });
 
   it.each([
@@ -571,7 +529,13 @@ describe('suggested fixes: stock unit', () => {
     expect(fixes.map(fix => [fix.where, fix.choices[0].source, fix.choices[0].text])).toEqual([
       ['Lines 1, 3', 'scan', 'Bottle'], ['Line 2', 'scan', 'Vial'], ['Line 4', 'pack', 'Tube'],
     ]);
-    expect(planFixes(appliedFixes([fixes[0]], pickFix({}, fixes[0], 0))).lines).toEqual({ 'line-0': { packUnitType: 'Bottle' }, 'line-2': { packUnitType: 'Bottle' } });
+    const state = stateOf(unitInput(
+      { productName: 'Moisturising Cream', packSize: '100 ML', likelyPackUnitType: 'Bottle' },
+      { productName: 'Ceftriaxone Injection', packSize: '1 G', likelyPackUnitType: 'Vial' },
+      { productName: 'Lacto Calamine', packSize: '120 ML', likelyPackUnitType: 'Bottle' },
+      { productName: 'Hydrocortisone Cream', packSize: '15 G' },
+    ));
+    expect(unitsOf(choose(state, fixes[0], 0))).toEqual(['Bottle', '', 'Bottle', '']);
   });
 
   it.each([
@@ -595,23 +559,29 @@ describe('suggested fixes: stock unit', () => {
     expect(unitFixes({ productName: 'Ceftriaxone Injection', packSize: 'BOX OF 10 VIALS' })).toEqual([]);
   });
 
-  it('keeps an untick on scanned units after a line leaves the group', () => {
+  it('puts the units back as read when a grouped pick is undone, and applies nothing to the lines left once one has a unit', () => {
     const lotion = { productName: 'Lacto Calamine', packSize: '120 ML', likelyPackUnitType: 'Bottle' };
+    const state = stateOf(unitInput(lotion, lotion, lotion));
     const [group] = unitFixes(lotion, lotion, lotion);
-    const picks = pickFix({}, group, null);
+    const picked = act(state, { type: 'pickBillWide', fix: group, choice: 0 });
+    expect(unitsOf(picked)).toEqual(['Bottle', 'Bottle', 'Bottle']);
+    const undone = act(picked, { type: 'pickBillWide', fix: group, choice: null });
+    expect(unitsOf(undone)).toEqual(['', '', '']);
     const [rest] = unitFixes({ ...lotion, packUnitType: 'Tube' }, lotion, lotion);
     expect(rest.where).toBe('Lines 2–3');
-    expect(pickedIndex(rest, picks)).toBeNull();
+    expect(offeredChoices(undone, rest)).toEqual([0]);
   });
 
-  it('keeps a tick on grouped units from reaching a line that joins later', () => {
+  it('keeps a pick on grouped units from reaching a line that joins later', () => {
     const serum = { productName: 'REGA-NP SERUM', packSize: '30ML' };
     const [alone] = unitFixes(serum, { productName: 'Folitrax 5MG', packSize: '10' });
-    const picks = pickFix({}, alone, 0);
     const [grown] = unitFixes(serum, serum);
     expect(grown.where).toBe('Lines 1–2');
-    expect(pickedIndex(grown, picks)).toBeNull();
-    expect(pickedIndex(alone, picks)).toBe(0);
+    const state = stateOf(unitInput(serum, serum));
+    const picked = choose(state, alone, 0);
+    expect(unitsOf(picked)).toEqual(['Bottle', '']);
+    expect(offeredChoices(picked, grown)).toEqual([0]);
+    expect(unitsOf(choose(picked, grown, 0))).toEqual(['Bottle', 'Bottle']);
   });
 
   it.each(['productName', 'packSize'])('holds the unit while the %s second read is open', field => {
@@ -751,7 +721,9 @@ describe('suggested fixes: a bill that prints one combined GST rate', () => {
     lines: threeLines().map(entry => ({ line: entry, flags: [] })), printedAmounts: printed(),
     totals: { taxableAmount: 3500, totalGst: 0, tcsAmount: 0, rounding: 0 }, ...overrides,
   }));
-  const form = (lines: LineForm[], amounts: Record<string, unknown>): FixedForm => ({ header: header(), headerFlags: '', headerLearned: [], lines, amounts, checked: {} });
+  const stateWith = (amounts: Record<string, unknown> = printed()) => stateOf(input({ lines: threeLines().map(entry => ({ line: entry, flags: [] })), printedAmounts: amounts }));
+  const rates = (state: ReviewState) => state.lines.map(({ cgstPercent, sgstPercent, igstPercent }) => [cgstPercent, sgstPercent, igstPercent]);
+  const printedGst = (state: ReviewState) => Object.values(state.printed.lines).map(entry => entry.gstAmount);
 
   it('offers the two GST splits for every line', () => {
     const fix = only(combined());
@@ -762,38 +734,48 @@ describe('suggested fixes: a bill that prints one combined GST rate', () => {
       'Supplier GSTIN state 36',
       'Line GST and CGST/SGST amounts the bill does not print are left blank',
     ]);
-    expect(pickedIndex(fix, {})).toBeNull();
-    expect(appliedFixes([fix], {})).toEqual([]);
+    const state = stateWith();
+    expect(isBillWide(state, fix)).toBe(true);
+    expect(offeredChoices(state, fix)).toEqual([0, 1]);
+    expect(rates(state)).toEqual([['0', '0', '0'], ['0', '0', '0'], ['0', '0', '0']]);
   });
 
   it('sets the halves on every line and leaves the unprinted GST amounts blank, not 0', () => {
     const fix = only(combined());
-    const amounts = printed();
-    const applied = applyFixPlan(form(threeLines(), amounts), planFixes(appliedFixes([fix], pickFix({}, fix, 0))), [], entry => entry);
-    expect(applied.lines.map(({ cgstPercent, sgstPercent, igstPercent }) => [cgstPercent, sgstPercent, igstPercent])).toEqual([['9', '9', '0'], ['9', '9', '0'], ['9', '9', '0']]);
-    expect(applied.amounts).toMatchObject({ totalCgst: null, totalSgst: null, totalIgst: null, totalGst: 630, taxableAmount: 3500 });
-    expect((applied.amounts!.items as Record<string, unknown>[]).map(({ gstAmount, lineTotal, taxableAmount }) => [gstAmount, lineTotal, taxableAmount]))
-      .toEqual([[null, 1180, 1000], [null, 2360, 2000], [null, 590, 500]]);
-    expect(amounts.items[0].gstAmount).toBe(0);
+    const before = stateWith();
+    const applied = choose(before, fix, 0);
+    expect(rates(applied)).toEqual([['9', '9', '0'], ['9', '9', '0'], ['9', '9', '0']]);
+    expect(applied.printed.header).toMatchObject({ totalCgst: null, totalSgst: null, totalIgst: null, totalGst: '630', taxableAmount: '3500' });
+    expect(Object.values(applied.printed.lines).map(({ gstAmount, lineTotal, taxableAmount }) => [gstAmount, lineTotal, taxableAmount]))
+      .toEqual([[null, '1180', '1000'], [null, '2360', '2000'], [null, '590', '500']]);
+    expect(printedGst(before)).toEqual(['0', '0', '0']);
+    expect(offeredChoices(applied, fix)).toEqual([1]);
   });
 
   it('sets IGST on every line for a supplier in another state', () => {
     const fix = only(combined());
-    const applied = applyFixPlan(form(threeLines(), printed()), planFixes(appliedFixes([fix], pickFix({}, fix, 1))), [], entry => entry);
-    expect(applied.lines.map(({ cgstPercent, sgstPercent, igstPercent }) => [cgstPercent, sgstPercent, igstPercent])).toEqual([['0', '0', '18'], ['0', '0', '18'], ['0', '0', '18']]);
+    expect(rates(choose(stateWith(), fix, 1))).toEqual([['0', '0', '18'], ['0', '0', '18'], ['0', '0', '18']]);
   });
 
   it('keeps a GST amount the bill does print as read', () => {
     const amounts = printed({ items: [{ taxableAmount: 1000, gstAmount: 180, lineTotal: 1180 }, { taxableAmount: 2000, gstAmount: 0, lineTotal: 2360 }, { taxableAmount: 500, lineTotal: 590 }] });
     const fix = only(combined({ printedAmounts: amounts }));
-    const applied = applyFixPlan(form(threeLines(), amounts), planFixes(appliedFixes([fix], pickFix({}, fix, 0))), [], entry => entry);
-    expect((applied.amounts!.items as Record<string, unknown>[]).map(item => item.gstAmount)).toEqual([180, null, undefined]);
+    expect(printedGst(choose(stateWith(amounts), fix, 0))).toEqual(['180', null, null]);
   });
 
-  it('forgets a pick once the amounts it would blank change', () => {
+  it('undoes a pick, putting back the rates and the printed line amounts as read', () => {
     const fix = only(combined());
-    const reread = only(combined({ printedAmounts: printed({ totalIgst: null }) }));
-    expect(pickedIndex(reread, pickFix({}, fix, 0))).toBeNull();
+    const before = stateWith();
+    const undone = act(before, { type: 'pickBillWide', fix, choice: 1 }, { type: 'pickBillWide', fix, choice: null });
+    expect(rates(undone)).toEqual(rates(before));
+    expect(undone.printed.lines).toEqual(before.printed.lines);
+  });
+
+  it('undoes a pick, putting back the printed CGST, SGST and IGST totals as read', () => {
+    const fix = only(combined());
+    const before = stateWith();
+    const undone = act(before, { type: 'pickBillWide', fix, choice: 0 }, { type: 'pickBillWide', fix, choice: null });
+    expect(undone.printed.header).toEqual(before.printed.header);
   });
 
   it.each([
@@ -829,14 +811,16 @@ describe('suggested fixes: a line total read from the product value column', () 
   });
 
   it('marks only that line total not printed', () => {
-    const fix = only(productValue(discounted(), 1000));
-    const amounts = { netPayable: 1008, items: [{ taxableAmount: 900, gstAmount: 108, lineTotal: 1000 }] };
     const entry = discounted();
-    const applied = applyFixPlan({ header: header(), headerFlags: '', headerLearned: [], lines: [entry], amounts, checked: {} },
-      planFixes(appliedFixes([fix], pickFix({}, fix, 1))), [], current => current);
-    expect(applied.amounts).toEqual({ netPayable: 1008, items: [{ taxableAmount: 900, gstAmount: 108, lineTotal: null }] });
-    expect(applied.lines).toEqual([entry]);
-    expect(applied.header).toEqual(header());
+    const given = input({ lines: [{ line: entry, flags: [] }], printedAmounts: { netPayable: 1008, items: [{ taxableAmount: 900, gstAmount: 108, lineTotal: 1000 }] } });
+    const fix = only(suggestedFixes(given));
+    const state = stateOf(given);
+    const applied = choose(state, fix, 1);
+    expect(applied.printed.lines['line-a']).toEqual({ taxableAmount: '900', gstAmount: '108', lineTotal: null });
+    expect(applied.printed.header).toEqual(state.printed.header);
+    expect(applied.lines).toEqual(state.lines);
+    expect(applied.header).toEqual(state.header);
+    expect(state.printed.lines['line-a'].lineTotal).toBe('1000');
   });
 
   it.each([
@@ -847,7 +831,7 @@ describe('suggested fixes: a line total read from the product value column', () 
   });
 });
 
-describe('no suggested fix starts picked', () => {
+describe('suggested fixes wait for the reviewer', () => {
   const VALID = '36AERFS5763B1ZO';
   const MISREAD = '36AERFS5763B1Z0';
   const product: MasterCandidate = { drug: { id: 'rega', name: 'REGA-NP SERUM', price: 559, manufacturerName: 'Rega Pharma', packSizeLabel: '60 ml' }, score: 40, confidence: 'LOW', sameName: false, differences: [], mismatches: ['Product names differ'] };
@@ -874,10 +858,13 @@ describe('no suggested fix starts picked', () => {
     }],
     ['the stock unit the scan judged most likely', { lines: [{ line: line({ packUnitType: '', productName: 'Ceftriaxone Injection', packSize: '1 VIAL', likelyPackUnitType: 'Vial' }), flags: [] }] }],
   ])('leaves %s for the reviewer to pick, so nothing applies on load', (_label, overrides) => {
-    const fixes = suggestedFixes(input(overrides));
+    const given = input(overrides);
+    const fixes = suggestedFixes(given);
+    const state = stateOf(given);
     expect(fixes.length).toBeGreaterThan(0);
-    expect(fixes.map(fix => pickedIndex(fix, {}))).toEqual(fixes.map(() => null));
-    expect(appliedFixes(fixes, {})).toEqual([]);
+    expect(fixes.flatMap(fix => offeredChoices(state, fix)).length).toBeGreaterThan(0);
+    expect(state.header).toEqual(given.header);
+    expect(state.lines).toEqual(given.lines.map(entry => ({ ...entry.line, ocrFlags: '' })));
   });
 
   it('offers the scan judgement as one group, whether or not the pack names more than one package', () => {

@@ -204,7 +204,7 @@ export type ReviewState = {
   headerLearned: LearnedCorrection[];
   products: Record<LocalId, CatalogueResolution>;
   evidence: Record<RowId, RowEvidence>;
-  billWide: Record<string, { choice: number; before: Record<LocalId, { line: Partial<LineForm>; printed: Partial<PrintedLine> }> }>;
+  billWide: Record<string, { choice: number; before: Record<LocalId, { line: Partial<LineForm>; printed: Partial<PrintedLine> }>; printedHeader?: Partial<Printed['header']> }>;
   revision: string | null;
 };
 
@@ -389,7 +389,7 @@ function unpickBillWide(state: ReviewState, fixId: string): ReviewState {
     billWide,
     lines: state.lines.map(line => picked.before[line.localId] ? { ...line, ...picked.before[line.localId].line } : line),
     printed: {
-      ...state.printed,
+      header: { ...state.printed.header, ...picked.printedHeader },
       lines: Object.fromEntries(Object.entries(state.printed.lines).map(([id, printed]) => [id, picked.before[id] ? { ...printed, ...picked.before[id].printed } : printed])),
     },
   };
@@ -414,11 +414,12 @@ function pickBillWide(state: ReviewState, fix: SuggestedFix, choice: number | nu
   for (const [id, keys] of Object.entries(patch.reported?.lines ?? {})) {
     if (printedLines[id]) printedLines[id] = { ...printedLines[id], ...keys };
   }
+  const printedHeader = Object.fromEntries(Object.keys(patch.reported?.header ?? {}).map(key => [key, cleared.printed.header[key as PrintedKey]]));
   return {
     ...cleared,
     lines,
     printed: { header: { ...cleared.printed.header, ...patch.reported?.header }, lines: printedLines },
-    billWide: { ...cleared.billWide, [fix.id]: { choice: choice!, before } },
+    billWide: { ...cleared.billWide, [fix.id]: { choice: choice!, before, printedHeader } },
   };
 }
 

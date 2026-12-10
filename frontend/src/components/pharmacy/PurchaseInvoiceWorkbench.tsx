@@ -3723,7 +3723,7 @@ function PurchaseInvoiceEditor({
                       title={[header.distributorName, header.invoiceNumber, `${lines.length} ${lines.length === 1 ? "line" : "lines"}`].filter(Boolean).join(" · ")}
                       newLine={() => emptyLine(lines.length + 1)}
                       productChecking={catalogue.state === "pending" || (catalogue.state === "unchecked" && canCheckCatalogue)}
-                      onWholeBill={() => setWholeBill(true)}
+                      onWholeBill={focus => { if (focus) setSelectedSourceId(focus); setWholeBill(true); }}
                       onSaveSupplier={saveSupplier}
                       onFixChoice={chooseFix}
                       onCreateCosmetic={group => void createCosmeticGroup(group)}

@@ -1,6 +1,6 @@
 "use client";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { ScanLine, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { RotateCw, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   pageTransform,
@@ -10,41 +10,6 @@ import {
 } from "@/lib/purchase-invoice-source";
 import { NativeSelect } from '@/components/ui/native-select';
 import { usePurchaseSource } from "./usePurchaseSource";
-
-export const PurchaseSourceContext = createContext<{
-  enabled: boolean;
-  documentId?: string;
-  targets?: SourceTarget[];
-  fieldIds?: string[];
-  selectedId?: string;
-  select: (id: string) => void;
-}>({ enabled: false, select: () => {} });
-export function SourceFieldLink({ id, label }: { id: string; label: string }) {
-  const context = useContext(PurchaseSourceContext);
-  return context.enabled &&
-    (!context.fieldIds || context.fieldIds.includes(id)) ? (
-    <a
-      href="#purchase-source-preview"
-      role="button"
-      onClick={(event) => {
-        event.preventDefault();
-        context.select(id);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === " ") {
-          event.preventDefault();
-          context.select(id);
-        }
-      }}
-      aria-pressed={context.selectedId === id}
-      aria-label={`Show source for ${label}`}
-      title="Show on original invoice"
-      className="ml-2 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted focus-visible:outline-2"
-    >
-      <ScanLine className="h-4 w-4" />
-    </a>
-  ) : null;
-}
 
 type Document = { id: string; fileName: string; mimeType: string };
 /**

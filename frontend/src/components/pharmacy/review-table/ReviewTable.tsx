@@ -43,7 +43,8 @@ export type ReviewTableProps = {
   newLine: () => LineForm;
   /** False once the product check has answered or cannot run; unchecked products then read as not checked. */
   productChecking?: boolean;
-  onWholeBill?: () => void;
+  /** Opens the whole bill, centred on the source field given. */
+  onWholeBill?: (focus?: string) => void;
   onSaveSupplier?: (supplier: { name: string; gstNumber: string }) => void;
   /** Fix choices the reducer cannot apply: a saved product or a new supplier. */
   onFixChoice?: (fix: SuggestedFix, choice: number) => void;
@@ -278,6 +279,7 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
           next={row !== "totals" && !!nextOpen(row, 1, row)}
           onVerify={row === "totals" || !access.verify ? undefined : () => verify(row, true)}
           onClose={() => setCrop(null)}
+          onShowWhole={props.onWholeBill && (() => props.onWholeBill?.(row === "header" ? "invoice-number" : row === "totals" ? "invoice-reported-netPayable" : `${row}-product`))}
         />
       );
     },
@@ -308,7 +310,7 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
           <span><i className="mr-1 inline-block size-2.5 rounded-[2px] bg-success align-[-1px]" />Verified</span>
         </span>
         {canCrop && props.onWholeBill && (
-          <button type="button" className="inline-flex h-7 items-center rounded-md border bg-background px-2.5 text-[calc(0.78125rem+var(--app-text-increase))] font-medium hover:bg-accent @max-[64em]:hidden" onClick={props.onWholeBill}>Whole bill</button>
+          <button type="button" className="inline-flex h-7 items-center rounded-md border bg-background px-2.5 text-[calc(0.78125rem+var(--app-text-increase))] font-medium hover:bg-accent @max-[64em]:hidden" onClick={() => props.onWholeBill?.()}>Whole bill</button>
         )}
       </div>
       <BillWideFixes state={state} fixes={billWide} disabled={!access.edit} onPick={(fix, choice) => dispatch({ type: "pickBillWide", fix, choice })} />

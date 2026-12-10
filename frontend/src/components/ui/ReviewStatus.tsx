@@ -25,11 +25,3 @@ export function ReviewStatus({ tone, children, id }: { tone: ReviewTone; childre
     <span>{children ?? reviewLabels[tone]}</span>
   </span>;
 }
-
-export function ReviewLegend() {
-  return <div aria-label="Status colors" className="flex flex-wrap gap-2 text-sm">
-    <ReviewStatus tone="error">Correct</ReviewStatus>
-    <ReviewStatus tone="warning">Check</ReviewStatus>
-    <ReviewStatus tone="success">Checked / matches</ReviewStatus>
-  </div>;
-}

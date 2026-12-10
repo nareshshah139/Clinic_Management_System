@@ -65,4 +65,18 @@ describe('RowCrop', () => {
     expect(screen.queryByRole('button', { name: /verify/ })).not.toBeInTheDocument();
     expect(screen.getByText('Totals turn green on their own when every amount agrees with the bill.')).toBeInTheDocument();
   });
+
+  it('opens the whole bill when the crop is clicked, and changes nothing else', async () => {
+    const onShowWhole = jest.fn();
+    const onVerify = jest.fn();
+    render(<RowCrop {...props} onVerify={onVerify} onShowWhole={onShowWhole} crop={rowCrop(serumMap, lineOf(0), DOCUMENT_ID)} image={ready} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Show line 1 on the whole bill' }));
+    expect(onShowWhole).toHaveBeenCalledTimes(1);
+    expect(onVerify).not.toHaveBeenCalled();
+  });
+
+  it('offers no whole-bill click when there is nothing on the scan to show', () => {
+    render(<RowCrop {...props} onShowWhole={() => {}} crop={undefined} image={ready} />);
+    expect(screen.queryByRole('button', { name: /on the whole bill/ })).not.toBeInTheDocument();
+  });
 });
