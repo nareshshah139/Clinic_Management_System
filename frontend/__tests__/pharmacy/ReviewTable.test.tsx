@@ -338,6 +338,8 @@ describe('ReviewTable: the design departures and owner rules', () => {
     expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^→|^Verify|Create as cosmetic|Create new item|Save as new supplier|\+ Add line/ })).not.toBeInTheDocument();
     expect(cell(`l1-batch`)).toHaveAttribute('readonly');
+    expect(screen.queryByLabelText('Row colours')).not.toBeInTheDocument();
+    expect(screen.queryByText(/J and K walk/)).not.toBeInTheDocument();
   });
 
   it('shows a cancelled bill\'s rows as Cancelled, neither green nor needing verification', () => {

@@ -320,10 +320,10 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
         <h2 className="m-0 text-[calc(1.125rem+var(--app-text-increase))] font-semibold tracking-[-0.01em] @max-[64em]:text-[calc(1rem+var(--app-text-increase))]">Review bill</h2>
         {props.title && <span className="text-muted-foreground @max-[64em]:order-3 @max-[64em]:basis-full @max-[64em]:text-[calc(0.75rem+var(--app-text-increase))]">{props.title}</span>}
         <span className="flex-1" />
-        <span aria-label="Row colours" className="flex items-center gap-2.5 text-[calc(0.75rem+var(--app-text-increase))] text-muted-foreground @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))]">
+        {!settled && <span aria-label="Row colours" className="flex items-center gap-2.5 text-[calc(0.75rem+var(--app-text-increase))] text-muted-foreground @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))]">
           <span><i className="mr-1 inline-block size-2.5 rounded-[2px] bg-destructive align-[-1px]" />Needs verification</span>
           <span><i className="mr-1 inline-block size-2.5 rounded-[2px] bg-success align-[-1px]" />Verified</span>
-        </span>
+        </span>}
         {canCrop && props.onWholeBill && (
           <button type="button" className="inline-flex h-7 items-center rounded-md border bg-background px-2.5 text-[calc(0.78125rem+var(--app-text-increase))] font-medium hover:bg-accent @max-[64em]:hidden" onClick={() => props.onWholeBill?.()}>Whole bill</button>
         )}
@@ -352,7 +352,7 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
           {access.edit && (
             <button type="button" className="inline-flex min-h-[1.7em] h-auto items-center rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] font-medium hover:bg-accent @max-[64em]:min-h-10 @max-[64em]:px-3 @max-[64em]:text-[calc(0.78125rem+var(--app-text-increase))]" onClick={addLine}>+ Add line</button>
           )}
-          <span className={cn("text-[calc(0.71875rem+var(--app-text-increase))] text-muted-foreground @max-[64em]:hidden")}>Tab moves across a row and on to the next row. Enter goes down. Esc undoes the cell. J and K walk the rows that need verification.</span>
+          {!locked && <span className={cn("text-[calc(0.71875rem+var(--app-text-increase))] text-muted-foreground @max-[64em]:hidden")}>Tab moves across a row and on to the next row. Enter goes down. Esc undoes the cell. J and K walk the rows that need verification.</span>}
         </div>
         <TotalsRows ui={ui} detail={props.totalsDetail} />
       </div>
