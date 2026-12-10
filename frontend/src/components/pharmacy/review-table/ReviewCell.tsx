@@ -40,6 +40,8 @@ type CellProps = {
   note?: ReactNode;
   why?: ReactNode;
   whyTitle?: string;
+  /** The row shows this cell's check message under its cells, because the cell is too narrow to hold it. */
+  whyApart?: boolean;
   hot?: boolean;
   readOnly?: boolean;
   tabIndex?: number;
@@ -78,6 +80,12 @@ type CellProps = {
  * row MUST sit in the cell it changes. A fix that changes several lines MUST show once above the table, unpicked, with
  * undo, and MUST show no crop.
  */
+/** The check message a cell shows: its own, or the view's unless a fix in the cell already says what is wrong. */
+export const cellWhy = (props: Pick<CellProps, "why" | "choices" | "view">) => props.why ?? (props.choices?.length ? undefined : props.view.why);
+
+/** Where a cell's check message is, inside the cell or under the row's cells; the field names it with aria-describedby. */
+export const whyId = (cellId: string) => `${cellId}-why`;
+
 export function ReviewCell(props: CellProps) {
   const { view, readOnly, onEdit } = props;
   const input = useRef<HTMLInputElement & HTMLSelectElement & HTMLTextAreaElement>(null);
@@ -85,7 +93,7 @@ export function ReviewCell(props: CellProps) {
   const origin = useRef("");
   const hot = props.hot ?? view.hot;
   const shown = draft ?? (props.money ? shownAmount(view.value) : view.value);
-  const why = props.why ?? (props.choices?.length ? undefined : view.why);
+  const why = cellWhy(props);
 
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") {
@@ -106,6 +114,7 @@ export function ReviewCell(props: CellProps) {
     id: props.id,
     "aria-label": props.label,
     "aria-invalid": hot || undefined,
+    "aria-describedby": why ? whyId(props.id) : undefined,
     "data-review-cell": props.field,
     "data-review-cell-row": props.row,
     tabIndex: props.tabIndex,
@@ -166,9 +175,9 @@ export function ReviewCell(props: CellProps) {
         </span>
       )}
       </div>
-      {(why || props.choices?.length || view.learned || props.extra) && (
+      {((why && !props.whyApart) || props.choices?.length || view.learned || props.extra) && (
         <div className={cn("flex flex-wrap items-center gap-x-1.5 gap-y-[3px] px-[5px] pb-px text-[calc(0.71875rem+var(--app-text-increase))]", phone?.sub)}>
-          {why && <span className="text-destructive-text" title={props.whyTitle}>{why}</span>}
+          {why && !props.whyApart && <span id={whyId(props.id)} data-review-why="" className="text-destructive-text" title={props.whyTitle}>{why}</span>}
           {props.choices?.map(choice => (
             <button key={`${choice.fix.id}:${choice.choice}`} type="button" tabIndex={-1} className={FIX_BUTTON} title={choice.title} onClick={() => props.onChoose?.(choice)}>
               {choice.label}

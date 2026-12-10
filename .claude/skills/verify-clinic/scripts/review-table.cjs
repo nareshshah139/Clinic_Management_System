@@ -126,6 +126,24 @@ const clippedText = (page) => page.evaluate(() => {
 });
 
 /**
+ * Check messages that have less than `minEm` of their own font size to wrap in, so a sentence stacks a word or two per line.
+ * A message is a `[data-review-why]` element, or any other red text inside a cell that is not the field, its sizing copy or a
+ * fix button, so a message that loses its marker is still measured. Its room is its parent's content width.
+ */
+const narrowMessages = (page, { minEm = 8 } = {}) => page.evaluate(({ minEm }) => {
+  const table = document.querySelector("#purchase-line-items");
+  const found = new Set([...table.querySelectorAll("[data-review-why], [data-review-cell-box] .text-destructive-text:not([data-review-cell]):not([data-field-mirror]):not(button)")]);
+  return [...found].flatMap((el) => {
+    const text = (el.innerText || "").trim();
+    if (!text || el.getBoundingClientRect().width <= 1 || el.closest("details:not([open]) > :not(summary)")) return [];
+    const parent = getComputedStyle(el.parentElement);
+    const room = el.parentElement.clientWidth - parseFloat(parent.paddingLeft) - parseFloat(parent.paddingRight);
+    const em = room / parseFloat(getComputedStyle(el).fontSize);
+    return em < minEm ? [{ text: text.slice(0, 60), roomPx: Math.round(room), roomEm: +em.toFixed(1), row: el.closest("[data-review-row]")?.dataset.reviewRow }] : [];
+  });
+}, { minEm });
+
+/**
  * Words that break across lines. Labels (column headings, captions, every aria-hidden label) never break inside a word.
  * With `values` set, nor does any value or text token of up to 16 characters, even at a hyphen: that is the rule at
  * desktop width and default text, where typical batches, invoice numbers, quantities and amounts all fit one line. A longer
@@ -227,4 +245,4 @@ async function storedValue(cell) {
   return cell.inputValue();
 }
 
-module.exports = { TABLE, FINAL, AMOUNT_FIELDS, amount, amountOf, storedValue, bill, header, totals, line, cell, mainButton, bar, openDetail, rows, barState, verifyRows, cutOffCells, clippedText, brokenWords, rawAmounts, underBar, tableWidth };
+module.exports = { TABLE, FINAL, AMOUNT_FIELDS, amount, amountOf, storedValue, bill, header, totals, line, cell, mainButton, bar, openDetail, rows, barState, verifyRows, cutOffCells, clippedText, narrowMessages, brokenWords, rawAmounts, underBar, tableWidth };
