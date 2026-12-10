@@ -11,7 +11,7 @@ import { HEADER_CELLS, LINE_CELLS, TOTALS_CELLS, cellDomId, type CellRef, type H
 import type { CosmeticCreateGroup } from "@/lib/purchase-product-kind";
 import { STOCK_UNITS } from "@/lib/stock-unit";
 import { ProductCell } from "./ProductCell";
-import { FIX_BUTTON, LINK_BUTTON, ReviewCell, amount, type InlineChoice } from "./ReviewCell";
+import { FIX_BUTTON, LINK_BUTTON, ReviewCell, amount, cellWhy, whyId, type InlineChoice } from "./ReviewCell";
 import { DETAIL_CELL, DETAIL_GRID, ReadOnlyValue, RowDetail } from "./RowDetail";
 
 export type ReviewAccess = {
@@ -52,14 +52,14 @@ export type RowUi = {
 /**
  * Column tracks in em of the table's own text size, so a larger text setting widens them. A fixed track fits a typical value
  * on one line: a 12-character batch and its 13-character fix, a 5-digit quantity, a rate of "12,345.50", a line total of
- * "17,48,12,280.00". Each grid's minimum fits the 64em at which the table switches to the phone layout; the product (and
- * the header's flexible cells) take the rest.
+ * "17,48,12,280.00". The line status fits Crop beside Verify with the status above them. Each grid's minimum fits the
+ * 64em at which the table switches to the phone layout; the product (and the header's flexible cells) take the rest.
  */
-export const LINE_GRID = "grid-cols-[1.6em_1.8em_minmax(9.8em,1fr)_10em_4.8em_3.9em_3.3em_5.7em_4.5em_9em_minmax(9.4em,15.5em)]";
+export const LINE_GRID = "grid-cols-[1.6em_1.8em_minmax(11em,1fr)_10em_4.8em_3.9em_3.3em_5.7em_4.5em_9em_8.2em]";
 const HEADER_GRID = "grid-cols-[1.6em_1.8em_minmax(6.6em,1.2fr)_minmax(10.6em,1fr)_minmax(9.4em,1.2fr)_minmax(6.6em,.75fr)_minmax(6.6em,.75fr)_5em_minmax(6.6em,.75fr)_minmax(9.2em,1.4fr)]";
 const TOTALS_GRID = "grid-cols-[1.6em_1.8em_minmax(5.5em,.6fr)_repeat(5,minmax(7.5em,1fr))_minmax(9em,1.6fr)]";
 
-const ROW_BUTTON = "inline-flex min-h-[2em] h-auto py-px items-center whitespace-nowrap rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] @max-[64em]:min-h-10 @max-[64em]:w-10 @max-[64em]:justify-center @max-[64em]:rounded-lg @max-[64em]:px-0 @max-[64em]:font-semibold";
+const ROW_BUTTON = "inline-flex min-h-[1.75em] h-auto py-px items-center whitespace-nowrap rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] @max-[64em]:min-h-10 @max-[64em]:w-10 @max-[64em]:justify-center @max-[64em]:rounded-lg @max-[64em]:px-0 @max-[64em]:font-semibold";
 
 export function rowShell(status: RowStatus | "agree" | "differ") {
   const green = status === "verified" || status === "entered" || status === "agree";
@@ -97,20 +97,26 @@ type ActionsProps = {
   name: string;
   checks: readonly OpenCheck[];
   layout: "header" | "line";
-  onRemove?: () => void;
-  removeDisabled?: boolean;
 };
 
-/** Status, View crop, Verify, undo and remove. Every button stays out of the Tab order, so Tab walks cells like a sheet. */
-function RowActions({ ui, row, name, checks, layout, onRemove, removeDisabled }: ActionsProps) {
+/**
+ * @cc [owner:nareshshah139,label:accessibility] review-line-status-compact
+ * On a desktop line row the status MUST sit above Crop and Verify in one narrow column. While checks are open it MUST
+ * show a red mark and the count of open checks, with "Needs verification" kept for screen readers; otherwise it MUST show
+ * its words. Checks that belong to no cell MUST show under the row's cells, not in the status column.
+ */
+function RowActions({ ui, row, name, checks, layout }: ActionsProps) {
   const status = ui.status[row];
   const verified = status === "verified";
+  const green = verified || status === "entered";
+  const counted = !verified && checks.length > 0;
+  const line = layout === "line";
   const evidence = ui.state.evidence[row]?.verified;
   const blockers = checks.map(check => check.message);
   const cropButton = ui.canCrop && (
     <button type="button" tabIndex={-1} aria-label="View crop" aria-pressed={ui.crop === row} onClick={() => ui.toggleCrop(row)}
       className={cn(ROW_BUTTON, ui.crop === row && "border-primary bg-primary text-primary-foreground", layout === "line" && "@max-[64em]:order-4")}>
-      <span className="@max-[64em]:hidden">View crop</span><span className="@min-[64em]:hidden">Crop</span>
+      Crop
     </button>
   );
   const verifyButton = ui.access.verify && !verified && (
@@ -125,23 +131,28 @@ function RowActions({ ui, row, name, checks, layout, onRemove, removeDisabled }:
   const statusText = (
     <span className={cn(
       "mr-auto whitespace-nowrap pt-0.5 text-[calc(0.71875rem+var(--app-text-increase))] font-semibold leading-tight @max-[64em]:mr-0 @max-[64em]:pt-0 @max-[64em]:pl-6 @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))]",
-      verified || status === "entered" ? "text-success-text" : "text-destructive",
-      layout === "line" ? "@max-[64em]:order-[20] @max-[64em]:basis-full" : "@max-[64em]:order-2 @max-[64em]:col-span-full",
+      green ? "text-success-text" : "text-destructive",
+      line ? "@min-[64em]:basis-full @min-[64em]:whitespace-normal @max-[64em]:order-[20] @max-[64em]:basis-full" : "@max-[64em]:order-2 @max-[64em]:col-span-full",
     )}>
-      {verified ? "Verified" : status === "entered" ? "Entered" : "Needs verification"}
-      {(verified || checks.length > 0) && (
-        <small className="block text-[calc(0.65625rem+var(--app-text-increase))] font-normal text-muted-foreground @max-[64em]:inline @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))] @max-[64em]:font-semibold @max-[64em]:text-inherit @max-[64em]:before:content-['_·_']">
+      <i aria-hidden="true" className={cn("mr-1 inline-block size-2.5 rounded-[2px] align-[-1px]", green ? "bg-success" : "bg-destructive")} />
+      <span className={cn(line && counted && "@min-[64em]:sr-only")}>{verified ? "Verified" : status === "entered" ? "Entered" : "Needs verification"}</span>
+      {(verified || counted) && (
+        <small className={cn(
+          "@max-[64em]:inline @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))] @max-[64em]:font-semibold @max-[64em]:text-inherit @max-[64em]:before:content-['_·_']",
+          counted && line ? "text-[calc(0.71875rem+var(--app-text-increase))]" : "text-[calc(0.65625rem+var(--app-text-increase))] font-normal text-muted-foreground",
+          line ? !counted && "before:content-['_·_']" : "block",
+        )}>
           {verified ? (evidence?.crop ? "with crop" : "by you") : `${checks.length} open`}
         </small>
       )}
-      {!verified && checks.some(check => !check.cell) && (
+      {!line && !verified && checks.some(check => !check.cell) && (
         <small className="block whitespace-normal text-[calc(0.65625rem+var(--app-text-increase))] font-normal text-destructive-text @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))]">
           {checks.filter(check => !check.cell).map(check => check.message).join(" · ")}
         </small>
       )}
     </span>
   );
-  if (layout === "header") {
+  if (!line) {
     return (
       <div className="flex flex-wrap items-start justify-end gap-1.5 pt-1 pr-2 @max-[64em]:contents">
         {statusText}
@@ -150,15 +161,14 @@ function RowActions({ ui, row, name, checks, layout, onRemove, removeDisabled }:
     );
   }
   return (
-    <div className="flex flex-wrap items-start justify-end gap-1.5 pt-1 pr-2 @max-[64em]:contents">
+    <div className="flex flex-wrap content-start items-start justify-end gap-x-1 gap-y-0.5 pt-0.5 pr-1.5 @max-[64em]:contents">
       {statusText}{cropButton}{verifyButton}{undo}
-      {onRemove && ui.access.edit && (
-        <button type="button" tabIndex={-1} aria-label={`Remove ${name}`} disabled={removeDisabled} onClick={onRemove}
-          className="h-[1.85em] w-[1.7em] rounded-[5px] border-0 bg-transparent text-[calc(0.875rem+var(--app-text-increase))] leading-none text-muted-foreground hover:bg-destructive-soft hover:text-destructive-text disabled:opacity-40 @max-[64em]:hidden">×</button>
-      )}
     </div>
   );
 }
+
+/** Line cells too narrow to hold a check message; the row shows their messages under its cells. */
+const NARROW_CELLS: ReadonlySet<LineCell> = new Set(["expiry", "quantityPurchased", "freeQuantity", "purchaseRate", "gst"]);
 
 const lineSpec = (field: LineCell) => LINE_CELLS.find(spec => spec.field === field)!;
 const totalsSpec = (field: TotalsCell) => TOTALS_CELLS.find(spec => spec.field === field)!;
@@ -249,6 +259,16 @@ type LineRowProps = {
   onCompleteDetails?: () => void;
 };
 
+/**
+ * @cc [owner:nareshshah139,label:accessibility] review-check-message-room
+ * A check message of a line cell narrower than 8em (expiry, quantities, rate, GST %) MUST show under the row's cells,
+ * across the row and named with its cell's label, never wrapped inside the cell. The cell MUST stay red and its field
+ * MUST name the message with aria-describedby.
+ */
+/**
+ * @cc [owner:nareshshah139,label:product] review-remove-line-apart
+ * A line MUST be removed only with Remove line in its row's details, never with a control beside Verify.
+ */
 export function LineRow({ ui, line, n, ...props }: LineRowProps) {
   const { state, ctx } = ui;
   const id = line.localId;
@@ -259,7 +279,14 @@ export function LineRow({ ui, line, n, ...props }: LineRowProps) {
   const gstInvalid = checks.some(check => check.kind === "invalid" && check.cell?.field === "gst");
   const open = ui.detailOpen(id);
   const ref = (field: LineCell): CellRef => ({ row: id, field });
-  const cell = (field: LineCell, extra: Partial<ComponentProps<typeof ReviewCell>> = {}) => <ReviewCell key={field} {...cellProps(ui, ref(field), lineSpec(field), extra)} />;
+  const moved: { id: string; label: string; why: ReactNode }[] = [];
+  const cell = (field: LineCell, extra: Partial<ComponentProps<typeof ReviewCell>> = {}) => {
+    const props = cellProps(ui, ref(field), lineSpec(field), extra);
+    const why = NARROW_CELLS.has(field) && cellWhy(props);
+    if (why) moved.push({ id: props.id, label: props.label, why });
+    return <ReviewCell key={field} {...props} whyApart={!!why} />;
+  };
+  const rowChecks = ui.status[id] === "verified" ? [] : checks.filter(check => !check.cell);
   const totalCheck = checks.find(check => check.kind === "amount" && check.cell?.field === "lineTotal");
   const productWhy = checks.find(check => check.cell?.field === "productName" && check.kind !== "product")?.message ?? "";
   return (
@@ -301,7 +328,13 @@ export function LineRow({ ui, line, n, ...props }: LineRowProps) {
         })}
         <span aria-hidden="true" className="hidden @max-[64em]:order-5 @max-[64em]:block @max-[64em]:basis-full" />
         <span aria-hidden="true" className="hidden @max-[64em]:order-[17] @max-[64em]:block @max-[64em]:flex-1" />
-        <RowActions ui={ui} row={id} name={`line ${n}`} checks={checks} layout="line" onRemove={props.onRemove} removeDisabled={!props.removable} />
+        <RowActions ui={ui} row={id} name={`line ${n}`} checks={checks} layout="line" />
+        {(moved.length > 0 || rowChecks.length > 0) && (
+          <div className="flex flex-wrap gap-x-3 px-[5px] pb-1 text-[calc(0.71875rem+var(--app-text-increase))] leading-snug text-destructive-text @min-[64em]:col-[3/-2] @max-[64em]:order-[19] @max-[64em]:basis-full @max-[64em]:pl-6">
+            {moved.map(entry => <span key={entry.id} id={whyId(entry.id)} data-review-why=""><b className="font-semibold">{entry.label}</b> · {entry.why}</span>)}
+            {rowChecks.map(check => <span key={check.message} data-review-why="">{check.message}</span>)}
+          </div>
+        )}
       </div>
       <RowDetail id={`${id}-detail`} label={`Line ${n} details`} open={open} onToggle={next => ui.setDetail(id, next)}>
         <div className={DETAIL_GRID}>
@@ -323,7 +356,7 @@ export function LineRow({ ui, line, n, ...props }: LineRowProps) {
           {ui.access.edit && (
             <div className="px-[5px] py-0.5">
               <span aria-hidden="true" className="block text-[calc(0.65625rem+var(--app-text-increase))]">&nbsp;</span>
-              <button type="button" tabIndex={-1} disabled={!props.removable} onClick={props.onRemove} className="inline-flex min-h-[1.7em] h-auto items-center rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] font-medium hover:bg-accent disabled:opacity-40 @max-[64em]:min-h-10">Remove line</button>
+              <button type="button" tabIndex={-1} aria-label={`Remove line ${n}`} disabled={!props.removable} onClick={props.onRemove} className="inline-flex min-h-[1.7em] h-auto items-center rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] font-medium hover:bg-accent disabled:opacity-40 @max-[64em]:min-h-10">Remove line</button>
             </div>
           )}
         </div>

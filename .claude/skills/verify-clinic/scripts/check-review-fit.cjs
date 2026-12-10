@@ -4,6 +4,7 @@
 //   - a value cell is cut off: a field whose value overflows its box by more than 1px in either direction (text cells wrap),
 //     or a date or select narrower than its whole date or option,
 //   - any text in the table or the bar can be cut by an ellipsis or a line clamp, or runs past an edge that hides it,
+//   - a check message has less than 8em of its own font size to wrap in (a sentence in a narrow quantity cell),
 //   - a label (column heading, caption) breaks inside a word, or, at 1440 with default text, any value or text token of up
 //     to 16 characters (a typical batch, invoice number, quantity or amount) wraps at all,
 //   - an amount is not in the table's one format, en-IN with two decimals, in a money cell or in the table's text,
@@ -70,6 +71,8 @@ async function measure(browser, state, dir, bill, billName, view, text, c) {
     c.ok(`${label} the table is no wider than its box`, wide.table.scrollWidth <= wide.table.clientWidth + 1 && wide.section.scrollWidth <= wide.section.clientWidth + 1 && wide.page.scrollWidth <= wide.page.innerWidth && spill.length === 0, { ...wide, spill });
     const clipped = await T.clippedText(page);
     c.ok(`${label} no text is cut by an ellipsis or hidden past an edge`, clipped.length === 0, clipped.slice(0, 8));
+    const narrow = await T.narrowMessages(page);
+    c.ok(`${label} every check message has at least 8em to wrap in`, narrow.length === 0, narrow.slice(0, 8));
     const broken = await T.brokenWords(page, { values: !view.phone && !text.rootSize });
     c.ok(`${label} no label breaks inside a word${!view.phone && !text.rootSize ? " and no value of up to 16 characters wraps" : ""}`, broken.length === 0, broken);
     const raw = await T.rawAmounts(page);
@@ -88,7 +91,7 @@ async function measure(browser, state, dir, bill, billName, view, text, c) {
     c.ok(`${label} no page text shows below the pinned bar`, under.length === 0, under.slice(0, 6));
     const bar = await T.barState(page);
     if (view.phone) c.ok(`${label} the bar is at most ${barLimit(text)}px tall`, bar.height !== null && bar.height <= barLimit(text), bar);
-    out.push({ state, clipped: clipped.length, brokenWords: broken.length, rawAmounts: raw.length, underBar: under.length, cutOff: cut.length, cutCells: cut.map((cell) => `${cell.field} "${cell.value}" ${cell.scrollWidth}/${cell.clientWidth}`), tableScroll: wide.table.scrollWidth, tableClient: wide.table.clientWidth, spill: spill.length, barHeight: bar.height });
+    out.push({ state, clipped: clipped.length, narrowMessages: narrow.length, brokenWords: broken.length, rawAmounts: raw.length, underBar: under.length, cutOff: cut.length, cutCells: cut.map((cell) => `${cell.field} "${cell.value}" ${cell.scrollWidth}/${cell.clientWidth}`), tableScroll: wide.table.scrollWidth, tableClient: wide.table.clientWidth, spill: spill.length, barHeight: bar.height });
     await page.locator("#purchase-line-items").evaluate((el) => el.scrollIntoView({ block: "start" }));
     await T.bill(page).locator("[data-review-row]").first().locator("xpath=..").screenshot({ path: path.join(dir, `${billName}-${view.name}-${text.name.replace(/\s+/g, "-")}-${state.replace(/\s+/g, "-")}.png`) }).catch(() => {});
   }

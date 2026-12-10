@@ -158,7 +158,10 @@ describe('ReviewTable: the prototype rules on a ten-line bill', () => {
     await user.click(screen.getByRole('button', { name: '+ Add line' }));
     expect(document.activeElement).toBe(cell('l11-product'));
     await user.keyboard('TEST');
-    await user.click(within(lineRow(11)).getByRole('button', { name: 'Remove line 11' }));
+    await user.click(within(lineRow(11)).getByRole('button', { name: 'Line 11 details' }));
+    const remove = within(lineRow(11)).getByRole('button', { name: 'Remove line 11' });
+    expect(remove.closest('details')).toHaveAttribute('open');
+    await user.click(remove);
     expect(screen.queryByRole('group', { name: /^Line 11 ·/ })).not.toBeInTheDocument();
   });
 
@@ -207,6 +210,27 @@ describe('ReviewTable: the prototype rules on a one-line bill', () => {
 });
 
 describe('ReviewTable: the design departures and owner rules', () => {
+  it('offers Remove line only in the row\'s details, never beside Verify', () => {
+    skin();
+    const remove = within(lineRow(1)).getAllByRole('button', { name: /^Remove/ });
+    expect(remove).toHaveLength(1);
+    expect(remove[0]).toHaveAccessibleName('Remove line 1');
+    expect(remove[0].closest('details')).not.toBeNull();
+  });
+
+  it('shows a narrow cell\'s check message under the row, red cell kept and named by the field', async () => {
+    const user = userEvent.setup();
+    render(<ReviewHost bill={BILLS.serum} />);
+    await user.click(cell('l1-free-qty'));
+    await user.keyboard('{Control>}a{/Control}4.5');
+    await user.tab();
+    const free = cell('l1-free-qty');
+    expect(free).toHaveAttribute('aria-invalid', 'true');
+    expect(free).toHaveAccessibleDescription(/whole numbers/);
+    expect(free.closest('[data-review-cell-box]')).not.toHaveTextContent(/whole numbers/);
+    expect(within(lineRow(1)).getByText(/whole numbers/)).toHaveTextContent(/^Free Qty · .*whole numbers/);
+  });
+
   it('keeps a pasted value on one line', async () => {
     const user = skin();
     await user.click(cell('l1-batch'));
