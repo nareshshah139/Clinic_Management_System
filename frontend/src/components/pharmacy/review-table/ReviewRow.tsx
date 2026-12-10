@@ -49,10 +49,15 @@ export type RowUi = {
   unverify: (row: RowId) => void;
 };
 
-/** Column tracks in em of the table's own text size, so a larger text setting widens them; fr shares the rest. */
-export const LINE_GRID = "grid-cols-[1.6em_1.8em_minmax(11em,3fr)_minmax(8em,1fr)_minmax(4.8em,.75fr)_minmax(2.6em,.4fr)_minmax(2.4em,.35fr)_minmax(4.6em,.7fr)_minmax(3.6em,.55fr)_minmax(7em,1.15fr)_minmax(11em,2.2fr)]";
-const HEADER_GRID = "grid-cols-[1.6em_1.8em_minmax(9em,1.6fr)_minmax(11em,1fr)_minmax(5.5em,.9fr)_minmax(6.6em,.8fr)_minmax(6.6em,.8fr)_minmax(4.4em,.6fr)_minmax(6.6em,.8fr)_minmax(9em,1.2fr)]";
-const TOTALS_GRID = "grid-cols-[1.6em_1.8em_minmax(7em,.9fr)_repeat(5,minmax(6.5em,1fr))_minmax(11em,2.2fr)]";
+/**
+ * Column tracks in em of the table's own text size, so a larger text setting widens them. A fixed track fits a typical value
+ * on one line: a 12-character batch and its 13-character fix, a 5-digit quantity, a rate of "12,345.50", a line total of
+ * "17,48,12,280.00". Each grid's minimum fits the 64em at which the table switches to the phone layout; the product (and
+ * the header's flexible cells) take the rest.
+ */
+export const LINE_GRID = "grid-cols-[1.6em_1.8em_minmax(9.8em,1fr)_10em_4.8em_3.9em_3.3em_5.7em_4.5em_9em_minmax(9.4em,15.5em)]";
+const HEADER_GRID = "grid-cols-[1.6em_1.8em_minmax(6.6em,1.2fr)_minmax(10.6em,1fr)_minmax(9.4em,1.2fr)_minmax(6.6em,.75fr)_minmax(6.6em,.75fr)_5em_minmax(6.6em,.75fr)_minmax(9.2em,1.4fr)]";
+const TOTALS_GRID = "grid-cols-[1.6em_1.8em_minmax(5.5em,.6fr)_repeat(5,minmax(7.5em,1fr))_minmax(9em,1.6fr)]";
 
 const ROW_BUTTON = "inline-flex min-h-[2em] h-auto py-px items-center whitespace-nowrap rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] @max-[64em]:min-h-10 @max-[64em]:w-10 @max-[64em]:justify-center @max-[64em]:rounded-lg @max-[64em]:px-0 @max-[64em]:font-semibold";
 
@@ -65,7 +70,7 @@ export function rowShell(status: RowStatus | "agree" | "differ") {
   );
 }
 
-function cellProps(ui: RowUi, ref: CellRef, spec: { label: string; ids: readonly string[] }, extra: Partial<ComponentProps<typeof ReviewCell>> = {}): ComponentProps<typeof ReviewCell> {
+function cellProps(ui: RowUi, ref: CellRef, spec: { label: string; ids: readonly string[]; money?: true }, extra: Partial<ComponentProps<typeof ReviewCell>> = {}): ComponentProps<typeof ReviewCell> {
   const view = ui.view(ref);
   const line = ref.row !== "header" && ref.row !== "totals";
   return {
@@ -81,6 +86,7 @@ function cellProps(ui: RowUi, ref: CellRef, spec: { label: string; ids: readonly
     onChoose: ui.choose,
     onUndoLearned: ui.access.edit && view.learned ? () => ui.undoLearned(ref, view) : undefined,
     onEnter: () => ui.enter(ref),
+    money: spec.money,
     ...extra,
   };
 }
@@ -120,7 +126,7 @@ function RowActions({ ui, row, name, checks, layout, onRemove, removeDisabled }:
     <span className={cn(
       "mr-auto whitespace-nowrap pt-0.5 text-[calc(0.71875rem+var(--app-text-increase))] font-semibold leading-tight @max-[64em]:mr-0 @max-[64em]:pt-0 @max-[64em]:pl-6 @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))]",
       verified || status === "entered" ? "text-success-text" : "text-destructive",
-      layout === "line" ? "@max-[64em]:order-[20] @max-[64em]:basis-full" : "@max-[64em]:order-2 @max-[64em]:col-span-3",
+      layout === "line" ? "@max-[64em]:order-[20] @max-[64em]:basis-full" : "@max-[64em]:order-2 @max-[64em]:col-span-full",
     )}>
       {verified ? "Verified" : status === "entered" ? "Entered" : "Needs verification"}
       {(verified || checks.length > 0) && (
@@ -139,7 +145,7 @@ function RowActions({ ui, row, name, checks, layout, onRemove, removeDisabled }:
     return (
       <div className="flex flex-wrap items-start justify-end gap-1.5 pt-1 pr-2 @max-[64em]:contents">
         {statusText}
-        <div className="flex items-start gap-1.5 @max-[64em]:order-1 @max-[64em]:col-start-3 @max-[64em]:justify-end">{cropButton}{verifyButton}{undo}</div>
+        <div className="flex items-start gap-1.5 @max-[64em]:order-1 @max-[64em]:col-start-[-2] @max-[64em]:justify-end">{cropButton}{verifyButton}{undo}</div>
       </div>
     );
   }
@@ -183,7 +189,7 @@ export function HeaderRow({ ui, detail, onSaveSupplier }: { ui: RowUi; detail?: 
       caption: spec.label,
       kind: DATES.has(spec.field) ? "date" : spec.field === "billType" ? "select" : "text",
       options: spec.field === "billType" ? BILL_TYPES : undefined,
-      className: cn("@min-[64em]:my-0.5", spec.field === "distributorName" && "@max-[64em]:col-span-3", spec.field === "distributorGstin" && "@max-[64em]:col-span-2", "@max-[64em]:order-3"),
+      className: cn("@min-[64em]:my-0.5", spec.field === "distributorName" && "@max-[64em]:col-span-full", spec.field === "distributorGstin" && "@max-[64em]:col-span-2", "@max-[64em]:order-3"),
     });
     if (spec.field === "distributorName") {
       base.choices = base.choices?.filter(choice => choice.fix !== newSupplier);
@@ -201,13 +207,13 @@ export function HeaderRow({ ui, detail, onSaveSupplier }: { ui: RowUi; detail?: 
 
   return (
     <div role="group" aria-label="Bill header" id="review-row-header" data-review-row="header" data-status={ui.status.header} tabIndex={-1} className={rowShell(ui.status.header)}>
-      <div className={cn(HEADER_GRID, "items-stretch @min-[64em]:grid @max-[64em]:grid @max-[64em]:grid-cols-3 @max-[64em]:gap-x-1 @max-[64em]:gap-y-0.5 @max-[64em]:py-1 @max-[64em]:pr-1 @max-[64em]:pl-2")}>
+      <div className={cn(HEADER_GRID, "items-stretch @min-[64em]:grid @max-[64em]:grid @max-[64em]:grid-cols-[repeat(auto-fill,minmax(6.8rem,1fr))] @max-[64em]:gap-x-1 @max-[64em]:gap-y-0.5 @max-[64em]:py-1 @max-[64em]:pr-1 @max-[64em]:pl-2")}>
         <button type="button" tabIndex={-1} aria-label="Bill header details" aria-expanded={open} onClick={() => ui.setDetail("header", !open)}
           className="mt-0.5 ml-0.5 h-[1.7em] w-[1.55em] rounded border-0 bg-transparent text-muted-foreground hover:bg-accent @max-[64em]:hidden">
           {open ? <ChevronDown aria-hidden="true" className="size-3" /> : <ChevronRight aria-hidden="true" className="size-3" />}
         </button>
         <div aria-hidden="true" className="pt-[5px] pr-1 text-right text-muted-foreground @max-[64em]:hidden" title="Bill header">H</div>
-        <div aria-hidden="true" className="flex h-10 items-center pl-6 text-[calc(0.75rem+var(--app-text-increase))] font-semibold @min-[64em]:hidden @max-[64em]:order-1 @max-[64em]:col-span-2">Bill header</div>
+        <div aria-hidden="true" className="flex h-10 items-center pl-6 text-[calc(0.75rem+var(--app-text-increase))] font-semibold @min-[64em]:hidden @max-[64em]:order-1 @max-[64em]:col-[1/-2]">Bill header</div>
         {ROW_HEADER_CELLS.map(cell)}
         <RowActions ui={ui} row="header" name="header" checks={checks} layout="header" />
       </div>

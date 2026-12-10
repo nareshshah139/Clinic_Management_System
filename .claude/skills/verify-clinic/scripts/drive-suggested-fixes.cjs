@@ -159,7 +159,7 @@ async function desktop(browser, state, dir, bill, c) {
   await T.openDetail(line(2), "Line 2 details");
   c.ok("the second-read MRP is offered in the MRP cell of line 2's detail", (await line(2).getByRole("button", { name: "→ 160" }).count()) === 1);
   c.ok("learned product shows the read value struck through, a learned note and undo", (await line(3).locator("s").filter({ hasText: "BRUFEN 400MG TAB" }).count()) > 0 && (await line(3).getByText("learned", { exact: true }).count()) > 0 && (await line(3).getByRole("button", { name: "undo", exact: true }).count()) > 0);
-  c.ok("no choice is picked on load: every field still holds the value the draft carried", loaded["distributor-name"] === "Sri Sai Pharma" && loaded[id(1, "batch")] === bill.batches[0] && loaded[id(2, "mrp")] === "150" && Number(loaded.rounding) === 0 && loaded[id(1, "product")] === "DOLO-650 TAB 15S" && loaded[id(4, "product")] === "PAN-40 TAB 15S", loaded);
+  c.ok("no choice is picked on load: every field still holds the value the draft carried", loaded["distributor-name"] === "Sri Sai Pharma" && loaded[id(1, "batch")] === bill.batches[0] && T.amountOf(loaded[id(2, "mrp")]) === 150 && T.amountOf(loaded.rounding) === 0 && loaded[id(1, "product")] === "DOLO-650 TAB 15S" && loaded[id(4, "product")] === "PAN-40 TAB 15S", loaded);
   const redRows = await T.rows(page);
   c.ok("every row starts red", redRows.every((r) => r.status === "open"), redRows);
   const covered = await fixLayout(page, "covered");
@@ -191,9 +191,9 @@ async function desktop(browser, state, dir, bill, c) {
   c.ok("the three product fixes made one master-confirmations call each", applied.filter((w) => /master-confirmations$/.test(w.path)).length === 3, applied.map((w) => `${w.method} ${w.path}`));
   const now = await values(page, ids);
   c.ok("second-read batch is now in line 1", now[id(1, "batch")] === `B1${tag}0`, now[id(1, "batch")]);
-  c.ok("second-read MRP is now in line 2", Number(now[id(2, "mrp")]) === 160, now[id(2, "mrp")]);
+  c.ok("second-read MRP is now in line 2", T.amountOf(now[id(2, "mrp")]) === 160, now[id(2, "mrp")]);
   c.ok("saved supplier spelling is in the Distributor cell", now["distributor-name"] === "Sri Sai Pharma Distributors", now["distributor-name"]);
-  c.ok("round-off is in the Rounding cell", Number(now.rounding) === 0.4, now.rounding);
+  c.ok("round-off is in the Rounding cell", T.amountOf(now.rounding) === 0.4, now.rounding);
   c.ok("goods received date now equals the invoice date", now["goods-date"] === (await page.locator("#invoice-date").inputValue()));
   c.ok("matched products carry the saved names", now[id(1, "product")] === "Dolo 650 Tablet" && now[id(4, "product")] === "Pan 40 Tablet", { one: now[id(1, "product")], four: now[id(4, "product")] });
   const afterFixes = await T.rows(page);

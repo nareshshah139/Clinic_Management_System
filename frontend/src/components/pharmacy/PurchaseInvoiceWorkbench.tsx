@@ -2997,6 +2997,8 @@ function PurchaseInvoiceEditor({
    * action may save for review or post. One activation MUST NOT run two steps, and a press on the bar straight after a
    * step changes MUST NOT take focus from where that step put it. Under 640 px wide the bar MUST stay near 120 px tall,
    * with guidance on one truncated line and a full-width main button, and the last row MUST still scroll clear of it.
+   * While pinned, the bar MUST sit flush with the bottom of the window: the page's scroll padding MUST NOT leave a band
+   * below it where page content shows.
    */
   const stepButton = (
     <Button key={step.kind} data-purchase-next-step={step.kind} className="h-auto min-h-10 max-w-full whitespace-normal aria-disabled:opacity-50 max-sm:flex-1 max-sm:py-1"
@@ -3012,7 +3014,7 @@ function PurchaseInvoiceEditor({
     : editingChecks || (canReview && !access.create) ? (step.kind === "final" && postingBlocker && editingChecks ? postingBlocker : `${progress}${step.kind === "final" && !access.commit ? " · saves review; stock stays unchanged" : step.kind === "final" && linkedReceipt ? " · posts bill; no stock added again" : ""}`)
     : "";
   const invoiceActions = (
-    <section aria-label="Invoice actions" className="sticky bottom-0 z-20 space-y-1 border-t bg-background py-2 sm:py-3" onMouseDown={event => { if (stepSettling) event.preventDefault(); }}>
+    <section aria-label="Invoice actions" className="sticky -bottom-4 z-20 space-y-1 md:-bottom-6 border-t bg-background py-2 sm:py-3" onMouseDown={event => { if (stepSettling) event.preventDefault(); }}>
       {duplicateRefusal && <div role="alert" className="flex flex-wrap items-center gap-2">
         <ReviewStatus tone="error">Nothing added</ReviewStatus>
         <span className="text-sm">{duplicateRefusal.existingInvoice ? `Already on ${duplicateRefusal.existingInvoice.invoiceNumber} · ${purchaseInvoiceStatusLabel(duplicateRefusal.existingInvoice)}` : 'Already on a saved invoice'}</span>

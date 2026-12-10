@@ -217,4 +217,14 @@ const tableWidth = (page) => page.evaluate(() => {
   return { section: box(root), table: box(table), page: { scrollWidth: document.documentElement.scrollWidth, innerWidth } };
 });
 
-module.exports = { TABLE, FINAL, AMOUNT_FIELDS, bill, header, totals, line, cell, mainButton, bar, openDetail, rows, barState, verifyRows, cutOffCells, clippedText, brokenWords, rawAmounts, underBar, tableWidth };
+/** An amount as the table shows it outside editing: en-IN with two decimals, a leading "−" when negative. */
+const amount = (value) => (Number(value) < -0.004 ? "−" : "") + Math.abs(Number(value)).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** The number a shown amount stands for ("12,345.50" → 12345.5, "−0.01" → -0.01). */
+const amountOf = (text) => Number(String(text).replace(/,/g, "").replace("−", "-"));
+/** A cell's stored value: a money cell shows its amount format until focused, and shows the stored value while edited. */
+async function storedValue(cell) {
+  await cell.focus();
+  return cell.inputValue();
+}
+
+module.exports = { TABLE, FINAL, AMOUNT_FIELDS, amount, amountOf, storedValue, bill, header, totals, line, cell, mainButton, bar, openDetail, rows, barState, verifyRows, cutOffCells, clippedText, brokenWords, rawAmounts, underBar, tableWidth };

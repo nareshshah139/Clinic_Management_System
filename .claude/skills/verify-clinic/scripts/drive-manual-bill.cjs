@@ -139,11 +139,11 @@ async function receive(browser, state, dir, key, run, c) {
     const green = await T.rows(page);
     c.ok(`[${key}] Verify turns every row green`, green.every((r) => r.status === "verified"), green);
     const rate = T.cell(first, "Rate");
-    const old = await rate.inputValue();
+    const old = await T.storedValue(rate);
     await rate.fill(String(Number(old) + 1));
     await page.waitForTimeout(300);
     const edited = (await T.rows(page))[1];
-    c.ok(`[${key}] editing a verified row turns it red again and shows the verified value struck through`, edited.status === "open" && (await first.locator("s").filter({ hasText: old }).count()) > 0, edited);
+    c.ok(`[${key}] editing a verified row turns it red again and shows the verified value struck through`, edited.status === "open" && (await first.locator("s").filter({ hasText: T.amount(old) }).count()) > 0, edited);
     await rate.fill(old);
     await page.keyboard.press("Tab");
     await page.waitForTimeout(300);

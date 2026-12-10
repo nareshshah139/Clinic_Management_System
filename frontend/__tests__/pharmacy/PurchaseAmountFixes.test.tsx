@@ -103,7 +103,7 @@ describe('amount fixes from the paper', () => {
     expect(same).not.toBeChecked();
     expect(other).not.toBeChecked();
     expect(gstCells()).toEqual(['0+0', '0+0']);
-    expect(screen.getByLabelText('Reported CGST')).toHaveValue('0');
+    expect(screen.getByLabelText('Reported CGST')).toHaveValue('0.00');
     expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
 
     fireEvent.click(same);
@@ -113,7 +113,7 @@ describe('amount fixes from the paper', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
     expect(gstCells()).toEqual(['9+9', '9+9']);
     expect(screen.getByLabelText('Reported CGST')).toHaveValue('');
-    expect(screen.getByLabelText('Reported GST total')).toHaveValue('270');
+    expect(screen.getByLabelText('Reported GST total')).toHaveValue('270.00');
 
     await confirm();
     const payload = await savedPayload();
@@ -126,13 +126,13 @@ describe('amount fixes from the paper', () => {
   it('lets one pick mark a product value line total as not printed, and the first Confirm goes through', async () => {
     await openSaved(productValueBill);
     const line = screen.getByRole('group', { name: /^Line 1 · / });
-    expect(within(line).getByLabelText('Reported Line total')).toHaveValue('1000');
+    expect(within(line).getByLabelText('Reported Line total')).toHaveValue('1,000.00');
     expect(within(line).getByRole('button', { name: 'Verify line 1' })).toBeDisabled();
     expect(within(line).queryByRole('button', { name: /^→ 1,000\.00$/ })).not.toBeInTheDocument();
 
     fireEvent.click(await within(line).findByRole('button', { name: '→ 1,008.00 (not printed)' }));
     expect(within(line).getByLabelText('Reported Line total')).toHaveValue('');
-    expect(within(line).getByTitle('Was 1000')).toHaveTextContent('1000 · not printed');
+    expect(within(line).getByText('1,000.00', { selector: 's' }).parentElement).toHaveTextContent('1,000.00 · not printed');
     expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
 
     await confirm();

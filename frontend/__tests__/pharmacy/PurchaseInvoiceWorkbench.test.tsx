@@ -1297,10 +1297,10 @@ describe('PurchaseInvoiceWorkbench', () => {
       renderSavedInvoice({ ...draftInvoice, netPayable: 112.4 });
       await editSelectedInvoice();
       const offer = await within(totalsRow()).findByRole('button', { name: '→ Rounding 0.40' });
-      expect((document.getElementById('rounding') as HTMLInputElement).value).toBe('0');
+      expect((document.getElementById('rounding') as HTMLInputElement).value).toBe('0.00');
       expect(offer).toHaveAccessibleDescription(/Printed total ₹112.40, lines add up to ₹112.00/);
       fireEvent.click(offer);
-      expect((document.getElementById('rounding') as HTMLInputElement).value).toBe('0.4');
+      expect((document.getElementById('rounding') as HTMLInputElement).value).toBe('0.40');
       noInvoiceWrites();
     });
 
@@ -1310,9 +1310,9 @@ describe('PurchaseInvoiceWorkbench', () => {
       const batch = await within(cellOf('Batch')).findByRole('button', { name: '→ AZT2402' });
       const mrp = within(cellOf('MRP')).getByRole('button', { name: '→ 125' });
       const rounding = within(totalsRow()).getByRole('button', { name: '→ Rounding 0.40' });
-      expect([screen.getByLabelText('Batch'), screen.getByLabelText('MRP'), document.getElementById('rounding')].map(input => (input as HTMLInputElement).value)).toEqual(['AZT2401', '120', '0']);
+      expect([screen.getByLabelText('Batch'), screen.getByLabelText('MRP'), document.getElementById('rounding')].map(input => (input as HTMLInputElement).value)).toEqual(['AZT2401', '120.00', '0.00']);
       for (const button of [batch, mrp, rounding]) fireEvent.click(button);
-      expect([screen.getByLabelText('Batch'), screen.getByLabelText('MRP'), document.getElementById('rounding')].map(input => (input as HTMLInputElement).value)).toEqual(['AZT2402', '125', '0.4']);
+      expect([screen.getByLabelText('Batch'), screen.getByLabelText('MRP'), document.getElementById('rounding')].map(input => (input as HTMLInputElement).value)).toEqual(['AZT2402', '125.00', '0.40']);
       noInvoiceWrites();
     });
 
@@ -1320,9 +1320,9 @@ describe('PurchaseInvoiceWorkbench', () => {
       renderSavedInvoice({ ...draftInvoice, unresolvedOcrFlags: 1, ocrFlags: ['independent_read_disagrees_netPayable=130'] });
       await editSelectedInvoice();
       const offer = await within(totalsRow()).findByRole('button', { name: '→ 130' });
-      expect((document.getElementById('invoice-reported-netPayable') as HTMLInputElement).value).toBe('112');
+      expect((document.getElementById('invoice-reported-netPayable') as HTMLInputElement).value).toBe('112.00');
       fireEvent.click(offer);
-      expect((document.getElementById('invoice-reported-netPayable') as HTMLInputElement).value).toBe('130');
+      expect((document.getElementById('invoice-reported-netPayable') as HTMLInputElement).value).toBe('130.00');
       expect(within(totalsRow()).queryByRole('button', { name: '→ 130' })).not.toBeInTheDocument();
       noInvoiceWrites();
     });
@@ -3387,7 +3387,7 @@ describe('PurchaseInvoiceWorkbench', () => {
 
     it('stays pinned, names the next row to verify, then the final action once every row is verified, and a press straight after the change posts nothing', async () => {
       renderSavedInvoice(); await editSelectedInvoice();
-      expect(bar()).toHaveClass('sticky', 'bottom-0');
+      expect(bar()).toHaveClass('sticky', '-bottom-4', 'md:-bottom-6');
       await settled();
       expect(mainButton()).toHaveAccessibleName('Next to verify · 2 left');
       expect(mainButton()).toHaveAttribute('data-purchase-next-step', 'next-row');

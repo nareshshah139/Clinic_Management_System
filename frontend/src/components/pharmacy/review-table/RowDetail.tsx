@@ -1,14 +1,14 @@
 "use client";
 import type { ReactNode } from "react";
 
-export const DETAIL_GRID = "grid max-w-[1100px] grid-cols-[repeat(auto-fill,minmax(8em,1fr))] gap-x-2 gap-y-1 @max-[64em]:grid-cols-3";
+export const DETAIL_GRID = "grid max-w-[1100px] grid-cols-[repeat(auto-fill,minmax(9.2em,1fr))] gap-x-2 gap-y-1 @max-[64em]:grid-cols-[repeat(auto-fill,minmax(6.8rem,1fr))]";
 export const DETAIL_CELL = "border border-border bg-background";
 
 /** A value the row computes and nobody types. */
 export function ReadOnlyValue({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="px-[5px] py-0.5">
-      <span className="block truncate text-[calc(0.65625rem+var(--app-text-increase))] text-muted-foreground">{label}</span>
+      <span className="block text-[calc(0.65625rem+var(--app-text-increase))] text-muted-foreground">{label}</span>
       <b className="block pt-[3px] font-medium tabular-nums">{children}</b>
     </div>
   );

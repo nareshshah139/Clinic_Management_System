@@ -317,7 +317,7 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
       <div className="rounded-[10px] border border-border bg-card">
         <div aria-hidden="true" className="px-2.5 pt-1.5 pb-0.5 pl-[52px] text-[calc(0.6875rem+var(--app-text-increase))] tracking-[0.04em] text-muted-foreground uppercase @max-[64em]:hidden">Bill header</div>
         <HeaderRow ui={ui} detail={props.headerDetail} onSaveSupplier={props.onSaveSupplier} />
-        <div aria-hidden="true" className={cn(LINE_GRID, "grid border-b border-border text-[calc(0.6875rem+var(--app-text-increase))] tracking-[0.04em] text-muted-foreground uppercase @max-[64em]:hidden [&>div]:px-1 [&>div]:py-[5px]")}>
+        <div aria-hidden="true" className={cn(LINE_GRID, "grid border-b border-border text-[calc(0.6875rem+var(--app-text-increase))] tracking-[0.04em] text-muted-foreground uppercase [overflow-wrap:normal] @max-[64em]:hidden [&>div]:px-1 [&>div]:py-[5px]")}>
           <div /><div className="text-right">#</div><div>Product</div><div>Batch</div><div>Expiry</div><div className="text-right">Qty</div><div className="text-right">Free</div>
           <div className="text-right">Rate</div><div>GST %</div><div className="text-right">Line total</div><div className="pl-0.5">Status</div>
         </div>

@@ -77,7 +77,7 @@ describe('a scanned one-product bill that needs nothing from the reviewer', () =
     expect(within(screen.getByRole('group', { name: 'Bill header' })).getByLabelText('Distributor')).toHaveValue(supplier.name);
     expect(totalsRow()).toHaveAttribute('data-status', 'agree');
     expect(within(totalsRow()).getByRole('status')).toHaveTextContent('Totals agree with the bill');
-    expect(within(totalsRow()).getByLabelText('Reported Net payable')).toHaveValue('112');
+    expect(within(totalsRow()).getByLabelText('Reported Net payable')).toHaveValue('112.00');
     expect(within(totalsRow()).getByLabelText('Reported Net payable')).toBeVisible();
   });
 

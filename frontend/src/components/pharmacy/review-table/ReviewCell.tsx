@@ -9,6 +9,9 @@ export type InlineChoice = { fix: SuggestedFix; choice: number; label: string; t
 export const amount = (value: number) =>
   (value < -0.004 ? "−" : "") + Math.abs(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** A typed money value as the table shows it; text that is not a plain number shows as typed, so a bad value stays visible. */
+const shownAmount = (value: string) => value.trim() !== "" && Number.isFinite(Number(value)) ? amount(Number(value)) : value;
+
 export const FIX_BUTTON =
   "inline-flex min-h-[1.65em] h-auto max-w-full items-center rounded-[5px] text-left [overflow-wrap:anywhere] border border-dashed border-destructive bg-background px-1.5 text-[calc(0.71875rem+var(--app-text-increase))] font-semibold text-destructive-text hover:border-solid hover:bg-destructive-soft @max-[64em]:min-h-8 @max-[64em]:text-[calc(0.75rem+var(--app-text-increase))]";
 export const LINK_BUTTON = "border-0 bg-transparent p-0 text-[calc(0.71875rem+var(--app-text-increase))] text-muted-foreground underline";
@@ -47,6 +50,8 @@ type CellProps = {
   phone?: { box: string; sub: string };
   /** On phones a text cell is as wide as its value, up to the row, and never narrower than this many characters. */
   fit?: number;
+  /** A money value: shown as an amount until the cell is edited, which starts from the stored value. */
+  money?: boolean;
   inputClassName?: string;
   onEdit: (value: string) => void;
   onChoose?: (choice: InlineChoice) => void;
@@ -57,8 +62,15 @@ type CellProps = {
 /**
  * @cc [owner:nareshshah139,label:accessibility] review-cell-whole-value
  * A cell MUST show its whole value at every width and text size: a text value longer than its cell wraps onto more lines
- * and MUST NOT be cut off or scrolled out of view. On phones a cell MUST NOT be wider than its row, and an inline fix's
- * label MUST wrap inside the table.
+ * and MUST NOT be cut off, ended with an ellipsis or scrolled out of view, and a date MUST show its whole date. A caption,
+ * note or check message MUST wrap rather than end with an ellipsis. On phones a cell MUST NOT be wider than its row, and an
+ * inline fix's label MUST wrap inside the table.
+ */
+/**
+ * @cc [owner:nareshshah139,label:calculation] review-cell-amount-format
+ * A money cell that is not being edited MUST show its value, and its struck-through verified value, as en-IN with two
+ * decimals ("1,120.00"); text that is not a plain number MUST show as typed. Editing MUST start from the stored value, and
+ * showing or leaving the cell MUST NOT change the stored value.
  */
 /**
  * @cc [owner:nareshshah139,label:product] review-fixes-inline
@@ -72,7 +84,7 @@ export function ReviewCell(props: CellProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const origin = useRef("");
   const hot = props.hot ?? view.hot;
-  const shown = draft ?? view.value;
+  const shown = draft ?? (props.money ? shownAmount(view.value) : view.value);
   const why = props.why ?? (props.choices?.length ? undefined : view.why);
 
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -110,7 +122,7 @@ export function ReviewCell(props: CellProps) {
       props.inputClassName,
     ),
   };
-  const was = view.was !== undefined ? (view.was === "" ? "blank" : view.was) : undefined;
+  const was = view.was !== undefined ? (view.was === "" ? "blank" : props.money ? shownAmount(view.was) : view.was) : undefined;
   const phone = props.phone;
   return (
     <div data-review-cell-box="" data-hot={hot || undefined} className={cn(
@@ -120,7 +132,7 @@ export function ReviewCell(props: CellProps) {
       props.className,
     )}>
       <div className={cn(phone && "min-w-0 rounded-[5px]", phone?.box, phone && hot && "@max-[64em]:bg-destructive-soft @max-[64em]:shadow-[inset_0_0_0_1px_var(--destructive-border)]")}>
-      {props.caption && <span aria-hidden="true" className="block truncate px-[5px] text-[calc(0.65625rem+var(--app-text-increase))] text-muted-foreground">{props.caption}</span>}
+      {props.caption && <span aria-hidden="true" className="block px-[5px] text-[calc(0.65625rem+var(--app-text-increase))] text-muted-foreground">{props.caption}</span>}
       {props.kind === "select" ? (
         <select {...common} value={shown} disabled={readOnly} onChange={event => { setDraft(event.target.value); onEdit(event.target.value); }}>
           {!props.options?.some(option => option.value === shown) && <option value={shown}>{shown || "—"}</option>}
@@ -147,7 +159,7 @@ export function ReviewCell(props: CellProps) {
       )}
       {props.aliases?.map(alias => <span key={alias} id={alias} tabIndex={-1} className="sr-only" onFocus={() => input.current?.focus()} />)}
       {(was !== undefined || props.note) && (
-        <span className={cn("block truncate px-[5px] text-[calc(0.65625rem+var(--app-text-increase))] text-muted-foreground", props.align === "right" && "text-right")} title={was !== undefined ? `Was ${was}` : undefined}>
+        <span className={cn("block px-[5px] text-[calc(0.65625rem+var(--app-text-increase))] text-muted-foreground", props.align === "right" && "text-right")}>
           {was !== undefined && <s className="decoration-1">{was}</s>}
           {was !== undefined && props.note ? " · " : null}
           {props.note}

@@ -258,7 +258,7 @@ describe('ReviewTable: the design departures and owner rules', () => {
     render(<ReviewHost bill={BILLS.serum} />);
     await user.click(cell('l1-reported-lineTotal'));
     await user.keyboard('{Enter}');
-    expect(cell('l1-reported-lineTotal')).toHaveValue('24805.00');
+    expect(cell('l1-reported-lineTotal')).toHaveValue('24,805.00');
   });
 
   it('keeps product kind an explicit click: nothing is created on load', () => {
@@ -286,7 +286,7 @@ describe('ReviewTable: the design departures and owner rules', () => {
     skin();
     expect(within(lineRow(3)).getByRole('textbox', { name: 'Batch' })).toHaveValue('T1003');
     expect(within(headerRow()).getByRole('textbox', { name: 'Invoice No.' })).toHaveValue('SYN4001');
-    expect(within(totalsRow()).getByRole('textbox', { name: 'Reported Net payable' })).toHaveValue('71036.00');
+    expect(within(totalsRow()).getByRole('textbox', { name: 'Reported Net payable' })).toHaveValue('71,036.00');
   });
 
   it('hides navigation and every edit on a locked bill', async () => {
@@ -299,5 +299,42 @@ describe('ReviewTable: the design departures and owner rules', () => {
     expect(screen.queryByRole('button', { name: /^Verify/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '+ Add line' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^→/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('ReviewTable: amounts and whole text', () => {
+  it('shows money cells as en-IN with two decimals and edits from the stored value without changing it', async () => {
+    const user = userEvent.setup();
+    render(<ReviewHost bill={BILLS.serum} />);
+    const net = cell('invoice-reported-netPayable');
+    expect(cell('l1-rate')).toHaveValue('2,480.50');
+    expect(cell('l1-reported-lineTotal')).toHaveValue('24,805.00');
+    expect(net).toHaveValue('27,806.00');
+    const before = totalsStatus().textContent;
+
+    await user.click(net);
+    expect(net).toHaveValue('27806.00');
+    await user.tab();
+    expect(net).toHaveValue('27,806.00');
+    expect(totalsStatus().textContent).toBe(before);
+
+    await user.click(net);
+    await user.keyboard('{Control>}a{/Control}1234567.5');
+    await user.tab();
+    expect(net).toHaveValue('12,34,567.50');
+    await user.click(net);
+    expect(net).toHaveValue('1234567.5');
+    await user.keyboard('{Control>}a{/Control}12x');
+    await user.tab();
+    expect(net).toHaveValue('12x');
+  });
+
+  it('cuts no caption, note or label with an ellipsis, with every detail open', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<ReviewHost bill={BILLS.serum} />);
+    for (const name of ['Bill header details', 'Line 1 details', 'Totals details']) await user.click(screen.getByRole('button', { name }));
+    expect(within(headerRow()).getByText('Goods Received')).toBeInTheDocument();
+    expect(within(lineRow(1)).getByText('Line total (calc)')).toBeInTheDocument();
+    expect(container.querySelectorAll('.truncate, .text-ellipsis, [class*="line-clamp"]')).toHaveLength(0);
   });
 });
