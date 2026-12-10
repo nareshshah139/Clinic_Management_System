@@ -281,6 +281,17 @@ async timeline(actor: WorkflowActor, q: Record<string, any> = {}) {
     });
   }
   /**
+   * @cc [owner:nareshshah139,label:product] intake-review-evidence-read
+   * Reading review evidence MUST require purchase read permission, MUST return only this branch's
+   * evidence for that invoice (null when none was saved), and MUST NOT change the invoice, stock or payables.
+   */
+  async reviewEvidence(actor:WorkflowActor,invoiceId:string) {
+    await this.require(actor,'inventory:po:read');
+    if(!await this.prisma.pharmacyPurchaseInvoice.findFirst({where:{id:invoiceId,branchId:actor.branchId},select:{id:true}}))throw new NotFoundException('Invoice does not belong to this branch');
+    const draft=await this.prisma.inventoryIntakeDraft.findUnique({where:{branchId_requestKey:{branchId:actor.branchId,requestKey:`review:${invoiceId}`}}});
+    return draft&&draft.invoiceId===invoiceId?draft:null;
+  }
+  /**
    * @cc [owner:nareshshah139,label:product] supplier-credit-current-payment-balance
    * Current invoice balances MUST exclude reversed supplier payments while retaining their
    * allocations for historical reports.
