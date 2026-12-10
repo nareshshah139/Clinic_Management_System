@@ -217,7 +217,6 @@ describe('suggested fixes: where the scan read the value', () => {
 
   it('keeps a product that differs in pack unpicked, with nothing applied until the pick', async () => {
     const fix = productFix(0, { mismatches: [], differences: ['Pack: bill 30ML, saved 60 ml'] });
-    expect(fix.preselect).toBeNull();
     renderFixes([fix]);
     await screen.findByText(NO_LOCATION);
     expect(screen.getByRole('checkbox')).not.toBeChecked();
@@ -311,7 +310,7 @@ describe('suggested fixes: where the scan read the value', () => {
 describe('a fix that only advises', () => {
   const advisory: SuggestedFix = {
     id: 'header:gstin-check', where: 'Bill', what: 'Supplier GSTIN', notes: ['Bill reads 36ABCDE1234F1Z5, which fails the GSTIN check'],
-    preselect: null, choices: [], target: 'distributor-gstin',
+    choices: [], target: 'distributor-gstin',
   } as unknown as SuggestedFix;
 
   it('shows its note and Edit, and no apply button when nothing can be picked', () => {

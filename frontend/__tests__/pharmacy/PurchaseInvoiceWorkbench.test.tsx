@@ -566,27 +566,30 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(screen.queryByRole('button', { name: 'Correct line 1 stock unit' })).not.toBeInTheDocument();
   });
 
-  it('opens a scanned bill with the stock unit the scan judged most likely already ticked', async () => {
+  it('opens a scanned bill with the stock unit the scan judged most likely offered, unticked until staff pick it', async () => {
     const invoice = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
       items: [{ ...draftInvoice.items[0], productName: 'Lacto Calamine Lotion', packSize: '120 ML', packUnitType: '', likelyPackUnitType: 'Bottle', ocrFlags: ['missing_packUnitType'] }] };
     api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [invoice] });
     renderSavedInvoice(invoice);
     await editSelectedInvoice();
     const panel = screen.getByRole('region', { name: 'Suggested fixes' });
-    expect(within(panel).getByRole('checkbox', { name: 'Bottle' })).toBeChecked();
+    expect(within(panel).getByRole('checkbox', { name: 'Bottle' })).not.toBeChecked();
+    expect(within(panel).getByRole('button', { name: 'Pick the fixes to apply' })).toBeDisabled();
+    fireEvent.click(within(panel).getByRole('checkbox', { name: 'Bottle' }));
     fireEvent.click(await within(panel).findByRole('button', { name: 'Apply 1 fix' }));
     expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
     expect(screen.getByLabelText('Stock unit')).toHaveValue('Bottle');
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
-  it('stops ticking the scanned stock unit once staff change the pack it was judged from', async () => {
+  it('drops a ticked scanned stock unit once staff change the pack it was judged from', async () => {
     const invoice = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
       items: [{ ...draftInvoice.items[0], productName: 'Lacto Calamine Lotion', packSize: '120 ML', packUnitType: '', likelyPackUnitType: 'Bottle', ocrFlags: ['missing_packUnitType'] }] };
     api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [invoice] });
     renderSavedInvoice(invoice);
     await editSelectedInvoice();
     const panel = screen.getByRole('region', { name: 'Suggested fixes' });
+    fireEvent.click(within(panel).getByRole('checkbox', { name: 'Bottle' }));
     expect(within(panel).getByRole('checkbox', { name: 'Bottle' })).toBeChecked();
     fireEvent.change(screen.getByLabelText('Pack Size'), { target: { value: '1 Jar' } });
     await waitFor(() => expect(within(panel).getByRole('checkbox', { name: 'Bottle' })).not.toBeChecked());
@@ -1192,7 +1195,8 @@ describe('PurchaseInvoiceWorkbench', () => {
       api.confirmPharmacyPurchaseMaster.mockResolvedValue({ action: 'MATCH_EXISTING', drug: plus, linePatch: { productName: 'REGA-NP SERUM PLUS', manufacturer: 'Rega Pharma', packSize: '60 ml' } });
       renderSavedInvoice(invoice); await editSelectedInvoice();
       const panel = await productChecks();
-      expect(await within(panel).findByRole('button', { name: 'Apply 1 fix' })).toBeEnabled();
+      expect(await within(panel).findByRole('button', { name: 'Pick the fixes to apply' })).toBeDisabled();
+      fireEvent.click(within(panel).getByRole('checkbox', { name: 'REGA-NP SERUM → REGA-NP SERUM PLUS · 60 ml · Rega Pharma' }));
       fireEvent.click(within(panel).getByRole('radio', { name: 'Second read: AZT2402' }));
       fireEvent.click(within(panel).getByRole('button', { name: 'Apply 2 fixes' }));
       expect(await screen.findByText('2 fixes applied. Stock has not changed.')).toBeInTheDocument();
@@ -1203,7 +1207,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(api.reviewPharmacyPurchaseInvoice).not.toHaveBeenCalled();
     });
 
-    it('ticks only spelling differences, and matches every ticked line in one step', async () => {
+    it('starts every product match unticked, and matches only the ticked lines in one step', async () => {
       const twoLines = { ...regaInvoice, items: [regaInvoice.items[0], { ...regaInvoice.items[0], id: 'item-2', serialNumber: 2, productName: 'DOLO 650 TAB 15S', packSize: '15', packUnitType: 'Strip' }, { ...regaInvoice.items[0], id: 'item-3', serialNumber: 3, productName: 'CETAPHIL CLNSR', packSize: '125ML' }] };
       const dolo = rega({ id: 'dolo', name: 'Dolo 650 Tablet', packSizeLabel: '15', manufacturerName: 'Micro Labs', productKind: 'MEDICINE', type: 'allopathy' });
       const ceta = rega({ id: 'ceta', name: 'Cetaphil Gentle Skin Cleanser', packSizeLabel: '125 ml', manufacturerName: 'Galderma' });
@@ -1212,8 +1216,9 @@ describe('PurchaseInvoiceWorkbench', () => {
       api.confirmPharmacyPurchaseMaster.mockImplementation(async ({ drugId }: any) => ({ action: 'MATCH_EXISTING', drug: { rega: rega(), dolo, ceta }[drugId as 'rega'], linePatch: {} }));
       renderSavedInvoice(twoLines); await editSelectedInvoice();
       const panel = await productChecks();
-      expect(within(panel).getByRole('button', { name: 'Apply 2 fixes' })).toBeEnabled();
-      fireEvent.click(within(panel).getByRole('checkbox', { name: 'CETAPHIL CLNSR → Cetaphil Gentle Skin Cleanser · 125 ml · Galderma' }));
+      expect(within(panel).getAllByRole('checkbox').filter(box => (box as HTMLInputElement).checked)).toEqual([]);
+      expect(within(panel).getByRole('button', { name: 'Pick the fixes to apply' })).toBeDisabled();
+      fireEvent.click(within(panel).getByRole('checkbox', { name: 'DOLO 650 TAB 15S → Dolo 650 Tablet · 15 · Micro Labs' }));
       fireEvent.click(within(panel).getByRole('button', { name: 'Apply 1 fix' }));
       await waitFor(() => expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledTimes(1));
       expect(api.confirmPharmacyPurchaseMaster.mock.calls.map(([body]: any[]) => [body.drugId, body.item.productName, body.mismatchAcknowledged]))
@@ -1267,11 +1272,12 @@ describe('PurchaseInvoiceWorkbench', () => {
       noInvoiceWrites();
     });
 
-    it('starts the round-off picked, and puts it in the rounding field without touching stock', async () => {
+    it('starts the round-off unpicked, and puts it in the rounding field once picked, without touching stock', async () => {
       renderSavedInvoice({ ...draftInvoice, netPayable: 112.4 });
       await editSelectedInvoice();
       const panel = await fixes();
-      expect(within(panel).getByRole('checkbox', { name: 'Rounding 0.40' })).toBeChecked();
+      expect(within(panel).getByRole('checkbox', { name: 'Rounding 0.40' })).not.toBeChecked();
+      fireEvent.click(within(panel).getByRole('checkbox', { name: 'Rounding 0.40' }));
       expect(within(panel).getByText('Printed total Rs 112.40, lines add up to Rs 112.00')).toBeVisible();
       apply(panel, 1);
       expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
@@ -1283,9 +1289,10 @@ describe('PurchaseInvoiceWorkbench', () => {
       renderSavedInvoice(flagged(['independent_read_disagrees_batchNumber=AZT2402', 'independent_read_disagrees_mrp=125'], { netPayable: 112.4 }));
       await editSelectedInvoice();
       const panel = await fixes();
-      expect(within(panel).getByRole('button', { name: 'Apply 1 fix' })).toBeEnabled();
+      expect(within(panel).getByRole('button', { name: 'Pick the fixes to apply' })).toBeDisabled();
       fireEvent.click(within(panel).getByRole('radio', { name: 'Second read: AZT2402' }));
       fireEvent.click(within(panel).getByRole('radio', { name: 'Second read: 125' }));
+      fireEvent.click(within(panel).getByRole('checkbox', { name: 'Rounding 0.40' }));
       apply(panel, 3);
       expect(await screen.findByText('3 fixes applied. Stock has not changed.')).toBeInTheDocument();
       expect(screen.getByDisplayValue('AZT2402')).toBeInTheDocument();
@@ -1321,12 +1328,12 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(within(again).getByRole('button', { name: 'Pick the fixes to apply' })).toBeDisabled();
     });
 
-    it('picks a learned product at its trusted tier, and restores the first read when that is picked instead', async () => {
+    it('offers a learned product at its trusted tier unpicked, and restores the first read when that is picked', async () => {
       const arrange = () => renderSavedInvoice(flagged(['learned_product_needs_confirmation'], { item: { learnedCorrections: [learned] } }));
       arrange();
       await editSelectedInvoice();
       const panel = await fixes();
-      expect(within(panel).getByRole('radio', { name: 'Learned: Azithral 500 Tablet' })).toBeChecked();
+      expect(within(panel).getByRole('radio', { name: 'Learned: Azithral 500 Tablet' })).not.toBeChecked();
       fireEvent.click(within(panel).getByRole('radio', { name: 'First read: AZITHRAL 500' }));
       apply(panel, 1);
       expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
@@ -1334,20 +1341,24 @@ describe('PurchaseInvoiceWorkbench', () => {
       noInvoiceWrites();
     });
 
-    it('confirms the learned product without changing it when the learned name is kept', async () => {
+    it('confirms the learned product without changing it when the learned name is picked', async () => {
       renderSavedInvoice(flagged(['learned_product_needs_confirmation'], { item: { learnedCorrections: [learned] } }));
       await editSelectedInvoice();
-      apply(await fixes(), 1);
+      const panel = await fixes();
+      fireEvent.click(within(panel).getByRole('radio', { name: 'Learned: Azithral 500 Tablet' }));
+      apply(panel, 1);
       expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
       expect(screen.getByDisplayValue('Azithral 500 Tablet')).toBeInTheDocument();
       await waitFor(() => expect(screen.queryByText('1 fix to apply')).not.toBeInTheDocument());
     });
 
-    it('picks the saved supplier with the same GSTIN and uses its spelling', async () => {
+    it('offers the saved supplier with the same GSTIN unpicked, and uses its spelling once picked', async () => {
       savedSuppliers([{ id: 's1', name: 'Apex Distributors Pvt Ltd', gstNumber: '36ABCDE1234F1Z5' }]);
       renderSavedInvoice(); await editSelectedInvoice();
       const panel = await fixes();
-      expect(within(panel).getByRole('radio', { name: 'Saved supplier: Apex Distributors Pvt Ltd · 36ABCDE1234F1Z5' })).toBeChecked();
+      const saved = within(panel).getByRole('radio', { name: 'Saved supplier: Apex Distributors Pvt Ltd · 36ABCDE1234F1Z5' });
+      expect(saved).not.toBeChecked();
+      fireEvent.click(saved);
       apply(panel, 1);
       await waitFor(() => expect((document.getElementById('distributor-name') as HTMLInputElement).value).toBe('Apex Distributors Pvt Ltd'));
       expect(screen.queryByRole('region', { name: 'Suggested fixes' })).not.toBeInTheDocument();
@@ -3564,10 +3575,13 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
     };
 
-    it('stays pinned while a fix waits, applies it from its main button, and a double click posts nothing', async () => {
+    it('stays pinned while a fix waits, applies it from its main button once picked, and a double click posts nothing', async () => {
       renderSavedInvoice(scannedWithOneFix); await editSelectedInvoice();
-      await screen.findByRole('region', { name: 'Suggested fixes' });
+      const panel = await screen.findByRole('region', { name: 'Suggested fixes' });
       expect(bar()).toHaveClass('sticky', 'bottom-0');
+      await settled();
+      expect(mainButton()).toHaveAccessibleName('Go to suggested fixes');
+      fireEvent.click(within(panel).getByRole('checkbox', { name: 'Bottle' }));
       await settled();
       expect(mainButton()).toHaveAccessibleName('Apply 1 fix');
       fireEvent.click(mainButton());
@@ -3618,7 +3632,8 @@ describe('PurchaseInvoiceWorkbench', () => {
     it('lets the final action run once the main button has settled', async () => {
       api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...scannedWithOneFix, status: 'REVIEWED' });
       renderSavedInvoice(scannedWithOneFix); await editSelectedInvoice();
-      await screen.findByRole('region', { name: 'Suggested fixes' });
+      const panel = await screen.findByRole('region', { name: 'Suggested fixes' });
+      fireEvent.click(within(panel).getByRole('checkbox', { name: 'Bottle' }));
       await settled();
       fireEvent.click(mainButton());
       await screen.findByText('1 fix applied. Stock has not changed.');

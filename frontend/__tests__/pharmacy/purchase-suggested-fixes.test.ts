@@ -40,9 +40,9 @@ const learnedCorrection = (overrides: Partial<LearnedCorrection> = {}): LearnedC
 describe('suggested fixes: second read', () => {
   const read = (flag: string, overrides: Partial<LineForm> = {}) => suggestedFixes(input({ lines: [{ line: line(overrides), flags: [flag] }] }));
 
-  it('offers the bill value and the second read for a line field, and starts with neither picked', () => {
+  it('offers the bill value and the second read for a line field', () => {
     const fix = only(read('independent_read_disagrees_batchNumber=B12A46'));
-    expect(fix).toMatchObject({ id: 'line-a:batchNumber', where: 'Line 1', what: 'Batch', preselect: null, target: 'line-a-batch', check: { scope: 'line-a', field: 'batchNumber' } });
+    expect(fix).toMatchObject({ id: 'line-a:batchNumber', where: 'Line 1', what: 'Batch', target: 'line-a-batch', check: { scope: 'line-a', field: 'batchNumber' } });
     expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'B12A45'], ['second read', 'B12A46']]);
     expect(patchOf(fix, 0)).toBeNull();
     expect(patchOf(fix, 1)).toEqual({ target: 'line', localId: 'line-a', values: { batchNumber: 'B12A46' } });
@@ -53,13 +53,12 @@ describe('suggested fixes: second read', () => {
     ['quantityPurchased', '12', '12'], ['freeQuantity', '2', '2'], ['mrp', '121.5', '121.5'], ['purchaseRate', '99', '99'],
   ])('offers the second read of %s', (field, encoded, value) => {
     const fix = only(read(`independent_read_disagrees_${field}=${encoded}`));
-    expect(fix.preselect).toBeNull();
     expect(patchOf(fix, 1)).toEqual({ target: 'line', localId: 'line-a', values: { [field]: value } });
   });
 
   it('offers the expiry as one month and year, so one pick settles both reads', () => {
     const fix = only(suggestedFixes(input({ lines: [{ line: line(), flags: ['independent_read_disagrees_expiryMonth=11', 'independent_read_disagrees_expiryYear=2028'] }] })));
-    expect(fix).toMatchObject({ id: 'line-a:expiry', what: 'Expiry', preselect: null, check: { scope: 'line-a', field: 'expiryMonth' }, target: 'line-a-expiry-month' });
+    expect(fix).toMatchObject({ id: 'line-a:expiry', what: 'Expiry', check: { scope: 'line-a', field: 'expiryMonth' }, target: 'line-a-expiry-month' });
     expect(fix.choices.map(choice => [choice.text, choice.patch])).toEqual([
       ['12/2027', null], ['11/2028', { target: 'line', localId: 'line-a', values: { expiryMonth: '11', expiryYear: '2028' } }],
     ]);
@@ -78,8 +77,8 @@ describe('suggested fixes: second read', () => {
       headerFlags: ['independent_read_disagrees_distributorGstin=' + OTHER_GSTIN, 'independent_read_disagrees_invoiceNumber=APX-002', 'independent_read_disagrees_invoiceDate=2026-05-03', 'independent_read_disagrees_netPayable=1122.5'],
       printedAmounts: { netPayable: 1120 },
     }));
-    expect(fixes.map(fix => [fix.id, fix.what, fix.preselect])).toEqual([
-      ['header:distributorGstin', 'Supplier GSTIN', null], ['header:invoiceNumber', 'Invoice number', null], ['header:invoiceDate', 'Invoice date', null], ['header:netPayable', 'Net payable', null],
+    expect(fixes.map(fix => [fix.id, fix.what])).toEqual([
+      ['header:distributorGstin', 'Supplier GSTIN'], ['header:invoiceNumber', 'Invoice number'], ['header:invoiceDate', 'Invoice date'], ['header:netPayable', 'Net payable'],
     ]);
     expect(fixes.map(fix => fix.choices[1].patch)).toEqual([
       { target: 'header', values: { distributorGstin: OTHER_GSTIN } }, { target: 'header', values: { invoiceNumber: 'APX-002' } },
@@ -125,26 +124,26 @@ describe('suggested fixes: learned corrections', () => {
   const learned = (correction: LearnedCorrection, flag: string, overrides: Partial<LineForm> = {}) =>
     suggestedFixes(input({ lines: [{ line: line({ learnedCorrections: JSON.stringify([correction]), ...overrides }), flags: [flag] }] }));
 
-  it('offers the learned value and the first read, and picks a learned product that is at APPLY tier', () => {
+  it('offers the learned value and the first read of a learned product that is at APPLY tier', () => {
     const fix = only(learned(learnedCorrection(), 'learned_product_needs_confirmation'));
-    expect(fix).toMatchObject({ id: 'line-a:productName:learned', where: 'Line 1', what: 'Product', preselect: 0, check: { scope: 'line-a', field: 'productName' } });
+    expect(fix).toMatchObject({ id: 'line-a:productName:learned', where: 'Line 1', what: 'Product', check: { scope: 'line-a', field: 'productName' } });
     expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['learned', 'Azithral 500 Tablet'], ['first read', 'AZITHRAL 500']]);
     expect(patchOf(fix, 0)).toBeNull();
     expect(patchOf(fix, 1)).toMatchObject({ target: 'undo-learning', scope: 'line-a', correction: expect.objectContaining({ field: 'product', from: 'AZITHRAL 500' }) });
   });
 
-  it('picks a trusted learned product and a learned supplier name', () => {
-    expect(only(learned(learnedCorrection({ tier: 'TRUSTED' }), 'learned_product_needs_confirmation')).preselect).toBe(0);
+  it('offers a trusted learned product and a learned supplier name', () => {
+    expect(only(learned(learnedCorrection({ tier: 'TRUSTED' }), 'learned_product_needs_confirmation')).id).toBe('line-a:productName:learned');
     const supplier = suggestedFixes(input({
       headerFlags: ['learned_distributor_needs_confirmation'],
       headerLearned: [learnedCorrection({ field: 'distributorName', from: 'APEX DIST', to: 'Apex Distributors', restore: { distributorName: 'APEX DIST' }, applied: { distributorName: 'Apex Distributors' } })],
     }));
-    expect(only(supplier)).toMatchObject({ id: 'header:distributorName:learned', where: 'Bill', what: 'Supplier', preselect: 0, check: { scope: 'header', field: 'distributorName' } });
+    expect(only(supplier)).toMatchObject({ id: 'header:distributorName:learned', where: 'Bill', what: 'Supplier', check: { scope: 'header', field: 'distributorName' } });
   });
 
-  it('leaves a learned manufacturer unpicked', () => {
+  it('offers a learned manufacturer with its blank first read', () => {
     const fix = only(learned(learnedCorrection({ field: 'manufacturer', from: '', to: 'Alembic', restore: { manufacturer: '' }, applied: { manufacturer: 'Alembic' } }), 'learned_manufacturer_needs_confirmation'));
-    expect(fix).toMatchObject({ what: 'Manufacturer', preselect: null });
+    expect(fix).toMatchObject({ what: 'Manufacturer' });
     expect(fix.choices[1].text).toBe('(blank)');
   });
 
@@ -166,9 +165,9 @@ describe('suggested fixes: product', () => {
   const match = (lineIndex: number, ...candidates: MasterCandidate[]): MasterMatch => ({ lineIndex, ocr: {}, candidates, recommendedAction: 'REVIEW_MATCHES', catalogueResolution: { state: 'missing' } });
   const row = (lineIndex: number, localId = 'line-a', state: 'missing' | 'ready' = 'missing') => ({ localId, lineIndex, name: 'REGA NP SERUM', resolution: state === 'missing' ? { state } as const : { state, product: { id: 'x', name: 'x', price: 0, manufacturerName: '', packSizeLabel: '' } } });
 
-  it('picks a match that differs only in the spelling of its name', () => {
+  it('offers a match that differs only in the spelling of its name', () => {
     const fix = only(suggestedFixes(input({ lines: [{ line: line({ manufacturer: 'Rega Pharma Ltd' }), flags: [] }], catalogue: [row(0)], masterMatches: [match(0, candidate())] })));
-    expect(fix).toMatchObject({ id: 'line-a:product', where: 'Line 1', what: 'Product', preselect: 0, notes: ['Product names differ'], target: 'purchase-product-search-1' });
+    expect(fix).toMatchObject({ id: 'line-a:product', where: 'Line 1', what: 'Product', notes: ['Product names differ'], target: 'purchase-product-search-1' });
     expect(fix.choices).toHaveLength(1);
     expect(fix.choices[0]).toMatchObject({ source: 'saved product', text: 'REGA NP SERUM → REGA-NP SERUM · 60 ml · Rega Pharma' });
     expect(patchOf(fix, 0)).toMatchObject({ target: 'product', lineIndex: 0, candidate: { drug: { id: 'rega' } } });
@@ -178,9 +177,8 @@ describe('suggested fixes: product', () => {
     [{ mismatches: [], differences: ['Pack: bill 30ML, saved 60 ml'] }],
     [{ mismatches: ['Pack sizes or types differ'], differences: ['Pack: bill 30ML, saved 60 ml'] }],
     [{ mismatches: ['Product names differ', 'Product kinds differ'], differences: [] }],
-  ])('starts a match with any difference beyond the name unpicked: %j', overrides => {
+  ])('notes any difference of a match beyond the name: %j', overrides => {
     const fix = only(suggestedFixes(input({ catalogue: [row(0)], masterMatches: [match(0, candidate(overrides))] })));
-    expect(fix.preselect).toBeNull();
     expect(fix.notes.length).toBeGreaterThan(0);
   });
 
@@ -208,31 +206,31 @@ describe('suggested fixes: supplier', () => {
     expect(supplierFixes({ suppliers: null })).toEqual([]);
   });
 
-  it('picks the saved supplier with the identical GSTIN when only the name is spelled differently', () => {
+  it('offers the saved supplier with the identical GSTIN when only the name is spelled differently', () => {
     const fix = only(supplierFixes({ suppliers: saved }));
-    expect(fix).toMatchObject({ id: 'header:supplier', where: 'Bill', what: 'Supplier', preselect: 1, notes: [], target: 'distributor-name' });
+    expect(fix).toMatchObject({ id: 'header:supplier', where: 'Bill', what: 'Supplier', notes: [], target: 'distributor-name' });
     expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', `Apex Distributors · ${GSTIN}`], ['saved supplier', `Apex Distributors Pvt Ltd · ${GSTIN}`]]);
     expect(patchOf(fix, 1)).toEqual({ target: 'header', values: { distributorName: 'Apex Distributors Pvt Ltd', distributorGstin: GSTIN } });
     expect(patchOf(fix, 0)).toBeNull();
   });
 
-  it('leaves a saved supplier unpicked when the GSTIN differs, whether found by name or by closeness', () => {
+  it('notes a saved supplier whose GSTIN differs, whether found by name or by closeness', () => {
     const byName = only(supplierFixes({ suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: OTHER_GSTIN }] }));
-    expect(byName).toMatchObject({ preselect: null, notes: ['GSTIN differs from the saved supplier'] });
+    expect(byName).toMatchObject({ notes: ['GSTIN differs from the saved supplier'] });
     expect(patchOf(byName, 1)).toMatchObject({ values: { distributorName: 'Apex Distributors', distributorGstin: OTHER_GSTIN } });
     const close = only(supplierFixes({ header: header({ distributorName: 'Apex Distribtors' }), suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: OTHER_GSTIN }, saved[1]] }));
-    expect(close.preselect).toBeNull();
+    expect(close.notes).toEqual(['GSTIN differs from the saved supplier']);
     expect(close.choices[1].text).toContain('Apex Distributors');
   });
 
   it('says so when the bill has no GSTIN', () => {
     const fix = only(supplierFixes({ header: header({ distributorGstin: '' }), suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN }] }));
-    expect(fix).toMatchObject({ preselect: null, notes: ['Bill has no GSTIN'] });
+    expect(fix).toMatchObject({ notes: ['Bill has no GSTIN'] });
   });
 
-  it('offers to save a new supplier when none is saved or close, and leaves it unpicked', () => {
+  it('offers to save a new supplier when none is saved or close', () => {
     const fix = only(supplierFixes({ suppliers: [saved[1]] }));
-    expect(fix).toMatchObject({ id: 'header:new-supplier', preselect: null, notes: ['Not in saved suppliers'] });
+    expect(fix).toMatchObject({ id: 'header:new-supplier', notes: ['Not in saved suppliers'] });
     expect(fix.choices).toHaveLength(1);
     expect(fix.choices[0]).toMatchObject({ source: 'new supplier', text: `Save Apex Distributors · ${GSTIN} as a new supplier`, patch: { target: 'new-supplier', name: 'Apex Distributors', gstNumber: GSTIN } });
   });
@@ -260,9 +258,9 @@ describe('suggested fixes: rounding', () => {
   const rounded = (printedNet: unknown, totals: Partial<SuggestedFixInput['totals']> = {}) =>
     suggestedFixes(input({ printedAmounts: { netPayable: printedNet }, totals: { taxableAmount: 1000, totalGst: 120, tcsAmount: 0, rounding: 0, ...totals } }));
 
-  it('picks the round-off that makes the total equal the printed bill', () => {
+  it('offers the round-off that makes the total equal the printed bill', () => {
     const fix = only(rounded(1120.4));
-    expect(fix).toMatchObject({ id: 'header:rounding', where: 'Bill', what: 'Rounding', preselect: 0, target: 'rounding' });
+    expect(fix).toMatchObject({ id: 'header:rounding', where: 'Bill', what: 'Rounding', target: 'rounding' });
     expect(fix.choices).toHaveLength(1);
     expect(fix.choices[0]).toMatchObject({ source: 'calculated', text: 'Rounding 0.40', patch: { target: 'header', values: { rounding: '0.4' } } });
     expect(fix.notes).toEqual(['Printed total Rs 1120.40, lines add up to Rs 1120.00']);
@@ -296,9 +294,9 @@ describe('suggested fixes: rounding', () => {
 describe('suggested fixes: goods received date', () => {
   const dated = (overrides: Partial<HeaderForm>, today = '2026-12-08') => suggestedFixes(input({ header: header(overrides), today }));
 
-  it('offers the invoice date or today when goods arrived before the invoice, and picks neither', () => {
+  it('offers the invoice date or today when goods arrived before the invoice', () => {
     const fix = only(dated({ invoiceDate: '2026-05-10', goodsReceivedDate: '2026-05-02' }));
-    expect(fix).toMatchObject({ id: 'header:goodsReceivedDate', what: 'Goods received date', preselect: null, target: 'goods-date' });
+    expect(fix).toMatchObject({ id: 'header:goodsReceivedDate', what: 'Goods received date', target: 'goods-date' });
     expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['invoice date', '10 May 2026'], ['today', '8 Dec 2026']]);
     expect(patchOf(fix, 1)).toEqual({ target: 'header', values: { goodsReceivedDate: '2026-12-08' } });
   });
@@ -377,9 +375,10 @@ describe('picks and the plan to apply them', () => {
   const batch = () => only(suggestedFixes(input({ lines: [{ line: line(), flags: ['independent_read_disagrees_batchNumber=B12A46'] }] })));
   const rounding = () => only(suggestedFixes(input({ printedAmounts: { netPayable: 1120.4 } })));
 
-  it('starts from the preselect and lets a pick override it, including picking nothing', () => {
+  it('starts unpicked and lets a pick choose one choice or nothing', () => {
     const fix = rounding();
-    expect(pickedIndex(fix, {})).toBe(0);
+    expect(pickedIndex(fix, {})).toBeNull();
+    expect(pickedIndex(fix, { [fixKey(fix)]: 0 })).toBe(0);
     expect(pickedIndex(fix, { [fixKey(fix)]: null })).toBeNull();
     expect(pickedIndex(batch(), {})).toBeNull();
     expect(pickedIndex(batch(), { [fixKey(batch())]: 1 })).toBe(1);
@@ -441,44 +440,45 @@ describe('suggested fixes: GSTIN check digit', () => {
     headerFlags: [`independent_read_disagrees_distributorGstin=${secondRead}`], suppliers: [],
   }));
 
-  it('keeps the bill GSTIN picked when only it passes the check digit, and still offers to save the supplier', () => {
+  it('offers to confirm the bill GSTIN when only it passes the check digit, and still offers to save the supplier', () => {
     const fixes = gstinRead(VALID, MISREAD);
     const gstin = fixes.find(fix => fix.id === 'header:distributorGstin')!;
-    expect(gstin).toMatchObject({ preselect: 0, notes: [`Second read ${MISREAD} fails the GSTIN check`], check: { scope: 'header', field: 'distributorGstin' } });
+    expect(gstin).toMatchObject({ notes: [`Second read ${MISREAD} fails the GSTIN check`], check: { scope: 'header', field: 'distributorGstin' } });
     expect(gstin.choices).toEqual([{ source: 'bill', text: VALID, patch: null }]);
     expect(fixes.find(fix => fix.id === 'header:new-supplier')?.choices[0].patch).toEqual({ target: 'new-supplier', name: 'Sidac Pharma', gstNumber: VALID });
-    expect(planFixes(appliedFixes([gstin], {})).confirms).toEqual([{ scope: 'header', field: 'distributorGstin' }]);
+    expect(planFixes(appliedFixes([gstin], {})).confirms).toEqual([]);
+    expect(planFixes(appliedFixes([gstin], pickFix({}, gstin, 0))).confirms).toEqual([{ scope: 'header', field: 'distributorGstin' }]);
   });
 
-  it('picks the second read when only it passes the check digit', () => {
+  it('notes that the bill value fails when only the second read passes the check digit', () => {
     const fixes = gstinRead(MISREAD, VALID);
     const gstin = only(fixes);
-    expect(gstin).toMatchObject({ preselect: 1, notes: ['Bill value fails the GSTIN check'] });
+    expect(gstin).toMatchObject({ notes: ['Bill value fails the GSTIN check'] });
     expect(patchOf(gstin, 1)).toEqual({ target: 'header', values: { distributorGstin: VALID } });
   });
 
-  it('picks neither when both or neither pass', () => {
-    expect(only(gstinRead(GSTIN, OTHER_GSTIN)).preselect).toBeNull();
-    expect(gstinRead(FAILS_CHECK, ALSO_FAILS_CHECK).find(fix => fix.id === 'header:distributorGstin')?.preselect).toBeNull();
+  it('offers both reads with no note when both or neither pass', () => {
+    expect(only(gstinRead(GSTIN, OTHER_GSTIN)).notes).toEqual([]);
+    expect(gstinRead(FAILS_CHECK, ALSO_FAILS_CHECK).find(fix => fix.id === 'header:distributorGstin')?.notes).toEqual([]);
   });
 
   it('saves a new supplier under the one look-alike GSTIN that passes, when both reads fail the check', () => {
     const fix = only(suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [] })));
-    expect(fix).toMatchObject({ id: 'header:new-supplier', preselect: null, notes: ['Not in saved suppliers', `Bill reads ${MISREAD}, which fails the GSTIN check`] });
+    expect(fix).toMatchObject({ id: 'header:new-supplier', notes: ['Not in saved suppliers', `Bill reads ${MISREAD}, which fails the GSTIN check`] });
     expect(fix.choices[0].text).toBe(`Save Sidac Pharma · ${VALID} as a new supplier`);
     const plan = planFixes(appliedFixes([fix], { [fixKey(fix)]: 0 }));
     expect(plan.newSupplier).toEqual({ name: 'Sidac Pharma', gstNumber: VALID });
   });
 
-  it('picks the saved supplier whose GSTIN the look-alike swap matches', () => {
+  it('offers the saved supplier whose GSTIN the look-alike swap matches', () => {
     const fix = only(suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [{ id: 's1', name: 'Sidac Pharma Pvt Ltd', gstNumber: VALID }] })));
-    expect(fix).toMatchObject({ id: 'header:supplier', preselect: 1, notes: [`Bill reads ${MISREAD}, which fails the GSTIN check`] });
+    expect(fix).toMatchObject({ id: 'header:supplier', notes: [`Bill reads ${MISREAD}, which fails the GSTIN check`] });
     expect(fix.choices.map(choice => choice.text)).toEqual([`Sidac Pharma · ${MISREAD}`, `Sidac Pharma Pvt Ltd · ${VALID}`]);
   });
 
   it('corrects the GSTIN on its own when no supplier row carries it', () => {
     const fix = only(suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: null })));
-    expect(fix).toMatchObject({ id: 'header:distributorGstin', preselect: 0, covers: ['header:distributorGstin'] });
+    expect(fix).toMatchObject({ id: 'header:distributorGstin', covers: ['header:distributorGstin'] });
     expect(fix.choices).toEqual([{ source: 'check digit', text: VALID, patch: { target: 'header', values: { distributorGstin: VALID } } }]);
   });
 
@@ -489,7 +489,7 @@ describe('suggested fixes: GSTIN check digit', () => {
     it('is not offered as a new supplier, and the review says the GSTIN fails the check', () => {
       const fix = only(billed(FAILS_CHECK));
       expect(fix).toMatchObject({
-        id: 'header:gstin-check', where: 'Bill', what: 'Supplier GSTIN', preselect: null, choices: [], target: 'distributor-gstin',
+        id: 'header:gstin-check', where: 'Bill', what: 'Supplier GSTIN', choices: [], target: 'distributor-gstin',
         notes: [`Bill reads ${FAILS_CHECK}, which fails the GSTIN check`, 'Correct it against the bill to save this supplier'],
       });
       expect(planFixes(appliedFixes([fix], Object.fromEntries([[fixKey(fix), 0]]))).newSupplier).toBeNull();
@@ -537,10 +537,10 @@ describe('suggested fixes: stock unit', () => {
     lines: lines.map((overrides, index) => ({ line: line({ localId: `line-${index}`, packUnitType: '', ...overrides }), flags: [] })),
   })).filter(fix => fix.what === 'Stock unit');
 
-  it('offers one unpicked unit for every line it fits, read from the product and pack', () => {
+  it('offers one unit for every line it fits, read from the product and pack', () => {
     const cream = { productName: 'MAXRICH YU CREAM', packSize: '100 G' };
     const fix = only(unitFixes(cream, cream, cream, cream));
-    expect(fix).toMatchObject({ where: 'Lines 1–4', preselect: null, target: 'line-0-unit', covers: ['line-0:packUnitType', 'line-1:packUnitType', 'line-2:packUnitType', 'line-3:packUnitType'] });
+    expect(fix).toMatchObject({ where: 'Lines 1–4', target: 'line-0-unit', covers: ['line-0:packUnitType', 'line-1:packUnitType', 'line-2:packUnitType', 'line-3:packUnitType'] });
     expect(fix.choices.map(choice => choice.text)).toEqual(['Tube']);
     expect(planFixes(appliedFixes([fix], pickFix({}, fix, 0))).lines).toEqual({
       'line-0': { packUnitType: 'Tube' }, 'line-1': { packUnitType: 'Tube' }, 'line-2': { packUnitType: 'Tube' }, 'line-3': { packUnitType: 'Tube' },
@@ -561,15 +561,15 @@ describe('suggested fixes: stock unit', () => {
     expect(unitFixes({ productName, packSize })).toEqual([]);
   });
 
-  it('picks the unit the scan judged most likely, which staff can untick or change', () => {
+  it('offers the unit the scan judged most likely, which staff can pick or change', () => {
     const fixes = unitFixes(
       { productName: 'Moisturising Cream', packSize: '100 ML', likelyPackUnitType: 'Bottle' },
       { productName: 'Ceftriaxone Injection', packSize: '1 G', likelyPackUnitType: 'Vial' },
       { productName: 'Lacto Calamine', packSize: '120 ML', likelyPackUnitType: 'Bottle' },
       { productName: 'Hydrocortisone Cream', packSize: '15 G' },
     );
-    expect(fixes.map(fix => [fix.where, fix.choices[0].source, fix.choices[0].text, fix.preselect])).toEqual([
-      ['Lines 1, 3', 'scan', 'Bottle', 0], ['Line 2', 'scan', 'Vial', 0], ['Line 4', 'pack', 'Tube', null],
+    expect(fixes.map(fix => [fix.where, fix.choices[0].source, fix.choices[0].text])).toEqual([
+      ['Lines 1, 3', 'scan', 'Bottle'], ['Line 2', 'scan', 'Vial'], ['Line 4', 'pack', 'Tube'],
     ]);
     expect(planFixes(appliedFixes([fixes[0]], pickFix({}, fixes[0], 0))).lines).toEqual({ 'line-0': { packUnitType: 'Bottle' }, 'line-2': { packUnitType: 'Bottle' } });
   });
@@ -578,17 +578,17 @@ describe('suggested fixes: stock unit', () => {
     ['Ceftriaxone Injection', '1 VIAL', '', 'Ampoule', 'Vial'], ['Minoxidil 5%', 'BOTTLE 60 ML', '', 'Tube', 'Bottle'],
     ['Dolo 650 Tablet', '15', 'TAB', 'Strip', 'Strip'],
   ])('lets %s %s %s on the bill outrank the scan judgement', (productName, packSize, packUnitType, likelyPackUnitType, unit) => {
-    expect(unitFixes({ productName, packSize, packUnitType, likelyPackUnitType }).map(fix => [fix.choices[0].source, fix.choices[0].text, fix.preselect]))
-      .toEqual([['pack', unit, null]]);
+    expect(unitFixes({ productName, packSize, packUnitType, likelyPackUnitType }).map(fix => [fix.choices[0].source, fix.choices[0].text]))
+      .toEqual([['pack', unit]]);
   });
 
-  it('ticks the scan judgement when the printed package word agrees', () => {
-    expect(only(unitFixes({ productName: 'Ceftriaxone Injection', packSize: '1 VIAL', likelyPackUnitType: 'Vial' })).preselect).toBe(0);
+  it('offers the scan judgement when the printed package word agrees', () => {
+    expect(only(unitFixes({ productName: 'Ceftriaxone Injection', packSize: '1 VIAL', likelyPackUnitType: 'Vial' })).choices.map(choice => [choice.source, choice.text])).toEqual([['scan', 'Vial']]);
   });
 
-  it.each([['BOX OF 10 VIALS', 'Box'], ['KIT OF 1 VIAL AND 1 SYRINGE', 'Vial']])('offers the scan judgement unticked when %s names more than one package', (packSize, likelyPackUnitType) => {
-    expect(unitFixes({ productName: 'Ceftriaxone Injection', packSize, likelyPackUnitType }).map(fix => [fix.choices[0].source, fix.choices[0].text, fix.preselect]))
-      .toEqual([['scan', likelyPackUnitType, null]]);
+  it.each([['BOX OF 10 VIALS', 'Box'], ['KIT OF 1 VIAL AND 1 SYRINGE', 'Vial']])('offers the scan judgement when %s names more than one package', (packSize, likelyPackUnitType) => {
+    expect(unitFixes({ productName: 'Ceftriaxone Injection', packSize, likelyPackUnitType }).map(fix => [fix.choices[0].source, fix.choices[0].text]))
+      .toEqual([['scan', likelyPackUnitType]]);
   });
 
   it('infers no unit from a pack size that names an outer and an inner package', () => {
@@ -621,7 +621,7 @@ describe('suggested fixes: stock unit', () => {
 
   it('ignores a scan judgement that is not a stock unit, and any line whose bill prints a unit', () => {
     expect(unitFixes({ productName: 'Dolo 650 Tablet', packSize: '15', likelyPackUnitType: 'Tablet' })
-      .map(fix => [fix.choices[0].source, fix.choices[0].text, fix.preselect])).toEqual([['pack', 'Strip', null]]);
+      .map(fix => [fix.choices[0].source, fix.choices[0].text])).toEqual([['pack', 'Strip']]);
     expect(unitFixes({ productName: 'Kojic Cream', packSize: '30 G', packUnitType: 'Tube', likelyPackUnitType: 'Bottle' })).toEqual([]);
   });
 
@@ -638,9 +638,9 @@ describe('suggested fixes: payment terms', () => {
     canSaveSupplier: false,
   })).find(fix => fix.id === 'header:dueDate');
 
-  it('picks the due date from the credit days of the saved supplier on the bill', () => {
+  it('offers the due date from the credit days of the saved supplier on the bill', () => {
     const fix = credit({ creditDays: 45 })!;
-    expect(fix).toMatchObject({ what: 'Payment', preselect: 0, notes: ['Apex Distributors: 45 days credit'], covers: ['header:dueDate'], target: 'due-date' });
+    expect(fix).toMatchObject({ what: 'Payment', notes: ['Apex Distributors: 45 days credit'], covers: ['header:dueDate'], target: 'due-date' });
     expect(fix.choices.map(choice => [choice.source, choice.text, choice.patch])).toEqual([
       ['credit', 'Due 17 Jan 2027', { target: 'header', values: { dueDate: '2027-01-17' } }],
       ['cash', 'No due date', { target: 'header', values: { billType: 'CASH', dueDate: '' } }],
@@ -651,20 +651,20 @@ describe('suggested fixes: payment terms', () => {
     expect(credit({ creditDays: 0 })!.choices[0].patch).toEqual({ target: 'header', values: { dueDate: '2026-12-03' } });
   });
 
-  it('suggests the credit days of a saved supplier matched by name alone, unpicked', () => {
+  it('suggests the credit days of a saved supplier matched by name alone', () => {
     const fix = credit({ creditDays: 30, gstNumber: OTHER_GSTIN })!;
-    expect(fix).toMatchObject({ preselect: null, notes: ['Apex Distributors: 30 days credit'] });
+    expect(fix).toMatchObject({ notes: ['Apex Distributors: 30 days credit'] });
     expect(fix.choices[0].text).toBe('Due 2 Jan 2027');
   });
 
-  it('suggests 30 days, unpicked, for a supplier not saved yet', () => {
+  it('suggests 30 days for a supplier not saved yet', () => {
     const fix = credit(null)!;
-    expect(fix).toMatchObject({ preselect: null, notes: ['30 days credit by default'] });
+    expect(fix).toMatchObject({ notes: ['30 days credit by default'] });
     expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['credit', 'Due 2 Jan 2027'], ['cash', 'No due date']]);
   });
 
   it('uses 30 days for a saved supplier whose list entry has no credit days', () => {
-    expect(credit({})!).toMatchObject({ preselect: 0, notes: ['Apex Distributors: 30 days credit'] });
+    expect(credit({})!).toMatchObject({ notes: ['Apex Distributors: 30 days credit'] });
   });
 
   it.each<[string, Partial<HeaderForm>]>([
@@ -711,19 +711,19 @@ describe('suggested fixes that wait for another pick', () => {
     });
 });
 
-describe('suggested fixes: evidence that keeps a row unpicked', () => {
-  it('leaves a product match unpicked, with a note, when the saved maker differs from the bill', () => {
+describe('suggested fixes: evidence noted beside a choice', () => {
+  it('notes a product match whose saved maker differs from the bill', () => {
     const fix = only(suggestedFixes(input({
       catalogue: [{ localId: 'line-a', lineIndex: 0, name: 'REGA NP SERUM', resolution: { state: 'missing' } }],
       masterMatches: [{ lineIndex: 0, ocr: {}, recommendedAction: 'REVIEW_MATCHES', candidates: [{ drug: { id: 'rega', name: 'REGA-NP SERUM', price: 559, manufacturerName: 'Zenith Labs', packSizeLabel: '60 ml' }, score: 40, confidence: 'LOW', sameName: false, differences: [], mismatches: ['Product names differ'] }] } as unknown as MasterMatch],
     })));
-    expect(fix).toMatchObject({ preselect: null, notes: ['Product names differ', 'Maker differs: Alembic on the bill, Zenith Labs saved'] });
+    expect(fix).toMatchObject({ notes: ['Product names differ', 'Maker differs: Alembic on the bill, Zenith Labs saved'] });
   });
 
-  it('leaves a saved supplier found through a look-alike GSTIN unpicked when its name differs from the bill', () => {
+  it('notes a saved supplier found through a look-alike GSTIN whose name differs from the bill', () => {
     const fixes = suggestedFixes(input({ header: header({ billType: 'CREDIT', distributorName: 'Northside Medical', distributorGstin: '36AERFS5763B1Z0', goodsReceivedDate: '2026-05-01' }), suppliers: [{ id: 's1', name: 'Sidac Pharma', gstNumber: '36AERFS5763B1ZO', creditDays: 21 }] }));
-    expect(fixes.find(fix => fix.id === 'header:supplier')).toMatchObject({ preselect: null, notes: ['Bill reads 36AERFS5763B1Z0, which fails the GSTIN check', 'Supplier names differ'] });
-    expect(fixes.find(fix => fix.id === 'header:dueDate')).toMatchObject({ preselect: null });
+    expect(fixes.find(fix => fix.id === 'header:supplier')).toMatchObject({ notes: ['Bill reads 36AERFS5763B1Z0, which fails the GSTIN check', 'Supplier names differ'] });
+    expect(fixes.find(fix => fix.id === 'header:dueDate')).toMatchObject({ notes: ['Sidac Pharma: 21 days credit'] });
   });
 
   it.each([
@@ -753,9 +753,9 @@ describe('suggested fixes: a bill that prints one combined GST rate', () => {
   }));
   const form = (lines: LineForm[], amounts: Record<string, unknown>): FixedForm => ({ header: header(), headerFlags: '', headerLearned: [], lines, amounts, checked: {} });
 
-  it('offers the two GST splits for every line, neither picked', () => {
+  it('offers the two GST splits for every line', () => {
     const fix = only(combined());
-    expect(fix).toMatchObject({ where: 'Lines 1–3', what: 'GST rate', preselect: null });
+    expect(fix).toMatchObject({ where: 'Lines 1–3', what: 'GST rate' });
     expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['same state', 'CGST 9% + SGST 9%'], ['other state', 'IGST 18%']]);
     expect(fix.notes).toEqual([
       'Bill reads 0% on every line; printed GST total Rs 630.00 is 18% of taxable Rs 3500.00',
@@ -820,9 +820,9 @@ describe('suggested fixes: a line total read from the product value column', () 
     lines: [{ line: entry, flags: [] }], printedAmounts: { items: [{ taxableAmount: 900, gstAmount: 108, lineTotal }] },
   }));
 
-  it('offers the bill value and the calculated total as not printed, neither picked', () => {
+  it('offers the bill value and the calculated total as not printed', () => {
     const fix = only(productValue(discounted(), 1000));
-    expect(fix).toMatchObject({ where: 'Line 1', what: 'Line total', preselect: null, target: 'line-a-reported-lineTotal' });
+    expect(fix).toMatchObject({ where: 'Line 1', what: 'Line total', target: 'line-a-reported-lineTotal' });
     expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', '1000.00'], ['calculated', 'not printed, 1008.00']]);
     expect(fix.notes).toEqual(['1000.00 = 4 × 250, the value before discount and GST']);
     expect(patchOf(fix, 0)).toBeNull();
@@ -844,5 +844,49 @@ describe('suggested fixes: a line total read from the product value column', () 
     ['the bill total matches taxable plus GST', discounted(), 1008],
   ])('offers no line total fix when %s', (_, entry, lineTotal) => {
     expect(productValue(entry, lineTotal)).toEqual([]);
+  });
+});
+
+describe('no suggested fix starts picked', () => {
+  const VALID = '36AERFS5763B1ZO';
+  const MISREAD = '36AERFS5763B1Z0';
+  const product: MasterCandidate = { drug: { id: 'rega', name: 'REGA-NP SERUM', price: 559, manufacturerName: 'Rega Pharma', packSizeLabel: '60 ml' }, score: 40, confidence: 'LOW', sameName: false, differences: [], mismatches: ['Product names differ'] };
+  const learnedSupplier = learnedCorrection({ field: 'distributorName', from: 'APEX DIST', to: 'Apex Distributors', restore: { distributorName: 'APEX DIST' }, applied: { distributorName: 'Apex Distributors' } });
+
+  it.each<[string, Partial<SuggestedFixInput>]>([
+    ['a learned product at APPLY tier', { lines: [{ line: line({ learnedCorrections: JSON.stringify([learnedCorrection()]) }), flags: ['learned_product_needs_confirmation'] }] }],
+    ['a learned product at TRUSTED tier', { lines: [{ line: line({ learnedCorrections: JSON.stringify([learnedCorrection({ tier: 'TRUSTED' })]) }), flags: ['learned_product_needs_confirmation'] }] }],
+    ['a learned supplier name', { headerFlags: ['learned_distributor_needs_confirmation'], headerLearned: [learnedSupplier] }],
+    ['a product match that differs only in spelling', {
+      lines: [{ line: line({ manufacturer: 'Rega Pharma Ltd' }), flags: [] }],
+      catalogue: [{ localId: 'line-a', lineIndex: 0, name: 'REGA NP SERUM', resolution: { state: 'missing' } }],
+      masterMatches: [{ lineIndex: 0, ocr: {}, candidates: [product], recommendedAction: 'REVIEW_MATCHES', catalogueResolution: { state: 'missing' } }],
+    }],
+    ['a saved supplier with the identical GSTIN', { suppliers: [{ id: 's1', name: 'Apex Distributors Pvt Ltd', gstNumber: GSTIN }] }],
+    ['a round-off of at most Rs 1', { printedAmounts: { netPayable: 1120.4 } }],
+    ['a bill GSTIN that passes when the second read fails', { header: header({ distributorName: 'Sidac Pharma', distributorGstin: VALID }), headerFlags: [`independent_read_disagrees_distributorGstin=${MISREAD}`], suppliers: [] }],
+    ['a second-read GSTIN that passes when the bill fails', { header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), headerFlags: [`independent_read_disagrees_distributorGstin=${VALID}`], suppliers: [] }],
+    ['the single look-alike GSTIN repair', { header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: null }],
+    ['a saved supplier reached through the look-alike GSTIN', { header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [{ id: 's1', name: 'Sidac Pharma Pvt Ltd', gstNumber: VALID }] }],
+    ['a due date from the saved supplier credit days', {
+      header: header({ billType: 'CREDIT', invoiceDate: '2026-12-03', goodsReceivedDate: '2026-12-04' }),
+      suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, creditDays: 45 }], canSaveSupplier: false,
+    }],
+    ['the stock unit the scan judged most likely', { lines: [{ line: line({ packUnitType: '', productName: 'Ceftriaxone Injection', packSize: '1 VIAL', likelyPackUnitType: 'Vial' }), flags: [] }] }],
+  ])('leaves %s for the reviewer to pick, so nothing applies on load', (_label, overrides) => {
+    const fixes = suggestedFixes(input(overrides));
+    expect(fixes.length).toBeGreaterThan(0);
+    expect(fixes.map(fix => pickedIndex(fix, {}))).toEqual(fixes.map(() => null));
+    expect(appliedFixes(fixes, {})).toEqual([]);
+  });
+
+  it('offers the scan judgement as one group, whether or not the pack names more than one package', () => {
+    const fixes = suggestedFixes(input({
+      lines: [
+        { line: line({ localId: 'line-0', packUnitType: '', productName: 'Ceftriaxone Injection', packSize: '1 VIAL', likelyPackUnitType: 'Vial' }), flags: [] },
+        { line: line({ localId: 'line-1', packUnitType: '', productName: 'Ceftriaxone Injection', packSize: 'KIT OF 1 VIAL AND 1 SYRINGE', likelyPackUnitType: 'Vial' }), flags: [] },
+      ],
+    }));
+    expect(fixes.map(fix => [fix.where, fix.choices[0].source, fix.choices[0].text])).toEqual([['Lines 1–2', 'scan', 'Vial']]);
   });
 });

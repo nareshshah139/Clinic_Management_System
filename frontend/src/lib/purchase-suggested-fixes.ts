@@ -31,7 +31,6 @@ export type SuggestedFix = {
   where: string;
   what: string;
   choices: readonly FixChoice[];
-  preselect: number | null;
   notes: readonly string[];
   check?: { scope: 'header' | string; field: string };
   covers?: readonly string[];
@@ -243,17 +242,12 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
 
 /**
  * @cc [owner:nareshshah139,label:product] purchase-suggested-fix-safety
- * A suggested fix MUST start picked only for a spelling-only product match, a learned product or supplier name at
- * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, a round-off of at most Rs 1, the one GSTIN whose
- * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
- * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed), or the stock unit the scan
- * judged most likely for a line whose bill prints no unit and whose pack size names no package or only that one,
- * while its product and pack have no open second read. A pick on a row that groups lines MUST NOT reach a line that joined it later. A supplier saved from the bill MUST
- * carry the GSTIN its row shows, and that GSTIN MUST pass its check digit: a bill GSTIN that fails it with no single look-alike
- * repair MUST be shown as failing the GSTIN check, with nothing to pick, instead of offered as a new supplier. A second read, any amount (the
- * combined GST rate and the product value line total included), identity or other stock change, and any other date MUST start
- * unpicked. A round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be
- * offered. Applying fixes MUST NOT save the invoice for review or add stock.
+ * No suggested fix MUST start picked, so nothing applies until the reviewer picks a choice. A pick on a row that groups
+ * lines MUST NOT reach a line that joined it later. A supplier saved from the bill MUST carry the GSTIN its row shows,
+ * and that GSTIN MUST pass its check digit: a bill GSTIN that fails it with no single look-alike repair MUST be shown as
+ * failing the GSTIN check, with nothing to pick, instead of offered as a new supplier. A round-off or date computed from
+ * a field whose second-read check is still open, readable or not, MUST NOT be offered. Applying fixes MUST NOT save the
+ * invoice for review or add stock.
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-combined-gst-rate-fix
@@ -295,7 +289,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     perLine[row.lineIndex].push({
       id: `${line.localId}:product`, where: `Line ${row.lineIndex + 1}`, what: 'Product', notes: differences,
       choices: [{ source: 'saved product', text: `${row.name} → ${product}`, patch: { target: 'product', lineIndex: row.lineIndex, match, candidate } }],
-      preselect: spellingOnly ? 0 : null, target: `purchase-product-search-${row.lineIndex + 1}`,
+      target: `purchase-product-search-${row.lineIndex + 1}`,
     });
   }
 
@@ -304,9 +298,8 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
       if (correction.tier === 'SUGGEST' || !flags.some(flag => isLearnedFlag(flag, correction.field))) continue;
       const key = learnedFormKey(correction.field);
       if (!claim(...[key, ...Object.keys(correction.restore)].map(field => `${scope}:${field}`))) continue;
-      const trusted = correction.field !== 'manufacturer' && ['APPLY', 'TRUSTED'].includes(correction.tier);
       push({
-        id: `${scope}:${key}:learned`, where, what: LEARNED_WHAT[correction.field], notes: [], preselect: trusted ? 0 : null,
+        id: `${scope}:${key}:learned`, where, what: LEARNED_WHAT[correction.field], notes: [],
         choices: [
           { source: 'learned', text: shown(correction.to), patch: null },
           { source: 'first read', text: shown(correction.from), patch: { target: 'undo-learning', scope, correction } },
@@ -329,12 +322,12 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     const fix = { id: `header:${spec.field}`, where: 'Bill', what: spec.what, check: { scope: 'header', field: purchaseReviewIssue(read.flag).field || spec.field }, target: HEADER_SOURCE_IDS[spec.field] };
     const [billValid, readValid] = spec.kind === 'gstin' ? [gstinValid(gstinOf(current)), gstinValid(other)] : [false, false];
     if (billValid && !readValid) {
-      header.push({ ...fix, notes: [`Second read ${other} fails the GSTIN check`], preselect: 0, choices: [{ source: 'bill', text: shown(current), patch: null }] });
+      header.push({ ...fix, notes: [`Second read ${other} fails the GSTIN check`], choices: [{ source: 'bill', text: shown(current), patch: null }] });
       continue;
     }
     claim(`header:${spec.field}`);
     header.push({
-      ...fix, notes: readValid && !billValid ? ['Bill value fails the GSTIN check'] : [], preselect: readValid && !billValid ? 1 : null,
+      ...fix, notes: readValid && !billValid ? ['Bill value fails the GSTIN check'] : [],
       choices: [
         { source: 'bill', text: shown(current), patch: null },
         { source: 'second read', text: other, patch: { target: 'header', values: { [spec.field]: other } } },
@@ -346,7 +339,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const otherNet = net?.value === undefined ? undefined : usable('amount', net.value);
   if (net && otherNet !== undefined && finite(printedNet) !== undefined && !sameValue('amount', String(printedNet), otherNet) && claim('header:netPayable')) {
     header.push({
-      id: 'header:netPayable', where: 'Bill', what: 'Net payable', notes: [], preselect: null,
+      id: 'header:netPayable', where: 'Bill', what: 'Net payable', notes: [],
       choices: [
         { source: 'bill', text: shown(String(printedNet)), patch: null },
         { source: 'second read', text: otherNet, patch: { target: 'amounts', values: { netPayable: otherNet } } },
@@ -363,7 +356,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
       const current = line[spec.field];
       if (!read || other === undefined || sameValue(spec.kind, current, other) || !claim(`${line.localId}:${spec.field}`)) continue;
       perLine[index].push({
-        id: `${line.localId}:${spec.field}`, where: `Line ${index + 1}`, what: spec.what, notes: [], preselect: null,
+        id: `${line.localId}:${spec.field}`, where: `Line ${index + 1}`, what: spec.what, notes: [],
         choices: [
           { source: 'bill', text: shown(current), patch: null },
           { source: 'second read', text: other, patch: { target: 'line', localId: line.localId, values: { [spec.field]: other } } },
@@ -379,7 +372,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     if (sameValue('month', line.expiryMonth, next.expiryMonth) && sameValue('year', line.expiryYear, next.expiryYear)) return;
     if (!claim(...EXPIRY_READS.map(field => `${line.localId}:${field}`))) return;
     perLine[index].push({
-      id: `${line.localId}:expiry`, where: `Line ${index + 1}`, what: 'Expiry', notes: [], preselect: null,
+      id: `${line.localId}:expiry`, where: `Line ${index + 1}`, what: 'Expiry', notes: [],
       choices: [
         { source: 'bill', text: `${shown(line.expiryMonth)}/${shown(line.expiryYear)}`, patch: null },
         { source: 'second read', text: `${next.expiryMonth}/${next.expiryYear}`, patch: { target: 'line', localId: line.localId, values: next } },
@@ -388,7 +381,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     });
   });
 
-  const unitless = new Map<string, { source: 'scan' | 'pack'; unit: string; picked: boolean; indexes: number[] }>();
+  const unitless = new Map<string, { source: 'scan' | 'pack'; unit: string; indexes: number[] }>();
   lines.forEach(({ line, flags }, index) => {
     if (stockUnitFor(line.packUnitType) || claimed.has(`${line.localId}:packUnitType`)) return;
     if (['productName', 'packSize'].some(field => secondReads(flags).has(field))) return;
@@ -398,16 +391,15 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     const unit = scanned ?? inferredStockUnit(line);
     if (!unit) return;
     const source = scanned ? 'scan' : 'pack';
-    const picked = source === 'scan' && printed.size < 2;
-    const key = `${source}:${unit}${picked ? '' : ':open'}`;
-    const group = unitless.get(key) ?? { source, unit, picked, indexes: [] };
+    const key = `${source}:${unit}`;
+    const group = unitless.get(key) ?? { source, unit, indexes: [] };
     unitless.set(key, { ...group, indexes: [...group.indexes, index] });
   });
-  for (const [key, { source, unit, picked, indexes }] of unitless) {
+  for (const [key, { source, unit, indexes }] of unitless) {
     const ids = indexes.map(index => lines[index].line.localId);
     ids.forEach(id => claim(`${id}:packUnitType`));
     perLine[indexes[0]].push({
-      id: `lines:packUnitType:${key}`, where: lineSpan(indexes), what: 'Stock unit', notes: [], preselect: picked ? 0 : null,
+      id: `lines:packUnitType:${key}`, where: lineSpan(indexes), what: 'Stock unit', notes: [],
       covers: ids.map(id => `${id}:packUnitType`),
       choices: [{ source, text: unit, patch: { target: 'lines', values: Object.fromEntries(ids.map(id => [id, { packUnitType: unit }])) } }],
       target: `${ids[0]}-${LINE_SOURCE_IDS.packUnitType}`,
@@ -434,7 +426,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     });
     const supplierGstin = gstinOf(input.header.distributorGstin);
     perLine[0].push({
-      id: 'lines:gst-rate', where: lineSpan(ids.map((_, index) => index)), what: 'GST rate', preselect: null, target: `${ids[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
+      id: 'lines:gst-rate', where: lineSpan(ids.map((_, index) => index)), what: 'GST rate', target: `${ids[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
       notes: [
         `Bill reads 0% on every line; printed GST total Rs ${printedGst.toFixed(2)} is ${slab}% of taxable Rs ${taxable.toFixed(2)}`,
         ...(gstinFormatOk(supplierGstin) ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}`] : []),
@@ -454,7 +446,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     if (Math.abs(reportedTotal - gross) > 0.01 || (gross === lineTaxable && !gst) || Math.abs(total - reportedTotal) <= 1) return;
     if (!claim(`${line.localId}:lineTotal`)) return;
     perLine[index].push({
-      id: `${line.localId}:lineTotal`, where: `Line ${index + 1}`, what: 'Line total', preselect: null, target: `${line.localId}-reported-lineTotal`,
+      id: `${line.localId}:lineTotal`, where: `Line ${index + 1}`, what: 'Line total', target: `${line.localId}-reported-lineTotal`,
       notes: [`${reportedTotal.toFixed(2)} = ${numeric(line.quantityPurchased)} × ${numeric(line.purchaseRate)}, the value before discount and GST`],
       choices: [
         { source: 'bill', text: reportedTotal.toFixed(2), patch: null },
@@ -469,15 +461,15 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const gstin = lookAlike || readGstin;
   const lookAlikeNotes = lookAlike ? [`Bill reads ${readGstin}, which fails the GSTIN check`] : [];
   const resolved = input.suppliers?.find(supplier => identity(supplier.name) === identity(name) && gstinOf(supplier.gstNumber) === gstin);
-  let billSupplier = resolved && { supplier: resolved, sameGstin: true };
+  let billSupplier = resolved;
   if (input.suppliers && (name || gstin) && !resolved) {
     const found = savedSupplierFor(name, gstin, input.suppliers);
     if (found && found !== 'ambiguous' && claim('header:distributorName', 'header:distributorGstin')) {
       const { supplier, sameGstin } = found;
       const trusted = sameGstin && (!lookAlike || nameSimilarity(name, supplier.name) >= SUPPLIER_NAME_THRESHOLD);
-      billSupplier = { supplier, sameGstin: trusted };
+      billSupplier = supplier;
       header.push({
-        id: SUPPLIER_FIX, where: 'Bill', what: 'Supplier', preselect: trusted ? 1 : null,
+        id: SUPPLIER_FIX, where: 'Bill', what: 'Supplier',
         notes: sameGstin ? [...lookAlikeNotes, ...(trusted ? [] : ['Supplier names differ'])] : [!gstin ? 'Bill has no GSTIN' : gstinOf(supplier.gstNumber) ? 'GSTIN differs from the saved supplier' : 'Saved supplier has no GSTIN'],
         choices: [
           { source: 'bill', text: supplierText(name, readGstin), patch: null },
@@ -487,11 +479,11 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
       });
     } else if (!found && input.canSaveSupplier && name.length >= 2 && gstinFormatOk(gstin) && claim('header:distributorName', 'header:distributorGstin')) {
       header.push(gstinValid(gstin) ? {
-        id: NEW_SUPPLIER_FIX, where: 'Bill', what: 'Supplier', notes: ['Not in saved suppliers', ...lookAlikeNotes], preselect: null,
+        id: NEW_SUPPLIER_FIX, where: 'Bill', what: 'Supplier', notes: ['Not in saved suppliers', ...lookAlikeNotes],
         choices: [{ source: 'new supplier', text: `Save ${supplierText(name, gstin)} as a new supplier`, patch: { target: 'new-supplier', name, gstNumber: gstin } }],
         target: HEADER_SOURCE_IDS.distributorName,
       } : {
-        id: GSTIN_CHECK_FIX, where: 'Bill', what: 'Supplier GSTIN', preselect: null, choices: [],
+        id: GSTIN_CHECK_FIX, where: 'Bill', what: 'Supplier GSTIN', choices: [],
         notes: [`Bill reads ${gstin}, which fails the GSTIN check`, 'Correct it against the bill to save this supplier'],
         target: HEADER_SOURCE_IDS.distributorGstin,
       });
@@ -500,7 +492,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
 
   if (lookAlike && claim('header:distributorGstin')) {
     header.push({
-      id: 'header:distributorGstin', where: 'Bill', what: 'Supplier GSTIN', notes: lookAlikeNotes, preselect: 0, covers: ['header:distributorGstin'],
+      id: 'header:distributorGstin', where: 'Bill', what: 'Supplier GSTIN', notes: lookAlikeNotes, covers: ['header:distributorGstin'],
       choices: [{ source: 'check digit', text: lookAlike, patch: { target: 'header', values: { distributorGstin: lookAlike } } }],
       target: HEADER_SOURCE_IDS.distributorGstin,
     });
@@ -509,12 +501,11 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const { invoiceDate, goodsReceivedDate, billType, dueDate } = input.header;
   const invoiceDateSettled = ISO_DATE.test(invoiceDate) && !headerReads.has('invoiceDate');
   if (billType === 'CREDIT' && !dueDate && invoiceDateSettled && claim('header:dueDate', 'header:billType')) {
-    const saved = billSupplier?.supplier;
+    const saved = billSupplier;
     const days = saved?.creditDays ?? DEFAULT_CREDIT_DAYS;
     const due = addDays(invoiceDate, days);
     header.push({
       id: 'header:dueDate', where: 'Bill', what: 'Payment', covers: ['header:dueDate'], target: HEADER_SOURCE_IDS.dueDate,
-      preselect: billSupplier?.sameGstin ? 0 : null,
       notes: [saved ? `${saved.name}: ${days} days credit` : `${days} days credit by default`],
       choices: [
         { source: 'credit', text: `Due ${formatFixDate(due)}`, patch: { target: 'header', values: { dueDate: due } } },
@@ -525,7 +516,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
 
   if (invoiceDateSettled && ISO_DATE.test(goodsReceivedDate) && goodsReceivedDate < invoiceDate && invoiceDate <= input.today && claim('header:goodsReceivedDate')) {
     header.push({
-      id: 'header:goodsReceivedDate', where: 'Bill', what: 'Goods received date', notes: ['Received before the invoice date'], preselect: null, covers: ['header:goodsReceivedDate'],
+      id: 'header:goodsReceivedDate', where: 'Bill', what: 'Goods received date', notes: ['Received before the invoice date'], covers: ['header:goodsReceivedDate'],
       choices: [
         { source: 'invoice date', text: `${input.today === invoiceDate ? 'Invoice date ' : ''}${formatFixDate(invoiceDate)}`, patch: { target: 'header', values: { goodsReceivedDate: invoiceDate } } },
         ...(input.today === invoiceDate ? [] : [{ source: 'today' as const, text: formatFixDate(input.today), patch: { target: 'header' as const, values: { goodsReceivedDate: input.today } } }]),
@@ -541,7 +532,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     const gap = round2(printed - before);
     if (Math.abs(gap) <= 1 && gap !== round2(rounding) && claim('header:rounding', 'header:netPayable')) {
       header.push({
-        id: 'header:rounding', where: 'Bill', what: 'Rounding', preselect: 0, target: HEADER_SOURCE_IDS.rounding,
+        id: 'header:rounding', where: 'Bill', what: 'Rounding', target: HEADER_SOURCE_IDS.rounding,
         notes: [`Printed total Rs ${printed.toFixed(2)}, lines add up to Rs ${round2(before + rounding).toFixed(2)}`],
         choices: [{ source: 'calculated', text: `Rounding ${gap.toFixed(2)}`, patch: { target: 'header', values: { rounding: String(gap) } } }],
       });
@@ -606,7 +597,7 @@ export function pickFix(picks: FixPicks, fix: SuggestedFix, index: number | null
 export function pickedIndex(fix: SuggestedFix, picks: FixPicks) {
   const keys = pickKeys(fix);
   const stored = keys.filter(key => Object.hasOwn(picks, key)).map(key => picks[key]);
-  const picked = !stored.length ? fix.preselect : stored.length === keys.length && new Set(stored).size === 1 ? stored[0] : null;
+  const picked = stored.length === keys.length && new Set(stored).size === 1 ? stored[0] : null;
   return picked !== null && picked >= 0 && picked < fix.choices.length ? picked : null;
 }
 
