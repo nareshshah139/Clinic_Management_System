@@ -48,7 +48,7 @@
 }
 
 @media (max-width: 639px) {
-  .inventory-surface :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea, [role="combobox"]) {
+  .inventory-surface :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea, [role="combobox"], [data-field-mirror]) {
     font-size: calc(1rem + var(--app-text-increase, 0rem));
   }
 }

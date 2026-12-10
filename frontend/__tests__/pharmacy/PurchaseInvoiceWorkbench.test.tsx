@@ -1259,7 +1259,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     const savedSuppliers = (rows: any[]) => api.get.mockImplementation(async (url: string) => (url === '/pharmacy/purchase-invoices/suppliers' ? rows : []));
     const learned = { field: 'product', from: 'AZITHRAL 500', to: 'Azithral 500 Tablet', support: 3, tier: 'APPLY', restore: { productName: 'AZITHRAL 500' }, applied: { productName: 'Azithral 500 Tablet' }, restoreFlags: [] };
     /** The cell around an input, where its one-row fixes sit. */
-    const cellOf = (label: string) => (screen.getByLabelText(label) as HTMLElement).parentElement!.parentElement!;
+    const cellOf = (label: string) => (screen.getByLabelText(label) as HTMLElement).closest<HTMLElement>('[data-review-cell-box]')!;
     const noInvoiceWrites = () => {
       expect(api.reviewPharmacyPurchaseInvoice).not.toHaveBeenCalled();
       expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
@@ -2081,7 +2081,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     const rows = container.querySelectorAll<HTMLElement>('[data-review-row]');
     expect([...rows].map(row => row.dataset.reviewRow).filter(id => id !== 'header' && id !== 'totals')).toHaveLength(20);
     expect([...rows].filter(row => row.dataset.reviewRow !== 'totals').every(row => row.dataset.status === 'open')).toBe(true);
-    const batchInputs = container.querySelectorAll<HTMLInputElement>('input[id$="-batch"]');
+    const batchInputs = container.querySelectorAll<HTMLTextAreaElement>('[data-review-cell="batchNumber"]');
     expect(batchInputs).toHaveLength(20);
     expect(batchInputs[0]).toHaveAccessibleName('Batch');
     expect(batchInputs[0]).toHaveValue('BATCH-1');
@@ -3672,7 +3672,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       )] }],
     } });
 
-    const cellOf = (label: string) => (screen.getByLabelText(label) as HTMLElement).parentElement!.parentElement!;
+    const cellOf = (label: string) => (screen.getByLabelText(label) as HTMLElement).closest<HTMLElement>('[data-review-cell-box]')!;
     const retype = (label: string, value: string) => { const cell = screen.getByLabelText(label); fireEvent.change(cell, { target: { value } }); fireEvent.blur(cell); };
     const undoIn = (label: string) => within(cellOf(label)).getByRole('button', { name: 'undo' });
 

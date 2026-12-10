@@ -50,8 +50,8 @@ export type RowUi = {
 };
 
 /** Column tracks in em of the table's own text size, so a larger text setting widens them; fr shares the rest. */
-export const LINE_GRID = "grid-cols-[1.6em_1.8em_minmax(12em,3fr)_minmax(6.5em,1fr)_minmax(4.8em,.75fr)_minmax(2.6em,.4fr)_minmax(2.4em,.35fr)_minmax(4.6em,.7fr)_minmax(3.6em,.55fr)_minmax(7em,1.15fr)_minmax(11em,2.2fr)]";
-const HEADER_GRID = "grid-cols-[1.6em_1.8em_minmax(9em,1.6fr)_minmax(9.5em,1.2fr)_minmax(5.5em,.9fr)_minmax(6.6em,.8fr)_minmax(6.6em,.8fr)_minmax(4.4em,.6fr)_minmax(6.6em,.8fr)_minmax(11em,2.2fr)]";
+export const LINE_GRID = "grid-cols-[1.6em_1.8em_minmax(11em,3fr)_minmax(8em,1fr)_minmax(4.8em,.75fr)_minmax(2.6em,.4fr)_minmax(2.4em,.35fr)_minmax(4.6em,.7fr)_minmax(3.6em,.55fr)_minmax(7em,1.15fr)_minmax(11em,2.2fr)]";
+const HEADER_GRID = "grid-cols-[1.6em_1.8em_minmax(9em,1.6fr)_minmax(11em,1fr)_minmax(5.5em,.9fr)_minmax(6.6em,.8fr)_minmax(6.6em,.8fr)_minmax(4.4em,.6fr)_minmax(6.6em,.8fr)_minmax(9em,1.2fr)]";
 const TOTALS_GRID = "grid-cols-[1.6em_1.8em_minmax(7em,.9fr)_repeat(5,minmax(6.5em,1fr))_minmax(11em,2.2fr)]";
 
 const ROW_BUTTON = "inline-flex min-h-[2em] h-auto py-px items-center whitespace-nowrap rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] @max-[64em]:min-h-10 @max-[64em]:w-10 @max-[64em]:justify-center @max-[64em]:rounded-lg @max-[64em]:px-0 @max-[64em]:font-semibold";

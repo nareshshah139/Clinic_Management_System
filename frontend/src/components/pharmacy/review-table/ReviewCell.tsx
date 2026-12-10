@@ -10,9 +10,16 @@ export const amount = (value: number) =>
   (value < -0.004 ? "−" : "") + Math.abs(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const FIX_BUTTON =
-  "inline-flex min-h-[1.65em] h-auto items-center whitespace-nowrap rounded-[5px] border border-dashed border-destructive bg-background px-1.5 text-[calc(0.71875rem+var(--app-text-increase))] font-semibold text-destructive-text hover:border-solid hover:bg-destructive-soft @max-[64em]:min-h-8 @max-[64em]:text-[calc(0.75rem+var(--app-text-increase))]";
+  "inline-flex min-h-[1.65em] h-auto max-w-full items-center rounded-[5px] text-left [overflow-wrap:anywhere] border border-dashed border-destructive bg-background px-1.5 text-[calc(0.71875rem+var(--app-text-increase))] font-semibold text-destructive-text hover:border-solid hover:bg-destructive-soft @max-[64em]:min-h-8 @max-[64em]:text-[calc(0.75rem+var(--app-text-increase))]";
 export const LINK_BUTTON = "border-0 bg-transparent p-0 text-[calc(0.71875rem+var(--app-text-increase))] text-muted-foreground underline";
 export const CHIP = "inline-flex min-h-[1.65em] h-auto items-center gap-1 whitespace-nowrap rounded-[5px] px-1.5 text-[calc(0.71875rem+var(--app-text-increase))] font-medium @max-[64em]:min-h-8 @max-[64em]:text-[calc(0.75rem+var(--app-text-increase))]";
+
+/**
+ * A text cell and its invisible copy share one grid area. The copy sets the size, so a long value wraps onto more lines
+ * instead of being cut off; its extra 2px on the right makes it wrap no later than the field, which keeps room for the caret.
+ * `data-field-mirror` gives the copy the field's phone font size from inventory-readability.css.
+ */
+const WRAP = "col-start-1 row-start-1 whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 type CellProps = {
   id: string;
@@ -38,7 +45,7 @@ type CellProps = {
   className?: string;
   /** On phones the value box and the line under it (why, fixes) become separate items of the row, placed by these. */
   phone?: { box: string; sub: string };
-  /** On phones the input is as wide as its value, never narrower than this many characters, so no value is cut off. */
+  /** On phones a text cell is as wide as its value, up to the row, and never narrower than this many characters. */
   fit?: number;
   inputClassName?: string;
   onEdit: (value: string) => void;
@@ -48,6 +55,12 @@ type CellProps = {
 };
 
 /**
+ * @cc [owner:nareshshah139,label:accessibility] review-cell-whole-value
+ * A cell MUST show its whole value at every width and text size: a text value longer than its cell wraps onto more lines
+ * and MUST NOT be cut off or scrolled out of view. On phones a cell MUST NOT be wider than its row, and an inline fix's
+ * label MUST wrap inside the table.
+ */
+/**
  * @cc [owner:nareshshah139,label:product] review-fixes-inline
  * A fix MUST show its suggested value beside the value it replaces and the known differences. A fix that changes one
  * row MUST sit in the cell it changes. A fix that changes several lines MUST show once above the table, unpicked, with
@@ -55,7 +68,7 @@ type CellProps = {
  */
 export function ReviewCell(props: CellProps) {
   const { view, readOnly, onEdit } = props;
-  const input = useRef<HTMLInputElement & HTMLSelectElement>(null);
+  const input = useRef<HTMLInputElement & HTMLSelectElement & HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const origin = useRef("");
   const hot = props.hot ?? view.hot;
@@ -84,16 +97,14 @@ export function ReviewCell(props: CellProps) {
     "data-review-cell": props.field,
     "data-review-cell-row": props.row,
     tabIndex: props.tabIndex,
-    style: props.fit ? { "--cell-chars": Math.max(shown.length, props.fit) } as CSSProperties : undefined,
     onFocus: () => { origin.current = view.value; setDraft(view.value); },
     onBlur: () => setDraft(null),
     onKeyDown: keyDown,
     className: cn(
-      "relative block h-auto w-full min-w-0 rounded border-0 bg-transparent px-[5px] py-0.5 text-ellipsis tabular-nums outline-none",
+      "relative block h-auto w-full min-w-0 rounded border-0 bg-transparent px-[5px] py-0.5 tabular-nums outline-none",
       "hover:shadow-[inset_0_0_0_1px_var(--input)] focus:z-[2] focus:bg-background focus:shadow-[0_0_0_2px_var(--ring)]",
       "placeholder:italic placeholder:text-muted-foreground @max-[64em]:min-h-[1.75em] @max-[64em]:px-[3px]",
       props.align === "right" && "text-right",
-      props.fit && "@max-[64em]:w-[calc(var(--cell-chars)*1.1ch+0.7em)]",
       props.kind === "date" && "[&::-webkit-calendar-picker-indicator]:hidden",
       hot && "font-medium text-destructive-text",
       props.inputClassName,
@@ -102,8 +113,8 @@ export function ReviewCell(props: CellProps) {
   const was = view.was !== undefined ? (view.was === "" ? "blank" : view.was) : undefined;
   const phone = props.phone;
   return (
-    <div data-hot={hot || undefined} className={cn(
-      "relative min-w-0 rounded-[5px]",
+    <div data-review-cell-box="" data-hot={hot || undefined} className={cn(
+      "relative min-w-0 max-w-full rounded-[5px]",
       hot && (phone ? "@min-[64em]:bg-destructive-soft @min-[64em]:shadow-[inset_0_0_0_1px_var(--destructive-border)]" : "bg-destructive-soft shadow-[inset_0_0_0_1px_var(--destructive-border)]"),
       phone && "@max-[64em]:contents",
       props.className,
@@ -115,17 +126,24 @@ export function ReviewCell(props: CellProps) {
           {!props.options?.some(option => option.value === shown) && <option value={shown}>{shown || "—"}</option>}
           {props.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
+      ) : props.kind === "date" ? (
+        <input {...common} type="date" value={shown} readOnly={readOnly} onChange={event => { setDraft(event.target.value); onEdit(event.target.value); }} />
       ) : (
-        <input
-          {...common}
-          type={props.kind === "date" ? "date" : "text"}
-          value={shown}
-          readOnly={readOnly}
-          placeholder={props.placeholder}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={event => { setDraft(event.target.value); onEdit(event.target.value); }}
-        />
+        <div style={props.fit ? { "--cell-min": props.fit } as CSSProperties : undefined} className={cn("grid max-w-full", props.fit && "@max-[64em]:w-max @max-[64em]:min-w-[calc(var(--cell-min)*1.1ch+0.7em)]")}>
+          <span aria-hidden="true" data-field-mirror className={cn(common.className, WRAP, "invisible pr-[7px] @max-[64em]:pr-[5px]")}>{`${shown || props.placeholder || ""}\u200b`}</span>
+          <textarea
+            {...common}
+            className={cn(common.className, WRAP, "resize-none overflow-hidden")}
+            rows={1}
+            cols={1}
+            value={shown}
+            readOnly={readOnly}
+            placeholder={props.placeholder}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={event => { const value = event.target.value.replace(/\s*[\r\n]+\s*/g, " "); setDraft(value); onEdit(value); }}
+          />
+        </div>
       )}
       {props.aliases?.map(alias => <span key={alias} id={alias} tabIndex={-1} className="sr-only" onFocus={() => input.current?.focus()} />)}
       {(was !== undefined || props.note) && (

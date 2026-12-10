@@ -3050,7 +3050,7 @@ function PurchaseInvoiceEditor({
             }}>Save draft</Button>
           )}
           {(processOption || moreOptionsHeld.length > 0) && <details className="relative shrink-0 text-sm">
-            <summary className="cursor-pointer py-2" aria-label="More options"><span className="max-sm:sr-only">More options</span><span aria-hidden="true" className="px-1 text-lg leading-none sm:hidden">⋯</span></summary>
+            <summary className="cursor-pointer py-2 max-sm:list-none max-sm:[&::-webkit-details-marker]:hidden" aria-label="More options"><span className="max-sm:sr-only">More options</span><span aria-hidden="true" className="px-1 text-lg leading-none sm:hidden">⋯</span></summary>
             <div className="absolute right-0 bottom-full z-10 w-72 space-y-2 rounded-md border bg-background p-3">
               {processOption && <>
                 <p className="text-muted-foreground">Automatic processing saves corrections and adds stock if every check passes.</p>
@@ -3733,7 +3733,7 @@ function PurchaseInvoiceEditor({
                       newLine={() => emptyLine(lines.length + 1)}
                       productChecking={catalogue.state === "pending" || (catalogue.state === "unchecked" && canCheckCatalogue)}
                       onWholeBill={focus => { if (focus) setSelectedSourceId(focus); setWholeBill(true); }}
-                      onSaveSupplier={saveSupplier}
+                      onSaveSupplier={savingSupplier ? undefined : saveSupplier}
                       onFixChoice={chooseFix}
                       onCreateCosmetic={group => void createCosmeticGroup(group)}
                       onCreateNew={openCreateNew}

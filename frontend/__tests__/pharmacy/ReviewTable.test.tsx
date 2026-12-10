@@ -207,6 +207,14 @@ describe('ReviewTable: the prototype rules on a one-line bill', () => {
 });
 
 describe('ReviewTable: the design departures and owner rules', () => {
+  it('keeps a pasted value on one line', async () => {
+    const user = skin();
+    await user.click(cell('l1-batch'));
+    await user.keyboard('{Control>}a{/Control}');
+    await user.paste('B77\n001');
+    expect(cell('l1-batch')).toHaveValue('B77 001');
+  });
+
   it('J and K focus the row, so a second J never types into a cell', async () => {
     const user = skin();
     act(() => (document.activeElement as HTMLElement | null)?.blur());

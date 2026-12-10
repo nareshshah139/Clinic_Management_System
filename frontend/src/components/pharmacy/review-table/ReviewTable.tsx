@@ -115,7 +115,7 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
     setFocus(null);
     if (!target) return;
     target.focus({ preventScroll: true });
-    if (focus.select && target instanceof HTMLInputElement) target.select();
+    if (focus.select && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) target.select();
     target.scrollIntoView?.({ block: "nearest" });
   }, [focus]);
 

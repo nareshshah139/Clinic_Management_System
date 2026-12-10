@@ -61,7 +61,7 @@ export function ProductCell(props: ProductCellProps) {
           <span className={cn(CHIP, "bg-destructive text-destructive-foreground")}>Saved product is missing details</span>
           <button type="button" tabIndex={-1} className={SMALL_BUTTON} onClick={() => { props.onOpenDetail(); props.onCompleteDetails?.(); }}>Complete details</button>
         </>}
-        {resolution?.state === "ready" && <span className={cn(CHIP, "max-w-full truncate bg-info-soft text-info-text")}>In inventory · {resolution.product.name}</span>}
+        {resolution?.state === "ready" && <span className={cn(CHIP, "max-w-full whitespace-normal [overflow-wrap:anywhere] bg-info-soft text-info-text")}>In inventory · {resolution.product.name}</span>}
         {props.mismatch && <span role="alert" className="text-destructive-text">{props.mismatch}</span>}
         {best && <>
           <span className="text-muted-foreground">{match?.matchLabel || "Possible match"}: {[best.drug.name, best.drug.packSizeLabel, best.drug.manufacturerName].filter(Boolean).join(" · ")}</span>

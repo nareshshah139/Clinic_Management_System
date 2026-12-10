@@ -1,7 +1,7 @@
 "use client";
 import type { ReactNode } from "react";
 
-export const DETAIL_GRID = "grid max-w-[1100px] grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-x-2 gap-y-1 @max-[64em]:grid-cols-3";
+export const DETAIL_GRID = "grid max-w-[1100px] grid-cols-[repeat(auto-fill,minmax(8em,1fr))] gap-x-2 gap-y-1 @max-[64em]:grid-cols-3";
 export const DETAIL_CELL = "border border-border bg-background";
 
 /** A value the row computes and nobody types. */
