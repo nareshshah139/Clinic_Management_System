@@ -7,6 +7,8 @@ export type PurchaseReviewIssue = {
   help: string;
   field?: string;
   target?: string;
+  /** The target is a cell of the issue's row (an id suffix after the row's local id), though no single field is to blame. */
+  rowTarget?: boolean;
   lineIndex?: number;
   requiresUpload?: boolean;
   uploadLabel?: { text: string; accessibleName: string };
@@ -96,7 +98,7 @@ export function purchaseReviewField(field: string, lineIndex?: number) {
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-joint-amount-correction
- * Combined quantity or rate/MRP errors MUST retain their message and target the amounts section,
+ * Combined quantity or rate/MRP errors MUST retain their message and target the row's quantity and rate cells,
  * rather than attributing a combined validation failure to one field.
  */
 export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseReviewIssue {
@@ -190,7 +192,7 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
   }
   if (/total|taxable|gst|discount|rounding|rate|quantit(?:y|ies)|scheme.?amount/i.test(body)) {
     return { ...base, category: 'totals', label: index === undefined ? 'invoice totals' : 'product amounts',
-      target: index === undefined ? 'purchase-totals' : 'purchase-line-items',
+      target: index === undefined ? 'review-row-totals' : 'qty', rowTarget: index !== undefined,
       message: prefix + body,
       help: 'Compare the quantities, rates, discounts, taxes and printed amounts with the original. Correct the affected values, then Save & Process to check them again.' };
   }

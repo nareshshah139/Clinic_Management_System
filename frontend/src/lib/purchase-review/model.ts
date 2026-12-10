@@ -423,6 +423,12 @@ function pickBillWide(state: ReviewState, fix: SuggestedFix, choice: number | nu
   };
 }
 
+/**
+ * @cc [owner:nareshshah139,label:product] explicit-current-value-review
+ * Verifying a row MAY settle that row's known, valid field uncertainty and recognised manual OCR confidence checks.
+ * Upload, catalogue, historical and unknown checks MUST stay open, keep their correction route, and block that row's
+ * Verify.
+ */
 export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewState {
   switch (action.type) {
     case 'load':

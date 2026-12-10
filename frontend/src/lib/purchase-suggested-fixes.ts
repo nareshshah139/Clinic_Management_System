@@ -245,12 +245,12 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
 
 /**
  * @cc [owner:nareshshah139,label:product] purchase-suggested-fix-safety
- * No suggested fix MUST start picked, so nothing applies until the reviewer picks a choice. A pick on a row that groups
- * lines MUST NOT reach a line that joined it later. A supplier saved from the bill MUST carry the GSTIN its row shows,
- * and that GSTIN MUST pass its check digit: a bill GSTIN that fails it with no single look-alike repair MUST be shown as
- * failing the GSTIN check, with nothing to pick, instead of offered as a new supplier. A round-off or date computed from
- * a field whose second-read check is still open, readable or not, MUST NOT be offered. Applying fixes MUST NOT save the
- * invoice for review or add stock.
+ * No suggested fix MUST start picked, and nothing MUST apply on load or on Enter. A fix MUST apply only when its choice
+ * is clicked, in the cell it changes, or for a fix that changes several lines once above the table. A pick on a row
+ * that groups lines MUST NOT reach a line that joined it later. A supplier saved from the bill MUST carry the GSTIN its
+ * row shows, and that GSTIN MUST pass its check digit. A bill GSTIN that fails the check with no single look-alike
+ * repair MUST be shown as failing, with nothing to pick. A round-off or date computed from a field whose second-read
+ * check is still open MUST NOT be offered. Applying a fix MUST NOT save, review or post the invoice, or change stock.
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-combined-gst-rate-fix

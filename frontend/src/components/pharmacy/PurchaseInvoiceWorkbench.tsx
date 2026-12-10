@@ -471,12 +471,18 @@ export function PurchaseInvoiceWorkbench({
  */
 /**
  * @cc [owner:nareshshah139,label:product] invoice-field-color-evidence
- * Unresolved field errors MUST override green verification. Empty OCR flags MUST NOT make fields
- * green; success requires final human confirmation or a server-reviewed/committed invoice.
- * Changed OCR checks MUST restore pending counts and field colors until corrected or confirmed,
- * including after saving or recovering a draft. Confirming final approval MUST NOT invalidate a current
- * successful catalogue check. Unknown stock outcome or a stale revision
- * MUST suppress that global success state.
+ * A row MUST show Verified only after the reviewer verifies it at its current values, or while the server reports the
+ * invoice reviewed or committed. A row with an unresolved error MUST stay red, and its Verify MUST stay disabled. Empty
+ * OCR flags MUST NOT make a row green. Any change to a verified row's values or product resolution, by an edit, an
+ * inline fix, a bill-wide pick, or after saving or recovering a draft, MUST return the row to needs verification and
+ * show the verified value struck through. Confirming final approval MUST NOT invalidate a current successful catalogue
+ * check. An unknown stock outcome or a stale revision MUST suppress that global success state.
+ */
+/**
+ * @cc [owner:nareshshah139,label:product] invoice-verification-summary
+ * Only a server-confirmed stock commit may show the final step as complete. Zero OCR flags MUST NOT imply human
+ * verification. A missing printed total MUST stay unknown. A difference above one paise MUST be shown with its amount.
+ * Linked receipts MUST name the final action Post bill.
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-inline-catalogue-recovery
@@ -497,8 +503,8 @@ export function PurchaseInvoiceWorkbench({
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-ocr-summary-current-checks
- * Scan-summary warnings MUST reflect unresolved header checks. Confirmed checks MUST disappear
- * from the summary, including after draft recovery, without erasing the original extraction flags.
+ * Scan-summary warnings MUST reflect unresolved header checks. Checks on a row verified at its current values MUST
+ * disappear from the summary, including after draft recovery, without erasing the original extraction flags.
  */
 /**
  * @cc [owner:nareshshah139,label:product;security] purchase-conflict-visible-recovery
@@ -2335,7 +2341,8 @@ function PurchaseInvoiceEditor({
    * Explicit posting MUST save new or editable corrections, review the saved invoice and commit
    * once after human confirmation. Review-only users MUST stop after a confirmed review without committing.
    * Reviewed invoices MUST resume at commit without saving again.
-   * Invalid, upload-only or unknown checks, historical holds, missing permissions and stale revisions MUST block posting.
+   * Invalid, upload-only or unknown checks, rows not verified at their current values, historical holds, missing
+   * permissions and stale revisions MUST block posting.
    */
   /**
    * @cc [owner:nareshshah139,label:state] purchase-posting-exact-id-recovery
@@ -2675,7 +2682,7 @@ function PurchaseInvoiceEditor({
 
   /**
    * @cc [owner:nareshshah139,label:product] complete-manual-transcription
-   * Switching an incomplete reading to manual entry MUST clear extracted values and prior checks,
+   * Switching an incomplete reading to manual entry MUST clear extracted values, prior checks and row verifications,
    * retain originals and any saved invoice identity/revision, and require a new final review.
    */
   const enterCompleteInvoiceManually = async () => {
@@ -3698,6 +3705,8 @@ function PurchaseInvoiceEditor({
                 {showIntakeHome && recentInvoices}
 
                 <section
+                  id="purchase-line-items"
+                  tabIndex={-1}
                   hidden={showIntakeHome || (!hasDraftContent && !manualEntry)}
                   aria-label="Invoice details and products"
                   data-review-table

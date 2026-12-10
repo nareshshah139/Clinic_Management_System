@@ -65,7 +65,7 @@ export function purchaseRecovery(error: unknown, attempt: PurchaseAttempt): Purc
 }
 
 export function purchaseRecoveryTarget(issue: PurchaseReviewIssue, lineKeys: readonly string[]) {
-  if (issue.lineIndex !== undefined && issue.field) return lineKeys[issue.lineIndex] ? `${lineKeys[issue.lineIndex]}-${issue.target}` : undefined;
+  if (issue.lineIndex !== undefined && (issue.field || issue.rowTarget)) return lineKeys[issue.lineIndex] ? `${lineKeys[issue.lineIndex]}-${issue.target}` : undefined;
   return issue.target;
 }
 

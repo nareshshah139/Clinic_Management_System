@@ -1,4 +1,5 @@
 import { purchaseInvoiceReviewTone } from '@/lib/purchase-invoice-review';
+import { purchaseRecoveryTarget } from '@/lib/purchase-invoice-recovery';
 import { focusPurchaseField, purchaseInvoiceStatusLabel, purchaseIssueText, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
 
 const confidence = 'AUTO: Line 1: OCR confidence must be at least 98% for automatic stock intake; review this line manually.';
@@ -19,10 +20,18 @@ describe('invoice check routing', () => {
     'purchased plus free quantity must be greater than zero',
     'purchase rate and MRP cannot be negative',
     'schemeAmount must be a finite number',
-  ])('keeps combined or unmapped amount validation at the amounts section: %s', body => {
+  ])('sends combined or unmapped amount validation to the row\'s quantity cell, blaming no one field: %s', body => {
     const issue = purchaseReviewIssue(`Line 1: ${body}`);
-    expect(issue).toMatchObject({ target: 'purchase-line-items', category: 'totals', message: `Line 1: ${body}` });
+    expect(issue).toMatchObject({ target: 'qty', rowTarget: true, category: 'totals', message: `Line 1: ${body}` });
     expect(issue.field).toBeUndefined();
+    expect(purchaseRecoveryTarget(issue, ['row-a'])).toBe('row-a-qty');
+    expect(purchaseRecoveryTarget(issue, [])).toBeUndefined();
+  });
+
+  it('sends a bill-level totals issue to the totals row', () => {
+    const issue = purchaseReviewIssue('Line total sum 100.00 does not match taxable+GST total');
+    expect(issue).toMatchObject({ target: 'review-row-totals', category: 'totals' });
+    expect(purchaseRecoveryTarget(issue, ['row-a'])).toBe('review-row-totals');
   });
 
   it('opens nested details to focus a field and leaves current focus when its target is absent', () => {
