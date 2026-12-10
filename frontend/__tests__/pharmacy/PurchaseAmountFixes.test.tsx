@@ -75,7 +75,10 @@ async function openSaved(invoice: typeof oneRateBill) {
 
 async function confirm() {
   const button = await screen.findByRole('button', { name: /Confirm reviewed values & add stock|Confirm & post bill/ });
-  await waitFor(() => expect(button).toBeEnabled());
+  await waitFor(() => {
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute('aria-disabled');
+  }, { timeout: 3_000 });
   fireEvent.click(button);
 }
 
