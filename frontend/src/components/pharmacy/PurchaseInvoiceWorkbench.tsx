@@ -3903,7 +3903,7 @@ function PurchaseInvoiceEditor({
    * arrows beside a full-width main button, the last field still scrollable clear of it.
    */
   const invoiceActions = (
-    <section aria-label="Invoice actions" className="sticky bottom-0 z-20 space-y-2 border-t bg-background py-1.5 sm:py-3" onMouseDown={event => { if (stepSettling) event.preventDefault(); }}>
+    <section aria-label="Invoice actions" className="sticky bottom-0 z-20 space-y-2 border-t bg-background py-1 sm:py-3" onMouseDown={event => { if (stepSettling) event.preventDefault(); }}>
       {duplicateRefusal && <div role="alert" className="flex flex-wrap items-center gap-2">
         <ReviewStatus tone="error">Nothing added</ReviewStatus>
         <span className="text-sm">{duplicateRefusal.existingInvoice ? `Already on ${duplicateRefusal.existingInvoice.invoiceNumber} · ${purchaseInvoiceStatusLabel(duplicateRefusal.existingInvoice)}` : 'Already on a saved invoice'}</span>
@@ -3936,7 +3936,7 @@ function PurchaseInvoiceEditor({
           ) : !activeInvoice || editingSelectedInvoice ? (
             <>
               <span className="sr-only" role="status">{step.label}</span>
-              <Button key={step.kind} data-purchase-next-step={step.kind} className="h-auto min-h-10 max-w-full whitespace-normal text-left aria-disabled:opacity-50 max-sm:min-h-9 max-sm:flex-1 max-sm:py-1.5"
+              <Button key={step.kind} data-purchase-next-step={step.kind} className="h-auto min-h-10 max-w-full whitespace-normal text-left aria-disabled:opacity-50 max-sm:min-h-8 max-sm:flex-1 max-sm:py-1"
                 onClick={runStep} disabled={busy || (step.kind === 'final' && !!postingBlocker)} aria-disabled={stepSettling || undefined}
                 aria-busy={step.kind === 'final' ? busy : undefined} aria-label={step.kind === 'final' ? confirmLabel : undefined}
                 aria-describedby={step.kind === 'final' ? 'purchase-posting-guidance' : undefined} aria-keyshortcuts={step.kind === 'next-check' ? 'J' : undefined}>
@@ -3950,7 +3950,7 @@ function PurchaseInvoiceEditor({
         </div>
         <div className="flex basis-full flex-wrap items-center gap-2 empty:hidden max-sm:order-4 max-sm:gap-x-3 sm:contents">
           {!stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice) && (
-            <Button variant="outline" className="max-sm:min-h-8 max-sm:py-1" disabled={editsLocked || draftWriteBlocked} onClick={() => {
+            <Button variant="outline" className="max-sm:min-h-7 max-sm:py-0.5" disabled={editsLocked || draftWriteBlocked} onClick={() => {
               const errors = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts)];
               setValidationErrors(errors);
               return errors.length ? saveIncompleteDraft() : saveDraft();
