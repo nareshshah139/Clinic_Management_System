@@ -1,8 +1,12 @@
 #!/usr/bin/env node
+// Proves manual purchase-bill intake in the verification table: type the header and each line, resolve the products, verify
+// every row, post once, and read the result back from the network, the database and the register. Run it with
+// `node drive-manual-bill.cjs [--instance NAME] [--only new,known,multi,duplicate,readback]`.
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright");
 const { arg, loadState, evidenceDir, sql, openPage, recorder, checker } = require("./lib.cjs");
+const T = require("./review-table.cjs");
 
 const INTAKE = "/dashboard/inventory?area=purchases&view=intake";
 const DESKTOP = { width: 1280, height: 900 };
@@ -11,7 +15,7 @@ const SUPPLIER = { name: "Shree Laxmi Vitality Pharma", gstin: "27AABCS1234F1ZR"
 const tag = Date.now().toString(36).toUpperCase();
 const cream = `Verify Barrier Cream ${tag}`;
 const tablet = `Verify Cetirizine 10 ${tag}`;
-const line = (o) => ({ pack: "100 g", unit: "Tube", expM: "8", expY: "2028", free: "0", hsn: "3304", kind: "Cosmetic / skin care", ...o });
+const line = (o) => ({ pack: "100 g", unit: "Tube", exp: "08/2028", free: "0", hsn: "3304", kind: "Cosmetic / skin care", ...o });
 
 const RUNS = {
   new: { label: "new product, desktop", viewport: DESKTOP, bill: `VER/${tag}/1`, lines: [line({ product: cream, batch: `BC${tag}A`, qty: "10", free: "2", rate: "320", mrp: "450" })] },
@@ -35,6 +39,9 @@ async function shot(page, dir, name) {
   return `${name}.png`;
 }
 
+// Types the bill into the table the way a person does: cells, not form sections. Detail cells (pack, unit, HSN, MRP, DL No.)
+// sit in each row's detail, which the row's own button opens. On a phone the header has no detail button, so the bar's
+// "Next to verify" opens the detail that holds the first red cell, and that is how DL No. is reached there.
 async function fillBill(page, run, steps) {
   const act = async (what, fn) => {
     steps.push(what);
@@ -45,42 +52,61 @@ async function fillBill(page, run, steps) {
       throw Error(`step "${what}": ${e.message.split("\n")[0]}`);
     }
   };
+  const head = T.header(page);
   await act("click Type instead", () => page.getByRole("link", { name: "Type instead" }).click());
-  await act("fill Distributor", () => page.locator("#distributor-name").fill(SUPPLIER.name));
-  await act("fill GSTIN", () => page.locator("#distributor-gstin").fill(SUPPLIER.gstin));
-  await act("fill DL No.", () => page.locator("#distributor-dl").fill(SUPPLIER.dl));
-  await act("fill Invoice No.", () => page.locator("#invoice-number").fill(run.bill));
+  await head.waitFor();
+  await act("fill Distributor", () => T.cell(head, "Distributor").fill(SUPPLIER.name));
+  await act("fill GSTIN", () => T.cell(head, "GSTIN").fill(SUPPLIER.gstin));
+  await act("fill Invoice No.", () => T.cell(head, "Invoice No.").fill(run.bill));
+  const saveSupplier = page.getByRole("button", { name: "Save as new supplier" });
+  if (await saveSupplier.isVisible().catch(() => false)) await act("click Save as new supplier", () => saveSupplier.click());
+  if (await T.openDetail(head, "Bill header details")) steps.push("open Bill header details");
+  else await act("click Next to verify (opens the header detail)", () => T.mainButton(page).click());
+  await act("fill DL No.", () => T.cell(head, "DL No.").fill(SUPPLIER.dl));
   for (const [i, l] of run.lines.entries()) {
-    if (i > 0) await act("click Add Line", () => page.getByRole("button", { name: "Add Line" }).click());
-    const section = page.locator(`[aria-label="Product line ${i + 1}"]`);
-    await section.locator("details:not([open]) > summary").first().click({ timeout: 2000 }).catch(() => {});
-    const f = (suffix) => section.locator(`input[id$="-${suffix}"]`).first();
-    await act(`line ${i + 1} choose Stock unit`, () => section.locator('select[id$="-unit"]').selectOption({ label: l.unit }));
-    for (const [suffix, key, name] of [["product", "product", "Product"], ["pack-size", "pack", "Pack Size"], ["batch", "batch", "Batch"], ["expiry-month", "expM", "Exp. Month"], ["expiry-year", "expY", "Exp. Year"], ["qty", "qty", "Paid Qty"], ["free-qty", "free", "Free Qty"], ["rate", "rate", "Rate"], ["mrp", "mrp", "MRP"], ["hsn", "hsn", "HSN"]])
-      await act(`line ${i + 1} fill ${name}`, () => f(suffix).fill(l[key]));
+    if (i > 0) await act("click + Add line", () => page.getByRole("button", { name: "+ Add line" }).click());
+    const row = T.line(page, i + 1);
+    await row.waitFor();
+    if (await T.openDetail(row, `Line ${i + 1} details`)) steps.push(`open Line ${i + 1} details`);
+    await act(`line ${i + 1} choose Stock unit`, () => T.cell(row, "Stock unit").selectOption({ label: l.unit }));
+    for (const [label, key] of [["Pack Size", "pack"], ["HSN", "hsn"], ["MRP", "mrp"], ["Product", "product"], ["Batch", "batch"], ["Expiry", "exp"], ["Paid Qty", "qty"], ["Free Qty", "free"], ["Rate", "rate"]])
+      await act(`line ${i + 1} fill ${label}`, () => T.cell(row, label).fill(l[key]));
   }
 }
 
+// A line that is not in inventory shows "Not in inventory" in its product cell. A skin-care HSN offers one press
+// ("Create as cosmetic / skin care"); any other line opens "Create new item", where the reviewer chooses the kind.
 async function resolveUnmatchedProducts(page, run, steps) {
   const deadline = Date.now() + 90000;
-  const ready = page.getByText("Ready for your final check");
   while (Date.now() < deadline) {
     await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
-    if (await ready.isVisible().catch(() => false)) return true;
-    // Snapshot ids instead of holding a lazy locator: the panel re-renders after each confirmation.
-    const ids = await page.locator('select[id$="-new-kind"]:visible').evaluateAll((els) => els.map((e) => e.id)).catch(() => []);
-    if (ids.length) {
-      const id = ids[0];
-      const index = Number(id.match(/product-(\d+)-new-kind/)[1]);
-      steps.push(`line ${index + 1} choose product kind`);
-      await page.locator(`#${id}`).selectOption({ label: run.lines[index].kind }, { timeout: 5000 }).catch(() => {});
-      const create = page.getByRole("button", { name: "Create new item" }).first();
-      if (!(await create.isEnabled({ timeout: 5000 }).catch(() => false))) continue;
-      steps.push(`line ${index + 1} click Create new item`);
-      await Promise.all([page.waitForResponse((r) => r.url().includes("/master-confirmations"), { timeout: 30000 }), create.click()]);
+    const rows = await T.rows(page);
+    const lineRows = rows.filter((r) => r.id !== "header");
+    const missing = await Promise.all(lineRows.map(async (r, i) => (await T.line(page, i + 1).getByText("Not in inventory", { exact: true }).isVisible().catch(() => false)) ? i : -1));
+    const index = missing.find((i) => i >= 0);
+    if (index === undefined) {
+      const checking = await Promise.all(lineRows.map((r, i) => T.line(page, i + 1).getByText("Checking inventory…").isVisible().catch(() => false)));
+      if (!checking.some(Boolean)) return true;
+      await page.waitForTimeout(500);
       continue;
     }
-    await page.waitForTimeout(750);
+    const row = T.line(page, index + 1);
+    const shortcut = row.getByRole("button", { name: "Create as cosmetic / skin care", exact: false });
+    if (await shortcut.isVisible().catch(() => false) && run.lines[index].kind === "Cosmetic / skin care") {
+      steps.push(`line ${index + 1} click Create as cosmetic / skin care`);
+      await Promise.all([page.waitForResponse((r) => r.url().includes("/master-confirmations"), { timeout: 30000 }), shortcut.click()]);
+      continue;
+    }
+    steps.push(`line ${index + 1} click Create new item`);
+    await row.getByRole("button", { name: "Create new item", exact: true }).first().click();
+    const kind = page.locator(`#product-${index}-new-kind`);
+    await kind.waitFor({ timeout: 10000 });
+    steps.push(`line ${index + 1} choose product kind`);
+    await kind.selectOption({ label: run.lines[index].kind }, { timeout: 5000 });
+    const create = row.getByRole("button", { name: "Create new item", exact: true }).last();
+    if (!(await create.isEnabled({ timeout: 5000 }).catch(() => false))) continue;
+    steps.push(`line ${index + 1} click Create new item`);
+    await Promise.all([page.waitForResponse((r) => r.url().includes("/master-confirmations"), { timeout: 30000 }), create.click()]);
   }
   return false;
 }
@@ -99,9 +125,41 @@ async function receive(browser, state, dir, key, run, c) {
   await shot(page, dir, `${key}-1-intake-home`);
   await fillBill(page, run, steps);
   await shot(page, dir, `${key}-2-filled`);
-  const ready = await resolveUnmatchedProducts(page, run, steps);
-  c.ok(`[${key}] checks reach "Ready for your final check"`, ready, await page.locator("main").innerText().then((t) => t.slice(t.indexOf("Check before adding stock"), t.indexOf("Check before adding stock") + 300)));
-  const primary = page.getByRole("button", { name: "Confirm reviewed values & add stock" });
+  const typed = await T.rows(page);
+  c.ok(`[${key}] every row starts red: nothing counts as verified until Verify is pressed`, typed.length === run.lines.length + 1 && typed.every((r) => r.status === "open"), typed);
+  const resolved = await resolveUnmatchedProducts(page, run, steps);
+  c.ok(`[${key}] every product is in inventory`, resolved, await T.line(page, 1).innerText().catch(() => ""));
+  const before1 = await T.barState(page);
+  c.ok(`[${key}] the bar names the next step and the rows left`, before1.step === "next-row" && /^Next to verify · \d+ left$/.test(before1.label ?? ""), before1);
+  if (key === "new") {
+    // Verify line 1, edit one of its cells, and the row must go red again with the verified value struck through.
+    const first = T.line(page, 1);
+    await T.verifyRows(page);
+    steps.push("verify every row, once");
+    const green = await T.rows(page);
+    c.ok(`[${key}] Verify turns every row green`, green.every((r) => r.status === "verified"), green);
+    const rate = T.cell(first, "Rate");
+    const old = await rate.inputValue();
+    await rate.fill(String(Number(old) + 1));
+    await page.waitForTimeout(300);
+    const edited = (await T.rows(page))[1];
+    c.ok(`[${key}] editing a verified row turns it red again and shows the verified value struck through`, edited.status === "open" && (await first.locator("s").filter({ hasText: old }).count()) > 0, edited);
+    await rate.fill(old);
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(300);
+    const restored = (await T.rows(page))[1];
+    c.ok(`[${key}] typing the verified value back turns the row green without another Verify`, restored.status === "verified", restored);
+  } else {
+    await T.verifyRows(page);
+    steps.push("verify every row");
+  }
+  const rowsAfter = await T.rows(page);
+  c.ok(`[${key}] every row is verified before posting`, rowsAfter.every((r) => r.status === "verified"), rowsAfter);
+  const final = page.getByRole("button", { name: T.FINAL });
+  await final.waitFor({ timeout: 30000 }).catch(() => {});
+  const ready = await final.isVisible().catch(() => false);
+  c.ok(`[${key}] the bar reaches the final action`, ready && (await T.barState(page)).step === "final", await T.barState(page));
+  const primary = final;
   await primary.scrollIntoViewIfNeeded();
   if (run.viewport === PHONE) {
     const fit = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth }));
@@ -109,7 +167,7 @@ async function receive(browser, state, dir, key, run, c) {
     const box = await primary.boundingBox();
     c.ok(`[${key}] final action fully on screen at 390px`, box && box.x >= 0 && box.x + box.width <= PHONE.width && box.height >= 40, box);
   }
-  await shot(page, dir, `${key}-3-ready`);
+  await shot(page, dir, `${key}-3-verified`);
   const writesBefore = log.writes.length;
   const tClick = Date.now();
   steps.push(run.doubleClick ? "double-click final action" : "click final action");
@@ -147,7 +205,8 @@ async function duplicate(browser, state, dir, c) {
   await page.goto(`${state.base}${INTAKE}`, { waitUntil: "domcontentloaded", timeout: 180000 });
   await fillBill(page, run, []);
   await resolveUnmatchedProducts(page, run, []);
-  const primary = page.getByRole("button", { name: "Confirm reviewed values & add stock" });
+  await T.verifyRows(page);
+  const primary = page.getByRole("button", { name: T.FINAL });
   if (await primary.isEnabled().catch(() => false)) await primary.click();
   else await page.getByRole("button", { name: "Save draft" }).click();
   const bar = page.getByRole("region", { name: "Invoice actions" });
@@ -164,7 +223,7 @@ async function duplicate(browser, state, dir, c) {
   const message = await outcome.innerText().catch(() => null);
   c.ok("[duplicate] action bar shows a refusal at the click site, on screen", Boolean(box && box.y >= 0 && box.y + box.height <= PHONE.height), box && { y: Math.round(box.y), viewportHeight: PHONE.height });
   c.ok("[duplicate] refusal carries the red cross status", (await outcome.locator('[data-review-state="error"]').count()) === 1, message);
-  c.ok("[duplicate] refused action is no longer offered", (await bar.getByRole("button", { name: "Confirm reviewed values & add stock" }).count()) === 0 && (await bar.getByRole("button", { name: "Save draft" }).count()) === 0);
+  c.ok("[duplicate] refused action is no longer offered", (await bar.getByRole("button", { name: T.FINAL }).count()) === 0 && (await bar.getByRole("button", { name: "Save draft" }).count()) === 0);
   c.ok('[duplicate] "Open existing invoice" is in the bar and not covered', reachable);
   await open.click().catch(() => {});
   const compare = page.getByRole("region", { name: "Compare with saved invoice" }).or(page.locator('[aria-label="Compare with saved invoice"]'));
@@ -176,7 +235,7 @@ async function duplicate(browser, state, dir, c) {
     last = y;
   }
   c.ok('[duplicate] "Open existing invoice" brings the comparison on screen', settled !== null && settled >= 0 && settled < PHONE.height, { settledTop: settled });
-  c.ok("[duplicate] posting stays withheld while comparing", (await bar.getByRole("button", { name: "Confirm reviewed values & add stock" }).count()) === 0 && (await outcome.count()) === 1);
+  c.ok("[duplicate] posting stays withheld while comparing", (await bar.getByRole("button", { name: T.FINAL }).count()) === 0 && (await outcome.count()) === 1);
   await shot(page, dir, "duplicate-open-existing");
   const after = stockByName(state, [cream]);
   c.ok("[duplicate] stock unchanged", after[cream] === before[cream], { before, after });
@@ -205,7 +264,7 @@ async function readback(browser, state, dir, bills, c) {
   await context.close();
 }
 
-(async () => {
+async function main() {
   const state = loadState(arg("instance", "default"));
   const only = (arg("only", "new,known,multi,duplicate,readback")).split(",");
   const dir = evidenceDir("manual-bill");
@@ -238,4 +297,8 @@ async function readback(browser, state, dir, bills, c) {
   ].join("\n"));
   console.log(`${c.failed.length ? "FAIL" : "PASS"} ${c.checks.length - c.failed.length}/${c.checks.length} checks · evidence ${dir}`);
   process.exit(c.failed.length ? 1 : 0);
-})();
+}
+
+if (require.main === module) main();
+// Shared with the review-only and saved-draft drivers, which type the same bill and then do something else with it.
+module.exports = { SUPPLIER, INTAKE, DESKTOP, PHONE, line, fillBill, resolveUnmatchedProducts };

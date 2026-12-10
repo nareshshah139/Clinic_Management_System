@@ -1,15 +1,20 @@
 #!/usr/bin/env node
+// Measures the purchase-bill verification table and the action bar for a one-line scanned bill: page height, the table and each
+// of its rows, the bar, and counts of buttons and inputs. Under 640px wide the bar must stay at most 120px tall, and the
+// script exits 1 when it does not.
 // Usage: node .claude/skills/verify-clinic/scripts/measure-review-height.cjs [--instance NAME] [--fix] [--no-scan] [--viewport WxH] [--out FILE.json]
-//   --fix      adds a second OCR read on the batch number, so the bill shows "1 fix to apply" as a scanned bill often does.
+//   --fix      adds a second OCR read on the batch number, so the batch cell offers a "→ value" fix as a scanned bill often does.
 //   --no-scan  leaves out the original upload.
 const fs = require("node:fs");
 const { chromium } = require("playwright");
 const L = require("./lib.cjs");
+const T = require("./review-table.cjs");
 const { MEDS, SUPPLIER, ensureDrugs, api } = require("./review-bill.cjs");
 
 const withFix = L.flag("fix");
 const withScan = !L.flag("no-scan");
 const out = L.arg("out");
+const MAX_PHONE_BAR = 120;
 const [vw, vh] = L.arg("viewport", "1485x812").split("x").map(Number);
 const tag = `H${Date.now().toString(36)}`.toUpperCase();
 const day = (offset = 0) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
@@ -60,43 +65,34 @@ function oneLineBill() {
   });
   if (saved.status >= 400 || !saved.body?.id) throw Error(`saving the intake draft returned ${saved.status}: ${JSON.stringify(saved.body)}`);
   await page.goto(`${state.base}/dashboard/inventory?area=purchases&view=intake&intake=${saved.body.id}`, { waitUntil: "domcontentloaded", timeout: 180000 });
-  await page.locator("#purchase-review-checklist").waitFor({ timeout: 180000 });
-  await page.getByText("Check bill total").first().waitFor({ timeout: 60000 });
+  await T.header(page).waitFor({ timeout: 180000 });
+  await page.waitForFunction(() => !document.body.innerText.includes("Checking inventory…"), null, { timeout: 90000 });
   await page.waitForLoadState("networkidle", { timeout: 60000 }).catch(() => {});
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(2000);
   const result = await page.evaluate(() => {
     const main = document.querySelector("main");
     const visible = (el) => { const box = el.getBoundingClientRect(); return box.width > 0 && box.height > 0 && !el.closest("details:not([open]) > :not(summary)"); };
-    const height = (selector) => { const el = document.querySelector(selector); return el ? Math.round(el.getBoundingClientRect().height) : null; };
-    const heading = (text) => [...main.querySelectorAll("h3,h4,h5,summary")].find((el) => el.textContent.trim().startsWith(text));
-    const around = (text, levels = 1) => { let el = heading(text); for (let i = 0; el && i < levels; i += 1) el = el.parentElement; return el ? Math.round(el.getBoundingClientRect().height) : null; };
+    const height = (el) => (el ? Math.round(el.getBoundingClientRect().height) : null);
+    const rows = [...document.querySelectorAll("#purchase-line-items [data-review-row]")];
+    const table = rows[0]?.parentElement;
+    const bar = document.querySelector('section[aria-label="Invoice actions"]');
+    const guidance = document.querySelector("#purchase-posting-guidance");
     return {
       scrollHeight: main.scrollHeight,
-      actionBarHeight: height('section[aria-label="Invoice actions"]'),
       pageOverflowsX: document.documentElement.scrollWidth > window.innerWidth,
       buttons: main.querySelectorAll("button").length,
       inputs: main.querySelectorAll("input, select, textarea").length,
       visibleButtons: [...main.querySelectorAll("button")].filter(visible).length,
       visibleInputs: [...main.querySelectorAll("input, select, textarea")].filter(visible).length,
-      sections: {
-        finishThisPurchase: height("#purchase-recovery-panel"),
-        checkBeforeAddingStock: height("#purchase-review-checklist"),
-        supplier: height('[aria-labelledby="purchase-supplier-title"]'),
-        distributorBill: height('[aria-labelledby="purchase-bill-details-title"]') ?? around("Distributor Bill", 3),
-        checkBillTotal: height("#purchase-totals") ?? around("Check bill total", 3),
-      },
+      table: { height: height(table), width: table ? Math.round(table.getBoundingClientRect().width) : null, topFromPageTop: table ? Math.round(table.getBoundingClientRect().top + main.scrollTop) : null },
+      rows: rows.map((row) => ({ row: row.getAttribute("aria-label"), status: row.dataset.status, height: height(row) })),
+      bar: { height: height(bar), step: document.querySelector("[data-purchase-next-step]")?.dataset.purchaseNextStep ?? null, label: document.querySelector("[data-purchase-next-step]")?.innerText.trim() ?? null, guidanceLines: guidance ? Math.round(guidance.getBoundingClientRect().height / parseFloat(getComputedStyle(guidance).lineHeight || "16")) : null, guidance: guidance?.innerText.trim() ?? "" },
       sectionDetails: [...main.querySelectorAll("details")].filter((el) => !el.parentElement.closest("details:not([open])")).map((el) => `${el.open ? "open  " : "closed"} ${Math.round(el.getBoundingClientRect().height)}px ${el.querySelector("summary")?.textContent.trim().replace(/\s+/g, " ").slice(0, 70)}`),
-      columns: (() => {
-        const panel = main.querySelector('[aria-label="Original invoice and captured sources"]');
-        const form = panel?.parentElement?.firstElementChild;
-        const blocks = (el) => [...el.children].filter((child) => child.getBoundingClientRect().height > 0).map((child) => `${Math.round(child.getBoundingClientRect().height)}px ${child.tagName.toLowerCase()} ${child.textContent.trim().replace(/\s+/g, " ").slice(0, 50)}`);
-        return panel && form && form !== panel ? { form: Math.round(form.getBoundingClientRect().height), originalInvoicePanel: Math.round(panel.getBoundingClientRect().height), formBlocks: blocks(form.querySelector('[aria-label="Invoice details and products"]')?.parentElement || form) } : null;
-      })(),
-      hasRecoverInline: !!main.querySelector('[aria-label="Interrupted import recovery"]'),
       text: { restored: /Restored the saved intake/.test(main.innerText), originalSaved: /Original file saved/.test(main.innerText) },
     };
   });
-  const report = { tag, instance: L.arg("instance", "default"), gitHead: state.gitHead, withFix, withScan, viewport: `${vw}x${vh}`, pageOverflowsX: result.pageOverflowsX, ...result };
+  const phone = vw < 640;
+  const report = { tag, instance: L.arg("instance", "default"), gitHead: state.gitHead, withFix, withScan, viewport: `${vw}x${vh}`, ...result, barAtMost120OnPhone: phone ? result.bar.height <= MAX_PHONE_BAR : null };
   console.log(JSON.stringify(report, null, 2));
   if (out) fs.writeFileSync(out, JSON.stringify(report, null, 2));
   await page.setViewportSize({ width: vw, height: Math.min(result.scrollHeight + 200, 12000) });
@@ -104,4 +100,5 @@ function oneLineBill() {
   const shot = (out || `/tmp/measure-${report.instance}`).replace(/\.json$/, "") + ".png";
   await page.screenshot({ path: shot, fullPage: true });
   await browser.close();
+  if (phone && !report.barAtMost120OnPhone) { console.error(`FAIL the action bar is ${result.bar.height}px tall at ${vw}px; at most ${MAX_PHONE_BAR}px`); process.exit(1); }
 })().catch((error) => { console.error(error); process.exit(1); });

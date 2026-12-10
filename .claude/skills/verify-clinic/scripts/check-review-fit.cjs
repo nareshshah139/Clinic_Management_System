@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// Proves the verification table fits: it opens bills in the table at 1440x900 and 390x844, once at the default text size and
+// once with larger text, and fails when
+//   - a value cell is cut off: a field whose value overflows its box by more than 1px in either direction (text cells wrap),
+//   - the table is wider than the box that holds it (or the page is wider than the window), or
+//   - the action bar at 390px is taller than 120px, scaled by the text size (150px at a 20px root).
+// Larger text sets the root font-size to 20px, as a browser's "Large" font setting does; the app adds its own screen
+// increase (`--app-text-increase`) on top, and the table's sizes are rem plus that increase, so both grow. Each
+// combination is checked with every row's detail closed and then open, on two saved bills: the four-line bill with every kind
+// of suggested fix (review-bill.cjs) and a three-line bill of long names, long batches and eight-digit amounts.
+// Usage: node check-review-fit.cjs [--instance NAME]
+const fs = require("node:fs");
+const path = require("node:path");
+const { chromium } = require("playwright");
+const { arg, loadState, evidenceDir, openPage, checker } = require("./lib.cjs");
+const { ensureDrugs, seedBill } = require("./review-bill.cjs");
+const T = require("./review-table.cjs");
+
+const VIEWPORTS = [{ name: "1440", width: 1440, height: 900 }, { name: "390", width: 390, height: 844, phone: true }];
+const TEXT = [{ name: "default text" }, { name: "larger text", rootSize: "20px" }];
+const MAX_PHONE_BAR = 120;
+const barLimit = (text) => Math.round(MAX_PHONE_BAR * (parseFloat(text.rootSize ?? "16px") / 16));
+const tag = Date.now().toString(36).toUpperCase();
+
+/** Opens every closed row detail through its own button; the phone shows only the line buttons. */
+async function openDetails(page) {
+  for (const name of [/^Bill header details$/, /^Line \d+ details$/, /^Totals details$/]) {
+    const toggles = page.getByRole("button", { name });
+    for (let i = 0; i < (await toggles.count()); i++) {
+      const toggle = toggles.nth(i);
+      if ((await toggle.isVisible().catch(() => false)) && (await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    }
+  }
+  await page.waitForTimeout(300);
+}
+
+// Fix buttons and other controls that leave the table's box count as the table being wider than its box: the page's own
+// scroll width can stay at the window width while part of the table is clipped or unreachable.
+const overflowing = (page) => page.evaluate(() => {
+  const table = document.querySelector("#purchase-line-items [data-review-row]").parentElement;
+  const box = table.getBoundingClientRect();
+  return [...table.querySelectorAll("*")]
+    .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !el.closest("details:not([open]) > :not(summary)") && !el.closest(".sr-only") && r.right > box.right + 1; })
+    .slice(0, 6).map((el) => ({ tag: el.tagName.toLowerCase(), text: (el.innerText || el.getAttribute("aria-label") || "").trim().slice(0, 48), right: Math.round(el.getBoundingClientRect().right), tableRight: Math.round(box.right) }));
+});
+
+async function measure(browser, state, dir, bill, billName, view, text, c) {
+  const { context, page } = await openPage(browser, state, "pharmacist", { viewport: { width: view.width, height: view.height }, ...(view.phone && { isMobile: true, hasTouch: true }) });
+  await page.goto(bill.url, { waitUntil: "domcontentloaded", timeout: 180000 });
+  await T.header(page).waitFor({ timeout: 180000 });
+  await page.waitForFunction(() => !document.body.innerText.includes("Checking inventory…"), null, { timeout: 90000 });
+  if (text.rootSize) await page.evaluate((rootSize) => { document.documentElement.style.fontSize = rootSize; }, text.rootSize);
+  await page.waitForTimeout(800);
+  const out = [];
+  for (const state of ["details closed", "details open"]) {
+    if (state === "details open") await openDetails(page);
+    const label = `[${billName} · ${view.name} · ${text.name} · ${state}]`;
+    const cut = await T.cutOffCells(page);
+    c.ok(`${label} no value cell is cut off`, cut.length === 0, cut.slice(0, 8));
+    const wide = await T.tableWidth(page);
+    const spill = await overflowing(page);
+    c.ok(`${label} the table is no wider than its box`, wide.table.scrollWidth <= wide.table.clientWidth + 1 && wide.section.scrollWidth <= wide.section.clientWidth + 1 && wide.page.scrollWidth <= wide.page.innerWidth && spill.length === 0, { ...wide, spill });
+    const bar = await T.barState(page);
+    if (view.phone) c.ok(`${label} the bar is at most ${barLimit(text)}px tall`, bar.height !== null && bar.height <= barLimit(text), bar);
+    out.push({ state, cutOff: cut.length, cutCells: cut.map((cell) => `${cell.field} "${cell.value}" ${cell.scrollWidth}/${cell.clientWidth}`), tableScroll: wide.table.scrollWidth, tableClient: wide.table.clientWidth, spill: spill.length, barHeight: bar.height });
+    await T.bill(page).locator("[data-review-row]").first().locator("xpath=..").screenshot({ path: path.join(dir, `${billName}-${view.name}-${text.name.replace(/\s+/g, "-")}-${state.replace(/\s+/g, "-")}.png`) }).catch(() => {});
+  }
+  await context.close();
+  return { bill: billName, viewport: view.name, text: text.name, states: out };
+}
+
+(async () => {
+  const state = loadState(arg("instance", "default"));
+  const dir = evidenceDir("review-fit");
+  const c = checker();
+  const browser = await chromium.launch();
+  const results = [];
+  try {
+    await ensureDrugs(browser, state);
+    const seeder = await openPage(browser, state, "pharmacist", { viewport: { width: 1280, height: 900 } });
+    await seeder.page.goto(`${state.base}/dashboard/inventory?area=purchases&view=intake`, { waitUntil: "domcontentloaded", timeout: 180000 });
+    const bills = { fixes: await seedBill(seeder.page, state, tag), long: await seedBill(seeder.page, state, `${tag}F`, { fit: true }) };
+    await seeder.context.close();
+    for (const [billName, bill] of Object.entries(bills)) for (const text of TEXT) for (const view of VIEWPORTS)
+      results.push(await measure(browser, state, dir, bill, billName, view, text, c).catch((e) => (c.ok(`[${billName} · ${view.name} · ${text.name}] run completed`, false, e.message.split("\n")[0]), { error: e.message })));
+  } finally {
+    await browser.close();
+  }
+  fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify({ instance: state.name, base: state.base, gitHead: state.gitHead, checks: c.checks, results }, null, 2));
+  const rows = results.flatMap((r) => (r.states ?? []).map((s) => `| ${r.bill} | ${r.viewport} | ${r.text} | ${s.state} | ${s.cutOff} | ${s.tableScroll} / ${s.tableClient} | ${s.spill} | ${s.barHeight ?? "n/a"} |`));
+  fs.writeFileSync(path.join(dir, "summary.md"), [
+    `# Review fit — ${c.failed.length ? `FAIL (${c.failed.length}/${c.checks.length})` : `PASS (${c.checks.length} checks)`}`, "",
+    `Stack ${state.base} · git ${state.gitHead ?? "unknown"}`, "",
+    "| bill | width | text | rows | cut-off cells | table scroll / client width | controls past the table | bar height |", "|---|---|---|---|---|---|---|---|", ...rows, "",
+    ...c.checks.map((k) => `- ${k.ok ? "PASS" : "**FAIL**"} ${k.label}${k.ok ? "" : ` — \`${JSON.stringify(k.detail)}\``}`),
+  ].join("\n"));
+  console.log(`${c.failed.length ? "FAIL" : "PASS"} ${c.checks.length - c.failed.length}/${c.checks.length} checks · evidence ${dir}`);
+  process.exit(c.failed.length ? 1 : 0);
+})();

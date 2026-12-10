@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // Measures how much a person must read on the purchase-bill review screen: visible words, buttons, repeated button
-// labels, repeated lines and long sentences, for one imported 4-line bill whose products are not saved yet.
+// labels, repeated lines and long sentences, for one imported 4-line bill whose products are not saved yet. The review is
+// the verification table, so the audit also counts its rows and how many start red.
 // Usage: node .claude/skills/verify-clinic/scripts/audit-review-text.cjs [--instance NAME] [--label before|after]
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright");
 const L = require("./lib.cjs");
+const T = require("./review-table.cjs");
 
 const label = process.argv.includes("--label") ? process.argv[process.argv.indexOf("--label") + 1] : "run";
 const state = L.loadState();
@@ -26,9 +28,10 @@ const rows = names.map((name, i) => [`Audit Pharma ${tag}`, "36ABCDE1234F1Z1", "
   await page.goto(`${state.base}/dashboard/inventory?area=purchases&view=intake&method=csv`);
   await page.getByLabel("Purchase invoice CSV").setInputFiles(csv);
   await page.getByRole("button", { name: "Open review draft" }).click();
-  await page.locator("#invoice-number").waitFor();
-  await page.getByText(/Products need attention|Suggested fixes/).first().waitFor();
+  await T.header(page).waitFor();
+  await page.waitForFunction(() => !document.body.innerText.includes("Checking inventory…"), null, { timeout: 90000 });
   await page.waitForTimeout(1500);
+  const tableRows = await T.rows(page);
   const audit = await page.evaluate(() => {
     const root = document.querySelector("main") || document.body;
     const text = root.innerText;
@@ -57,11 +60,14 @@ const rows = names.map((name, i) => [`Audit Pharma ${tag}`, "36ABCDE1234F1Z1", "
   fs.writeFileSync(path.join(dir, "review-text.txt"), audit.text);
   const { text, ...summary } = audit;
   summary.longSentenceCount = summary.longSentences.length;
+  summary.rows = tableRows.length;
+  summary.rowsRedOnLoad = tableRows.filter((r) => r.status === "open").length;
+  summary.bar = await T.barState(page);
   summary.consoleErrors = log.consoleErrors;
   summary.failures = log.failures;
   fs.writeFileSync(path.join(dir, "audit.json"), JSON.stringify(summary, null, 2));
   console.log(JSON.stringify({ label, dir, words: summary.words, lines: summary.lines, buttons: summary.buttons, fields: summary.fields,
-    pageHeight: summary.pageHeight, repeatedButtons: summary.repeatedButtons.length, repeatedLines: summary.repeatedLines.length,
+    pageHeight: summary.pageHeight, rows: summary.rows, rowsRedOnLoad: summary.rowsRedOnLoad, bar: summary.bar.label, repeatedButtons: summary.repeatedButtons.length, repeatedLines: summary.repeatedLines.length,
     longSentences: summary.longSentenceCount }, null, 2));
   await browser.close();
 })().catch((error) => { console.error(error); process.exit(1); });
