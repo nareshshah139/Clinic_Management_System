@@ -162,6 +162,137 @@ export function sourceCrop(
     view: { x: left, y: top, width: right - left, height: bottom - top },
   };
 }
+export type RowCrop =
+  | {
+      kind: "precise";
+      page: number;
+      rotation: 0 | 90 | 180 | 270;
+      width: number;
+      height: number;
+      boxes: Rect[];
+      view: Rect;
+    }
+  | {
+      kind: "approximate";
+      page: number;
+      rotation: 0 | 90 | 180 | 270;
+      width: number;
+      height: number;
+      band: Rect;
+      headings?: Rect;
+    };
+export type RowCropLine = { sourceRef?: string; row: Record<string, string> };
+const BAND_ROWS = 6;
+const HEADING_ROWS = 4;
+const BAND_SIDE_PAD = 0.05;
+const turnRect = (rect: Rect, rotation: number, width: number, height: number): Rect => {
+  const turn = (x: number, y: number): [number, number] =>
+    rotation === 90
+      ? [height - y, x]
+      : rotation === 180
+        ? [width - x, height - y]
+        : rotation === 270
+          ? [y, width - x]
+          : [x, y];
+  const [ax, ay] = turn(rect.x, rect.y),
+    [bx, by] = turn(rect.x + rect.width, rect.y + rect.height);
+  return { x: Math.min(ax, bx), y: Math.min(ay, by), width: Math.abs(bx - ax), height: Math.abs(by - ay) };
+};
+const hull = (rects: Rect[]): Rect => {
+  const x = Math.min(...rects.map((r) => r.x)),
+    y = Math.min(...rects.map((r) => r.y));
+  return {
+    x,
+    y,
+    width: Math.max(...rects.map((r) => r.x + r.width)) - x,
+    height: Math.max(...rects.map((r) => r.y + r.height)) - y,
+  };
+};
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-source-crop-unambiguous
+ * A row crop MUST come only from regions that `sourceRegion` resolves on one page the map describes, with boxes that
+ * have area. When no field box of a line overlaps the same field's box on the previous or next row by more than a
+ * quarter of the shorter box's height as displayed, the crop MUST frame those boxes. When one does overlap, the crop
+ * MAY instead show the row's band of the page across the table's width, with a strip of the column headings above the
+ * first row, and MUST then be labelled approximate and MUST NOT mark one row as the match. Boxes keep the supplied
+ * image orientation, so on a page turned 90 or 270 degrees height means x extent. The crop MUST return nothing,
+ * never a guessed region, when no region resolves.
+ */
+export function rowCrop(
+  map: PurchaseSourceMap | null,
+  line: RowCropLine,
+  documentId: string,
+): RowCrop | undefined {
+  if (!map) return;
+  const found = Object.keys(LINE_SOURCE_IDS).flatMap((field) => {
+    const target: SourceTarget = { id: field, field, label: field, value: "", sourceRef: line.sourceRef, row: line.row };
+    const region = sourceRegion(map, target, documentId);
+    if (!region || !("rowIndex" in region)) return [];
+    const [, x1, y1, x2, y2] = region.box;
+    return [Number.isFinite(x1 + y1 + x2 + y2) && x2 > x1 && y2 > y1 ? { field, region } : []].flat();
+  });
+  if (!found.length) return;
+  const pageNumber = found[0].region.box[0];
+  if (found.some(({ region }) => region.box[0] !== pageNumber)) return;
+  const page = map.pages.find((item) => item.page === pageNumber);
+  if (!page) return;
+  const rotation = ([90, 180, 270] as const).find((turn) => turn === page.rotation) ?? 0;
+  const { width, height } = page;
+  const [shownWidth, shownHeight] = rotation === 90 || rotation === 270 ? [height, width] : [width, height];
+  const toPage = ([, x1, y1, x2, y2]: SourceBox): Rect => ({
+    x: (x1 * width) / 1000,
+    y: (y1 * height) / 1000,
+    width: ((x2 - x1) * width) / 1000,
+    height: ((y2 - y1) * height) / 1000,
+  });
+  const sideways = rotation === 90 || rotation === 270;
+  const crowded = found.some(({ field, region }) =>
+    overlapsNeighbour(map, region.rowIndex, field, region.box, sideways),
+  );
+  const shown = hull(found.map(({ region }) => turnRect(toPage(region.box), rotation, width, height)));
+  if (!crowded) {
+    const left = Math.max(0, shown.x - CROP_MARGIN.across * shown.width),
+      right = Math.min(shownWidth, shown.x + (1 + CROP_MARGIN.across) * shown.width),
+      top = Math.max(0, shown.y - CROP_MARGIN.down * shown.height),
+      bottom = Math.min(shownHeight, shown.y + (1 + CROP_MARGIN.down) * shown.height);
+    return {
+      kind: "precise",
+      page: pageNumber,
+      rotation,
+      width,
+      height,
+      boxes: found.map(({ region }) => toPage(region.box)),
+      view: { x: left, y: top, width: right - left, height: bottom - top },
+    };
+  }
+  // Every row box of the table on this page, as displayed, gives the table's extent.
+  const table = hull(
+    map.rows.flatMap((row) =>
+      Object.values(row.regions)
+        .filter(([p, x1, y1, x2, y2]) => p === pageNumber && Number.isFinite(x1 + y1 + x2 + y2) && x2 > x1 && y2 > y1)
+        .map((box) => turnRect(toPage(box), rotation, width, height)),
+    ),
+  );
+  const left = Math.max(0, table.x - BAND_SIDE_PAD * shownWidth),
+    right = Math.min(shownWidth, table.x + table.width + BAND_SIDE_PAD * shownWidth),
+    centre = shown.y + shown.height / 2,
+    top = Math.max(0, centre - (BAND_ROWS / 2) * shown.height),
+    bottom = Math.min(shownHeight, centre + (BAND_ROWS / 2) * shown.height);
+  const band = { x: left, y: top, width: right - left, height: bottom - top };
+  const headingsTop = Math.max(0, table.y - HEADING_ROWS * shown.height),
+    headingsBottom = Math.min(table.y, top);
+  return {
+    kind: "approximate",
+    page: pageNumber,
+    rotation,
+    width,
+    height,
+    band,
+    ...(top > headingsTop && headingsBottom > headingsTop
+      ? { headings: { x: left, y: headingsTop, width: right - left, height: headingsBottom - headingsTop } }
+      : {}),
+  };
+}
 export function sourceValueChanged(captured: string, current: string) {
   const a = captured.replace(/,/g, "").trim(),
     b = current.replace(/,/g, "").trim();
