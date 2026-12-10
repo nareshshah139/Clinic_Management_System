@@ -250,21 +250,7 @@ export function rowCrop(
     overlapsNeighbour(map, region.rowIndex, field, region.box, sideways),
   );
   const shown = hull(found.map(({ region }) => turnRect(toPage(region.box), rotation, width, height)));
-  if (!crowded) {
-    const left = Math.max(0, shown.x - CROP_MARGIN.across * shown.width),
-      right = Math.min(shownWidth, shown.x + (1 + CROP_MARGIN.across) * shown.width),
-      top = Math.max(0, shown.y - CROP_MARGIN.down * shown.height),
-      bottom = Math.min(shownHeight, shown.y + (1 + CROP_MARGIN.down) * shown.height);
-    return {
-      kind: "precise",
-      page: pageNumber,
-      rotation,
-      width,
-      height,
-      boxes: found.map(({ region }) => toPage(region.box)),
-      view: { x: left, y: top, width: right - left, height: bottom - top },
-    };
-  }
+  if (!crowded) return framed(page, found.map(({ region }) => region.box));
   // Every row box of the table on this page, as displayed, gives the table's extent.
   const table = hull(
     map.rows.flatMap((row) =>
@@ -292,6 +278,48 @@ export function rowCrop(
       ? { headings: { x: left, y: headingsTop, width: right - left, height: headingsBottom - headingsTop } }
       : {}),
   };
+}
+const pageBox = (box: SourceBox, width: number, height: number): Rect => ({
+  x: (box[1] * width) / 1000,
+  y: (box[2] * height) / 1000,
+  width: ((box[3] - box[1]) * width) / 1000,
+  height: ((box[4] - box[2]) * height) / 1000,
+});
+function framed(page: PurchaseSourceMap["pages"][number], boxes: SourceBox[]): RowCrop {
+  const rotation = ([90, 180, 270] as const).find((turn) => turn === page.rotation) ?? 0;
+  const { width, height } = page;
+  const [shownWidth, shownHeight] = rotation === 90 || rotation === 270 ? [height, width] : [width, height];
+  const shown = hull(boxes.map((box) => turnRect(pageBox(box, width, height), rotation, width, height)));
+  const left = Math.max(0, shown.x - CROP_MARGIN.across * shown.width),
+    right = Math.min(shownWidth, shown.x + (1 + CROP_MARGIN.across) * shown.width),
+    top = Math.max(0, shown.y - CROP_MARGIN.down * shown.height),
+    bottom = Math.min(shownHeight, shown.y + (1 + CROP_MARGIN.down) * shown.height);
+  return {
+    kind: "precise",
+    page: page.page,
+    rotation,
+    width,
+    height,
+    boxes: boxes.map((box) => pageBox(box, width, height)),
+    view: { x: left, y: top, width: right - left, height: bottom - top },
+  };
+}
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-fields-crop-boxes
+ * A bill header or totals crop MUST frame only the map's boxes for the named fields, on the page that holds the most of
+ * them and that the map describes, with boxes that have area. It MUST return nothing, never a guessed region, when no
+ * such box exists.
+ */
+export function fieldsCrop(map: PurchaseSourceMap | null, fields: readonly string[]): RowCrop | undefined {
+  if (!map) return;
+  const boxes = fields.flatMap((field) => {
+    const box = map.headers[field]?.box;
+    return box && Number.isFinite(box[1] + box[2] + box[3] + box[4]) && box[3] > box[1] && box[4] > box[2] ? [box] : [];
+  });
+  const pages = [...new Set(boxes.map((box) => box[0]))].filter((page) => map.pages.some((item) => item.page === page));
+  const busiest = pages.sort((a, b) => boxes.filter((box) => box[0] === b).length - boxes.filter((box) => box[0] === a).length)[0];
+  const page = map.pages.find((item) => item.page === busiest);
+  return page ? framed(page, boxes.filter((box) => box[0] === busiest)) : undefined;
 }
 export function sourceValueChanged(captured: string, current: string) {
   const a = captured.replace(/,/g, "").trim(),

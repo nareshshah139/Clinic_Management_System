@@ -1,4 +1,5 @@
 import {
+  fieldsCrop,
   pageTransform,
   rowCrop,
   sourceCrop,
@@ -203,5 +204,20 @@ describe('rowCrop', () => {
   it('returns nothing when the row boxes sit on different pages', () => {
     const rows = [{ productName: [1, 100, 500, 300, 520] as SourceBox, purchaseRate: [2, 400, 500, 500, 520] as SourceBox }];
     expect(rowCrop(mapOf(rows, [page(), page({ page: 2 })]), line(0), 'doc')).toBeUndefined();
+  });
+});
+
+describe('fieldsCrop', () => {
+  const headers = (entries: Record<string, SourceBox>): PurchaseSourceMap => ({ ...mapOf([]), pages: [page(), page({ page: 2 })], headers: Object.fromEntries(Object.entries(entries).map(([field, box]) => [field, { value: '', box }])) });
+
+  it('frames the named header boxes on the page that holds most of them', () => {
+    const crop = fieldsCrop(headers({ invoiceNumber: [1, 400, 100, 500, 110], invoiceDate: [1, 400, 120, 500, 130], netPayable: [2, 400, 900, 500, 910] }), ['invoiceNumber', 'invoiceDate', 'netPayable']);
+    expect(crop).toMatchObject({ kind: 'precise', page: 1 });
+    expect(crop?.kind === 'precise' && crop.boxes).toEqual([{ x: 400, y: 200, width: 100, height: 20 }, { x: 400, y: 240, width: 100, height: 20 }]);
+  });
+
+  it('returns nothing when no named field has a box with area', () => {
+    expect(fieldsCrop(headers({ invoiceNumber: [1, 400, 100, 400, 110] }), ['invoiceNumber', 'invoiceDate'])).toBeUndefined();
+    expect(fieldsCrop(null, ['invoiceNumber'])).toBeUndefined();
   });
 });
