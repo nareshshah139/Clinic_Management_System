@@ -3936,7 +3936,7 @@ function PurchaseInvoiceEditor({
           ) : !activeInvoice || editingSelectedInvoice ? (
             <>
               <span className="sr-only" role="status">{step.label}</span>
-              <Button key={step.kind} data-purchase-next-step={step.kind} className="h-auto min-h-10 max-w-full whitespace-normal text-left aria-disabled:opacity-50 max-sm:flex-1"
+              <Button key={step.kind} data-purchase-next-step={step.kind} className="h-auto min-h-10 max-w-full whitespace-normal text-left aria-disabled:opacity-50 max-sm:flex-1 max-sm:py-1"
                 onClick={runStep} disabled={busy || (step.kind === 'final' && !!postingBlocker)} aria-disabled={stepSettling || undefined}
                 aria-busy={step.kind === 'final' ? busy : undefined} aria-label={step.kind === 'final' ? confirmLabel : undefined}
                 aria-describedby={step.kind === 'final' ? 'purchase-posting-guidance' : undefined} aria-keyshortcuts={step.kind === 'next-check' ? 'J' : undefined}>
@@ -3950,14 +3950,14 @@ function PurchaseInvoiceEditor({
         </div>
         <div className="flex basis-full flex-wrap items-center gap-2 empty:hidden max-sm:order-4 max-sm:gap-x-3 sm:contents">
           {!stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice) && (
-            <Button variant="outline" disabled={editsLocked || draftWriteBlocked} onClick={() => {
+            <Button variant="outline" className="max-sm:py-1" disabled={editsLocked || draftWriteBlocked} onClick={() => {
               const errors = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts)];
               setValidationErrors(errors);
               return errors.length ? saveIncompleteDraft() : saveDraft();
             }}>Save draft</Button>
           )}
           {(processOption || moreOptionsHeld.length > 0) && <details className="relative text-sm">
-            <summary className="cursor-pointer py-2">More options</summary>
+            <summary className="cursor-pointer py-2 max-sm:py-1">More options</summary>
             <div className="absolute bottom-full left-0 z-10 w-72 space-y-2 rounded-md border bg-background p-3">
               {processOption && <>
                 <p className="text-muted-foreground">Automatic processing saves corrections and adds stock if every check passes.</p>
