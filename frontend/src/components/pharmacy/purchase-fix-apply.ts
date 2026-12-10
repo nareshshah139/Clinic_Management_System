@@ -39,6 +39,26 @@ function settle(rawFlags: string, values: Record<string, string>, checked: Purch
   return review;
 }
 
+function withReportedAmounts(amounts: FixedForm['amounts'], lines: readonly LineForm[], plan: FixPlan) {
+  const reportedLines = Object.entries(plan.reportedLines);
+  if (!amounts || (!Object.keys(plan.amounts).length && !reportedLines.length)) return amounts;
+  const next: Record<string, unknown> = { ...amounts, ...plan.amounts };
+  if (reportedLines.length && Array.isArray(amounts.items)) {
+    const items = [...amounts.items];
+    for (const [localId, values] of reportedLines) {
+      const index = lines.findIndex(line => line.localId === localId);
+      if (items[index]) items[index] = { ...items[index], ...values };
+    }
+    next.items = items;
+  }
+  return next;
+}
+
+/**
+ * @cc [owner:nareshshah139,label:product] fix-apply-reported-amounts
+ * A reported-amount patch MUST change only the named reported amounts, and those of the named lines at their current
+ * position, MUST NOT change form values outside its own patch, and MUST NOT save the invoice or add stock.
+ */
 export function applyFixPlan(form: FixedForm, plan: FixPlan, undos: FixPlan['undos'], matched: (line: LineForm, index: number) => LineForm) {
   let { header, headerFlags, headerLearned, checked } = form;
   let clearMatches = false;
@@ -50,7 +70,7 @@ export function applyFixPlan(form: FixedForm, plan: FixPlan, undos: FixPlan['und
     checked = withoutLearnedCheck(checked, 'header', correction.field);
   }
 
-  const amounts = form.amounts && Object.keys(plan.amounts).length ? { ...form.amounts, ...plan.amounts } : form.amounts;
+  const amounts = withReportedAmounts(form.amounts, form.lines, plan);
   const headerKeys = (Object.keys(plan.header) as (keyof HeaderForm)[]).filter(key => plan.header[key] !== header[key]);
   const nextHeader = { ...header, ...plan.header } as HeaderForm;
   const headerReview = settle(headerFlags, headerReviewValues(nextHeader, amounts), checked.header, undefined,

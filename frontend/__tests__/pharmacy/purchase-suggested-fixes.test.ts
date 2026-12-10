@@ -2,6 +2,7 @@ import { appliedFixes, fixCoverage, fixKey, formatFixDate, pickedIndex, pickFix,
 import type { HeaderForm, LineForm, MasterCandidate, MasterMatch } from '@/lib/purchase-invoice-types';
 import type { LearnedCorrection } from '@/lib/purchase-learning';
 import { gstinValid } from '@/lib/gstin';
+import { applyFixPlan, type FixedForm } from '@/components/pharmacy/purchase-fix-apply';
 
 const GSTIN = '36ABCDE1234F1Z1';
 const OTHER_GSTIN = '36ABCDE1234F2Z0';
@@ -734,5 +735,114 @@ describe('suggested fixes: evidence that keeps a row unpicked', () => {
 
   it('suggests no unit when the product name and pack point to different units', () => {
     expect(suggestedFixes(input({ lines: [{ line: line({ productName: 'Moisturising Cream', packSize: '100 ML', packUnitType: '' }), flags: [] }] }))).toEqual([]);
+  });
+});
+
+describe('suggested fixes: a bill that prints one combined GST rate', () => {
+  const untaxed = (localId: string, quantityPurchased: string) =>
+    line({ localId, quantityPurchased, purchaseRate: '100', cgstPercent: '0', sgstPercent: '0', igstPercent: '0' });
+  const threeLines = () => [untaxed('line-a', '10'), untaxed('line-b', '20'), untaxed('line-c', '5')];
+  const printed = (overrides: Record<string, unknown> = {}) => ({
+    taxableAmount: 3500, totalGst: 630, totalCgst: 0, totalSgst: 0, totalIgst: 0,
+    items: [{ taxableAmount: 1000, gstAmount: 0, lineTotal: 1180 }, { taxableAmount: 2000, gstAmount: 0, lineTotal: 2360 }, { taxableAmount: 500, gstAmount: 0, lineTotal: 590 }],
+    ...overrides,
+  });
+  const combined = (overrides: Partial<SuggestedFixInput> = {}) => suggestedFixes(input({
+    lines: threeLines().map(entry => ({ line: entry, flags: [] })), printedAmounts: printed(),
+    totals: { taxableAmount: 3500, totalGst: 0, tcsAmount: 0, rounding: 0 }, ...overrides,
+  }));
+  const form = (lines: LineForm[], amounts: Record<string, unknown>): FixedForm => ({ header: header(), headerFlags: '', headerLearned: [], lines, amounts, checked: {} });
+
+  it('offers the two GST splits for every line, neither picked', () => {
+    const fix = only(combined());
+    expect(fix).toMatchObject({ where: 'Lines 1–3', what: 'GST rate', preselect: null });
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['same state', 'CGST 9% + SGST 9%'], ['other state', 'IGST 18%']]);
+    expect(fix.notes).toEqual([
+      'Bill reads 0% on every line; printed GST total Rs 630.00 is 18% of taxable Rs 3500.00',
+      'Supplier GSTIN state 36',
+      'Line GST and CGST/SGST amounts the bill does not print are left blank',
+    ]);
+    expect(pickedIndex(fix, {})).toBeNull();
+    expect(appliedFixes([fix], {})).toEqual([]);
+  });
+
+  it('sets the halves on every line and leaves the unprinted GST amounts blank, not 0', () => {
+    const fix = only(combined());
+    const amounts = printed();
+    const applied = applyFixPlan(form(threeLines(), amounts), planFixes(appliedFixes([fix], pickFix({}, fix, 0))), [], entry => entry);
+    expect(applied.lines.map(({ cgstPercent, sgstPercent, igstPercent }) => [cgstPercent, sgstPercent, igstPercent])).toEqual([['9', '9', '0'], ['9', '9', '0'], ['9', '9', '0']]);
+    expect(applied.amounts).toMatchObject({ totalCgst: null, totalSgst: null, totalIgst: null, totalGst: 630, taxableAmount: 3500 });
+    expect((applied.amounts!.items as Record<string, unknown>[]).map(({ gstAmount, lineTotal, taxableAmount }) => [gstAmount, lineTotal, taxableAmount]))
+      .toEqual([[null, 1180, 1000], [null, 2360, 2000], [null, 590, 500]]);
+    expect(amounts.items[0].gstAmount).toBe(0);
+  });
+
+  it('sets IGST on every line for a supplier in another state', () => {
+    const fix = only(combined());
+    const applied = applyFixPlan(form(threeLines(), printed()), planFixes(appliedFixes([fix], pickFix({}, fix, 1))), [], entry => entry);
+    expect(applied.lines.map(({ cgstPercent, sgstPercent, igstPercent }) => [cgstPercent, sgstPercent, igstPercent])).toEqual([['0', '0', '18'], ['0', '0', '18'], ['0', '0', '18']]);
+  });
+
+  it('keeps a GST amount the bill does print as read', () => {
+    const amounts = printed({ items: [{ taxableAmount: 1000, gstAmount: 180, lineTotal: 1180 }, { taxableAmount: 2000, gstAmount: 0, lineTotal: 2360 }, { taxableAmount: 500, lineTotal: 590 }] });
+    const fix = only(combined({ printedAmounts: amounts }));
+    const applied = applyFixPlan(form(threeLines(), amounts), planFixes(appliedFixes([fix], pickFix({}, fix, 0))), [], entry => entry);
+    expect((applied.amounts!.items as Record<string, unknown>[]).map(item => item.gstAmount)).toEqual([180, null, undefined]);
+  });
+
+  it('forgets a pick once the amounts it would blank change', () => {
+    const fix = only(combined());
+    const reread = only(combined({ printedAmounts: printed({ totalIgst: null }) }));
+    expect(pickedIndex(reread, pickFix({}, fix, 0))).toBeNull();
+  });
+
+  it.each([
+    ['the lines carry two rates', { lines: [untaxed('line-a', '10'), untaxed('line-b', '10')], printed: { totalGst: 230, items: [] }, taxable: 2000 }],
+    ['more than one slab fits', { lines: [line({ quantityPurchased: '1', purchaseRate: '10', cgstPercent: '0', sgstPercent: '0' })], printed: { totalGst: 1.5, items: [] }, taxable: 10 }],
+    ['the bill is zero-rated', { lines: threeLines(), printed: { totalGst: 0 }, taxable: 3500 }],
+    ['a line already has a rate', { lines: [...threeLines().slice(0, 2), line({ localId: 'line-c', quantityPurchased: '5', cgstPercent: '9', sgstPercent: '9' })], printed: {}, taxable: 3500 }],
+    ['the bill prints a CGST amount', { lines: threeLines(), printed: { totalCgst: 315 }, taxable: 3500 }],
+  ])('offers no GST fix when %s', (_, { lines, printed: over, taxable }) => {
+    const fixes = suggestedFixes(input({ lines: lines.map(entry => ({ line: entry, flags: [] })), printedAmounts: printed(over), totals: { taxableAmount: taxable, totalGst: 0, tcsAmount: 0, rounding: 0 } }));
+    expect(fixes.filter(fix => fix.what === 'GST rate')).toEqual([]);
+  });
+
+  it('offers no GST fix while a second read on a rate is open', () => {
+    const fixes = combined({ lines: threeLines().map((entry, index) => ({ line: entry, flags: index ? [] : ['independent_read_disagrees_purchaseRate=110'] })) });
+    expect(fixes.filter(fix => fix.what === 'GST rate')).toEqual([]);
+  });
+});
+
+describe('suggested fixes: a line total read from the product value column', () => {
+  const discounted = (overrides: Partial<LineForm> = {}) =>
+    line({ quantityPurchased: '4', purchaseRate: '250', discountPercent: '10', cgstPercent: '6', sgstPercent: '6', ...overrides });
+  const productValue = (entry: LineForm, lineTotal: number) => suggestedFixes(input({
+    lines: [{ line: entry, flags: [] }], printedAmounts: { items: [{ taxableAmount: 900, gstAmount: 108, lineTotal }] },
+  }));
+
+  it('offers the bill value and the calculated total as not printed, neither picked', () => {
+    const fix = only(productValue(discounted(), 1000));
+    expect(fix).toMatchObject({ where: 'Line 1', what: 'Line total', preselect: null, target: 'line-a-reported-lineTotal' });
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', '1000.00'], ['calculated', 'not printed, 1008.00']]);
+    expect(fix.notes).toEqual(['1000.00 = 4 × 250, the value before discount and GST']);
+    expect(patchOf(fix, 0)).toBeNull();
+  });
+
+  it('marks only that line total not printed', () => {
+    const fix = only(productValue(discounted(), 1000));
+    const amounts = { netPayable: 1008, items: [{ taxableAmount: 900, gstAmount: 108, lineTotal: 1000 }] };
+    const entry = discounted();
+    const applied = applyFixPlan({ header: header(), headerFlags: '', headerLearned: [], lines: [entry], amounts, checked: {} },
+      planFixes(appliedFixes([fix], pickFix({}, fix, 1))), [], current => current);
+    expect(applied.amounts).toEqual({ netPayable: 1008, items: [{ taxableAmount: 900, gstAmount: 108, lineTotal: null }] });
+    expect(applied.lines).toEqual([entry]);
+    expect(applied.header).toEqual(header());
+  });
+
+  it.each([
+    ['the line has no discount and no GST', discounted({ discountPercent: '0', cgstPercent: '0', sgstPercent: '0' }), 1000],
+    ['the bill total matches taxable plus GST', discounted(), 1008],
+  ])('offers no line total fix when %s', (_, entry, lineTotal) => {
+    expect(productValue(entry, lineTotal)).toEqual([]);
   });
 });
