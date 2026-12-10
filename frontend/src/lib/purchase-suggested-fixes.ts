@@ -7,6 +7,9 @@ import { gstinFormatOk, gstinLookAlike, gstinOf, gstinValid } from './gstin';
 import { STOCK_UNITS, stockUnitFor } from './stock-unit';
 import { isLearnedFlag, learnedFormKey, readLearnedCorrections, type LearnedCorrection } from './purchase-learning';
 
+
+/** Amounts as the bill prints them: Indian digit grouping, two decimals. */
+const amountText = (value: number) => value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'scan' | 'credit' | 'cash' | 'same state' | 'other state';
 
 type ReportedLineKey = keyof typeof reportedLineAmounts;
@@ -428,7 +431,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     perLine[0].push({
       id: 'lines:gst-rate', where: lineSpan(ids.map((_, index) => index)), what: 'GST rate', target: `${ids[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
       notes: [
-        `Bill reads 0% on every line; printed GST total Rs ${printedGst.toFixed(2)} is ${slab}% of taxable Rs ${taxable.toFixed(2)}`,
+        `Bill reads 0% on every line; printed GST total ₹${amountText(printedGst)} is ${slab}% of taxable ₹${amountText(taxable)}`,
         ...(gstinFormatOk(supplierGstin) ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}`] : []),
         'Line GST and CGST/SGST amounts the bill does not print are left blank',
       ],
@@ -447,10 +450,10 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     if (!claim(`${line.localId}:lineTotal`)) return;
     perLine[index].push({
       id: `${line.localId}:lineTotal`, where: `Line ${index + 1}`, what: 'Line total', target: `${line.localId}-reported-lineTotal`,
-      notes: [`${reportedTotal.toFixed(2)} = ${numeric(line.quantityPurchased)} × ${numeric(line.purchaseRate)}, the value before discount and GST`],
+      notes: [`${amountText(reportedTotal)} = ${numeric(line.quantityPurchased)} × ${numeric(line.purchaseRate)}, the value before discount and GST`],
       choices: [
-        { source: 'bill', text: reportedTotal.toFixed(2), patch: null },
-        { source: 'calculated', text: `not printed, ${total.toFixed(2)}`, patch: { target: 'lines', values: { [line.localId]: {} }, reported: { lines: { [line.localId]: { lineTotal: null } } } } },
+        { source: 'bill', text: amountText(reportedTotal), patch: null },
+        { source: 'calculated', text: `${amountText(total)} (not printed)`, patch: { target: 'lines', values: { [line.localId]: {} }, reported: { lines: { [line.localId]: { lineTotal: null } } } } },
       ],
     });
   });
@@ -533,7 +536,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     if (Math.abs(gap) <= 1 && gap !== round2(rounding) && claim('header:rounding', 'header:netPayable')) {
       header.push({
         id: 'header:rounding', where: 'Bill', what: 'Rounding', target: HEADER_SOURCE_IDS.rounding,
-        notes: [`Printed total Rs ${printed.toFixed(2)}, lines add up to Rs ${round2(before + rounding).toFixed(2)}`],
+        notes: [`Printed total ₹${amountText(printed)}, lines add up to ₹${amountText(round2(before + rounding))}`],
         choices: [{ source: 'calculated', text: `Rounding ${gap.toFixed(2)}`, patch: { target: 'header', values: { rounding: String(gap) } } }],
       });
     }

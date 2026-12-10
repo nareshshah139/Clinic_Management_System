@@ -5,8 +5,8 @@ import { pageTransform, type RowCrop as Crop } from "@/lib/purchase-invoice-sour
 import type { SourcePageImage } from "../usePurchaseSource";
 
 type Rect = { x: number; y: number; width: number; height: number };
-const NOTE = "text-[11.5px] text-muted-foreground";
-const BUTTON = "inline-flex h-[30px] items-center whitespace-nowrap rounded-md border px-2.5 text-[12.5px] font-medium max-[720px]:h-10";
+const NOTE = "text-[calc(0.71875rem+var(--app-text-increase))] text-muted-foreground";
+const BUTTON = "inline-flex min-h-[2.4em] h-auto items-center whitespace-nowrap rounded-md border px-2.5 text-[calc(0.78125rem+var(--app-text-increase))] font-medium @max-[64em]:min-h-10";
 
 function Strip({ crop, view, url, label, children }: { crop: Crop; view: Rect; url: string; label: string; children?: ReactNode }) {
   const clip = useId().replace(/[^\w-]/g, "");
@@ -17,7 +17,7 @@ function Strip({ crop, view, url, label, children }: { crop: Crop; view: Rect; u
       viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`}
       preserveAspectRatio="xMidYMid meet"
       style={{ aspectRatio: `${view.width} / ${view.height}`, maxWidth: `${Math.round(view.width * 1.35)}px` }}
-      className="block h-auto w-full rounded-[3px] bg-muted max-[720px]:max-w-none"
+      className="block h-auto w-full rounded-[3px] bg-muted @max-[64em]:max-w-none"
     >
       <clipPath id={clip}><rect {...view} /></clipPath>
       <g clipPath={`url(#${clip})`}>
@@ -51,8 +51,9 @@ type RowCropProps = {
 
 /**
  * @cc [owner:nareshshah139,label:product] purchase-row-crop-honest
- * A crop MUST be outlined, never marked as matched or verified, and MUST show the no-reliable-location line when
- * `rowCrop` returns nothing. Rows added by hand MUST say that nothing on the scan corresponds. Viewing a crop MUST NOT
+ * A precise crop MUST outline the row's boxes and MUST NOT mark them as matched or verified. An approximate crop MUST
+ * be labelled approximate and MUST NOT mark any row. When `rowCrop` returns nothing the crop MUST show the
+ * no-reliable-location line. Rows added by hand MUST say that nothing on the scan corresponds. Viewing a crop MUST NOT
  * change values. Matches the bill · verify MUST be the same Verify, blocked by the same open checks.
  */
 export function RowCrop({ name, crop, image, addedByHand, compare, blockers, verified, next, onVerify, onClose, id, className }: RowCropProps) {
@@ -80,21 +81,21 @@ export function RowCrop({ name, crop, image, addedByHand, compare, blockers, ver
     : blockers.length ? `Resolve first: ${blockers.join(", ")}`
     : verified ? "Verified." : "Compare every cell in this row with the crop. Fix any that differ.";
   return (
-    <div id={id} role="region" aria-label={`${name} crop`} className={cn("rounded-[10px] border border-foreground bg-background px-2.5 pt-2 pb-2.5 max-[720px]:border-border max-[720px]:p-1.5", className)}>
-      <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[12.5px]">
+    <div id={id} role="region" aria-label={`${name} crop`} className={cn("rounded-[10px] border border-foreground bg-background px-2.5 pt-2 pb-2.5 @max-[64em]:border-border @max-[64em]:p-1.5", className)}>
+      <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[calc(0.78125rem+var(--app-text-increase))]">
         <b className="font-semibold">{name} · where the scan read it</b>
         {crop?.kind === "approximate" && !addedByHand && (
-          <span className="inline-flex h-5 items-center rounded-[5px] border border-warning-border bg-warning-soft px-1.5 text-[11.5px] font-semibold text-warning-text">approximate</span>
+          <span className="inline-flex min-h-[1.6em] items-center rounded-[5px] border border-warning-border bg-warning-soft px-1.5 text-[calc(0.71875rem+var(--app-text-increase))] font-semibold text-warning-text">approximate</span>
         )}
         {crop && !addedByHand && <span className={NOTE}>{crop.kind === "approximate" ? "This band shows the row with the rows around it. Find the row by its values." : "Outlined: where the scan read this row."}</span>}
       </div>
       <div className="flex flex-col gap-[3px] overflow-hidden rounded-md bg-foreground/85 p-[3px]">{body}</div>
       {compare && <p className={cn(NOTE, "mt-1.5")}>{compare}</p>}
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-[calc(0.75rem+var(--app-text-increase))] text-muted-foreground">
         <span className="mr-auto">{footnote}</span>
         <button type="button" className={cn(BUTTON, "bg-background hover:bg-accent")} onClick={onClose}>Close</button>
         {onVerify && (
-          <button type="button" className={cn(BUTTON, "border-primary bg-primary text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 max-[720px]:flex-1 max-[720px]:justify-center")} disabled={!!blockers.length || verified} onClick={onVerify}>
+          <button type="button" className={cn(BUTTON, "border-primary bg-primary text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 @max-[64em]:flex-1 @max-[64em]:justify-center")} disabled={!!blockers.length || verified} onClick={onVerify}>
             Matches the bill · verify{next ? " and next" : ""}
           </button>
         )}

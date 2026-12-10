@@ -70,16 +70,21 @@ async function openSaved(invoice: typeof oneRateBill) {
   render(<PurchaseInvoiceWorkbench invoiceId={invoice.id} />);
   await screen.findByRole('status', { name: 'Stock status' });
   await screen.findAllByLabelText('Batch');
-  return screen.findByRole('region', { name: 'Suggested fixes' });
 }
 
+/** The reviewer verifies every row against the paper, then presses the final action once. */
 async function confirm() {
-  const button = await screen.findByRole('button', { name: /Confirm reviewed values & add stock|Confirm & post bill/ });
+  const name = /Confirm reviewed values & add stock|Confirm & post bill/;
   await waitFor(() => {
-    expect(button).toBeEnabled();
-    expect(button).not.toHaveAttribute('aria-disabled');
-  }, { timeout: 3_000 });
-  fireEvent.click(button);
+    for (let pressed = 0; pressed < 10; pressed++) {
+      const verify = screen.queryAllByRole('button', { name: /^Verify (header|line \d+)$/ }).find(button => !button.hasAttribute('disabled'));
+      if (!verify) break;
+      fireEvent.click(verify);
+    }
+    expect(screen.getByRole('button', { name })).toBeEnabled();
+    expect(screen.getByRole('button', { name })).not.toHaveAttribute('aria-disabled');
+  });
+  fireEvent.click(screen.getByRole('button', { name }));
 }
 
 const savedPayload = async () => {
@@ -87,26 +92,28 @@ const savedPayload = async () => {
   return api.updatePharmacyPurchaseInvoiceDraft.mock.calls.at(-1)![1] as any;
 };
 
+const gstCells = () => screen.getAllByLabelText('GST %').map(input => (input as HTMLInputElement).value);
+
 describe('amount fixes from the paper', () => {
   it('lets one pick set a bill-wide GST rate, and the first Confirm goes through', async () => {
-    const panel = await openSaved(oneRateBill);
-    const same = within(panel).getByRole('radio', { name: 'Same state: CGST 9% + SGST 9%' });
-    const other = within(panel).getByRole('radio', { name: 'Other state: IGST 18%' });
+    await openSaved(oneRateBill);
+    const fix = await screen.findByRole('radiogroup', { name: 'Lines 1–2 · GST rate' });
+    const same = within(fix).getByRole('radio', { name: 'Same state: CGST 9% + SGST 9%' });
+    const other = within(fix).getByRole('radio', { name: 'Other state: IGST 18%' });
     expect(same).not.toBeChecked();
     expect(other).not.toBeChecked();
-    expect(within(panel).getByText('Changes Lines 1–2')).toBeVisible();
-    expect(screen.getAllByLabelText('CGST %').map(input => (input as HTMLInputElement).value)).toEqual(['0', '0']);
-    expect(screen.getByLabelText('Reported CGST')).toHaveValue(0);
+    expect(gstCells()).toEqual(['0+0', '0+0']);
+    expect(screen.getByLabelText('Reported CGST')).toHaveValue('0');
     expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
 
     fireEvent.click(same);
-    fireEvent.click(within(panel).getByRole('button', { name: /^Apply \d+ fix/ }));
-    expect(await screen.findByText(/applied\. Stock has not changed\./)).toBeInTheDocument();
+    expect(same).toBeChecked();
+    expect(within(fix).getByRole('button', { name: 'undo' })).toBeInTheDocument();
     expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
-    expect(screen.getAllByLabelText('CGST %').map(input => (input as HTMLInputElement).value)).toEqual(['9', '9']);
-    expect(screen.queryByLabelText('Reported CGST')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Reported GST total')).toHaveValue(270);
+    expect(gstCells()).toEqual(['9+9', '9+9']);
+    expect(screen.getByLabelText('Reported CGST')).toHaveValue('');
+    expect(screen.getByLabelText('Reported GST total')).toHaveValue('270');
 
     await confirm();
     const payload = await savedPayload();
@@ -117,15 +124,16 @@ describe('amount fixes from the paper', () => {
   });
 
   it('lets one pick mark a product value line total as not printed, and the first Confirm goes through', async () => {
-    const panel = await openSaved(productValueBill);
-    const bill = within(panel).getByRole('radio', { name: 'Bill: 1000.00' });
-    const calculated = within(panel).getByRole('radio', { name: 'Calculated: not printed, 1008.00' });
-    expect(bill).not.toBeChecked();
-    expect(calculated).not.toBeChecked();
+    await openSaved(productValueBill);
+    const line = screen.getByRole('group', { name: /^Line 1 · / });
+    expect(within(line).getByLabelText('Reported Line total')).toHaveValue('1000');
+    expect(within(line).getByRole('button', { name: 'Verify line 1' })).toBeDisabled();
+    expect(within(line).queryByRole('button', { name: /^→ 1,000\.00$/ })).not.toBeInTheDocument();
 
-    fireEvent.click(calculated);
-    fireEvent.click(within(panel).getByRole('button', { name: /^Apply \d+ fix/ }));
-    expect(await screen.findByText(/applied\. Stock has not changed\./)).toBeInTheDocument();
+    fireEvent.click(await within(line).findByRole('button', { name: '→ 1,008.00 (not printed)' }));
+    expect(within(line).getByLabelText('Reported Line total')).toHaveValue('');
+    expect(within(line).getByTitle('Was 1000')).toHaveTextContent('1000 · not printed');
+    expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
 
     await confirm();
     const payload = await savedPayload();

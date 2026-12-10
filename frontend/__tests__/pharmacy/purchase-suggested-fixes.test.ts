@@ -263,7 +263,7 @@ describe('suggested fixes: rounding', () => {
     expect(fix).toMatchObject({ id: 'header:rounding', where: 'Bill', what: 'Rounding', target: 'rounding' });
     expect(fix.choices).toHaveLength(1);
     expect(fix.choices[0]).toMatchObject({ source: 'calculated', text: 'Rounding 0.40', patch: { target: 'header', values: { rounding: '0.4' } } });
-    expect(fix.notes).toEqual(['Printed total Rs 1120.40, lines add up to Rs 1120.00']);
+    expect(fix.notes).toEqual(['Printed total ₹1,120.40, lines add up to ₹1,120.00']);
     expect(only(rounded(1119.6)).choices[0].patch).toEqual({ target: 'header', values: { rounding: '-0.4' } });
   });
 
@@ -758,7 +758,7 @@ describe('suggested fixes: a bill that prints one combined GST rate', () => {
     expect(fix).toMatchObject({ where: 'Lines 1–3', what: 'GST rate' });
     expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['same state', 'CGST 9% + SGST 9%'], ['other state', 'IGST 18%']]);
     expect(fix.notes).toEqual([
-      'Bill reads 0% on every line; printed GST total Rs 630.00 is 18% of taxable Rs 3500.00',
+      'Bill reads 0% on every line; printed GST total ₹630.00 is 18% of taxable ₹3,500.00',
       'Supplier GSTIN state 36',
       'Line GST and CGST/SGST amounts the bill does not print are left blank',
     ]);
@@ -823,8 +823,8 @@ describe('suggested fixes: a line total read from the product value column', () 
   it('offers the bill value and the calculated total as not printed', () => {
     const fix = only(productValue(discounted(), 1000));
     expect(fix).toMatchObject({ where: 'Line 1', what: 'Line total', target: 'line-a-reported-lineTotal' });
-    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', '1000.00'], ['calculated', 'not printed, 1008.00']]);
-    expect(fix.notes).toEqual(['1000.00 = 4 × 250, the value before discount and GST']);
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', '1,000.00'], ['calculated', '1,008.00 (not printed)']]);
+    expect(fix.notes).toEqual(['1,000.00 = 4 × 250, the value before discount and GST']);
     expect(patchOf(fix, 0)).toBeNull();
   });
 

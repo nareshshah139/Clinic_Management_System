@@ -26,7 +26,7 @@ jest.mock('@/lib/api', () => ({
 }));
 const api = apiClient as jest.Mocked<typeof apiClient>;
 
-const supplier = { id: 'supplier-1', name: 'Apex Distributors', gstNumber: '36ABCDE1234F1Z5' };
+const supplier = { id: 'supplier-1', name: 'Apex Distributors', gstNumber: '36ABCDE1234F1Z1' };
 const scan = { id: 'scan-1', fileName: 'scan.jpg', mimeType: 'image/jpeg', sizeBytes: 2048 };
 const header = {
   distributorName: supplier.name, distributorAddress: '', distributorGstin: supplier.gstNumber, distributorDlNo: 'DL-TEST', distributorFoodLicense: '',
@@ -46,10 +46,8 @@ const intake = (overrides: Record<string, unknown> = {}, payload: Record<string,
   ...overrides,
 });
 
-const section = (name: string) => screen.getByRole('region', { name });
-const detailsOf = (element: HTMLElement) => element.closest('details') as HTMLDetailsElement;
-const totals = () => document.getElementById('purchase-totals') as HTMLDetailsElement;
-const openMoreOptions = () => { const summary = screen.getByText('More options'); if (!(summary.parentElement as HTMLDetailsElement).open) fireEvent.click(summary); return summary.parentElement as HTMLElement; };
+const totalsRow = () => screen.getByRole('group', { name: 'Totals' });
+const openMoreOptions = () => { const menu = screen.getByText('More options').closest('details')!; if (!menu.open) fireEvent.click(menu.querySelector('summary')!); return menu as HTMLElement; };
 
 async function openIntake(saved = intake()) {
   api.get.mockImplementation(async (url: string) => (url === '/inventory/workspace/intake' ? [saved] : url.includes('/suppliers') ? [supplier] : []) as never);
@@ -72,31 +70,15 @@ beforeEach(() => {
 });
 
 describe('a scanned one-product bill that needs nothing from the reviewer', () => {
-  it('shows one summary line for the supplier and the bill total, and no Finish this purchase card or restore notice', async () => {
+  it('shows the supplier and the agreeing bill total in the table, and no Finish this purchase card or restore notice', async () => {
     await openIntake();
     expect(screen.queryByRole('region', { name: 'Finish this purchase' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Restored the saved intake/)).not.toBeInTheDocument();
-    expect(detailsOf(within(section('Supplier')).getByText('Saved supplier matched')).open).toBe(false);
-    expect(within(section('Supplier')).getByText(supplier.name)).toBeVisible();
-    const summary = totals().querySelector('summary') as HTMLElement;
-    expect(totals().open).toBe(false);
-    expect(summary).toHaveTextContent('Check bill total');
-    expect(summary).toHaveTextContent('Totals match');
-    expect(summary).toHaveTextContent('₹112.00');
-    expect(screen.getByLabelText('Reported Net payable')).not.toBeVisible();
-    expect(detailsOf(screen.getByLabelText('Reported Net payable')).open).toBe(false);
-  });
-
-  it('keeps the bill values visible in one dense block, three to a row', async () => {
-    await openIntake();
-    const block = section('Distributor Bill');
-    for (const label of ['DL No.', 'Invoice No.', 'Invoice Date', 'Goods Received', 'Due Date']) expect(within(block).getByLabelText(label)).toBeVisible();
-    expect(within(block).getByText('Bill Type')).toBeVisible();
-    const grid = within(block).getByLabelText('Invoice No.').closest('.grid') as HTMLElement;
-    expect(grid).toHaveClass('sm:grid-cols-3', 'grid-cols-1');
-    expect(grid).toContainElement(within(block).getByLabelText('DL No.'));
-    expect(grid).toContainElement(within(block).getByLabelText('Due Date'));
-    expect(within(block).getByText('Additional invoice details').closest('details')!.open).toBe(false);
+    expect(within(screen.getByRole('group', { name: 'Bill header' })).getByLabelText('Distributor')).toHaveValue(supplier.name);
+    expect(totalsRow()).toHaveAttribute('data-status', 'agree');
+    expect(within(totalsRow()).getByRole('status')).toHaveTextContent('Totals agree with the bill');
+    expect(within(totalsRow()).getByLabelText('Reported Net payable')).toHaveValue('112');
+    expect(within(totalsRow()).getByLabelText('Reported Net payable')).toBeVisible();
   });
 
   it('puts the fallback actions and interrupted-import recovery under More options, where they still work', async () => {
@@ -130,12 +112,15 @@ describe('a scanned one-product bill that needs nothing from the reviewer', () =
     expect(screen.queryByLabelText('Original invoice and captured sources')).not.toBeInTheDocument();
   });
 
-  it('drops the Original file saved block when the original invoice panel is shown for the same document', async () => {
+  it('drops the Original file saved block when the Whole bill viewer offers the same document', async () => {
     mockPurchaseAccess = { ...mockPurchaseAccess, sourceHighlights: true };
     await openIntake();
-    expect(screen.getByLabelText('Original invoice and captured sources')).toBeVisible();
     expect(screen.queryByText('Original file saved')).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /Download original/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Original invoice and captured sources')).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Whole bill' })[0]);
+    const viewer = await screen.findByRole('dialog', { name: 'Whole bill' });
+    expect(within(viewer).getByLabelText('Original invoice and captured sources')).toBeInTheDocument();
+    expect(within(viewer).getByRole('link', { name: 'Download' })).toBeInTheDocument();
   });
 
   it('names the file and its pages only when some pages were left out', async () => {
@@ -164,68 +149,43 @@ describe('a scanned bill whose reading left pages out', () => {
 });
 
 describe('a bill that needs the reviewer', () => {
-  it('opens the bill total at once when the printed total differs, and keeps it open after the reviewer fixes it', async () => {
+  it('shows a printed total that differs on the totals row, and agrees once the reviewer corrects it', async () => {
     await openIntake(intake({}, { originalAmounts: { grossAmount: 100, taxableAmount: 100, totalGst: 12, netPayable: 130 } }));
-    expect(totals().open).toBe(true);
-    expect(totals().querySelector('summary')).toHaveTextContent('₹18.00');
-    expect(detailsOf(screen.getByLabelText('Reported Net payable')).open).toBe(true);
+    expect(totalsRow()).toHaveAttribute('data-status', 'differ');
+    expect(within(totalsRow()).getByRole('status')).toHaveTextContent(/Totals differ.*Net payable/);
+    expect(within(totalsRow()).getByText('lines 112.00')).toBeVisible();
     fireEvent.change(screen.getByLabelText('Reported Net payable'), { target: { value: '112' } });
-    expect(totals().querySelector('summary')).toHaveTextContent('Totals match');
-    expect(totals().open).toBe(true);
-    expect(detailsOf(screen.getByLabelText('Reported Net payable')).open).toBe(true);
+    expect(totalsRow()).toHaveAttribute('data-status', 'agree');
+    expect(within(totalsRow()).getByRole('status')).toHaveTextContent('Totals agree with the bill');
   });
 
-  it('opens the bill total when the reviewer breaks the match, and a reported amount that is not an amount counts as a need', async () => {
+  it('shows the difference when the reviewer breaks the match, and a reported amount that is not an amount', async () => {
     await openIntake();
-    expect(totals().open).toBe(false);
     fireEvent.change(screen.getByLabelText('Reported Net payable'), { target: { value: '115' } });
-    expect(totals().open).toBe(true);
-    expect(detailsOf(screen.getByLabelText('Reported Net payable')).open).toBe(true);
+    expect(totalsRow()).toHaveAttribute('data-status', 'differ');
+    fireEvent.change(screen.getByLabelText('Reported Net payable'), { target: { value: 'abc' } });
+    expect(totalsRow()).toHaveAttribute('data-status', 'differ');
+    expect(within(totalsRow()).getByRole('status')).toHaveTextContent(/Reported Net payable: enter a non-negative amount/);
   });
 
-  it('treats a printed total within the tolerance as informational and keeps the section closed', async () => {
+  it('treats a printed total within the tolerance as informational and agrees', async () => {
     await openIntake(intake({}, { originalAmounts: { grossAmount: 100, taxableAmount: 100, totalGst: 12, netPayable: 112.5 } }));
-    expect(totals().open).toBe(false);
-    expect(totals().querySelector('summary')).toHaveTextContent('within ₹1.00 tolerance');
+    expect(totalsRow()).toHaveAttribute('data-status', 'agree');
+    expect(within(totalsRow()).getByText(/within Rs 1 \(−0\.50\)/)).toBeVisible();
   });
 
-  it('opens the bill total when a typed bill has no printed total to compare', async () => {
+  it('keeps a missing printed total unknown and shows what the lines add up to', async () => {
     await openIntake(intake({}, { originalAmounts: null }));
-    expect(totals().open).toBe(true);
-    expect(totals().querySelector('summary')).toHaveTextContent('Enter bill total to compare');
+    expect(within(totalsRow()).getByLabelText('Reported Net payable')).toHaveValue('');
+    expect(within(totalsRow()).getByText('not printed · lines 112.00')).toBeVisible();
   });
 
-  it('opens a collapsed bill total before a check or fix focuses a field inside it', async () => {
+  it('opens the totals detail before a check or fix focuses a field inside it', async () => {
     await openIntake();
-    expect(totals().open).toBe(false);
-    act(() => focusPurchaseField('invoice-reported-netPayable'));
-    expect(totals().open).toBe(true);
-    expect(screen.getByLabelText('Reported Net payable')).toHaveFocus();
-    expect(detailsOf(screen.getByLabelText('Reported Net payable')).open).toBe(true);
-  });
-
-  it('opens a collapsed bill total, with every section inside it, from the Check total link', async () => {
-    await openIntake();
-    expect(totals().open).toBe(false);
-    fireEvent.click(within(screen.getByRole('region', { name: 'Invoice progress' })).getByRole('link', { name: 'Check total' }));
-    expect(totals().open).toBe(true);
-    expect(within(totals()).getByText('Reported discounts, TCS & rounding').closest('details')!.open).toBe(true);
-    expect(detailsOf(screen.getByLabelText('Reported Net payable')).open).toBe(true);
-  });
-
-  it('opens a collapsed supplier before a check focuses its fields', async () => {
-    await openIntake();
-    const supplierDetails = detailsOf(within(section('Supplier')).getByText('Saved supplier matched'));
-    expect(supplierDetails.open).toBe(false);
-    act(() => focusPurchaseField('distributor-gstin'));
-    expect(supplierDetails.open).toBe(true);
-    expect(screen.getByLabelText('GSTIN')).toHaveFocus();
-  });
-
-  it('shows the whole supplier when no saved supplier matches', async () => {
-    api.get.mockImplementation(async (url: string) => (url === '/inventory/workspace/intake' ? [intake()] : []) as never);
-    render(<PurchaseInvoiceWorkbench intakeId="intake-1" />);
-    await screen.findByText('Not a saved supplier');
-    expect(detailsOf(screen.getByLabelText('Distributor')).open).toBe(true);
+    const detail = document.getElementById('totals-detail') as HTMLDetailsElement;
+    expect(detail.open).toBe(false);
+    act(() => focusPurchaseField('tcs-amount'));
+    expect(detail.open).toBe(true);
+    expect(screen.getByLabelText('TCS')).toHaveFocus();
   });
 });

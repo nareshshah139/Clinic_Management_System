@@ -44,10 +44,17 @@ export type RowUi = {
   detailOpen: (row: string) => boolean;
   setDetail: (row: string, open: boolean) => void;
   verify: (row: RowId) => void;
+  /** Whether a product check is running, so an unchecked product reads as checking rather than not checked. */
+  productChecking: boolean;
   unverify: (row: RowId) => void;
 };
 
-const ROW_BUTTON = "inline-flex h-6 items-center whitespace-nowrap rounded-md border bg-background px-2 text-[12px] max-[720px]:h-10 max-[720px]:w-10 max-[720px]:justify-center max-[720px]:rounded-lg max-[720px]:px-0 max-[720px]:font-semibold";
+/** Column tracks in em of the table's own text size, so a larger text setting widens them; fr shares the rest. */
+export const LINE_GRID = "grid-cols-[1.6em_1.8em_minmax(12em,3fr)_minmax(6.5em,1fr)_minmax(4.8em,.75fr)_minmax(2.6em,.4fr)_minmax(2.4em,.35fr)_minmax(4.6em,.7fr)_minmax(3.6em,.55fr)_minmax(7em,1.15fr)_minmax(11em,2.2fr)]";
+const HEADER_GRID = "grid-cols-[1.6em_1.8em_minmax(9em,1.6fr)_minmax(9.5em,1.2fr)_minmax(5.5em,.9fr)_minmax(6.6em,.8fr)_minmax(6.6em,.8fr)_minmax(4.4em,.6fr)_minmax(6.6em,.8fr)_minmax(11em,2.2fr)]";
+const TOTALS_GRID = "grid-cols-[1.6em_1.8em_minmax(7em,.9fr)_repeat(5,minmax(6.5em,1fr))_minmax(11em,2.2fr)]";
+
+const ROW_BUTTON = "inline-flex min-h-[2em] h-auto py-px items-center whitespace-nowrap rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] @max-[64em]:min-h-10 @max-[64em]:w-10 @max-[64em]:justify-center @max-[64em]:rounded-lg @max-[64em]:px-0 @max-[64em]:font-semibold";
 
 export function rowShell(status: RowStatus | "agree" | "differ") {
   const green = status === "verified" || status === "entered" || status === "agree";
@@ -96,47 +103,52 @@ function RowActions({ ui, row, name, checks, layout, onRemove, removeDisabled }:
   const blockers = checks.map(check => check.message);
   const cropButton = ui.canCrop && (
     <button type="button" tabIndex={-1} aria-label="View crop" aria-pressed={ui.crop === row} onClick={() => ui.toggleCrop(row)}
-      className={cn(ROW_BUTTON, ui.crop === row && "border-primary bg-primary text-primary-foreground", layout === "line" && "max-[720px]:order-4")}>
-      <span className="max-[720px]:hidden">View crop</span><span className="min-[720px]:hidden">Crop</span>
+      className={cn(ROW_BUTTON, ui.crop === row && "border-primary bg-primary text-primary-foreground", layout === "line" && "@max-[64em]:order-4")}>
+      <span className="@max-[64em]:hidden">View crop</span><span className="@min-[64em]:hidden">Crop</span>
     </button>
   );
   const verifyButton = ui.access.verify && !verified && (
     <button type="button" tabIndex={-1} aria-label={`Verify ${name}`} disabled={!!checks.length} title={blockers.length ? `Resolve first: ${blockers.join(", ")}` : undefined} onClick={() => ui.verify(row)}
-      className={cn(ROW_BUTTON, "font-semibold hover:border-success-border hover:bg-success-soft disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-background", layout === "line" && "max-[720px]:order-[18]")}>
-      <span className="max-[720px]:hidden">Verify</span><Check aria-hidden="true" className="size-4 min-[720px]:hidden" />
+      className={cn(ROW_BUTTON, "font-semibold hover:border-success-border hover:bg-success-soft disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-background", layout === "line" && "@max-[64em]:order-[18]")}>
+      <span className="@max-[64em]:hidden">Verify</span><Check aria-hidden="true" className="size-4 @min-[64em]:hidden" />
     </button>
   );
   const undo = ui.access.verify && verified && (
-    <button type="button" tabIndex={-1} className={cn(LINK_BUTTON, layout === "line" && "max-[720px]:order-[21] max-[720px]:ml-6")} aria-label={`Mark ${name} as needing verification again`} onClick={() => ui.unverify(row)}>undo</button>
+    <button type="button" tabIndex={-1} className={cn(LINK_BUTTON, layout === "line" && "@max-[64em]:order-[21] @max-[64em]:ml-6")} aria-label={`Mark ${name} as needing verification again`} onClick={() => ui.unverify(row)}>undo</button>
   );
   const statusText = (
     <span className={cn(
-      "mr-auto whitespace-nowrap pt-0.5 text-[11.5px] font-semibold leading-tight max-[720px]:mr-0 max-[720px]:pt-0 max-[720px]:pl-6 max-[720px]:text-[length:11px]",
+      "mr-auto whitespace-nowrap pt-0.5 text-[calc(0.71875rem+var(--app-text-increase))] font-semibold leading-tight @max-[64em]:mr-0 @max-[64em]:pt-0 @max-[64em]:pl-6 @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))]",
       verified || status === "entered" ? "text-success-text" : "text-destructive",
-      layout === "line" ? "max-[720px]:order-[20] max-[720px]:basis-full" : "max-[720px]:order-2 max-[720px]:col-span-3",
+      layout === "line" ? "@max-[64em]:order-[20] @max-[64em]:basis-full" : "@max-[64em]:order-2 @max-[64em]:col-span-3",
     )}>
       {verified ? "Verified" : status === "entered" ? "Entered" : "Needs verification"}
       {(verified || checks.length > 0) && (
-        <small className="block text-[10.5px] font-normal text-muted-foreground max-[720px]:inline max-[720px]:text-[length:11px] max-[720px]:font-semibold max-[720px]:text-inherit max-[720px]:before:content-['_·_']">
+        <small className="block text-[calc(0.65625rem+var(--app-text-increase))] font-normal text-muted-foreground @max-[64em]:inline @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))] @max-[64em]:font-semibold @max-[64em]:text-inherit @max-[64em]:before:content-['_·_']">
           {verified ? (evidence?.crop ? "with crop" : "by you") : `${checks.length} open`}
+        </small>
+      )}
+      {!verified && checks.some(check => !check.cell) && (
+        <small className="block whitespace-normal text-[calc(0.65625rem+var(--app-text-increase))] font-normal text-destructive-text @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))]">
+          {checks.filter(check => !check.cell).map(check => check.message).join(" · ")}
         </small>
       )}
     </span>
   );
   if (layout === "header") {
     return (
-      <div className="flex items-start justify-end gap-1.5 pt-1 pr-2 max-[720px]:contents">
+      <div className="flex flex-wrap items-start justify-end gap-1.5 pt-1 pr-2 @max-[64em]:contents">
         {statusText}
-        <div className="flex items-start gap-1.5 max-[720px]:order-1 max-[720px]:col-start-3 max-[720px]:justify-end">{cropButton}{verifyButton}{undo}</div>
+        <div className="flex items-start gap-1.5 @max-[64em]:order-1 @max-[64em]:col-start-3 @max-[64em]:justify-end">{cropButton}{verifyButton}{undo}</div>
       </div>
     );
   }
   return (
-    <div className="flex items-start justify-end gap-1.5 pt-1 pr-2 max-[720px]:contents">
+    <div className="flex flex-wrap items-start justify-end gap-1.5 pt-1 pr-2 @max-[64em]:contents">
       {statusText}{cropButton}{verifyButton}{undo}
       {onRemove && ui.access.edit && (
         <button type="button" tabIndex={-1} aria-label={`Remove ${name}`} disabled={removeDisabled} onClick={onRemove}
-          className="h-6 w-[22px] rounded-[5px] border-0 bg-transparent text-[14px] leading-none text-muted-foreground hover:bg-destructive-soft hover:text-destructive-text disabled:opacity-40 max-[720px]:hidden">×</button>
+          className="h-[1.85em] w-[1.7em] rounded-[5px] border-0 bg-transparent text-[calc(0.875rem+var(--app-text-increase))] leading-none text-muted-foreground hover:bg-destructive-soft hover:text-destructive-text disabled:opacity-40 @max-[64em]:hidden">×</button>
       )}
     </div>
   );
@@ -171,31 +183,31 @@ export function HeaderRow({ ui, detail, onSaveSupplier }: { ui: RowUi; detail?: 
       caption: spec.label,
       kind: DATES.has(spec.field) ? "date" : spec.field === "billType" ? "select" : "text",
       options: spec.field === "billType" ? BILL_TYPES : undefined,
-      className: cn("min-[720px]:my-0.5", spec.field === "distributorName" && "max-[720px]:col-span-3", spec.field === "distributorGstin" && "max-[720px]:col-span-2", "max-[720px]:order-3"),
+      className: cn("@min-[64em]:my-0.5", spec.field === "distributorName" && "@max-[64em]:col-span-3", spec.field === "distributorGstin" && "@max-[64em]:col-span-2", "@max-[64em]:order-3"),
     });
     if (spec.field === "distributorName") {
       base.choices = base.choices?.filter(choice => choice.fix !== newSupplier);
-      base.extra = saved ? <span className="text-[11.5px] text-success-text">✓ saved supplier</span>
+      base.extra = saved ? <span className="text-[calc(0.71875rem+var(--app-text-increase))] text-success-text">✓ saved supplier</span>
         : offer && !repair ? <button type="button" tabIndex={-1} className={FIX_BUTTON} title={newSupplier!.notes.join(" · ")} onClick={save}>Save as new supplier</button> : undefined;
     }
     if (spec.field === "distributorGstin") {
       if (repair) {
         base.why = "";
         base.extra = <button type="button" tabIndex={-1} className={FIX_BUTTON} title={newSupplier!.notes.join(" · ")} onClick={save}>→ {repair} + save supplier</button>;
-      } else if (saved && gstin) base.extra = <span className="text-[11.5px] text-success-text">✓ matches saved supplier</span>;
+      } else if (saved && gstin) base.extra = <span className="text-[calc(0.71875rem+var(--app-text-increase))] text-success-text">✓ matches saved supplier</span>;
     }
     return <ReviewCell key={spec.field} {...base} />;
   };
 
   return (
     <div role="group" aria-label="Bill header" id="review-row-header" data-review-row="header" data-status={ui.status.header} tabIndex={-1} className={rowShell(ui.status.header)}>
-      <div className="grid-cols-[22px_26px_minmax(200px,1.15fr)_minmax(190px,1fr)_118px_96px_100px_80px_100px_290px] items-stretch min-[720px]:grid max-[720px]:grid max-[720px]:grid-cols-3 max-[720px]:gap-x-1 max-[720px]:gap-y-0.5 max-[720px]:py-1 max-[720px]:pr-1 max-[720px]:pl-2">
+      <div className={cn(HEADER_GRID, "items-stretch @min-[64em]:grid @max-[64em]:grid @max-[64em]:grid-cols-3 @max-[64em]:gap-x-1 @max-[64em]:gap-y-0.5 @max-[64em]:py-1 @max-[64em]:pr-1 @max-[64em]:pl-2")}>
         <button type="button" tabIndex={-1} aria-label="Bill header details" aria-expanded={open} onClick={() => ui.setDetail("header", !open)}
-          className="mt-0.5 ml-0.5 h-[22px] w-5 rounded border-0 bg-transparent text-muted-foreground hover:bg-accent max-[720px]:hidden">
+          className="mt-0.5 ml-0.5 h-[1.7em] w-[1.55em] rounded border-0 bg-transparent text-muted-foreground hover:bg-accent @max-[64em]:hidden">
           {open ? <ChevronDown aria-hidden="true" className="size-3" /> : <ChevronRight aria-hidden="true" className="size-3" />}
         </button>
-        <div aria-hidden="true" className="pt-[5px] pr-1 text-right text-muted-foreground max-[720px]:hidden" title="Bill header">H</div>
-        <div aria-hidden="true" className="flex h-10 items-center pl-6 text-[12px] font-semibold min-[720px]:hidden max-[720px]:order-1 max-[720px]:col-span-2">Bill header</div>
+        <div aria-hidden="true" className="pt-[5px] pr-1 text-right text-muted-foreground @max-[64em]:hidden" title="Bill header">H</div>
+        <div aria-hidden="true" className="flex h-10 items-center pl-6 text-[calc(0.75rem+var(--app-text-increase))] font-semibold @min-[64em]:hidden @max-[64em]:order-1 @max-[64em]:col-span-2">Bill header</div>
         {ROW_HEADER_CELLS.map(cell)}
         <RowActions ui={ui} row="header" name="header" checks={checks} layout="header" />
       </div>
@@ -212,7 +224,7 @@ export function HeaderRow({ ui, detail, onSaveSupplier }: { ui: RowUi; detail?: 
   );
 }
 
-const PHONE_SEP = "hidden px-0 text-[length:10px] text-muted-foreground max-[720px]:inline";
+const PHONE_SEP = "hidden px-0 text-[calc(0.625rem+var(--app-text-increase))] text-muted-foreground @max-[64em]:inline";
 
 type LineRowProps = {
   ui: RowUi;
@@ -228,6 +240,7 @@ type LineRowProps = {
   onCreateCosmetic?: (group: CosmeticCreateGroup) => void;
   onCreateNew?: () => void;
   onConfirmMatch?: (candidate: MasterCandidate) => void;
+  onCompleteDetails?: () => void;
 };
 
 export function LineRow({ ui, line, n, ...props }: LineRowProps) {
@@ -245,42 +258,43 @@ export function LineRow({ ui, line, n, ...props }: LineRowProps) {
   const productWhy = checks.find(check => check.cell?.field === "productName" && check.kind !== "product")?.message ?? "";
   return (
     <div role="group" aria-label={`Line ${n} · ${line.productName || "new line"}`} id={`review-row-${id}`} data-review-row={id} data-status={ui.status[id]} tabIndex={-1} className={rowShell(ui.status[id])}>
-      <div className="grid-cols-[22px_26px_minmax(250px,1fr)_98px_76px_44px_40px_76px_60px_150px_290px] items-stretch min-[720px]:grid max-[720px]:flex max-[720px]:flex-wrap max-[720px]:items-center max-[720px]:gap-x-px max-[720px]:py-1 max-[720px]:pr-1 max-[720px]:pl-2">
+      <div className={cn(LINE_GRID, "items-stretch @min-[64em]:grid @max-[64em]:flex @max-[64em]:flex-wrap @max-[64em]:items-center @max-[64em]:gap-x-px @max-[64em]:py-1 @max-[64em]:pr-1 @max-[64em]:pl-2")}>
         <button type="button" tabIndex={-1} aria-label={`Line ${n} details`} aria-expanded={open} onClick={() => ui.setDetail(id, !open)}
-          className="mt-0.5 ml-0.5 inline-flex h-[22px] w-5 items-center justify-center rounded border-0 bg-transparent text-muted-foreground hover:bg-accent max-[720px]:order-1 max-[720px]:m-0 max-[720px]:h-10 max-[720px]:w-auto max-[720px]:min-w-[22px] max-[720px]:gap-px max-[720px]:px-0.5 max-[720px]:text-[12px]">
-          <span className="min-[720px]:hidden">{n}</span>
+          className="mt-0.5 ml-0.5 inline-flex h-[1.7em] w-[1.55em] items-center justify-center rounded border-0 bg-transparent text-muted-foreground hover:bg-accent @max-[64em]:order-1 @max-[64em]:m-0 @max-[64em]:min-h-10 @max-[64em]:w-auto @max-[64em]:min-w-[22px] @max-[64em]:gap-px @max-[64em]:px-0.5 @max-[64em]:text-[calc(0.75rem+var(--app-text-increase))]">
+          <span className="@min-[64em]:hidden">{n}</span>
           {open ? <ChevronDown aria-hidden="true" className="size-3" /> : <ChevronRight aria-hidden="true" className="size-3" />}
         </button>
-        <div aria-hidden="true" className="pt-[5px] pr-1 text-right text-muted-foreground max-[720px]:hidden">{n}</div>
+        <div aria-hidden="true" className="pt-[5px] pr-1 text-right text-muted-foreground @max-[64em]:hidden">{n}</div>
         <ProductCell
-          cell={cellProps(ui, ref("productName"), lineSpec("productName"), { why: productWhy, className: "min-[720px]:mt-0.5 max-[720px]:order-2 max-[720px]:min-w-0 max-[720px]:flex-1" })}
+          cell={cellProps(ui, ref("productName"), lineSpec("productName"), { why: productWhy, className: "@min-[64em]:mt-0.5 @max-[64em]:order-2 @max-[64em]:min-w-0 @max-[64em]:flex-1" })}
           resolution={props.resolution} match={props.match} group={props.group} mismatch={props.mismatch}
-          canCreate={ui.access.edit && ui.access.catalogDetails} canEdit={ui.access.edit}
-          onCreateCosmetic={props.onCreateCosmetic} onCreateNew={props.onCreateNew} onConfirmMatch={props.onConfirmMatch}
+          canCreate={ui.access.edit && ui.access.catalogDetails} canEdit={ui.access.edit} checking={ui.productChecking}
+          onCreateCosmetic={props.onCreateCosmetic} onCreateNew={props.onCreateNew} onConfirmMatch={props.onConfirmMatch} onCompleteDetails={props.onCompleteDetails}
           onOpenDetail={() => ui.setDetail(id, true)}
         />
-        {cell("batchNumber", { className: "min-[720px]:mt-0.5 max-[720px]:order-6 max-[720px]:w-[70px] max-[720px]:shrink-0" })}
+        {cell("batchNumber", { className: "@min-[64em]:mt-0.5 @max-[64em]:order-6 @max-[64em]:shrink-0", fit: 6 })}
         <span aria-hidden="true" className={cn(PHONE_SEP, "order-7")}>·</span>
-        {cell("expiry", { className: "min-[720px]:mt-0.5 max-[720px]:order-8 max-[720px]:w-[60px] max-[720px]:shrink-0" })}
+        {cell("expiry", { className: "@min-[64em]:mt-0.5 @max-[64em]:order-8 @max-[64em]:shrink-0", fit: 7 })}
         <span aria-hidden="true" className={cn(PHONE_SEP, "order-9")}>·</span>
-        {cell("quantityPurchased", { align: "right", className: "min-[720px]:mt-0.5 max-[720px]:order-10 max-[720px]:w-7 max-[720px]:shrink-0" })}
+        {cell("quantityPurchased", { align: "right", className: "@min-[64em]:mt-0.5 @max-[64em]:order-10 @max-[64em]:shrink-0", fit: 2 })}
         <span aria-hidden="true" className={cn(PHONE_SEP, "order-11")}>+</span>
-        {cell("freeQuantity", { align: "right", className: "min-[720px]:mt-0.5 max-[720px]:order-12 max-[720px]:w-[22px] max-[720px]:shrink-0" })}
+        {cell("freeQuantity", { align: "right", className: "@min-[64em]:mt-0.5 @max-[64em]:order-12 @max-[64em]:shrink-0", fit: 1 })}
         <span aria-hidden="true" className={cn(PHONE_SEP, "order-[13]")}>×</span>
-        {cell("purchaseRate", { align: "right", className: "min-[720px]:mt-0.5 max-[720px]:order-[14] max-[720px]:w-[60px] max-[720px]:shrink-0" })}
+        {cell("purchaseRate", { align: "right", className: "@min-[64em]:mt-0.5 @max-[64em]:order-[14] @max-[64em]:shrink-0", fit: 5 })}
         <span aria-hidden="true" className={cn(PHONE_SEP, "order-[15]")}>·</span>
-        {cell("gst", { why: gstInvalid ? "type 9+9 or IGST 18" : undefined, className: "min-[720px]:mt-0.5 max-[720px]:order-[16] max-[720px]:w-[38px] max-[720px]:shrink-0" })}
+        {cell("gst", { why: gstInvalid ? "type 9+9 or IGST 18" : undefined, className: "@min-[64em]:mt-0.5 @max-[64em]:order-[16] @max-[64em]:shrink-0", fit: 3 })}
         {cell("lineTotal", {
           align: "right",
           placeholder: amount(calc.total),
           note: printedTotal === null ? "not printed" : undefined,
-          why: totalDiffers ? <><span className="min-[720px]:hidden">Line total </span>calc {amount(calc.total)}</> : undefined,
+          why: totalDiffers ? <><span className="@min-[64em]:hidden">Line total </span>calc {amount(calc.total)}</> : undefined,
           whyTitle: totalCheck?.message,
-          className: "min-[720px]:mt-0.5",
-          phone: { box: "max-[720px]:order-3 max-[720px]:w-[88px] max-[720px]:shrink-0", sub: "max-[720px]:order-[32] max-[720px]:basis-full max-[720px]:pl-6" },
+          className: "@min-[64em]:mt-0.5",
+          fit: 7,
+          phone: { box: "@max-[64em]:order-3 @max-[64em]:shrink-0", sub: "@max-[64em]:order-[32] @max-[64em]:basis-full @max-[64em]:pl-6" },
         })}
-        <span aria-hidden="true" className="hidden max-[720px]:order-5 max-[720px]:block max-[720px]:basis-full" />
-        <span aria-hidden="true" className="hidden max-[720px]:order-[17] max-[720px]:block max-[720px]:flex-1" />
+        <span aria-hidden="true" className="hidden @max-[64em]:order-5 @max-[64em]:block @max-[64em]:basis-full" />
+        <span aria-hidden="true" className="hidden @max-[64em]:order-[17] @max-[64em]:block @max-[64em]:flex-1" />
         <RowActions ui={ui} row={id} name={`line ${n}`} checks={checks} layout="line" onRemove={props.onRemove} removeDisabled={!props.removable} />
       </div>
       <RowDetail id={`${id}-detail`} label={`Line ${n} details`} open={open} onToggle={next => ui.setDetail(id, next)}>
@@ -302,8 +316,8 @@ export function LineRow({ ui, line, n, ...props }: LineRowProps) {
           <ReadOnlyValue label="Line total (calc)">{amount(calc.total)}</ReadOnlyValue>
           {ui.access.edit && (
             <div className="px-[5px] py-0.5">
-              <span aria-hidden="true" className="block text-[10.5px]">&nbsp;</span>
-              <button type="button" tabIndex={-1} disabled={!props.removable} onClick={props.onRemove} className="inline-flex h-[22px] items-center rounded-md border bg-background px-2 text-[12px] font-medium hover:bg-accent disabled:opacity-40 max-[720px]:h-10">Remove line</button>
+              <span aria-hidden="true" className="block text-[calc(0.65625rem+var(--app-text-increase))]">&nbsp;</span>
+              <button type="button" tabIndex={-1} disabled={!props.removable} onClick={props.onRemove} className="inline-flex min-h-[1.7em] h-auto items-center rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] font-medium hover:bg-accent disabled:opacity-40 @max-[64em]:min-h-10">Remove line</button>
             </div>
           )}
         </div>
@@ -334,7 +348,7 @@ export function TotalsRows({ ui, detail }: { ui: RowUi; detail?: ReactNode }) {
     const props = cellProps(ui, { row: "totals", field }, totalsSpec(field), {
       caption: `${TOTALS_CAPTION[field]} · bill`,
       align: "right",
-      className: "min-[720px]:m-0.5",
+      className: "@min-[64em]:m-0.5",
     });
     const view = props.view;
     props.hot = comparison?.state === "differs" || !!props.choices?.length;
@@ -348,19 +362,19 @@ export function TotalsRows({ ui, detail }: { ui: RowUi; detail?: ReactNode }) {
   };
   return (
     <div role="group" aria-label="Totals" id="review-row-totals" data-review-row="totals" data-status={agree ? "agree" : "differ"} tabIndex={-1} className={rowShell(agree ? "agree" : "differ")}>
-      <div className="grid-cols-[22px_26px_112px_repeat(5,minmax(110px,1fr))_290px] items-stretch min-[720px]:grid max-[720px]:grid max-[720px]:grid-cols-2 max-[720px]:gap-x-1.5 max-[720px]:gap-y-0.5 max-[720px]:py-1 max-[720px]:pr-1 max-[720px]:pl-2">
+      <div className={cn(TOTALS_GRID, "items-stretch @min-[64em]:grid @max-[64em]:grid @max-[64em]:grid-cols-2 @max-[64em]:gap-x-1.5 @max-[64em]:gap-y-0.5 @max-[64em]:py-1 @max-[64em]:pr-1 @max-[64em]:pl-2")}>
         <button type="button" tabIndex={-1} aria-label="Totals details" aria-expanded={open} onClick={() => ui.setDetail("totals", !open)}
-          className="mt-0.5 ml-0.5 h-[22px] w-5 rounded border-0 bg-transparent text-muted-foreground hover:bg-accent max-[720px]:hidden">
+          className="mt-0.5 ml-0.5 h-[1.7em] w-[1.55em] rounded border-0 bg-transparent text-muted-foreground hover:bg-accent @max-[64em]:hidden">
           {open ? <ChevronDown aria-hidden="true" className="size-3" /> : <ChevronRight aria-hidden="true" className="size-3" />}
         </button>
-        <div aria-hidden="true" className="pt-[5px] pr-1 text-right text-muted-foreground max-[720px]:hidden">Σ</div>
-        <div className="py-[3px] pl-1.5 text-[11.5px] leading-tight max-[720px]:order-1 max-[720px]:flex max-[720px]:h-10 max-[720px]:items-center max-[720px]:pl-6">
-          <b className="block font-semibold max-[720px]:text-[12px]">Totals<span className="min-[720px]:hidden"> · computed</span></b>
-          <span className="block text-muted-foreground max-[720px]:hidden">computed, no click</span>
+        <div aria-hidden="true" className="pt-[5px] pr-1 text-right text-muted-foreground @max-[64em]:hidden">Σ</div>
+        <div className="py-[3px] pl-1.5 text-[calc(0.71875rem+var(--app-text-increase))] leading-tight @max-[64em]:order-1 @max-[64em]:flex @max-[64em]:min-h-10 @max-[64em]:items-center @max-[64em]:pl-6">
+          <b className="block font-semibold @max-[64em]:text-[calc(0.75rem+var(--app-text-increase))]">Totals<span className="@min-[64em]:hidden"> · computed</span></b>
+          <span className="block text-muted-foreground @max-[64em]:hidden">computed, no click</span>
         </div>
-        {TOTALS_ROW.map(field => <div key={field} className="max-[720px]:order-3">{cell(field)}</div>)}
-        <div className="flex items-start justify-end gap-1.5 pt-1 pr-2 max-[720px]:contents">
-          <div role="status" className={cn("mr-auto py-0.5 pr-2 pl-1 text-[11.5px] leading-tight max-[720px]:order-2 max-[720px]:col-span-2 max-[720px]:pl-6", agree ? "text-success-text" : "text-destructive-text")}>
+        {TOTALS_ROW.map(field => <div key={field} className="@max-[64em]:order-3">{cell(field)}</div>)}
+        <div className="flex flex-wrap items-start justify-end gap-1.5 pt-1 pr-2 @max-[64em]:contents">
+          <div role="status" className={cn("mr-auto py-0.5 pr-2 pl-1 text-[calc(0.71875rem+var(--app-text-increase))] leading-tight @max-[64em]:order-2 @max-[64em]:col-span-2 @max-[64em]:pl-6", agree ? "text-success-text" : "text-destructive-text")}>
             <b className={cn("block font-semibold", agree ? "text-success-text" : "text-destructive")}>{agree ? "Totals agree with the bill" : "Totals differ"}</b>
             {agree ? <span className="block text-foreground">gross, taxable, GST and net</span> : <>
               {differing.length > 0 && <span className="block">{differing.join(", ")}</span>}
@@ -370,8 +384,8 @@ export function TotalsRows({ ui, detail }: { ui: RowUi; detail?: ReactNode }) {
           </div>
           {ui.canCrop && (
             <button type="button" tabIndex={-1} aria-label="View crop" aria-pressed={ui.crop === "totals"} onClick={() => ui.toggleCrop("totals")}
-              className={cn(ROW_BUTTON, ui.crop === "totals" && "border-primary bg-primary text-primary-foreground", "max-[720px]:order-1 max-[720px]:justify-self-end")}>
-              <span className="max-[720px]:hidden">View crop</span><span className="min-[720px]:hidden">Crop</span>
+              className={cn(ROW_BUTTON, ui.crop === "totals" && "border-primary bg-primary text-primary-foreground", "@max-[64em]:order-1 @max-[64em]:justify-self-end")}>
+              <span className="@max-[64em]:hidden">View crop</span><span className="@min-[64em]:hidden">Crop</span>
             </button>
           )}
         </div>
@@ -383,7 +397,7 @@ export function TotalsRows({ ui, detail }: { ui: RowUi; detail?: ReactNode }) {
           ))}
         </div>
         {totals.lineDiffs.length > 0 && (
-          <ul className="mt-1.5 text-[11.5px] text-destructive-text">
+          <ul className="mt-1.5 text-[calc(0.71875rem+var(--app-text-increase))] text-destructive-text">
             {totals.lineDiffs.map(diff => {
               const index = ui.state.lines.findIndex(entry => entry.localId === diff.localId);
               return <li key={`${diff.localId}:${diff.key}`}>Line {index + 1} {diff.key === "lineTotal" ? "line total" : diff.key === "gstAmount" ? "GST" : "taxable"}: bill {amount(diff.printed)}, lines {amount(diff.calculated)}</li>;

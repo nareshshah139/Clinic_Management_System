@@ -69,12 +69,36 @@ function flagValues(state: ReviewState, row: RowId): Record<string, string> {
 
 const savedPayload = (state: ReviewState) => preserveInvoiceTotals(buildDraftPayload(state.header, state.lines), state.printed, state.lines);
 
-function currentServerIssues(state: ReviewState, ctx: ReviewContext) {
+/**
+ * States are immutable, so whole-bill results are computed once per state (and context) and shared by every row and
+ * cell that asks; a 50-line bill renders about a thousand cells.
+ */
+function perState<T>(compute: (state: ReviewState) => T) {
+  const cache = new WeakMap<ReviewState, T>();
+  return (state: ReviewState) => {
+    if (!cache.has(state)) cache.set(state, compute(state));
+    return cache.get(state)!;
+  };
+}
+function perStateAndContext<T>(compute: (state: ReviewState, ctx: ReviewContext) => T) {
+  const cache = new WeakMap<ReviewState, WeakMap<ReviewContext, T>>();
+  return (state: ReviewState, ctx: ReviewContext) => {
+    let byContext = cache.get(state);
+    if (!byContext) cache.set(state, byContext = new WeakMap());
+    if (!byContext.has(ctx)) byContext.set(ctx, compute(state, ctx));
+    return byContext.get(ctx)!;
+  };
+}
+const billIssues = perState(state => draftIssues(state.header, state.lines));
+const billMissingStock = perState(state => missingStockFields(state.header, state.lines));
+const billLineDiffs = perState(state => lineAmountDiffs(state.lines, state.printed));
+
+const currentServerIssues = perStateAndContext((state, ctx) => {
   const issues = ctx.serverIssues ?? [];
   if (!issues.length) return [];
   const resolved = resolvedServerIssues(issues, savedPayload(state));
   return issues.filter(raw => !resolved.has(raw)).map(raw => purchaseReviewIssue(raw));
-}
+});
 
 const issueOn = (issue: DraftIssue, row: RowId, index: number) => row === 'header' ? issue.scope === 'header' : issue.scope === index;
 
@@ -95,7 +119,16 @@ const PRODUCT_CHECK: Record<string, string> = {
  * product that is not exact-ready, a printed line amount more than Rs 1 from its calculated amount, a GSTIN that fails
  * its check digit, or an unsaved supplier. Each check MUST name its cause and its cell.
  */
-export function openChecks(state: ReviewState, row: RowId, ctx: ReviewContext = {}): OpenCheck[] {
+const NO_CONTEXT: ReviewContext = {};
+const rowChecks = perStateAndContext(() => new Map<RowId, OpenCheck[]>());
+
+export function openChecks(state: ReviewState, row: RowId, ctx: ReviewContext = NO_CONTEXT): OpenCheck[] {
+  const cached = rowChecks(state, ctx);
+  if (!cached.has(row)) cached.set(row, computeOpenChecks(state, row, ctx));
+  return cached.get(row)!;
+}
+
+function computeOpenChecks(state: ReviewState, row: RowId, ctx: ReviewContext): OpenCheck[] {
   const index = row === 'header' ? -1 : position(state, row);
   if (row !== 'header' && index < 0) return [];
   const checks: OpenCheck[] = [];
@@ -104,7 +137,7 @@ export function openChecks(state: ReviewState, row: RowId, ctx: ReviewContext = 
   };
   const cellOf = (field?: string) => field ? cellForField(row, field) : null;
 
-  for (const issue of draftIssues(state.header, state.lines)) if (issueOn(issue, row, index)) add({ kind: 'invalid', cell: cellOf(issue.field), message: issue.message });
+  for (const issue of billIssues(state)) if (issueOn(issue, row, index)) add({ kind: 'invalid', cell: cellOf(issue.field), message: issue.message });
   const values = flagValues(state, row);
   const flags = row === 'header' ? state.flags.header : state.flags.lines[row] ?? [];
   const flagged = new Set<string>();
@@ -113,7 +146,7 @@ export function openChecks(state: ReviewState, row: RowId, ctx: ReviewContext = 
     if (issue.field) flagged.add(issue.field);
     if (flagKind(flag, values, row === 'header' ? undefined : index) === 'blocking') add({ kind: 'flag', cell: cellOf(issue.field), message: issue.message, issue });
   }
-  for (const issue of missingStockFields(state.header, state.lines)) {
+  for (const issue of billMissingStock(state)) {
     if (issueOn(issue, row, index) && !flagged.has(issue.field ?? '')) add({ kind: 'invalid', cell: cellOf(issue.field), message: issue.message });
   }
 
@@ -133,7 +166,7 @@ export function openChecks(state: ReviewState, row: RowId, ctx: ReviewContext = 
         add({ kind: 'invalid', cell: { row, field: key }, message: `Line ${index + 1} reported ${reportedLineAmounts[key]}: enter a non-negative amount from the invoice.` });
       }
     }
-    for (const diff of lineAmountDiffs(state.lines, state.printed)) {
+    for (const diff of billLineDiffs(state)) {
       if (diff.localId === row) add({ kind: 'amount', cell: { row, field: diff.key }, message: `Printed ${reportedLineAmounts[diff.key]} ${diff.printed.toFixed(2)} differs from the calculated ${diff.calculated.toFixed(2)}` });
     }
   }
@@ -159,13 +192,13 @@ export type RowStatus = 'verified' | 'entered' | 'open';
  * with an open check MUST stay open whatever its evidence says. Rows of scanned or imported bills MUST need Verify; rows
  * of a typed bill MUST need it exactly when the review policy says so.
  */
-export function rowStatus(state: ReviewState, row: RowId, ctx: ReviewContext = {}): RowStatus {
+export function rowStatus(state: ReviewState, row: RowId, ctx: ReviewContext = NO_CONTEXT): RowStatus {
   if (openChecks(state, row, ctx).length) return 'open';
   if (rowVerified(state, row)) return 'verified';
   return requiresVerification(state, ctx.policy) ? 'open' : 'entered';
 }
 
-export const canVerify = (state: ReviewState, row: RowId, ctx: ReviewContext = {}) => !!state.evidence[row] && !openChecks(state, row, ctx).length;
+export const canVerify = (state: ReviewState, row: RowId, ctx: ReviewContext = NO_CONTEXT) => !!state.evidence[row] && !openChecks(state, row, ctx).length;
 
 export const reviewRows = (state: Pick<ReviewState, 'lines'>): RowId[] => ['header', ...state.lines.map(line => line.localId)];
 
@@ -234,11 +267,24 @@ function learnedFor(state: ReviewState, ref: CellRef): LearnedCorrection | undef
 
 const sameCell = (a: CellRef | null, b: CellRef) => !!a && a.row === b.row && a.field === b.field;
 
-export function cellView(state: ReviewState, ref: CellRef, ctx: ReviewContext = {}): CellView {
+/** Fixes that sit in one cell, by cell, with at least one choice that would change something. */
+const cellFixes = perStateAndContext((state, ctx) => {
+  const byCell = new Map<string, SuggestedFix[]>();
+  for (const fix of ctx.fixes ?? []) {
+    if (isBillWide(state, fix) || !offeredChoices(state, fix).length) continue;
+    for (const cell of fixCells(state, fix)) {
+      const key = `${cell.row}:${cell.field}`;
+      byCell.set(key, [...(byCell.get(key) ?? []), fix]);
+    }
+  }
+  return byCell;
+});
+
+export function cellView(state: ReviewState, ref: CellRef, ctx: ReviewContext = NO_CONTEXT): CellView {
   const value = readCell(state, ref);
   const row = rowOf(ref);
   const checks = row ? openChecks(state, row, ctx).filter(check => sameCell(check.cell, ref)) : [];
-  const fixes = (ctx.fixes ?? []).filter(fix => !isBillWide(state, fix) && fixCells(state, fix).some(cell => sameCell(cell, ref)) && offeredChoices(state, fix).length);
+  const fixes = cellFixes(state, ctx).get(`${ref.row}:${ref.field}`) ?? [];
   const learned = learnedFor(state, ref);
   const base = row ? state.evidence[row]?.base[ref.field] : undefined;
   const was = learned && value === learned.to ? learned.from : base !== undefined && base !== value ? base : undefined;
@@ -303,7 +349,7 @@ export type NextStep =
  * is current: one the values to be saved already satisfy MUST NOT block. Walking past a row MUST never leave the final
  * action out of reach once every row is verified and totals agree.
  */
-export function nextStep(state: ReviewState, ctx: ReviewContext = {}, after?: RowId): NextStep {
+export function nextStep(state: ReviewState, ctx: ReviewContext = NO_CONTEXT, after?: RowId): NextStep {
   const rows = reviewRows(state);
   const open = rows.filter(row => rowStatus(state, row, ctx) === 'open');
   if (open.length) {
@@ -342,7 +388,7 @@ function reviewedFlags(state: ReviewState, ctx: ReviewContext, settleEntered: bo
  * saved drafts. Existing server flags MUST stay pending until their row is verified. Verifying MUST NOT erase the flags
  * as read.
  */
-export function pendingFlags(state: ReviewState, ctx: ReviewContext = {}) {
+export function pendingFlags(state: ReviewState, ctx: ReviewContext = NO_CONTEXT) {
   return reviewedFlags(state, ctx, false);
 }
 
@@ -361,7 +407,7 @@ const REMAINING_CHECKS = 'Resolve the remaining upload or invoice checks before 
  * Final confirmation MUST capture current values, every row's verification, and printed amounts together. Invalid
  * values, unknown checks, rows not verified at their current values, and unreconciled amounts MUST yield no submission.
  */
-export function submission(state: ReviewState, ctx: ReviewContext = {}): { draft: ReviewedDraft; errors: [] } | { draft: null; errors: string[] } {
+export function submission(state: ReviewState, ctx: ReviewContext = NO_CONTEXT): { draft: ReviewedDraft; errors: [] } | { draft: null; errors: string[] } {
   const errors = [
     ...draftIssues(state.header, state.lines).map(issue => issue.message),
     ...reportedAmountErrors(state.printed, state.lines),

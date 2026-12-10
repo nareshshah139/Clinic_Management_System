@@ -7,7 +7,7 @@ import type { CosmeticCreateGroup } from "@/lib/purchase-product-kind";
 import { CHIP, FIX_BUTTON, ReviewCell } from "./ReviewCell";
 
 const SMALL_BUTTON =
-  "inline-flex h-[19px] items-center whitespace-nowrap rounded-[5px] border bg-background px-1.5 text-[11.5px] font-medium hover:bg-accent max-[720px]:h-8 max-[720px]:text-[12px]";
+  "inline-flex min-h-[1.65em] h-auto items-center whitespace-nowrap rounded-[5px] border bg-background px-1.5 text-[calc(0.71875rem+var(--app-text-increase))] font-medium hover:bg-accent @max-[64em]:min-h-8 @max-[64em]:text-[calc(0.75rem+var(--app-text-increase))]";
 
 type ProductCellProps = {
   cell: ComponentProps<typeof ReviewCell>;
@@ -21,6 +21,9 @@ type ProductCellProps = {
   onCreateCosmetic?: (group: CosmeticCreateGroup) => void;
   onCreateNew?: () => void;
   onConfirmMatch?: (candidate: MasterCandidate) => void;
+  /** Opens the saved product's form on its first missing field; the table's own detail opens first. */
+  onCompleteDetails?: () => void;
+  checking?: boolean;
   onOpenDetail: () => void;
 };
 
@@ -48,15 +51,15 @@ export function ProductCell(props: ProductCellProps) {
   const best = match && match.recommendedAction !== "CREATE_NEW" && state !== "ready" ? match.candidates[0] : undefined;
   const hot = props.cell.view.hot || state !== "ready";
   return (
-    <div className="min-w-0 min-[720px]:block max-[720px]:contents">
-      <ReviewCell {...props.cell} hot={hot} className={cn(props.cell.className, hot && "min-[720px]:rounded-b-none")} />
-      <div className={cn("flex flex-wrap items-center gap-x-1.5 gap-y-[3px] px-[5px] pb-1 text-[11.5px] max-[720px]:order-[31] max-[720px]:basis-full max-[720px]:pl-6", hot && "min-[720px]:rounded-b-[5px] min-[720px]:bg-destructive-soft min-[720px]:shadow-[inset_0_-1px_0_0_var(--destructive-border),inset_1px_0_0_0_var(--destructive-border),inset_-1px_0_0_0_var(--destructive-border)]")}>
-        {state === "unchecked" && <span className="text-muted-foreground">Checking inventory…</span>}
+    <div className="min-w-0 @min-[64em]:block @max-[64em]:contents">
+      <ReviewCell {...props.cell} hot={hot} className={cn(props.cell.className, hot && "@min-[64em]:rounded-b-none")} />
+      <div className={cn("flex flex-wrap items-center gap-x-1.5 gap-y-[3px] px-[5px] pb-1 text-[calc(0.71875rem+var(--app-text-increase))] @max-[64em]:order-[31] @max-[64em]:basis-full @max-[64em]:pl-6", hot && "@min-[64em]:rounded-b-[5px] @min-[64em]:bg-destructive-soft @min-[64em]:shadow-[inset_0_-1px_0_0_var(--destructive-border),inset_1px_0_0_0_var(--destructive-border),inset_-1px_0_0_0_var(--destructive-border)]")}>
+        {state === "unchecked" && <span className="text-muted-foreground">{props.checking === false ? "Not checked against inventory yet" : "Checking inventory…"}</span>}
         {state === "missing" && <span className={cn(CHIP, "bg-destructive text-destructive-foreground")}>Not in inventory</span>}
         {state === "ambiguous" && <span className={cn(CHIP, "bg-destructive text-destructive-foreground")}>More than one saved product could be this one</span>}
         {state === "incomplete" && <>
           <span className={cn(CHIP, "bg-destructive text-destructive-foreground")}>Saved product is missing details</span>
-          <button type="button" tabIndex={-1} className={SMALL_BUTTON} onClick={props.onOpenDetail}>Complete details</button>
+          <button type="button" tabIndex={-1} className={SMALL_BUTTON} onClick={() => { props.onOpenDetail(); props.onCompleteDetails?.(); }}>Complete details</button>
         </>}
         {resolution?.state === "ready" && <span className={cn(CHIP, "max-w-full truncate bg-info-soft text-info-text")}>In inventory · {resolution.product.name}</span>}
         {props.mismatch && <span role="alert" className="text-destructive-text">{props.mismatch}</span>}

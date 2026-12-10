@@ -20,14 +20,14 @@ export function BillWideFixes({ state, fixes, disabled, onPick }: { state: Revie
       const name = `${fix.where} · ${fix.what}`;
       return (
         <div key={fix.id} role="radiogroup" aria-label={name} className={cn(
-          "mb-2 flex flex-wrap items-center gap-x-3 gap-y-[3px] rounded-lg border px-3 py-[5px] text-[13px]",
+          "mb-2 flex flex-wrap items-center gap-x-3 gap-y-[3px] rounded-lg border px-3 py-[5px] text-[calc(0.8125rem+var(--app-text-increase))]",
           picked === undefined ? "border-destructive-border bg-destructive-soft text-destructive-text" : "border-border bg-background text-foreground",
-          "max-[720px]:px-[9px] max-[720px]:py-[7px]",
+          "@max-[64em]:px-[9px] @max-[64em]:py-[7px]",
         )}>
           <b className="font-semibold">{name}</b>
           {fix.choices.map((choice, index) => choice.patch && (
             <label key={index} className={cn(
-              "inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2 py-px font-medium text-foreground max-[720px]:basis-full max-[720px]:px-2 max-[720px]:py-1.5",
+              "inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2 py-px font-medium text-foreground @max-[64em]:basis-full @max-[64em]:px-2 @max-[64em]:py-1.5",
               picked === index && "border-primary shadow-[inset_0_0_0_1px_var(--primary)]",
             )}>
               <input type="radio" className="m-0" name={fix.id} checked={picked === index} disabled={disabled} onChange={() => onPick(fix, index)} />
@@ -35,7 +35,7 @@ export function BillWideFixes({ state, fixes, disabled, onPick }: { state: Revie
             </label>
           ))}
           {picked !== undefined && !disabled && <button type="button" className={LINK_BUTTON} onClick={() => onPick(fix, null)}>undo</button>}
-          <span className="text-[12px] opacity-95">
+          <span className="text-[calc(0.75rem+var(--app-text-increase))] opacity-95">
             {fix.notes.join(" · ")}
             {picked !== undefined && ` · picked for ${fix.where.charAt(0).toLowerCase()}${fix.where.slice(1)}; each line still needs its own verify`}
           </span>

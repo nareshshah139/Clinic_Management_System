@@ -2,6 +2,7 @@ import type { CatalogueResolution } from '../purchase-invoice-catalogue';
 import { purchaseBlockingIssues, splitFlags } from '../purchase-invoice-review';
 import type { HeaderForm, LineForm } from '../purchase-invoice-types';
 import { flagsAfterUndo, parseLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, type LearnedCorrection } from '../purchase-learning';
+import { stockUnitLabel } from '../stock-unit';
 import type { FixPatch, SuggestedFix } from '../purchase-suggested-fixes';
 import type { ReportedAmountKey } from './calc';
 import type { EvidenceRecord } from './persist';
@@ -101,7 +102,7 @@ export const LINE_CELLS: readonly CellSpec<LineCell, LineData>[] = [
   },
   printedLineField('lineTotal', 'Line total', 'row'),
   lineField('packSize', 'Pack Size', 'detail', 'pack-size'),
-  lineField('packUnitType', 'Stock unit', 'detail', 'unit'),
+  { ...lineField('packUnitType', 'Stock unit', 'detail', 'unit'), read: ({ line }) => stockUnitLabel(line.packUnitType) ?? line.packUnitType },
   lineField('hsnCode', 'HSN', 'detail', 'hsn'),
   lineField('manufacturer', 'Manufacturer (optional)', 'detail', 'manufacturer'),
   lineField('mrp', 'MRP', 'detail', 'mrp'),

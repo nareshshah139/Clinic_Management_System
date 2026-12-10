@@ -191,13 +191,13 @@ describe('ReviewTable: the prototype rules on a one-line bill', () => {
 
   it('26. offers the not-printed line total fix with the calculated amount', () => {
     render(<ReviewHost bill={BILLS.serum} />);
-    expect(within(lineRow(1)).getByRole('button', { name: /^→ not printed, 27806\.41$/ })).toBeInTheDocument();
+    expect(within(lineRow(1)).getByRole('button', { name: /^→ 27,806\.41 \(not printed\)$/ })).toBeInTheDocument();
   });
 
   it('27. reaches the final step with no errors logged', async () => {
     const user = userEvent.setup();
     render(<ReviewHost bill={BILLS.serum} />);
-    await user.click(within(lineRow(1)).getByRole('button', { name: /^→ not printed/ }));
+    await user.click(within(lineRow(1)).getByRole('button', { name: /\(not printed\)$/ }));
     await user.click(within(lineRow(1)).getByRole('button', { name: 'Create as cosmetic / skin care' }));
     await user.click(within(headerRow()).getByRole('button', { name: 'Verify header' }));
     await user.click(within(lineRow(1)).getByRole('button', { name: 'Verify line 1' }));
@@ -240,7 +240,7 @@ describe('ReviewTable: the design departures and owner rules', () => {
     const user = userEvent.setup();
     render(<ReviewHost bill={BILLS.serum} />);
     expect(totalsStatus()).toHaveTextContent('Totals differ');
-    await user.click(within(lineRow(1)).getByRole('button', { name: /^→ not printed/ }));
+    await user.click(within(lineRow(1)).getByRole('button', { name: /\(not printed\)$/ }));
     expect(totalsStatus()).toHaveTextContent('Totals agree');
     expect(within(totalsRow()).getByText(/within Rs 1/)).toHaveTextContent('0.41');
   });

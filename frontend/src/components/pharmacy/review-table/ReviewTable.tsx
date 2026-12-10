@@ -11,14 +11,19 @@ import type { SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import type { SourcePageImage } from "../usePurchaseSource";
 import { BillWideFixes } from "./BillWideFixes";
 import { amount, type InlineChoice } from "./ReviewCell";
-import { HeaderRow, LineRow, TotalsRows, type ReviewAccess, type RowUi } from "./ReviewRow";
+import { HeaderRow, LINE_GRID, LineRow, TotalsRows, type ReviewAccess, type RowUi } from "./ReviewRow";
 import { RowCrop } from "./RowCrop";
 
 export type { ReviewAccess };
 export type ReviewSource = { documentId: string; map: PurchaseSourceMap | null; pages: Readonly<Record<number, SourcePageImage>>; loadPage: (page: number) => void };
 export type ReviewTableHandle = {
-  /** Carry out the bar's step: focus the row's first red cell (opening its detail and crop), or the first differing total. */
+  /**
+   * Carry out the bar's step: focus the first red cell of the next row needing verification after the focused one
+   * (opening its detail and crop), or the first differing total.
+   */
   goTo: (step: NextStep) => void;
+  /** Previous and next row needing verification, as K and J. */
+  walk: (direction: 1 | -1) => void;
 };
 export type ReviewTableProps = {
   state: ReviewState;
@@ -30,12 +35,14 @@ export type ReviewTableProps = {
   /** The retained scan. Without it there is no View crop. */
   source?: ReviewSource;
   /** Catalogue answers by line position, as the Workbench holds them. */
-  matches?: readonly MasterMatch[];
+  matches?: readonly (MasterMatch | undefined)[];
   /** Catalogue mismatch warnings by line. */
   mismatches?: Readonly<Record<LocalId, string>>;
   title?: ReactNode;
   /** A fresh empty line for + Add line; the Workbench owns local ids. */
   newLine: () => LineForm;
+  /** False once the product check has answered or cannot run; unchecked products then read as not checked. */
+  productChecking?: boolean;
   onWholeBill?: () => void;
   onSaveSupplier?: (supplier: { name: string; gstNumber: string }) => void;
   /** Fix choices the reducer cannot apply: a saved product or a new supplier. */
@@ -43,6 +50,7 @@ export type ReviewTableProps = {
   onCreateCosmetic?: (group: CosmeticCreateGroup) => void;
   onCreateNew?: (id: LocalId) => void;
   onConfirmMatch?: (id: LocalId, candidate: MasterCandidate) => void;
+  onCompleteDetails?: (id: LocalId) => void;
   lineDetail?: (id: LocalId) => ReactNode;
   headerDetail?: ReactNode;
   totalsDetail?: ReactNode;
@@ -213,20 +221,26 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
     goTo(step) {
       if (locked) return;
       if (step.kind === "next-row") {
-        if (canCrop) openCrop(step.row);
-        focusCell(step.cell);
+        const from = rowOfFocus();
+        const row = from && from !== "totals" ? nextOpen(from, 1) ?? step.row : step.row;
+        if (canCrop) openCrop(row);
+        focusCell(row === step.row ? step.cell : firstRedCell(row));
       } else if (step.kind === "check-totals") {
         const differing = root.current?.querySelector<HTMLElement>("#review-row-totals [data-hot] [data-review-cell]");
         setFocus({ id: differing?.id ?? cellDomId({ row: "totals", field: "grossAmount" }), select: true });
       }
     },
+    walk(direction) {
+      if (!locked) walk(direction);
+    },
   }));
 
   const ui: RowUi = {
-    state, ctx, access, status, canCrop, crop,
+    state, ctx, access, status, canCrop, crop, productChecking: props.productChecking ?? true,
     view: ref => cellView(state, ref, ctx),
     choices: view => view.fixes.flatMap(fix => offeredChoices(state, fix).map((choice): InlineChoice => ({
       fix, choice, label: `→ ${fix.choices[choice].text}`, title: fix.notes.join(" · "),
+      note: fix.choices[choice].patch?.target === "product" && fix.notes.length ? fix.notes.join(" · ") : undefined,
     }))),
     edit: (ref, value) => dispatch({ type: "edit", ref, value }),
     choose: ({ fix, choice }) => {
@@ -253,7 +267,7 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
       return (
         <RowCrop
           id={`review-crop-${row}`}
-          className={cn("scroll-mb-32 max-[720px]:my-1 max-[720px]:mr-1 max-[720px]:ml-2 min-[720px]:absolute min-[720px]:right-2", cropAbove ? "min-[720px]:bottom-[calc(100%-2px)]" : "min-[720px]:top-[calc(100%-2px)]", "min-[720px]:left-11 min-[720px]:z-30 min-[720px]:shadow-[0_18px_40px_rgba(2,6,24,.22)]")}
+          className={cn("scroll-mb-32 @max-[64em]:my-1 @max-[64em]:mr-1 @max-[64em]:ml-2 @min-[64em]:absolute @min-[64em]:right-2", cropAbove ? "@min-[64em]:bottom-[calc(100%-2px)]" : "@min-[64em]:top-[calc(100%-2px)]", "@min-[64em]:left-11 @min-[64em]:z-30 @min-[64em]:shadow-[0_18px_40px_rgba(2,6,24,.22)]")}
           name={name}
           crop={found}
           image={found ? source?.pages[found.page] : undefined}
@@ -284,24 +298,24 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
   };
 
   return (
-    <div ref={root} className="text-[13px] leading-[1.35]">
-      <div className="mt-0.5 mb-2 flex items-center gap-3 max-[720px]:flex-wrap max-[720px]:gap-x-2.5 max-[720px]:gap-y-1">
-        <h2 className="m-0 text-[18px] font-semibold tracking-[-0.01em] max-[720px]:text-[16px]">Review bill</h2>
-        {props.title && <span className="text-muted-foreground max-[720px]:order-3 max-[720px]:basis-full max-[720px]:text-[12px]">{props.title}</span>}
+    <div ref={root} className="@container text-[calc(0.8125rem+var(--app-text-increase))] leading-[1.35]">
+      <div className="mt-0.5 mb-2 flex items-center gap-3 @max-[64em]:flex-wrap @max-[64em]:gap-x-2.5 @max-[64em]:gap-y-1">
+        <h2 className="m-0 text-[calc(1.125rem+var(--app-text-increase))] font-semibold tracking-[-0.01em] @max-[64em]:text-[calc(1rem+var(--app-text-increase))]">Review bill</h2>
+        {props.title && <span className="text-muted-foreground @max-[64em]:order-3 @max-[64em]:basis-full @max-[64em]:text-[calc(0.75rem+var(--app-text-increase))]">{props.title}</span>}
         <span className="flex-1" />
-        <span aria-label="Row colours" className="flex items-center gap-2.5 text-[12px] text-muted-foreground max-[720px]:text-[length:11px]">
+        <span aria-label="Row colours" className="flex items-center gap-2.5 text-[calc(0.75rem+var(--app-text-increase))] text-muted-foreground @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))]">
           <span><i className="mr-1 inline-block size-2.5 rounded-[2px] bg-destructive align-[-1px]" />Needs verification</span>
           <span><i className="mr-1 inline-block size-2.5 rounded-[2px] bg-success align-[-1px]" />Verified</span>
         </span>
         {canCrop && props.onWholeBill && (
-          <button type="button" className="inline-flex h-7 items-center rounded-md border bg-background px-2.5 text-[12.5px] font-medium hover:bg-accent max-[720px]:hidden" onClick={props.onWholeBill}>Whole bill</button>
+          <button type="button" className="inline-flex h-7 items-center rounded-md border bg-background px-2.5 text-[calc(0.78125rem+var(--app-text-increase))] font-medium hover:bg-accent @max-[64em]:hidden" onClick={props.onWholeBill}>Whole bill</button>
         )}
       </div>
       <BillWideFixes state={state} fixes={billWide} disabled={!access.edit} onPick={(fix, choice) => dispatch({ type: "pickBillWide", fix, choice })} />
       <div className="rounded-[10px] border border-border bg-card">
-        <div aria-hidden="true" className="px-2.5 pt-1.5 pb-0.5 pl-[52px] text-[length:11px] tracking-[0.04em] text-muted-foreground uppercase max-[720px]:hidden">Bill header</div>
+        <div aria-hidden="true" className="px-2.5 pt-1.5 pb-0.5 pl-[52px] text-[calc(0.6875rem+var(--app-text-increase))] tracking-[0.04em] text-muted-foreground uppercase @max-[64em]:hidden">Bill header</div>
         <HeaderRow ui={ui} detail={props.headerDetail} onSaveSupplier={props.onSaveSupplier} />
-        <div aria-hidden="true" className="grid grid-cols-[22px_26px_minmax(250px,1fr)_98px_76px_44px_40px_76px_60px_150px_290px] border-b border-border text-[length:11px] tracking-[0.04em] text-muted-foreground uppercase max-[720px]:hidden [&>div]:px-1 [&>div]:py-[5px]">
+        <div aria-hidden="true" className={cn(LINE_GRID, "grid border-b border-border text-[calc(0.6875rem+var(--app-text-increase))] tracking-[0.04em] text-muted-foreground uppercase @max-[64em]:hidden [&>div]:px-1 [&>div]:py-[5px]")}>
           <div /><div className="text-right">#</div><div>Product</div><div>Batch</div><div>Expiry</div><div className="text-right">Qty</div><div className="text-right">Free</div>
           <div className="text-right">Rate</div><div>GST %</div><div className="text-right">Line total</div><div className="pl-0.5">Status</div>
         </div>
@@ -314,13 +328,14 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
             onCreateCosmetic={props.onCreateCosmetic}
             onCreateNew={props.onCreateNew && (() => props.onCreateNew?.(line.localId))}
             onConfirmMatch={props.onConfirmMatch && (candidate => props.onConfirmMatch?.(line.localId, candidate))}
+            onCompleteDetails={props.onCompleteDetails && (() => props.onCompleteDetails?.(line.localId))}
           />
         ))}
-        <div className="flex items-center gap-2 border-t border-border py-[3px] pr-2.5 pl-[52px] max-[720px]:px-2 max-[720px]:py-1.5">
+        <div className="flex items-center gap-2 border-t border-border py-[3px] pr-2.5 pl-[52px] @max-[64em]:px-2 @max-[64em]:py-1.5">
           {access.edit && (
-            <button type="button" className="inline-flex h-[22px] items-center rounded-md border bg-background px-2 text-[12px] font-medium hover:bg-accent max-[720px]:h-10 max-[720px]:px-3 max-[720px]:text-[12.5px]" onClick={addLine}>+ Add line</button>
+            <button type="button" className="inline-flex min-h-[1.7em] h-auto items-center rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] font-medium hover:bg-accent @max-[64em]:min-h-10 @max-[64em]:px-3 @max-[64em]:text-[calc(0.78125rem+var(--app-text-increase))]" onClick={addLine}>+ Add line</button>
           )}
-          <span className={cn("text-[11.5px] text-muted-foreground max-[720px]:hidden")}>Tab moves across a row and on to the next row. Enter goes down. Esc undoes the cell. J and K walk the rows that need verification.</span>
+          <span className={cn("text-[calc(0.71875rem+var(--app-text-increase))] text-muted-foreground @max-[64em]:hidden")}>Tab moves across a row and on to the next row. Enter goes down. Esc undoes the cell. J and K walk the rows that need verification.</span>
         </div>
         <TotalsRows ui={ui} detail={props.totalsDetail} />
       </div>
