@@ -52,6 +52,8 @@ import { PurchaseScanProgress } from "./PurchaseScanProgress";
 import { appliedFixes, fixCoverage, pickFix, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import { nextStep } from "@/lib/purchase-next-step";
 import { resolvedServerIssues } from "@/lib/purchase-current-issues";
+
+const STALE_LINE_ISSUES = "Saved line checks are out of date because a row was removed. Save the bill to check it again.";
 import { AgreedTermHint, AgreedTermsPanel, useAgreedTerms } from "./AgreedTerms";
 import { PurchaseOcrChecklist } from "./PurchaseOcrChecklist";
 import { PurchaseReviewSummary, checksLeftLabel, invoiceTotalState, reviewLeftLabel } from "./PurchaseReviewSummary";
@@ -3370,10 +3372,18 @@ function PurchaseInvoiceEditor({
       ]
     : [];
   // View-only: the saved issues stay as saved; the server re-checks every save.
+  const linesMoved = !!originalAmounts?.itemsChanged;
   const savedTotalsResolved = editingChecks && activeIssues.length > 0
-    ? resolvedServerIssues(activeIssues, preserveInvoiceTotals(buildDraftPayload(header, lines), originalAmounts), { linesMoved: !!originalAmounts?.itemsChanged })
+    ? resolvedServerIssues(activeIssues, preserveInvoiceTotals(buildDraftPayload(header, lines), originalAmounts), { linesMoved })
     : new Set<string>();
-  const currentIssues = activeIssues.filter(issue => !savedTotalsResolved.has(issue));
+  /**
+   * @cc [owner:nareshshah139,label:product] purchase-saved-line-issues-after-removal
+   * Once a row was removed since the save, saved line issues MUST NOT be shown against a row or offer a row
+   * correction, because their numbers may name another row. They MUST show as one checklist notice, not a check stop,
+   * that saved line checks are out of date until the next save checks the bill again.
+   */
+  const currentIssues = [...new Set(activeIssues.filter(issue => !savedTotalsResolved.has(issue)).map(issue =>
+    editingChecks && linesMoved && /^(?:(?:AUTO|OCR):\s*)*Line \d+:/i.test(issue.trim()) ? STALE_LINE_ISSUES : issue))];
   const flaggedFields = new Set([
     ...currentHeaderFlags.map(flag => purchaseReviewIssue(flag)),
     ...currentLineFlags.flatMap((flags, index) => flags.map(flag => purchaseReviewIssue(flag, index))),
@@ -3601,7 +3611,7 @@ function PurchaseInvoiceEditor({
   };
   const allCheckStops = editingChecks && !draftWriteBlocked && !stockStatusUnknown
     ? purchaseCheckStops(currentHeaderFlags, lines.map((line, index) => ({ localId: line.localId, flags: currentLineFlags[index] })), [
-      ...correctionIssues.filter(issue => issue.lineIndex === undefined),
+      ...correctionIssues.filter(issue => issue.lineIndex === undefined && issue.key !== `header:${STALE_LINE_ISSUES.toLowerCase()}`),
       ...uniquePurchaseReviewIssues([...missingStockFields, ...validateDraft(header, lines), ...draftWarnings(lines)]),
     ])
     : [];
