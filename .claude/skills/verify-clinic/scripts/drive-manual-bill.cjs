@@ -76,7 +76,7 @@ async function fillBill(page, run, steps) {
   // the amount its lines add up to, which the cell's note shows.
   const totals = T.totals(page);
   const net = T.cell(totals, "Reported Net payable");
-  const printed = /lines\s+([\d,]+\.\d\d)/.exec(await totals.locator("[data-review-cell-box]", { has: net }).innerText())?.[1];
+  const printed = /lines\s+([\d,]+\.\d\d)/.exec(await net.locator("xpath=ancestor::*[@data-review-cell-box][1]").innerText())?.[1];
   await act("fill Net payable from the bill", () => net.fill(String(printed).replace(/,/g, "")));
 }
 

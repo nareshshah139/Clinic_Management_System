@@ -81,7 +81,7 @@ export function rowShell(status: RowShow | "agree" | "differ") {
   );
 }
 
-function cellProps(ui: RowUi, ref: CellRef, spec: { label: string; ids: readonly string[]; money?: true }, extra: Partial<ComponentProps<typeof ReviewCell>> = {}): ComponentProps<typeof ReviewCell> {
+function cellProps(ui: RowUi, ref: CellRef, spec: { label: string; ids: readonly string[]; money?: "amount" | "price" }, extra: Partial<ComponentProps<typeof ReviewCell>> = {}): ComponentProps<typeof ReviewCell> {
   const view = ui.view(ref);
   const line = ref.row !== "header" && ref.row !== "totals";
   return {

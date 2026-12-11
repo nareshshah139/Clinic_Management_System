@@ -150,6 +150,12 @@ describe('review model: typed amounts', () => {
     expect(readCell(act(loaded(), { type: 'edit', ref: { row: 'totals', field: 'tcsAmount' }, value: typed }), { row: 'totals', field: 'tcsAmount' })).toBe(typed);
   });
 
+  it('posts a printed amount rounded to paise, as the table shows it', () => {
+    const state = act(loaded(), { type: 'edit', ref: { row: 'a', field: 'lineTotal' }, value: '1120.555' });
+    const payload = preserveInvoiceTotals(buildDraftPayload(state.header, state.lines), state.printed, state.lines) as { items: { lineTotal: number }[] };
+    expect(payload.items[0].lineTotal).toBe(1120.56);
+  });
+
   it('rounds half a paisa away from zero on the decimal value, as posting does', () => {
     expect([money(2.675), money(-2.675), money(1.005), money(0.125)]).toEqual([2.68, -2.68, 1.01, 0.13]);
     const payload = buildDraftPayload(loaded().header, [line('a', { quantityPurchased: '1', purchaseRate: '2.675', cgstPercent: '0', sgstPercent: '0' })]) as { items: { lineTotal: number }[] };

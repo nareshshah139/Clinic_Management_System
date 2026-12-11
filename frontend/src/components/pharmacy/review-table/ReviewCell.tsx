@@ -14,12 +14,13 @@ const grouped = (value: number, decimals: number) =>
 export const amount = (value: number) => grouped(money(value), 2);
 
 /**
- * A typed money value as the table shows it: grouped, with at least two decimals and every decimal typed, so a rate of
- * 12.345 never reads as 12.35. Text that is not a plain number shows as typed, so a bad value stays visible.
+ * A typed money value as the table shows it: an amount rounded to paise as it posts, a price with every decimal it holds
+ * so a rate of 12.345 never reads as 12.35. Text that is not a plain number shows as typed, so a bad value stays visible.
  */
-const shownAmount = (value: string) => {
+const shownMoney = (value: string, kind: "amount" | "price") => {
   const text = value.trim();
   if (text === "" || !Number.isFinite(Number(text))) return value;
+  if (kind === "amount") return amount(Number(text));
   const decimals = /\.(\d+)$/.exec(text)?.[1].length ?? 0;
   return grouped(Number(text), Math.min(20, Math.max(2, decimals)));
 };
@@ -64,8 +65,8 @@ type CellProps = {
   phone?: { box: string; sub: string };
   /** On phones a text cell is as wide as its value, up to the row, and never narrower than this many characters. */
   fit?: number;
-  /** A money value: shown as an amount until the cell is edited, which starts from the stored value. */
-  money?: boolean;
+  /** A money value: shown in the amount or price format until the cell is edited, which starts from the stored value. */
+  money?: "amount" | "price";
   inputClassName?: string;
   onEdit: (value: string) => void;
   onChoose?: (choice: InlineChoice) => void;
@@ -88,9 +89,10 @@ export const whyId = (cellId: string) => `${cellId}-why`;
  */
 /**
  * @cc [owner:nareshshah139,label:calculation] review-cell-amount-format
- * A money cell that is not being edited MUST show its value, and its struck-through verified value, as en-IN with at
- * least two decimals and every decimal it holds ("1,120.00", "12.345"); text that is not a plain number MUST show as
- * typed. Editing MUST start from the stored value, and showing or leaving the cell MUST NOT change the stored value.
+ * A money cell that is not being edited MUST show its value, and its struck-through verified value, as en-IN: an amount
+ * with two decimals, rounded to paise as it posts ("1,120.00"), and a rate or MRP with at least two decimals and every
+ * decimal it holds ("12.345"). Text that is not a plain number MUST show as typed. Editing MUST start from the stored
+ * value, and showing or leaving the cell MUST NOT change the stored value.
  */
 /**
  * @cc [owner:nareshshah139,label:product] review-fixes-inline
@@ -104,7 +106,7 @@ export function ReviewCell(props: CellProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const origin = useRef("");
   const hot = props.hot ?? view.hot;
-  const shown = draft ?? (props.money ? shownAmount(view.value) : view.value);
+  const shown = draft ?? (props.money ? shownMoney(view.value, props.money) : view.value);
   const why = cellWhy(props);
 
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -143,7 +145,7 @@ export function ReviewCell(props: CellProps) {
       props.inputClassName,
     ),
   };
-  const was = view.was !== undefined ? (view.was === "" ? "blank" : props.money ? shownAmount(view.was) : view.was) : undefined;
+  const was = view.was !== undefined ? (view.was === "" ? "blank" : props.money ? shownMoney(view.was, props.money) : view.was) : undefined;
   const phone = props.phone;
   return (
     <div data-review-cell-box="" data-hot={hot || undefined} className={cn(

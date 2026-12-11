@@ -409,10 +409,14 @@ describe('ReviewTable: defects found in review', () => {
     expect(within(headerRow()).getByText('by you')).toBeInTheDocument();
   });
 
-  it('shows every typed decimal of a rate, and a calculated amount rounded as posting rounds it', async () => {
+  it('shows every typed decimal of a rate, and amounts rounded to paise as posting rounds them', async () => {
     const user = userEvent.setup();
-    render(<ReviewHost bill={serum({ lines: [{ ...BILLS.serum.load.lines[0], quantityPurchased: '1', freeQuantity: '0', discountPercent: '0', cgstPercent: '0', sgstPercent: '0', purchaseRate: '2.675' }] })} />);
+    render(<ReviewHost bill={serum({
+      lines: [{ ...BILLS.serum.load.lines[0], quantityPurchased: '1', freeQuantity: '0', discountPercent: '0', cgstPercent: '0', sgstPercent: '0', purchaseRate: '2.675' }],
+      reported: { ...BILLS.serum.load.reported, items: [{ lineTotal: '2.675' }] },
+    })} />);
     expect(cell('l1-rate')).toHaveValue('2.675');
+    expect(cell('l1-reported-lineTotal')).toHaveValue('2.68');
     await user.click(within(lineRow(1)).getByRole('button', { name: 'Line 1 details' }));
     expect(within(lineRow(1)).getByText('Line total (calc)').parentElement).toHaveTextContent('2.68');
   });

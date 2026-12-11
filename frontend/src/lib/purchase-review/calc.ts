@@ -323,13 +323,13 @@ export function reportedAmountErrors(printed: Printed, lines: readonly LineForm[
 /**
  * Printed amounts are evidence from the document, independent of calculations. A changed quantity or rate
  * MUST produce a mismatch until the printed value is explicitly corrected, also when rows are added or removed,
- * so each printed line amount follows its line, not its position.
+ * so each printed line amount follows its line, not its position. Each MUST post rounded to paise, as the table shows it.
  */
 export function preserveInvoiceTotals<T extends Record<string, unknown>>(payload: T, printed: Printed, lines: readonly LineForm[]): T {
   const copy = (target: Record<string, unknown>, source: Partial<Record<string, string | null>> | undefined, keys: readonly string[]) => {
     for (const key of keys) {
       const value = printedNumber(source?.[key]);
-      if (value !== undefined) target[key] = value;
+      if (value !== undefined) target[key] = money(value);
     }
   };
   const items = Array.isArray(payload.items) ? payload.items.map((item: Record<string, unknown>, index: number) => {

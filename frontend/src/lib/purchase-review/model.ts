@@ -36,8 +36,11 @@ export type CellSpec<F extends string, D> = {
   place: 'row' | 'detail';
   /** DOM id suffixes. The first is the cell's own id; the rest are ids the cell also answers to. */
   ids: readonly string[];
-  /** A money value: shown in the table's amount format outside editing, stored as typed. */
-  money?: true;
+  /**
+   * A money value, stored as a plain number. Outside editing an amount shows rounded to paise, as it posts; a price (rate,
+   * MRP) shows every decimal it holds, since the line's amounts are calculated from all of them.
+   */
+  money?: 'amount' | 'price';
   read: (data: D) => string;
   write: (data: D, value: string) => D;
 };
@@ -81,7 +84,7 @@ const lineField = (field: keyof LineForm & LineCell, label: string, place: 'row'
   write: (data, value) => ({ ...data, line: { ...data.line, [field]: value } }),
 });
 const printedLineField = (field: PrintedLineKey, label: string, place: 'row' | 'detail'): CellSpec<LineCell, LineData> => ({
-  field, label: `Reported ${label}`, place, ids: [`reported-${field}`], money: true,
+  field, label: `Reported ${label}`, place, ids: [`reported-${field}`], money: 'amount',
   read: ({ printed }) => printed[field] ?? '',
   write: (data, value) => ({ ...data, printed: { ...data.printed, [field]: value.trim() === '' ? null : value.trim() } }),
 });
@@ -96,7 +99,7 @@ export const LINE_CELLS: readonly CellSpec<LineCell, LineData>[] = [
   },
   lineField('quantityPurchased', 'Paid Qty', 'row', 'qty'),
   lineField('freeQuantity', 'Free Qty', 'row', 'free-qty'),
-  { ...lineField('purchaseRate', 'Rate', 'row', 'rate'), money: true },
+  { ...lineField('purchaseRate', 'Rate', 'row', 'rate'), money: 'price' },
   {
     field: 'gst', label: 'GST %', place: 'row', ids: ['cgst', 'sgst', 'igst'],
     read: ({ line }) => formatGst(line),
@@ -107,11 +110,11 @@ export const LINE_CELLS: readonly CellSpec<LineCell, LineData>[] = [
   { ...lineField('packUnitType', 'Stock unit', 'detail', 'unit'), read: ({ line }) => stockUnitLabel(line.packUnitType) ?? line.packUnitType },
   lineField('hsnCode', 'HSN', 'detail', 'hsn'),
   lineField('manufacturer', 'Manufacturer (optional)', 'detail', 'manufacturer'),
-  { ...lineField('mrp', 'MRP', 'detail', 'mrp'), money: true },
-  { ...lineField('oldMrp', 'Old MRP', 'detail', 'old-mrp'), money: true },
+  { ...lineField('mrp', 'MRP', 'detail', 'mrp'), money: 'price' },
+  { ...lineField('oldMrp', 'Old MRP', 'detail', 'old-mrp'), money: 'price' },
   lineField('discountPercent', 'Disc %', 'detail', 'discount'),
   lineField('specialDiscountPercent', 'Special %', 'detail', 'special-discount'),
-  { ...lineField('schemeAmount', 'Scheme amount (₹)', 'detail', 'scheme'), money: true },
+  { ...lineField('schemeAmount', 'Scheme amount (₹)', 'detail', 'scheme'), money: 'amount' },
   printedLineField('taxableAmount', 'Taxable', 'detail'),
   printedLineField('gstAmount', 'GST', 'detail'),
 ];
@@ -148,12 +151,12 @@ export const HEADER_CELLS: readonly CellSpec<HeaderCell, HeaderForm>[] = [
 ];
 
 const printedHeaderField = (field: PrintedKey, label: string, place: 'row' | 'detail'): CellSpec<TotalsCell, TotalsData> => ({
-  field, label: `Reported ${label}`, place, ids: [`invoice-reported-${field}`], money: true,
+  field, label: `Reported ${label}`, place, ids: [`invoice-reported-${field}`], money: 'amount',
   read: ({ printed }) => printed[field] ?? '',
   write: (data, value) => ({ ...data, printed: { ...data.printed, [field]: value.trim() === '' ? null : value.trim() } }),
 });
 const adjustmentField = (field: AdjustmentKey, label: string, id: string): CellSpec<TotalsCell, TotalsData> => ({
-  field, label, place: 'detail', ids: [id], money: true,
+  field, label, place: 'detail', ids: [id], money: 'amount',
   read: ({ header }) => header[field],
   write: (data, value) => ({ ...data, header: { ...data.header, [field]: value } }),
 });
