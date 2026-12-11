@@ -47,8 +47,14 @@ describe('InventoryWorkspaceService.reviewEvidence', () => {
     await expect(service.reviewEvidence(actor, 'inv1')).resolves.toBeNull();
   });
 
+  it('lets a user who can read purchase bills but not purchase orders read the evidence', async () => {
+    const draft = sidecar();
+    const { service } = build(['pharmacy:purchase-invoice:read', 'pharmacy:purchase-invoice:review'], [draft]);
+    await expect(service.reviewEvidence(actor, 'inv1')).resolves.toMatchObject({ id: draft.id });
+  });
+
   it('refuses a user without purchase read permission and reads nothing', async () => {
-    const { service, prisma } = build(['inventory:po:create', 'inventory:item:read'], [sidecar()]);
+    const { service, prisma } = build(['inventory:po:create', 'pharmacy:purchase-invoice:create', 'pharmacy:purchase-invoice:review', 'inventory:item:read'], [sidecar()]);
     await expect(service.reviewEvidence(actor, 'inv1')).rejects.toBeInstanceOf(ForbiddenException);
     expect(prisma.pharmacyPurchaseInvoice.findFirst).not.toHaveBeenCalled();
     expect(prisma.inventoryIntakeDraft.findUnique).not.toHaveBeenCalled();

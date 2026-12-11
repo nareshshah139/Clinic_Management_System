@@ -293,12 +293,14 @@ async timeline(actor: WorkflowActor, q: Record<string, any> = {}) {
   }
   /**
    * @cc [owner:nareshshah139,label:product] intake-review-evidence-read
-   * Reading review evidence MUST require purchase read permission, MUST return only this branch's
+   * Reading review evidence MUST require a permission that can read the purchase bill itself
+   * (pharmacy:purchase-invoice:read or inventory:po:read), MUST return only this branch's
    * evidence for that invoice (null when none was saved), with each stamped verifier named, and MUST NOT
    * change the invoice, stock or payables.
    */
   async reviewEvidence(actor:WorkflowActor,invoiceId:string) {
-    await this.require(actor,'inventory:po:read');
+    const permissions=await this.workflow.permissions(actor);
+    if(!['pharmacy:purchase-invoice:read','inventory:po:read'].some(p=>permissions.has(p)))throw new ForbiddenException('Reading review checks requires purchase bill read access');
     if(!await this.prisma.pharmacyPurchaseInvoice.findFirst({where:{id:invoiceId,branchId:actor.branchId},select:{id:true}}))throw new NotFoundException('Invoice does not belong to this branch');
     const draft=await this.prisma.inventoryIntakeDraft.findUnique({where:{branchId_requestKey:{branchId:actor.branchId,requestKey:`review:${invoiceId}`}}});
     return draft&&draft.invoiceId===invoiceId?(await this.withVerifierNames([draft]))[0]:null;
