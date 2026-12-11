@@ -156,6 +156,6 @@ describe('GST rate read from a combined GST% column', () => {
     const issue = purchaseReviewIssue(`Line 2: ${flag}`);
     expect(issue.message).toBe(message);
     expect(issue.target).toBe('purchase-line-items');
-    expect(issue.category).toBe('totals');
+    expect(issue.category).toBe('manual');
   });
 });

@@ -7,9 +7,9 @@ const gstSplitKeys = ['totalCgst', 'totalSgst', 'totalIgst'] as const;
 /**
  * @cc [owner:nareshshah139,label:product;calculation] purchase-unprinted-gst-split
  * A bill that prints a positive GST total and no CGST, SGST or IGST amount (read as 0, null or
- * absent) MUST NOT have those split amounts compared or saved as printed values; the calculated
- * split stands. Any printed non-zero split amount MUST keep all three compared and preserved,
- * and the printed GST total MUST always be compared.
+ * absent) MUST NOT have those split amounts compared with the calculated split, and saving MUST
+ * keep them as 0 so a reopened draft still reads them as unprinted. Any printed non-zero split
+ * amount MUST keep all three compared, and the printed GST total MUST always be compared.
  */
 export function printedHeaderAmounts(printed: Fields | null): Partial<typeof reportedHeaderAmounts> {
   const total = Number(printed?.totalGst);
@@ -54,6 +54,7 @@ export function preserveInvoiceTotals(payload: Fields, original: Fields | null):
     return next;
   }) : payload.items;
   const result = { ...payload, items };
-  copyAmounts(result, original, Object.keys(printedHeaderAmounts(original)));
+  // An unprinted split is kept as its stored 0, so reopening the draft still reads it as unprinted.
+  copyAmounts(result, original, Object.keys(reportedHeaderAmounts));
   return result;
 }

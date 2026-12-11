@@ -10,8 +10,12 @@ describe('printed header amounts of a purchase bill', () => {
     expect(keys).toEqual(['grossAmount', 'taxableAmount', 'totalGst', 'netPayable']);
   });
 
-  it('keeps the calculated split in the saved amounts instead of a printed 0', () => {
-    expect(preserveInvoiceTotals(calculated, combined)).toMatchObject({ totalCgst: 6219.87, totalSgst: 6219.87, totalIgst: 0, totalGst: 12439.74, netPayable: 81549 });
+  it('saves the unprinted split as 0, so a reopened draft still treats it as unprinted', () => {
+    const saved = preserveInvoiceTotals(calculated, combined);
+    expect(saved).toMatchObject({ totalCgst: 0, totalSgst: 0, totalIgst: 0, totalGst: 12439.74, netPayable: 81549 });
+    expect(Object.keys(printedHeaderAmounts(saved))).not.toContain('totalCgst');
+    // A later correction to 18% on a bill first read at 12% is compared with the GST total only.
+    expect(Object.keys(printedHeaderAmounts({ ...saved, totalGst: 18659.61 }))).toEqual(['grossAmount', 'taxableAmount', 'totalGst', 'netPayable']);
   });
 
   it.each([

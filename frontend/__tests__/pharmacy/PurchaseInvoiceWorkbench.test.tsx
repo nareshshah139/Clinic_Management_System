@@ -964,7 +964,30 @@ describe('PurchaseInvoiceWorkbench', () => {
       fireEvent.click(await reviewConfirmation());
       await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalled());
       expect(screen.queryByText(/Printed (?:CGST|SGST|IGST) differs/)).not.toBeInTheDocument();
-      expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ totalCgst: 9, totalSgst: 9, totalIgst: 0, totalGst: 18 }));
+      // The split stays unprinted (0) so a reopened draft does not treat a calculated split as printed.
+      expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ totalCgst: 0, totalSgst: 0, totalIgst: 0, totalGst: 18 }));
+    });
+
+    it.each(['gst_amount_disagrees_with_rate', 'gst_rate_not_standard_slab'])('clears %s once staff correct the row rate and confirm', async (flag) => {
+      renderSavedInvoice({ ...combinedGstBill, unresolvedOcrFlags: 1,
+        items: [{ ...combinedGstBill.items[0], cgstPercent: 6, sgstPercent: 6, ocrFlags: [flag] }] });
+      await editSelectedInvoice();
+      fireEvent.change(screen.getByLabelText('CGST %'), { target: { value: '9' } });
+      fireEvent.change(screen.getByLabelText('SGST %'), { target: { value: '9' } });
+      fireEvent.click(await reviewConfirmation());
+      await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalled());
+      const saved = api.updatePharmacyPurchaseInvoiceDraft.mock.calls[0][1] as any;
+      expect(saved.items[0]).toMatchObject({ cgstPercent: 9, sgstPercent: 9 });
+      expect(saved.items[0].ocrFlags).not.toContain(flag);
+    });
+
+    it('keeps blocking a flagged row whose rate still disagrees with its printed GST amount', async () => {
+      renderSavedInvoice({ ...combinedGstBill, unresolvedOcrFlags: 1,
+        items: [{ ...combinedGstBill.items[0], cgstPercent: 6, sgstPercent: 6, ocrFlags: ['gst_amount_disagrees_with_rate'] }] });
+      await editSelectedInvoice();
+      fireEvent.click(await reviewConfirmation());
+      expect(await screen.findByText(/Line 1 printed GST differs from the calculated amount/)).toBeVisible();
+      expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
     });
 
     it('still blocks a printed CGST and SGST that differ from the calculated amounts', async () => {

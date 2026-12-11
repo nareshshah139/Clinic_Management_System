@@ -210,6 +210,22 @@ describe('GST rates of a scanned purchase bill', () => {
       expect(draft.items.map((item: any) => item.ocrFlags)).toEqual([[], [], []]);
     });
 
+    it('posts a combined rate as IGST when the bill total prints only IGST', () => {
+      const draft = scan(bill(rows({ gstPercent: 18, ...zeros }), { totalCgst: 0, totalSgst: 0, totalIgst: 1440, totalGst: 1440 }));
+      expect(rates(draft)).toEqual([[0, 0, 18], [0, 0, 18], [0, 0, 18]]);
+      expect(draft.ocrFlags).toEqual([]);
+    });
+
+    it('halves a combined rate when the bill total prints CGST and SGST', () => {
+      const draft = scan(bill(rows({ gstPercent: 18, ...zeros })));
+      expect(rates(draft)).toEqual([[9, 9, 0], [9, 9, 0], [9, 9, 0]]);
+    });
+
+    it('keeps printed CGST and SGST row rates on an IGST-only bill total', () => {
+      const draft = scan(bill(rows({ gstPercent: 18, cgstPercent: 9, sgstPercent: 9, igstPercent: 0 }), { totalCgst: 0, totalSgst: 0, totalIgst: 1440 }));
+      expect(rates(draft)).toEqual([[9, 9, 0], [9, 9, 0], [9, 9, 0]]);
+    });
+
     it('keeps the rate but flags a row whose printed GST amount disagrees with it by more than Rs 1', () => {
       const items = [row('Alpha', 4000, { gstPercent: 18, ...zeros, gstAmount: 480 }),
         row('Beta', 2500, { gstPercent: 18, ...zeros, gstAmount: 450.9 })];
@@ -218,6 +234,31 @@ describe('GST rates of a scanned purchase bill', () => {
       expect(draft.items.map((item: any) => item.gstAmount)).toEqual([480, 450.9]);
       expect(draft.items.map((item: any) => item.ocrFlags)).toEqual([[MISMATCH], []]);
       expect(draft.ocrFlags).not.toContain(INFERRED);
+    });
+  });
+
+  describe('header CGST, SGST and IGST on a bill that prints only a GST total', () => {
+    const service = () => new PharmacyPurchaseInvoiceService({} as any) as any;
+    const issues = (raw: Record<string, unknown>) => {
+      const svc = service();
+      return svc.validatePurchaseInvoice(svc.normalizeExtractedPurchaseDraft(raw, [])).reconciliationIssues as string[];
+    };
+    const combined = rows({ gstPercent: 18, cgstPercent: 0, sgstPercent: 0, igstPercent: 0 });
+
+    it('does not compare unprinted CGST, SGST and IGST with the GST total', () => {
+      const found = issues(bill(combined, { totalCgst: 0, totalSgst: 0, totalIgst: 0, totalGst: 1440, billType: 'CASH' }));
+      expect(found.filter(issue => /Header GST mismatch/.test(issue))).toEqual([]);
+      expect(found.filter(issue => /GST/.test(issue))).toEqual([]);
+    });
+
+    it('still checks the GST total against the rows', () => {
+      const found = issues(bill(combined, { totalCgst: 0, totalSgst: 0, totalIgst: 0, totalGst: 1500, netPayable: 9500, billType: 'CASH' }));
+      expect(found).toEqual(expect.arrayContaining([expect.stringMatching(/Line GST sum 1440 does not match header GST 1500/)]));
+    });
+
+    it('still compares printed CGST and SGST with the GST total', () => {
+      const found = issues(bill(combined, { totalCgst: 600, totalSgst: 600, totalIgst: 0, totalGst: 1440, billType: 'CASH' }));
+      expect(found).toEqual(expect.arrayContaining([expect.stringMatching(/Header GST mismatch: CGST\+SGST\+IGST is 1200/)]));
     });
   });
 });

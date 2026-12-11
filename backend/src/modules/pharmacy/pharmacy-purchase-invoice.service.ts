@@ -2646,8 +2646,11 @@ export class PharmacyPurchaseInvoiceService {
     const itemsRaw = Array.isArray(raw?.items) ? raw.items : [];
     const billGst = this.billGstRates(raw, itemsRaw);
     if (billGst) flags.push('gst_rate_inferred_from_bill_total');
+    const igstOnlyFooter =
+      (this.optionalMoney(raw?.totalIgst) ?? 0) > 0 &&
+      (this.optionalMoney(raw?.totalCgst) ?? 0) + (this.optionalMoney(raw?.totalSgst) ?? 0) === 0;
     const items = itemsRaw.map((item, index) =>
-      this.normalizeExtractedPurchaseLine(item, index + 1, billGst),
+      this.normalizeExtractedPurchaseLine(item, index + 1, billGst, igstOnlyFooter),
     );
     if (items.length === 0) flags.push('missing_items');
 
@@ -2754,12 +2757,13 @@ export class PharmacyPurchaseInvoiceService {
   /**
    * @cc [owner:nareshshah139,label:product;calculation] purchase-ocr-combined-row-gst-rate
    * A row's printed combined GST% MUST become equal CGST and SGST halves when the row prints no
-   * split rate; a split read as all zeros MUST count as unprinted beside a positive combined rate.
+   * split rate, or IGST when the bill total prints only IGST; a split read as all zeros MUST
+   * count as unprinted beside a positive combined rate.
    * Printed non-zero CGST, SGST or IGST rates MUST win. A combined rate outside the standard slabs
    * MUST leave the row at 0% with the `gst_rate_not_standard_slab` line flag. A row-read rate is
    * read, not inferred, so it MUST NOT add `gst_rate_inferred_from_bill_total`.
    */
-  private rowGstRates(raw: Record<string, any>): GstRates & { combinedRate?: number; flag?: string } {
+  private rowGstRates(raw: Record<string, any>, igstOnlyFooter = false): GstRates & { combinedRate?: number; flag?: string } {
     const combined = this.optionalMoney(raw?.gstPercent ?? raw?.taxPercent) ?? 0;
     const split = [raw?.cgstPercent, raw?.sgstPercent, raw?.igstPercent].map((value) => this.optionalMoney(value));
     // Models often return 0/0/0 for split columns a combined-GST% bill does not print.
@@ -2771,6 +2775,7 @@ export class PharmacyPurchaseInvoiceService {
     if (!(STANDARD_GST_SLABS as readonly number[]).includes(combined)) {
       return { cgstPercent: 0, sgstPercent: 0, igstPercent: 0, flag: 'gst_rate_not_standard_slab' };
     }
+    if (igstOnlyFooter) return { cgstPercent: 0, sgstPercent: 0, igstPercent: combined, combinedRate: combined };
     const half = this.money(combined / 2);
     return { cgstPercent: half, sgstPercent: half, igstPercent: 0, combinedRate: combined };
   }
@@ -2800,6 +2805,7 @@ export class PharmacyPurchaseInvoiceService {
     raw: Record<string, any>,
     serialNumber: number,
     billGst?: GstRates,
+    igstOnlyFooter = false,
   ): CreatePharmacyPurchaseInvoiceItemDto {
     const flags = this.stringArray(raw?.ocrFlags);
     const expiry = this.normalizeExpiry(raw);
@@ -2822,7 +2828,7 @@ export class PharmacyPurchaseInvoiceService {
     const freeQuantity = this.optionalQuantity(raw?.freeQuantity ?? raw?.freeQty) ?? 0;
     const taxableAmount =
       this.optionalMoney(raw?.taxableAmount ?? raw?.taxableValue) ?? 0;
-    const rowGst = this.rowGstRates(raw);
+    const rowGst = this.rowGstRates(raw, igstOnlyFooter);
     if (rowGst.flag) flags.push(rowGst.flag);
     const { cgstPercent, sgstPercent, igstPercent } = billGst ?? rowGst;
     const printedGstAmount = this.optionalMoney(raw?.gstAmount ?? raw?.taxAmount);
@@ -3102,7 +3108,10 @@ export class PharmacyPurchaseInvoiceService {
       this.money(dto.totalCgst) +
       this.money(dto.totalSgst) +
       this.money(dto.totalIgst);
-    if (!this.withinTolerance(expectedTotalGst, dto.totalGst)) {
+    // A bill that prints only a combined GST total stores CGST, SGST and IGST as 0. Those are
+    // unprinted, not a printed 0; the GST total is still checked against the rows below.
+    const splitUnprinted = expectedTotalGst === 0 && this.money(dto.totalGst) > 0;
+    if (!splitUnprinted && !this.withinTolerance(expectedTotalGst, dto.totalGst)) {
       issues.push(
         `Header GST mismatch: CGST+SGST+IGST is ${this.money(expectedTotalGst)}, supplied total GST is ${this.money(dto.totalGst)}`,
       );
