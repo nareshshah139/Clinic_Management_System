@@ -134,6 +134,7 @@ function lineSpan(indexes: readonly number[]) {
 
 const identity = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
 const round2 = (value: number) => Math.round(value * 100) / 100;
+const withinRupee = (a: number, b: number) => Math.abs(Math.round(a * 100) - Math.round(b * 100)) <= 100;
 const finite = (value: unknown) => {
   if (value === null || value === undefined || value === '') return undefined;
   const parsed = Number(value);
@@ -258,8 +259,9 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
 /**
  * @cc [owner:nareshshah139,label:product] purchase-combined-gst-rate-fix
  * When every line reads 0% GST, the reported header splits read 0 or nothing and the printed total GST is above 0, a GST
- * rate fix MUST be offered only when exactly one standard slab times the taxable total matches that total within Rs 1 and
- * no quantity, rate or net payable second read is open. It MUST offer CGST+SGST halves and IGST as separate unpicked
+ * rate fix MUST be offered only when exactly one standard slab times the taxable total matches that total within Rs 1
+ * (compared in whole paise, so exactly Rs 1.00 matches) and no quantity, rate or net payable second read is open. It
+ * MUST offer CGST+SGST halves and IGST as separate unpicked
  * choices for every line, each only when its GST rounded per line and per component, as confirmation adds it, is within
  * Rs 1 of the printed total. While the rate is open, no line total or rounding fix worked out from 0% GST MUST be
  * offered. It MUST leave non-zero reported amounts as read, and MUST mark only exact-zero reported line GST and header
@@ -421,7 +423,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const reportedItems: readonly Record<string, unknown>[] = Array.isArray(input.printedAmounts?.items) ? input.printedAmounts.items : [];
   const printedGst = finite(input.printedAmounts?.totalGst);
   const taxable = input.totals.taxableAmount;
-  const slabs = GST_SLABS.filter(slab => Math.abs(round2(taxable * slab / 100) - (printedGst ?? 0)) <= 1);
+  const slabs = GST_SLABS.filter(slab => withinRupee(taxable * slab / 100, printedGst ?? 0));
   const ids = lines.map(({ line }) => line.localId);
   let gstRateOpen = false;
   if (amountsSettled && ids.length && printedGst !== undefined && printedGst > 0 && slabs.length === 1
@@ -442,7 +444,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     const choices = [
       { source: 'same state' as const, text: `CGST ${slab / 2}% + SGST ${slab / 2}%`, patch: rates(slab / 2, 0), gst: lineRoundedGst(slab / 2, 0) },
       { source: 'other state' as const, text: `IGST ${slab}%`, patch: rates(0, slab), gst: lineRoundedGst(0, slab) },
-    ].filter(choice => Math.abs(choice.gst - printedGst) <= 1).map(({ gst: _gst, ...choice }) => choice);
+    ].filter(choice => withinRupee(choice.gst, printedGst)).map(({ gst: _gst, ...choice }) => choice);
     gstRateOpen = true;
     if (choices.length) perLine[0].push({
       id: 'lines:gst-rate', where: lineSpan(ids.map((_, index) => index)), what: 'GST rate', preselect: null, target: `${ids[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
