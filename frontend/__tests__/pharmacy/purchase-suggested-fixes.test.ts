@@ -841,6 +841,15 @@ describe('suggested fixes: a bill that prints one combined GST rate', () => {
 });
 
 describe('suggested fixes: a line total read from the product value column', () => {
+  it.each([
+    ['exactly Rs 1.00', '1', 0],
+    ['Rs 1.01', '1.01', 1],
+  ])('compares a printed line total with the calculated one in whole paise: %s away', (_label, schemeAmount, count) => {
+    const entry = line({ quantityPurchased: '1', purchaseRate: '16.1', schemeAmount, cgstPercent: '0', sgstPercent: '0', igstPercent: '0' });
+    const fixes = suggestedFixes(input({ lines: [{ line: entry, flags: [] }], printedAmounts: { items: [{ lineTotal: 16.1 }] } }));
+    expect(fixes.filter(fix => fix.what === 'Line total')).toHaveLength(count);
+  });
+
   const discounted = (overrides: Partial<LineForm> = {}) =>
     line({ quantityPurchased: '4', purchaseRate: '250', discountPercent: '10', cgstPercent: '6', sgstPercent: '6', ...overrides });
   const productValue = (entry: LineForm, lineTotal: number) => suggestedFixes(input({

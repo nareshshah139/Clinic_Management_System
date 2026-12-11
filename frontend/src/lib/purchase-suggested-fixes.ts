@@ -267,7 +267,7 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
 /**
  * @cc [owner:nareshshah139,label:product] purchase-product-value-line-total-fix
  * A reported line total within Rs 0.01 of quantity × rate, on a line whose discount or GST makes taxable + GST differ from
- * it by more than Rs 1, MUST get one unpicked fix whose calculated choice marks that line total not printed. The bill value
+ * it by more than Rs 1 (both compared in whole paise), MUST get one unpicked fix whose calculated choice marks that line total not printed. The bill value
  * MUST stay the first choice. No such fix MUST be offered while that line's quantity or rate has an open second read,
  * or while the bill-wide GST rate is open (lines read 0% against a printed GST total one slab explains).
  */
@@ -455,7 +455,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     const reportedTotal = finite(reportedItems[index]?.lineTotal);
     if (gstRateOpen || reportedTotal === undefined || [...secondReads(flags).keys()].some(field => AMOUNT_READS.has(field))) return;
     const { gross, taxable: lineTaxable, gst, total } = calculatedLine(line);
-    if (Math.abs(reportedTotal - gross) > 0.01 || (gross === lineTaxable && !gst) || Math.abs(total - reportedTotal) <= 1) return;
+    if (Math.abs(Math.round(reportedTotal * 100) - Math.round(gross * 100)) > 1 || (gross === lineTaxable && !gst) || withinRupee(total, reportedTotal)) return;
     if (!claim(`${line.localId}:lineTotal`)) return;
     perLine[index].push({
       id: `${line.localId}:lineTotal`, where: `Line ${index + 1}`, what: 'Line total', target: `${line.localId}-reported-lineTotal`,
