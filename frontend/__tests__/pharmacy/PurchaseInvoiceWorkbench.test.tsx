@@ -3609,6 +3609,23 @@ describe('PurchaseInvoiceWorkbench', () => {
         noWrites();
       });
 
+      it('after the faulty row is removed, shows its saved line issue as out of date instead of blaming the row that moved up', async () => {
+        const second = { ...draftInvoice.items[0], id: 'item-2', productName: 'Pan 40 Tablet', batchNumber: 'PN402' };
+        renderSavedInvoice({ ...staleTotals(), items: [{ ...draftInvoice.items[0], lineTotal: 150 }, second] });
+        await editSelectedInvoice();
+        await settled();
+        showAllProducts();
+        fireEvent.click(screen.getByRole('button', { name: 'Remove line 1' }));
+        await settled();
+        const actions = screen.getByRole('region', { name: 'Invoice actions' });
+        const page = document.body.textContent || '';
+        expect(page).not.toMatch(/Line 1: line total mismatch/);
+        expect(screen.queryByRole('button', { name: /^Correct line \d+ product amounts$/ })).not.toBeInTheDocument();
+        expect(page).toMatch(/Saved line checks are out of date because a row was removed\. Save the bill to check it again\./);
+        expect(actions).toBeInTheDocument();
+        noWrites();
+      });
+
       it('leaves the saved issues unchanged and shows no green evidence for a hidden issue', async () => {
         const invoice = staleTotals();
         renderSavedInvoice(invoice); await editSelectedInvoice();
@@ -3993,7 +4010,8 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(screen.getByLabelText('HSN')).toHaveFocus();
     expect(screen.getByLabelText('Rate')).not.toHaveFocus();
     expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('Check 1 of 1');
-    expect(document.getElementById('purchase-review-checklist')).toHaveTextContent('Check purchase rate');
+    expect(document.getElementById('purchase-review-checklist')).not.toHaveTextContent('Check purchase rate');
+    expect(document.getElementById('purchase-review-checklist')).toHaveTextContent('Saved line checks are out of date because a row was removed. Save the bill to check it again.');
   });
 
   it('provides current-row validation navigation without an OCR flag', async () => {
