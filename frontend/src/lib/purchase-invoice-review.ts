@@ -122,6 +122,21 @@ export function plainIssueText(body: string) {
   return `${sentence(fieldWords(body))}.`;
 }
 
+const POSITIVE_GST_SLABS = [5, 12, 18, 28, 40];
+const RATE_REQUIRED_CHECK = /:gst-rate-(?:not-slab|missing)$/;
+
+/**
+ * @cc [owner:nareshshah139,label:product;validation] purchase-line-gst-rate-settled
+ * A line flagged for a non-standard or missing GST rate MUST NOT be confirmable by the general
+ * invoice confirmation alone. It is settled only when CGST+SGST+IGST is a positive standard slab,
+ * or when staff explicitly confirmed the line as 0% GST; editing a rate MUST undo that confirmation.
+ */
+export function purchaseRateCheckUnsettled(issue: { key: string }, values: Record<string, unknown>) {
+  if (!RATE_REQUIRED_CHECK.test(issue.key)) return false;
+  const rate = Math.round(['cgstPercent', 'sgstPercent', 'igstPercent'].reduce((sum, key) => sum + (Number(values[key]) || 0), 0) * 100) / 100;
+  return !(POSITIVE_GST_SLABS.includes(rate) || (rate === 0 && values.gstZeroConfirmed === 'yes'));
+}
+
 /**
  * @cc [owner:nareshshah139,label:product] purchase-blocker-explanation
  * Known review issues MUST retain their specific cause and correction path. Supplier GSTIN
@@ -158,6 +173,21 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
     return { ...base, category: 'manual', key: `${index ?? 'header'}:gst-rate-inferred`, label: 'GST rates', target: 'purchase-line-items',
       message: `${prefix}The GST rate was taken from the bill total, not read from each product.`,
       help: 'Compare every product\'s GST rate with the original bill. If the bill mixes rates, correct each product. Then confirm the invoice.' };
+  }
+  if (/gst_rate_missing/i.test(body)) {
+    return { ...base, category: 'manual', key: `${index ?? 'header'}:gst-rate-missing`, label: 'GST rate', target: 'purchase-line-items',
+      message: `${prefix}This product shows a GST amount but no GST rate was read.`,
+      help: 'Enter the product\'s GST % from the original bill. If the product really is 0% GST, tick "This product is 0% GST" on the line. Then confirm the invoice.' };
+  }
+  if (/gst_rate_not_standard_slab/i.test(body)) {
+    return { ...base, category: 'manual', key: `${index ?? 'header'}:gst-rate-not-slab`, label: 'GST rate', target: 'purchase-line-items',
+      message: `${prefix}The GST rate read from this product is not a standard GST rate, so it was left at 0%.`,
+      help: 'Compare the product\'s GST % with the original bill and enter the correct rate. If the product really is 0% GST, tick "This product is 0% GST" on the line. Then confirm the invoice.' };
+  }
+  if (/gst_amount_disagrees_with_rate/i.test(body)) {
+    return { ...base, category: 'manual', key: `${index ?? 'header'}:gst-amount-vs-rate`, label: 'GST amount', target: 'purchase-line-items',
+      message: `${prefix}The GST amount printed for this product does not match its GST rate.`,
+      help: 'Compare the product\'s taxable amount, GST % and GST amount with the original bill. Correct whichever was misread, then confirm the invoice.' };
   }
   if (/\bexpired batch(?:es)?\b/i.test(body)) {
     return { ...base, key: `${index ?? 'header'}:expiryMonth:expired`, field: 'expiryMonth', label: 'expiry', target: 'expiry-month',

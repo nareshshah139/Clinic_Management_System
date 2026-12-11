@@ -2690,8 +2690,11 @@ export class PharmacyPurchaseInvoiceService {
     const itemsRaw = Array.isArray(raw?.items) ? raw.items : [];
     const billGst = this.billGstRates(raw, itemsRaw);
     if (billGst) flags.push('gst_rate_inferred_from_bill_total');
+    const igstOnlyFooter =
+      (this.optionalMoney(raw?.totalIgst) ?? 0) > 0 &&
+      (this.optionalMoney(raw?.totalCgst) ?? 0) + (this.optionalMoney(raw?.totalSgst) ?? 0) === 0;
     const items = itemsRaw.map((item, index) =>
-      this.normalizeExtractedPurchaseLine(item, index + 1, billGst),
+      this.normalizeExtractedPurchaseLine(item, index + 1, billGst, igstOnlyFooter),
     );
     if (items.length === 0) flags.push('missing_items');
 
@@ -2789,24 +2792,31 @@ export class PharmacyPurchaseInvoiceService {
     };
   }
 
-  private rowGstRates(raw: Record<string, any>): GstRates {
-    const gstPercent = this.optionalMoney(raw?.gstPercent ?? raw?.taxPercent);
-    const explicitCgst = this.optionalMoney(raw?.cgstPercent);
-    const explicitSgst = this.optionalMoney(raw?.sgstPercent);
-    const explicitIgst = this.optionalMoney(raw?.igstPercent);
-    return {
-      cgstPercent:
-        explicitCgst ??
-        (explicitIgst === undefined && explicitSgst === undefined && gstPercent
-          ? this.money(gstPercent / 2)
-          : 0),
-      sgstPercent:
-        explicitSgst ??
-        (explicitIgst === undefined && explicitCgst === undefined && gstPercent
-          ? this.money(gstPercent / 2)
-          : 0),
-      igstPercent: explicitIgst ?? 0,
-    };
+  /**
+   * @cc [owner:nareshshah139,label:product;calculation] purchase-ocr-combined-row-gst-rate
+   * A row's printed combined GST% MUST become equal CGST and SGST halves when the row prints no
+   * split rate, or IGST when the bill total prints only IGST; a split read as all zeros MUST
+   * count as unprinted beside a positive combined rate.
+   * Printed non-zero CGST, SGST or IGST rates MUST win. A combined rate outside the standard slabs
+   * MUST leave the row at 0% with the `gst_rate_not_standard_slab` line flag. A row-read rate is
+   * read, not inferred, so it MUST NOT add `gst_rate_inferred_from_bill_total`. A row that prints
+   * a positive GST amount but ends with no rate MUST get the blocking `gst_rate_missing` flag.
+   */
+  private rowGstRates(raw: Record<string, any>, igstOnlyFooter = false): GstRates & { combinedRate?: number; flag?: string } {
+    const combined = this.optionalMoney(raw?.gstPercent ?? raw?.taxPercent) ?? 0;
+    const split = [raw?.cgstPercent, raw?.sgstPercent, raw?.igstPercent].map((value) => this.optionalMoney(value));
+    // Models often return 0/0/0 for split columns a combined-GST% bill does not print.
+    const splitPrinted = combined > 0 ? split.some((rate) => !!rate) : split.some((rate) => rate !== undefined);
+    if (splitPrinted || combined <= 0) {
+      const [cgstPercent = 0, sgstPercent = 0, igstPercent = 0] = split;
+      return { cgstPercent, sgstPercent, igstPercent };
+    }
+    if (!(STANDARD_GST_SLABS as readonly number[]).includes(combined)) {
+      return { cgstPercent: 0, sgstPercent: 0, igstPercent: 0, flag: 'gst_rate_not_standard_slab' };
+    }
+    if (igstOnlyFooter) return { cgstPercent: 0, sgstPercent: 0, igstPercent: combined, combinedRate: combined };
+    const half = this.money(combined / 2);
+    return { cgstPercent: half, sgstPercent: half, igstPercent: 0, combinedRate: combined };
   }
 
   private billGstRates(
@@ -2834,6 +2844,7 @@ export class PharmacyPurchaseInvoiceService {
     raw: Record<string, any>,
     serialNumber: number,
     billGst?: GstRates,
+    igstOnlyFooter = false,
   ): CreatePharmacyPurchaseInvoiceItemDto {
     const flags = this.stringArray(raw?.ocrFlags);
     const expiry = this.normalizeExpiry(raw);
@@ -2856,9 +2867,25 @@ export class PharmacyPurchaseInvoiceService {
     const freeQuantity = this.optionalQuantity(raw?.freeQuantity ?? raw?.freeQty) ?? 0;
     const taxableAmount =
       this.optionalMoney(raw?.taxableAmount ?? raw?.taxableValue) ?? 0;
-    const { cgstPercent, sgstPercent, igstPercent } = billGst ?? this.rowGstRates(raw);
+    const rowGst = this.rowGstRates(raw, igstOnlyFooter);
+    if (rowGst.flag) flags.push(rowGst.flag);
+    const { cgstPercent, sgstPercent, igstPercent } = billGst ?? rowGst;
+    const printedGstAmount = this.optionalMoney(raw?.gstAmount ?? raw?.taxAmount);
+    if (
+      !billGst &&
+      rowGst.combinedRate &&
+      printedGstAmount !== undefined &&
+      !this.withinTolerance((taxableAmount * rowGst.combinedRate) / 100, printedGstAmount)
+    ) {
+      flags.push('gst_amount_disagrees_with_rate');
+    }
+    // A printed GST amount with no established rate must not post at 0%, even when the amount
+    // is within the Rs 1 line tolerance of 0% (a small row on a bill whose footer is unsplit).
+    if (!rowGst.flag && cgstPercent + sgstPercent + igstPercent === 0 && (printedGstAmount ?? 0) > 0) {
+      flags.push('gst_rate_missing');
+    }
     const gstAmount =
-      this.optionalMoney(raw?.gstAmount ?? raw?.taxAmount) ??
+      printedGstAmount ??
       this.money((taxableAmount * (cgstPercent + sgstPercent + igstPercent)) / 100);
     const lineTotal =
       this.optionalMoney(raw?.lineTotal ?? raw?.totalAmount ?? raw?.amount) ??
@@ -3125,7 +3152,10 @@ export class PharmacyPurchaseInvoiceService {
       this.money(dto.totalCgst) +
       this.money(dto.totalSgst) +
       this.money(dto.totalIgst);
-    if (!this.withinTolerance(expectedTotalGst, dto.totalGst)) {
+    // A bill that prints only a combined GST total stores CGST, SGST and IGST as 0. Those are
+    // unprinted, not a printed 0; the GST total is still checked against the rows below.
+    const splitUnprinted = expectedTotalGst === 0 && this.money(dto.totalGst) > 0;
+    if (!splitUnprinted && !this.withinTolerance(expectedTotalGst, dto.totalGst)) {
       issues.push(
         `Header GST mismatch: CGST+SGST+IGST is ${this.money(expectedTotalGst)}, supplied total GST is ${this.money(dto.totalGst)}`,
       );
