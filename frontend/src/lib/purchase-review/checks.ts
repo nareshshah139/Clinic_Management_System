@@ -1,28 +1,29 @@
 import { resolvedServerIssues } from '../purchase-current-issues';
 import { gstinFormatOk, gstinOf, gstinValid } from '../gstin';
-import { purchaseReviewIssue, type PurchaseReviewIssue } from '../purchase-invoice-review';
+import { purchaseRateCheckUnsettled, purchaseRateRequired, purchaseReviewIssue, type PurchaseReviewIssue } from '../purchase-invoice-review';
 import type { HeaderForm, LineForm } from '../purchase-invoice-types';
 import { learnedFormKey, readLearnedCorrections, type LearnedCorrection } from '../purchase-learning';
 import type { SavedSupplier, SuggestedFix } from '../purchase-suggested-fixes';
 import { stockUnitFor } from '../stock-unit';
 import {
-  amountDiffMessage, amountDiffs, buildDraftPayload, calculateTotals, draftIssues, draftWarnings, lineAmountDiffs, missingStockFields,
+  amountDiffMessage, amountDiffs, buildDraftPayload, calculateTotals, comparedPrinted, draftIssues, draftWarnings, lineAmountDiffs, missingStockFields,
   paise, preserveInvoiceTotals, printedNumber, purchaseExpiryInvalid, reportedAmountErrors, reportedHeaderAmounts, reportedLineAmounts,
   type AmountDiff, type DraftIssue, type ReportedAmountKey,
 } from './calc';
 import {
-  EMPTY_PRINTED_LINE, HEADER_CELLS, LINE_CELLS, cellForField, readCell, reviewReducer, rowVerified,
+  EMPTY_PRINTED_LINE, HEADER_CELLS, LINE_CELLS, cellForField, cellForTarget, readCell, reviewReducer, rowVerified,
   type CellRef, type LocalId, type Printed, type PrintedLineKey, type ReviewState, type RowEvidence, type RowId,
 } from './model';
 
 /**
  * @cc [owner:nareshshah139,label:validation] checked-field-eligibility
  * Missing flagged fields, malformed GSTIN, incomplete credit terms, invalid expiry and invalid
- * stock quantities or prices MUST remain unconfirmable even after a correction event.
+ * stock quantities or prices MUST remain unconfirmable even after a correction event, as MUST a
+ * line GST-rate check until the rate is a positive standard slab or explicitly confirmed as 0%.
  */
 export function purchaseCheckInvalid(issue: PurchaseReviewIssue, values: Record<string, string>) {
   const value = issue.field ? values[issue.field]?.trim() : undefined;
-  return !!issue.requiresUpload || (!!issue.field && issue.field !== 'manufacturer' && !value)
+  return !!issue.requiresUpload || purchaseRateCheckUnsettled(issue, values) || (!!issue.field && issue.field !== 'manufacturer' && !value)
     || (issue.field === 'expiryMonth' && purchaseExpiryInvalid(values.expiryMonth, values.expiryYear))
     || (issue.field === 'packUnitType' && !stockUnitFor(value))
     || (issue.field === 'distributorGstin' && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(value || ''))
@@ -65,6 +66,12 @@ const position = (state: ReviewState, row: LocalId) => state.lines.findIndex(lin
 function flagValues(state: ReviewState, row: RowId): Record<string, string> {
   if (row === 'header') return { ...state.header, netPayable: state.printed.header.netPayable ?? '' } as Record<string, string>;
   return { ...(state.lines.find(line => line.localId === row) as Record<string, string> | undefined) };
+}
+
+/** The cell an issue names: its field's cell, or the cell of its row that its target id points at. */
+function issueCell(row: RowId, issue: PurchaseReviewIssue): CellRef | null {
+  if (issue.field) return cellForField(row, issue.field);
+  return issue.rowTarget && issue.target && row !== 'header' ? cellForTarget(row, issue.target) : null;
 }
 
 const savedPayload = (state: ReviewState) => preserveInvoiceTotals(buildDraftPayload(state.header, state.lines), state.printed, state.lines);
@@ -158,7 +165,7 @@ function computeOpenChecks(state: ReviewState, row: RowId, ctx: ReviewContext): 
   for (const flag of flags) {
     const issue = purchaseReviewIssue(flag, row === 'header' ? undefined : index);
     if (issue.field) flagged.add(issue.field);
-    if (flagKind(flag, values, row === 'header' ? undefined : index) === 'blocking') add({ kind: 'flag', cell: cellOf(issue.field), message: issue.message, issue });
+    if (flagKind(flag, values, row === 'header' ? undefined : index) === 'blocking') add({ kind: 'flag', cell: issueCell(row, issue), message: issue.message, issue });
   }
   for (const issue of billMissingStock(state)) {
     if (issueOn(issue, row, index) && !flagged.has(issue.field ?? '')) add({ kind: 'invalid', cell: cellOf(issue.field), message: issue.message });
@@ -188,7 +195,7 @@ function computeOpenChecks(state: ReviewState, row: RowId, ctx: ReviewContext): 
   for (const issue of currentServerIssues(state, ctx)) {
     const onRow = row === 'header' ? issue.lineIndex === undefined : issue.lineIndex === index;
     if (!onRow || (issue.field && !purchaseCheckInvalid(issue, values))) continue;
-    add({ kind: 'server', cell: cellOf(issue.field), message: issue.message, issue });
+    add({ kind: 'server', cell: issueCell(row, issue), message: issue.message, issue });
   }
   return checks;
 }
@@ -210,6 +217,18 @@ export function rowStatus(state: ReviewState, row: RowId, ctx: ReviewContext = N
   if (openChecks(state, row, ctx).length) return 'open';
   if (rowVerified(state, row)) return 'verified';
   return requiresVerification(state, ctx.policy) ? 'open' : 'entered';
+}
+
+/**
+ * @cc [owner:nareshshah139,label:product] review-zero-gst-offer
+ * A line MUST offer the explicit 0% GST confirmation only while a missing or non-standard GST rate flag was read on it
+ * and its rates read 0, or while the confirmation is given, so it can be taken back. The header never offers it.
+ */
+export function zeroGstOffered(state: ReviewState, row: RowId) {
+  const index = row === 'header' ? -1 : position(state, row);
+  const line = state.lines[index];
+  if (!line || !(state.flags.lines[row] ?? []).some(flag => purchaseRateRequired(purchaseReviewIssue(flag, index)))) return false;
+  return line.gstZeroConfirmed === 'yes' || [line.cgstPercent, line.sgstPercent, line.igstPercent].every(rate => Number(rate || 0) === 0);
 }
 
 export const canVerify = (state: ReviewState, row: RowId, ctx: ReviewContext = NO_CONTEXT) => !!state.evidence[row] && !openChecks(state, row, ctx).length;
@@ -316,7 +335,7 @@ export function cellView(state: ReviewState, ref: CellRef, ctx: ReviewContext = 
   const flagged = row && !rowVerified(state, row)
     ? (row === 'header' ? state.flags.header : state.flags.lines[row] ?? [])
       .map(flag => purchaseReviewIssue(flag, row === 'header' ? undefined : position(state, row)))
-      .filter(issue => issue.field && sameCell(cellForField(row, issue.field), ref))
+      .filter(issue => sameCell(issueCell(row, issue), ref))
     : [];
   const why = checks[0]?.message ?? flagged[0]?.message;
   return { value, was, hot: !!(checks.length || flagged.length || fixes.length), why, fixes, learned };
@@ -352,13 +371,15 @@ const TOTALS_ROW: readonly ReportedAmountKey[] = ['grossAmount', 'taxableAmount'
  * as agreeing. That MUST hold from the first open of a fresh scan, where a calculated total the scan filled in and named
  * as not printed MUST NOT count as printed, and still after the bill is saved and reopened, where a calculated total the
  * save stored where the bill printed none MUST NOT count as printed. A GST total the scan read from printed CGST, SGST or
- * IGST counts as printed. Amounts MUST be compared in whole paise. Each differing line MUST be
- * listed with both amounts. Totals MUST be computed and MUST NOT be verified by a click.
+ * IGST counts as printed; a CGST, SGST and IGST all read as 0 beside a positive GST total MUST NOT. Amounts MUST be
+ * compared in whole paise. Each differing line MUST be listed with both amounts. Totals MUST be computed and MUST NOT be
+ * verified by a click.
  */
 export function totalsView(state: ReviewState): TotalsView {
   const totals = calculateTotals(state.header, state.lines);
+  const compared = comparedPrinted(state.printed.header);
   const comparisons = (Object.keys(reportedHeaderAmounts) as ReportedAmountKey[]).map((key): TotalsComparison => {
-    const printed = printedNumber(state.printed.header[key]) ?? null;
+    const printed = printedNumber(compared[key]) ?? null;
     const difference = printed === null ? null : (paise(totals[key]) - paise(printed)) / 100;
     const comparison = difference === null ? 'unknown' : difference === 0 ? 'match' : Math.abs(difference) <= 1 ? 'within' : 'differs';
     return { key, place: TOTALS_ROW.includes(key) ? 'row' : 'detail', calculated: totals[key], printed, difference, state: comparison };

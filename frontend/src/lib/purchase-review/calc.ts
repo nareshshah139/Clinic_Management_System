@@ -361,10 +361,26 @@ export function lineAmountDiffs(lines: readonly LineForm[], printed: Printed): E
   });
 }
 
+const GST_SPLIT = ['totalCgst', 'totalSgst', 'totalIgst'] as const;
+
+/**
+ * @cc [owner:nareshshah139,label:product;calculation] purchase-unprinted-gst-split
+ * A bill that prints a positive GST total and no CGST, SGST or IGST amount (read as 0, blank or not printed) MUST NOT
+ * have those split amounts compared with the calculated split; saving MUST keep them as stored, so a reopened bill still
+ * reads them as unprinted. Any printed non-zero split amount MUST keep all three compared, and the printed GST total
+ * MUST always be compared.
+ */
+export function comparedPrinted(header: Printed['header']): Printed['header'] {
+  const total = printedNumber(header.totalGst);
+  const unprinted = total !== undefined && total > 0 && GST_SPLIT.every(key => header[key] === null || header[key]!.trim() === '' || Number(header[key]) === 0);
+  return unprinted ? { ...header, totalCgst: null, totalSgst: null, totalIgst: null } : header;
+}
+
 export function amountDiffs(header: HeaderForm, lines: readonly LineForm[], printed: Printed): AmountDiff[] {
   const totals = calculateTotals(header, lines);
+  const compared = comparedPrinted(printed.header);
   const headerDiffs = (Object.keys(reportedHeaderAmounts) as ReportedAmountKey[]).flatMap(key => {
-    const value = printedNumber(printed.header[key]);
+    const value = printedNumber(compared[key]);
     return differs(value, totals[key]) ? [{ scope: 'header' as const, key, printed: value!, calculated: totals[key] }] : [];
   });
   return [...headerDiffs, ...lineAmountDiffs(lines, printed)];

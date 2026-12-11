@@ -5,6 +5,16 @@ import { focusPurchaseField, plainIssueText, purchaseInvoiceStatusLabel, purchas
 const confidence = 'AUTO: Line 1: OCR confidence must be at least 98% for automatic stock intake; review this line manually.';
 
 describe('invoice check routing', () => {
+  it.each([
+    ['gst_rate_not_standard_slab', 'Line 2: The GST rate read from this product is not a standard GST rate, so it was left at 0%.'],
+    ['gst_amount_disagrees_with_rate', 'Line 2: The GST amount printed for this product does not match its GST rate.'],
+    ['gst_rate_missing', 'Line 2: This product shows a GST amount but no GST rate was read.'],
+  ])('explains %s in plain words and points to the row\'s GST cell', (flag, message) => {
+    const issue = purchaseReviewIssue(`Line 2: ${flag}`);
+    expect(issue).toMatchObject({ message, target: 'cgst', rowTarget: true, category: 'manual', lineIndex: 1 });
+    expect(purchaseRecoveryTarget(issue, ['line-a', 'line-b'])).toBe('line-b-cgst');
+  });
+
   it('routes an expired batch to expiry while retaining the restriction on review and stock', () => {
     const message = 'Line 1: expired batches can be saved for correction but cannot be reviewed or committed';
     expect(purchaseReviewIssue(message)).toMatchObject({ field: 'expiryMonth', target: 'expiry-month', lineIndex: 0, message });

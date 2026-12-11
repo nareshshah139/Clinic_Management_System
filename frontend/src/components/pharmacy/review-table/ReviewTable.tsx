@@ -306,6 +306,7 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
     setDetail,
     verify: (row, fromKeys) => verify(row, { fromKeys }),
     unverify: row => dispatch({ type: "unverify", row }),
+    confirmZeroGst: (row, confirmed) => dispatch({ type: "confirmZeroGst", row, confirmed }),
   };
 
   const addLine = () => {

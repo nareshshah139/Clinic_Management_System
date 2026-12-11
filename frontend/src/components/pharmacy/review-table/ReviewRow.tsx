@@ -6,7 +6,7 @@ import { gstinOf, gstinValid } from "@/lib/gstin";
 import type { CatalogueResolution } from "@/lib/purchase-invoice-catalogue";
 import type { LineForm, MasterCandidate, MasterMatch } from "@/lib/purchase-invoice-types";
 import { calculateLine, reportedHeaderAmounts } from "@/lib/purchase-review/calc";
-import { openChecks, totalsView, type CellView, type OpenCheck, type ReviewContext, type RowStatus } from "@/lib/purchase-review/checks";
+import { openChecks, totalsView, zeroGstOffered, type CellView, type OpenCheck, type ReviewContext, type RowStatus } from "@/lib/purchase-review/checks";
 import { HEADER_CELLS, LINE_CELLS, TOTALS_CELLS, cellDomId, type CellRef, type HeaderCell, type LineCell, type ReviewState, type RowId, type TotalsCell } from "@/lib/purchase-review/model";
 import type { CosmeticCreateGroup } from "@/lib/purchase-product-kind";
 import { STOCK_UNITS } from "@/lib/stock-unit";
@@ -59,6 +59,8 @@ export type RowUi = {
   /** The signed-in user, so a row they verified reads "by you" and anyone else's reads with that person's name. */
   userId?: string;
   unverify: (row: RowId) => void;
+  /** Gives or takes back a line's explicit 0% GST confirmation. */
+  confirmZeroGst: (row: string, confirmed: boolean) => void;
 };
 
 /**
@@ -300,6 +302,12 @@ type LineRowProps = {
  * MUST name the message with aria-describedby.
  */
 /**
+ * @cc [owner:nareshshah139,label:product] review-zero-gst-control
+ * A line that offers the 0% GST confirmation MUST show it as a tick named "Line N: this product is 0% GST" under its
+ * cells, beside the GST check it settles, unticked until staff tick it. Only users who can edit MAY change it, and a
+ * settled bill MUST NOT show it.
+ */
+/**
  * @cc [owner:nareshshah139,label:product] review-remove-line-apart
  * A line MUST be removed only with Remove line in its row's details, never with a control beside Verify.
  */
@@ -323,6 +331,7 @@ export function LineRow({ ui, line, n, ...props }: LineRowProps) {
   const rowChecks = ui.status[id] === "verified" ? [] : checks.filter(check => !check.cell);
   const totalCheck = checks.find(check => check.kind === "amount" && check.cell?.field === "lineTotal");
   const productWhy = checks.find(check => check.cell?.field === "productName" && check.kind !== "product")?.message ?? "";
+  const zeroGst = !ui.settled && zeroGstOffered(state, id);
   return (
     <div role="group" aria-label={`Line ${n} · ${line.productName || "new line"}`} id={`review-row-${id}`} data-review-row={id} data-status={ui.status[id]} tabIndex={-1} className={rowShell(ui.status[id])}>
       <div className={cn(LINE_GRID, "items-stretch @min-[64em]:grid @max-[64em]:flex @max-[64em]:flex-wrap @max-[64em]:items-center @max-[64em]:gap-x-px @max-[64em]:py-1 @max-[64em]:pr-1 @max-[64em]:pl-2")}>
@@ -363,10 +372,17 @@ export function LineRow({ ui, line, n, ...props }: LineRowProps) {
         <span aria-hidden="true" className="hidden @max-[64em]:order-5 @max-[64em]:block @max-[64em]:basis-full" />
         <span aria-hidden="true" className="hidden @max-[64em]:order-[17] @max-[64em]:block @max-[64em]:flex-1" />
         <RowActions ui={ui} row={id} name={`line ${n}`} checks={checks} layout="line" />
-        {(moved.length > 0 || rowChecks.length > 0) && (
+        {(moved.length > 0 || rowChecks.length > 0 || zeroGst) && (
           <div className="flex flex-wrap gap-x-3 px-[5px] pb-1 text-[calc(0.71875rem+var(--app-text-increase))] leading-snug text-destructive-text @min-[64em]:col-[3/-2] @max-[64em]:order-[19] @max-[64em]:basis-full @max-[64em]:pl-6">
             {moved.map(entry => <span key={entry.id} id={whyId(entry.id)} data-review-why=""><b className="font-semibold">{entry.label}</b> · {entry.why}</span>)}
             {rowChecks.map(check => <span key={check.message} data-review-why="">{check.message}</span>)}
+            {zeroGst && (
+              <label className="inline-flex items-center gap-1.5 font-medium text-foreground @max-[64em]:min-h-10">
+                <input type="checkbox" aria-label={`Line ${n}: this product is 0% GST`} checked={line.gstZeroConfirmed === "yes"} disabled={!ui.access.edit}
+                  onChange={event => ui.confirmZeroGst(id, event.target.checked)} className="size-3.5 accent-primary" />
+                This product is 0% GST
+              </label>
+            )}
           </div>
         )}
       </div>

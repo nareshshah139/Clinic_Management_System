@@ -194,6 +194,12 @@ export function cellForField(row: 'header' | LocalId, field: string): CellRef | 
   return LINE_CELLS.some(spec => spec.field === composite) ? { row, field: composite as LineCell } : null;
 }
 
+/** The line cell that answers to a DOM id suffix, such as `cgst` for the GST cell. */
+export function cellForTarget(row: LocalId, target: string): CellRef | null {
+  const spec = LINE_CELLS.find(entry => entry.ids.includes(target));
+  return spec ? { row, field: spec.field } : null;
+}
+
 export type RowValues = Readonly<Record<string, string>>;
 /** Who verified a row, as the server stamped it. A verification made in this tab has none: it is the current user's. */
 export type Verifier = { id: string; name?: string };
@@ -251,7 +257,10 @@ export function rowValues(state: Pick<ReviewState, 'header' | 'lines' | 'printed
   const line = state.lines.find(entry => entry.localId === row);
   if (!line) return {};
   const data = { line, printed: state.printed.lines[row] ?? EMPTY_PRINTED_LINE };
-  return { ...Object.fromEntries(LINE_CELLS.map(spec => [spec.field, spec.read(data)])), product: productIdentity(state.products[row]) };
+  return {
+    ...Object.fromEntries(LINE_CELLS.map(spec => [spec.field, spec.read(data)])), product: productIdentity(state.products[row]),
+    ...(line.gstZeroConfirmed === 'yes' ? { gstZero: 'yes' } : {}),
+  };
 }
 
 export function sameValues(a: RowValues, b: RowValues) {
@@ -420,6 +429,7 @@ export type ReviewAction =
   | { type: 'removeLine'; id: LocalId }
   | { type: 'productResolved'; id: LocalId; resolution: CatalogueResolution; patch?: Partial<LineForm> }
   | { type: 'undoLearning'; scope: RowId; correction: LearnedCorrection }
+  | { type: 'confirmZeroGst'; row: LocalId; confirmed: boolean }
   | { type: 'saved'; lines: LocalId[] };
 
 function applyPatch(state: ReviewState, patch: FixPatch): ReviewState {
@@ -518,6 +528,30 @@ function pickBillWide(state: ReviewState, fix: SuggestedFix, choice: number | nu
  * Verify.
  */
 export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewState {
+  const next = reduce(state, action);
+  return action.type === 'load' ? next : zeroGstFollowsRates(state, next);
+}
+
+/**
+ * @cc [owner:nareshshah139,label:state] zero-gst-confirmation-follows-rates
+ * A line's explicit 0% GST confirmation holds for the rates it was given with. Any change to that line's CGST, SGST
+ * or IGST, by an edit, a fix, a bill-wide pick or its undo, MUST clear it. A change that leaves the rates alone MUST
+ * keep it.
+ */
+function zeroGstFollowsRates(before: ReviewState, after: ReviewState): ReviewState {
+  if (after.lines === before.lines) return after;
+  let cleared = false;
+  const lines = after.lines.map(line => {
+    if (line.gstZeroConfirmed !== 'yes') return line;
+    const was = before.lines.find(entry => entry.localId === line.localId);
+    if (!was || RATES.every(field => was[field] === line[field])) return line;
+    cleared = true;
+    return { ...line, gstZeroConfirmed: '' };
+  });
+  return cleared ? { ...after, lines } : after;
+}
+
+function reduce(state: ReviewState, action: ReviewAction): ReviewState {
   switch (action.type) {
     case 'load':
       return loadReview(action.input);
@@ -563,6 +597,8 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       };
     case 'undoLearning':
       return undoLearning(state, action.scope, action.correction);
+    case 'confirmZeroGst':
+      return { ...state, lines: state.lines.map(line => line.localId === action.row ? { ...line, gstZeroConfirmed: action.confirmed ? 'yes' : '' } : line) };
     case 'saved':
       return { ...state, savedLines: [...action.lines] };
   }
