@@ -260,14 +260,17 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
  * When every line reads 0% GST, the reported header splits read 0 or nothing and the printed total GST is above 0, a GST
  * rate fix MUST be offered only when exactly one standard slab times the taxable total matches that total within Rs 1 and
  * no quantity, rate or net payable second read is open. It MUST offer CGST+SGST halves and IGST as separate unpicked
- * choices for every line. It MUST leave non-zero reported amounts as read, and MUST mark only exact-zero reported line GST
- * and header split amounts as not printed.
+ * choices for every line, each only when its GST rounded per line and per component, as confirmation adds it, is within
+ * Rs 1 of the printed total. While the rate is open, no line total or rounding fix worked out from 0% GST MUST be
+ * offered. It MUST leave non-zero reported amounts as read, and MUST mark only exact-zero reported line GST and header
+ * split amounts as not printed.
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-product-value-line-total-fix
  * A reported line total within Rs 0.01 of quantity × rate, on a line whose discount or GST makes taxable + GST differ from
  * it by more than Rs 1, MUST get one unpicked fix whose calculated choice marks that line total not printed. The bill value
- * MUST stay the first choice. No such fix MUST be offered while that line's quantity or rate has an open second read.
+ * MUST stay the first choice. No such fix MUST be offered while that line's quantity or rate has an open second read,
+ * or while the bill-wide GST rate is open (lines read 0% against a printed GST total one slab explains).
  */
 export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const claimed = new Set<string>();
@@ -420,6 +423,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const taxable = input.totals.taxableAmount;
   const slabs = GST_SLABS.filter(slab => Math.abs(round2(taxable * slab / 100) - (printedGst ?? 0)) <= 1);
   const ids = lines.map(({ line }) => line.localId);
+  let gstRateOpen = false;
   if (amountsSettled && ids.length && printedGst !== undefined && printedGst > 0 && slabs.length === 1
     && lines.every(({ line }) => GST_RATES.every(field => !numeric(line[field]))) && GST_SPLITS.every(key => !numeric(input.printedAmounts?.[key]))
     && claim(...ids.flatMap(id => GST_RATES.map(field => `${id}:${field}`)))) {
@@ -433,23 +437,27 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
       values: Object.fromEntries(ids.map(id => [id, { cgstPercent: String(cgst), sgstPercent: String(cgst), igstPercent: String(igst) }])),
     });
     const supplierGstin = gstinOf(input.header.distributorGstin);
-    perLine[0].push({
+    const lineRoundedGst = (cgst: number, igst: number) => round2(lines.reduce((sum, { line }) =>
+      sum + calculatedLine({ ...line, cgstPercent: String(cgst), sgstPercent: String(cgst), igstPercent: String(igst) }).gst, 0));
+    const choices = [
+      { source: 'same state' as const, text: `CGST ${slab / 2}% + SGST ${slab / 2}%`, patch: rates(slab / 2, 0), gst: lineRoundedGst(slab / 2, 0) },
+      { source: 'other state' as const, text: `IGST ${slab}%`, patch: rates(0, slab), gst: lineRoundedGst(0, slab) },
+    ].filter(choice => Math.abs(choice.gst - printedGst) <= 1).map(({ gst: _gst, ...choice }) => choice);
+    gstRateOpen = true;
+    if (choices.length) perLine[0].push({
       id: 'lines:gst-rate', where: lineSpan(ids.map((_, index) => index)), what: 'GST rate', preselect: null, target: `${ids[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
       notes: [
         `Bill reads 0% on every line; printed GST total Rs ${printedGst.toFixed(2)} is ${slab}% of taxable Rs ${taxable.toFixed(2)}`,
         ...(gstinFormatOk(supplierGstin) ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}`] : []),
         'Line GST and CGST/SGST amounts the bill does not print are left blank',
       ],
-      choices: [
-        { source: 'same state', text: `CGST ${slab / 2}% + SGST ${slab / 2}%`, patch: rates(slab / 2, 0) },
-        { source: 'other state', text: `IGST ${slab}%`, patch: rates(0, slab) },
-      ],
+      choices,
     });
   }
 
   lines.forEach(({ line, flags }, index) => {
     const reportedTotal = finite(reportedItems[index]?.lineTotal);
-    if (reportedTotal === undefined || [...secondReads(flags).keys()].some(field => AMOUNT_READS.has(field))) return;
+    if (gstRateOpen || reportedTotal === undefined || [...secondReads(flags).keys()].some(field => AMOUNT_READS.has(field))) return;
     const { gross, taxable: lineTaxable, gst, total } = calculatedLine(line);
     if (Math.abs(reportedTotal - gross) > 0.01 || (gross === lineTaxable && !gst) || Math.abs(total - reportedTotal) <= 1) return;
     if (!claim(`${line.localId}:lineTotal`)) return;
@@ -535,7 +543,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   }
 
   const printed = finite(input.printedAmounts?.netPayable);
-  if (printed !== undefined && amountsSettled) {
+  if (printed !== undefined && amountsSettled && !gstRateOpen) {
     const { taxableAmount, totalGst, tcsAmount, rounding } = input.totals;
     const before = round2(taxableAmount + totalGst + tcsAmount);
     const gap = round2(printed - before);

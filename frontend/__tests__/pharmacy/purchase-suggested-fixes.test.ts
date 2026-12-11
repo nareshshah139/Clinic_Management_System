@@ -777,6 +777,37 @@ describe('suggested fixes: a bill that prints one combined GST rate', () => {
     expect(amounts.items[0].gstAmount).toBe(0);
   });
 
+  it('waits to judge a printed line total until the GST rate is settled', () => {
+    const discounted = line({ quantityPurchased: '1', purchaseRate: '100', discountPercent: '5', cgstPercent: '0', sgstPercent: '0', igstPercent: '0' });
+    const fixes = suggestedFixes(input({
+      lines: [{ line: discounted, flags: [] }],
+      printedAmounts: { taxableAmount: 95, totalGst: 4.75, totalCgst: 0, totalSgst: 0, totalIgst: 0, items: [{ taxableAmount: 95, gstAmount: 0, lineTotal: 100 }] },
+      totals: { taxableAmount: 95, totalGst: 0, tcsAmount: 0, rounding: 0 },
+    }));
+    expect(fixes.map(fix => fix.id)).toEqual(['lines:gst-rate']);
+  });
+
+  it('offers no rounding worked out from zero GST while the GST rate is open', () => {
+    const small = line({ quantityPurchased: '1', purchaseRate: '25', cgstPercent: '0', sgstPercent: '0', igstPercent: '0' });
+    const fixes = suggestedFixes(input({
+      lines: [{ line: small, flags: [] }],
+      printedAmounts: { taxableAmount: 25, totalGst: 1.25, totalCgst: 0, totalSgst: 0, totalIgst: 0, netPayable: 26, items: [{ taxableAmount: 25, gstAmount: 0 }] },
+      totals: { taxableAmount: 25, totalGst: 0, tcsAmount: 0, rounding: 0 },
+    }));
+    expect(fixes.map(fix => fix.id)).toEqual(['lines:gst-rate']);
+  });
+
+  it('offers only the splits whose per-line rounded GST still matches the printed total', () => {
+    const lines = Array.from({ length: 61 }, (_, index) =>
+      line({ localId: `line-${index}`, quantityPurchased: '1', purchaseRate: '100.5', cgstPercent: '0', sgstPercent: '0', igstPercent: '0' }));
+    const fix = only(suggestedFixes(input({
+      lines: lines.map(entry => ({ line: entry, flags: [] })),
+      printedAmounts: { taxableAmount: 6130.5, totalGst: 1103, totalCgst: 0, totalSgst: 0, totalIgst: 0, items: [] },
+      totals: { taxableAmount: 6130.5, totalGst: 0, tcsAmount: 0, rounding: 0 },
+    })));
+    expect(fix.choices.map(choice => choice.source)).toEqual(['other state']);
+  });
+
   it('sets IGST on every line for a supplier in another state', () => {
     const fix = only(combined());
     const applied = applyFixPlan(form(threeLines(), printed()), planFixes(appliedFixes([fix], pickFix({}, fix, 1))), [], entry => entry);
