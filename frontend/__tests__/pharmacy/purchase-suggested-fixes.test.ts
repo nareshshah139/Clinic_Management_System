@@ -783,6 +783,20 @@ describe('suggested fixes: a bill that prints one combined GST rate', () => {
     expect(fix.choices.map(choice => choice.source)).toEqual(['other state']);
   });
 
+  it.each([
+    ['exactly Rs 1.00', 32.2, ['same state', 'other state']],
+    ['Rs 1.01', 32.21, ['other state']],
+  ])('compares a split with the printed GST in whole paise: a split %s away', (_label, totalGst, expected) => {
+    const lines = Array.from({ length: 104 }, (_, index) =>
+      line({ localId: `line-${index}`, quantityPurchased: '1', purchaseRate: '1.72', cgstPercent: '0', sgstPercent: '0', igstPercent: '0' }));
+    const fix = only(suggestedFixes(input({
+      lines: lines.map(entry => ({ line: entry, flags: [] })),
+      printedAmounts: { taxableAmount: 178.88, totalGst, totalCgst: 0, totalSgst: 0, totalIgst: 0, items: [] },
+      totals: { taxableAmount: 178.88, totalGst: 0, tcsAmount: 0, rounding: 0 },
+    })));
+    expect(fix.choices.map(choice => choice.source)).toEqual(expected);
+  });
+
   it('sets IGST on every line for a supplier in another state', () => {
     const fix = only(combined());
     expect(rates(choose(stateWith(), fix, 1))).toEqual([['0', '0', '18'], ['0', '0', '18'], ['0', '0', '18']]);
