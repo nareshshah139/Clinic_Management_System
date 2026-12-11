@@ -1,4 +1,4 @@
-import { splitFlags } from '../purchase-invoice-review';
+import { fieldWords, plainIssueText, splitFlags } from '../purchase-invoice-review';
 import type { HeaderForm, LineForm } from '../purchase-invoice-types';
 import { stockUnitFor } from '../stock-unit';
 import type { Printed, PrintedLineKey } from './model';
@@ -183,7 +183,7 @@ export function draftIssues(header: HeaderForm, lines: readonly LineForm[]): Dra
     const onLine = (message: string, field?: string) => issues.push({ scope: index, field, message: `Line ${index + 1}: ${message}` });
     if (!line.productName?.trim()) onLine('product is required', 'productName');
     for (const field of ['quantityPurchased', 'freeQuantity', 'purchaseRate', 'mrp', 'oldMrp', 'discountPercent', 'specialDiscountPercent', 'schemeAmount', 'cgstPercent', 'sgstPercent', 'igstPercent'] as const) {
-      if (line[field].trim() && !Number.isFinite(Number(line[field]))) onLine(`${field} must be a finite number`, field);
+      if (line[field].trim() && !Number.isFinite(Number(line[field]))) onLine(`${fieldWords(field)} must be a finite number`, field);
     }
     if (Number(line.igstPercent) > 0 && (Number(line.cgstPercent) > 0 || Number(line.sgstPercent) > 0)) onLine('use either IGST or CGST and SGST, not both', 'igstPercent');
     const purchased = numeric(line.quantityPurchased);
@@ -221,15 +221,16 @@ export function draftWarnings(lines: readonly LineForm[]) {
 
 const STOCK_LINE_FIELDS = ['productName', 'packSize', 'packUnitType', 'hsnCode', 'batchNumber'] as const;
 
-/** Fields the server requires before a bill can be reviewed or add stock. */
+/** Fields the server requires before a bill can be reviewed or add stock, each named in words ("Due date is missing."). */
 export function missingStockFields(header: HeaderForm, lines: readonly LineForm[]): DraftIssue[] {
+  const missing = (field: string) => plainIssueText(`missing_${field}`);
   return [
-    ...(!header.distributorDlNo.trim() ? [{ scope: 'header' as const, field: 'distributorDlNo', message: 'distributorDlNo is required before review' }] : []),
-    ...(!header.goodsReceivedDate ? [{ scope: 'header' as const, field: 'goodsReceivedDate', message: 'goodsReceivedDate is required before review' }] : []),
-    ...(header.billType === 'CREDIT' && !header.dueDate ? [{ scope: 'header' as const, field: 'dueDate', message: 'dueDate is required before review' }] : []),
+    ...(!header.distributorDlNo.trim() ? [{ scope: 'header' as const, field: 'distributorDlNo', message: missing('distributorDlNo') }] : []),
+    ...(!header.goodsReceivedDate ? [{ scope: 'header' as const, field: 'goodsReceivedDate', message: missing('goodsReceivedDate') }] : []),
+    ...(header.billType === 'CREDIT' && !header.dueDate ? [{ scope: 'header' as const, field: 'dueDate', message: missing('dueDate') }] : []),
     ...lines.flatMap((line, index) => STOCK_LINE_FIELDS
       .filter(field => field === 'packUnitType' ? !stockUnitFor(line.packUnitType) : !line[field].trim())
-      .map(field => ({ scope: index, field, message: `Line ${index + 1}: ${field} is required before review` }))),
+      .map(field => ({ scope: index, field, message: `Line ${index + 1}: ${missing(field)}` }))),
   ];
 }
 

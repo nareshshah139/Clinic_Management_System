@@ -85,6 +85,43 @@ export function purchaseReviewField(field: string, lineIndex?: number) {
   return entry ? { field: entry[0], label: entry[1], target: entry[2], lineIndex } : undefined;
 }
 
+/** Words for keys the field registry does not target: printed totals, rates and the other amounts a flag or check may name. */
+const KEY_WORDS: Record<string, string> = {
+  taxableAmount: 'taxable amount', grossAmount: 'gross amount', totalGst: 'GST total', totalCgst: 'CGST total', totalSgst: 'SGST total',
+  totalIgst: 'IGST total', lineTotal: 'line total', gstAmount: 'GST amount', items: 'line items', oldMrp: 'old MRP', expiryYear: 'expiry',
+  discountPercent: 'discount %', specialDiscountPercent: 'special discount %', schemeAmount: 'scheme amount', cgstPercent: 'CGST %',
+  sgstPercent: 'SGST %', igstPercent: 'IGST %', ocrConfidence: 'OCR confidence',
+};
+
+/**
+ * @cc [owner:nareshshah139,label:accessibility] purchase-field-words
+ * A field key MUST read as the words a person uses: the registry's label, else the known amount's words, else the key
+ * split at its capitals and underscores in lower case ("dueDate" → "due date", "netPayable" → "net payable").
+ */
+export function fieldWords(key: string) {
+  return purchaseReviewField(key)?.label ?? KEY_WORDS[key] ?? key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase();
+}
+
+const MACHINE_KEY = /^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+$/;
+const KEY_WORD = /\b(?:[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+|[a-z]+(?:[A-Z][a-z0-9]*)+)\b/g;
+const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+
+/**
+ * @cc [owner:nareshshah139,label:accessibility] purchase-issue-plain-words
+ * Issue text shown to a person MUST be plain words. A flag key MUST become a sentence: `missing_<field>` reads
+ * "<Field> is missing.", a second-read, uncertain or invalid flag reads "Check <field>.", any other key its words. A key
+ * inside a sentence MUST read as its words ("schemeAmount must be…" → "scheme amount must be…"). Other text MUST pass
+ * through unchanged.
+ */
+export function plainIssueText(body: string) {
+  if (!MACHINE_KEY.test(body)) return body.replace(KEY_WORD, fieldWords);
+  const missing = /^missing_(.+)$/i.exec(body)?.[1];
+  if (missing) { const words = fieldWords(missing); return `${sentence(words)} ${words.endsWith('s') ? 'are' : 'is'} missing.`; }
+  const check = /^(?:independent_read_disagrees|uncertain|invalid)_(.+)$/i.exec(body)?.[1];
+  if (check) return `Check ${fieldWords(check)}.`;
+  return `${sentence(fieldWords(body))}.`;
+}
+
 /**
  * @cc [owner:nareshshah139,label:product] purchase-blocker-explanation
  * Known review issues MUST retain their specific cause and correction path. Supplier GSTIN
@@ -193,10 +230,10 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
   if (/total|taxable|gst|discount|rounding|rate|quantit(?:y|ies)|scheme.?amount/i.test(body)) {
     return { ...base, category: 'totals', label: index === undefined ? 'invoice totals' : 'product amounts',
       target: index === undefined ? 'review-row-totals' : 'qty', rowTarget: index !== undefined,
-      message: prefix + body,
+      message: prefix + plainIssueText(body),
       help: 'Compare the quantities, rates, discounts, taxes and printed amounts with the original. Correct the affected values, then Save & Process to check them again.' };
   }
-  return { ...base, label: 'invoice details', message: prefix + body.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2'),
+  return { ...base, label: 'invoice details', message: prefix + plainIssueText(body),
     help: 'Check the original invoice, correct the affected details, then save corrections to refresh the checks.' };
 }
 

@@ -1,6 +1,6 @@
 import { purchaseInvoiceReviewTone } from '@/lib/purchase-invoice-review';
 import { purchaseRecoveryTarget } from '@/lib/purchase-invoice-recovery';
-import { focusPurchaseField, purchaseInvoiceStatusLabel, purchaseIssueText, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
+import { focusPurchaseField, plainIssueText, purchaseInvoiceStatusLabel, purchaseIssueText, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
 
 const confidence = 'AUTO: Line 1: OCR confidence must be at least 98% for automatic stock intake; review this line manually.';
 
@@ -22,7 +22,7 @@ describe('invoice check routing', () => {
     'schemeAmount must be a finite number',
   ])('sends combined or unmapped amount validation to the row\'s quantity cell, blaming no one field: %s', body => {
     const issue = purchaseReviewIssue(`Line 1: ${body}`);
-    expect(issue).toMatchObject({ target: 'qty', rowTarget: true, category: 'totals', message: `Line 1: ${body}` });
+    expect(issue).toMatchObject({ target: 'qty', rowTarget: true, category: 'totals', message: `Line 1: ${body.replace('schemeAmount', 'scheme amount')}` });
     expect(issue.field).toBeUndefined();
     expect(purchaseRecoveryTarget(issue, ['row-a'])).toBe('row-a-qty');
     expect(purchaseRecoveryTarget(issue, [])).toBeUndefined();
@@ -45,6 +45,40 @@ describe('invoice check routing', () => {
     expect(document.activeElement).toBe(container.querySelector('input'));
     expect(container.querySelector('input')?.value).toBe('3004');
     container.remove();
+  });
+});
+
+describe('flag keys a person reads', () => {
+  it.each([
+    ['missing_netPayable', 'Net payable is missing.'],
+    ['missing_taxableAmount', 'Taxable amount is missing.'],
+    ['missing_items', 'Line items are missing.'],
+    ['missing_owner', 'Owner is missing.'],
+    ['independent_read_disagrees_taxableAmount', 'Check taxable amount.'],
+    ['independent_read_disagrees_somethingNew=abc%20def', 'Check something new.'],
+    ['uncertain_lineTotal', 'Check line total.'],
+    ['some_new_flag', 'Some new flag.'],
+  ])('reads %s as "%s"', (flag, message) => {
+    expect(purchaseReviewIssue(flag).message).toBe(message);
+  });
+
+  it('names a line flag in words after its line', () => {
+    expect(purchaseReviewIssue('independent_read_disagrees_lineTotal', 1).message).toBe('Line 2: Check line total.');
+  });
+
+  it('keeps every flag the scanner raises free of snake_case and camelCase words', () => {
+    const flags = ['missing_items', 'uncertain_bill_type', 'missing_distributorName', 'missing_distributorGstin', 'missing_distributorDlNo', 'missing_invoiceNumber',
+      'missing_invoiceDate', 'missing_netPayable', 'missing_taxableAmount', 'invalid_distributorGstin', 'missing_packSize', 'missing_packUnitType', 'missing_manufacturer',
+      'independent_read_disagrees_row_count', 'independent_read_unavailable_review_critical_fields', 'document_completeness_unconfirmed', 'gst_rate_inferred_from_bill_total',
+      ...['distributorGstin', 'invoiceNumber', 'invoiceDate', 'netPayable', 'productName', 'hsnCode', 'packSize', 'batchNumber', 'expiryMonth', 'quantityPurchased', 'freeQuantity',
+        'mrp', 'purchaseRate', 'taxableAmount', 'gstAmount', 'lineTotal', 'cgstPercent'].map(field => `independent_read_disagrees_${field}`),
+      'Line 1: schemeAmount must be a finite number', 'dueDate is required before review'];
+    for (const flag of flags) expect([flag, purchaseReviewIssue(flag, 0).message]).not.toEqual([flag, expect.stringMatching(/\b[A-Za-z]+_\w+\b|\b[a-z]+[A-Z][a-z]+\b/)]);
+  });
+
+  it('passes ordinary sentences through unchanged', () => {
+    expect(plainIssueText('Line total sum 100.00 does not match taxable+GST total')).toBe('Line total sum 100.00 does not match taxable+GST total');
+    expect(plainIssueText('Something new the server says')).toBe('Something new the server says');
   });
 });
 

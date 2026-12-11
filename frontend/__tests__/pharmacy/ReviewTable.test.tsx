@@ -394,6 +394,17 @@ describe('ReviewTable: amounts and whole text', () => {
 describe('ReviewTable: defects found in review', () => {
   const serum = (load: Partial<SyntheticBill['load']>): SyntheticBill => ({ ...BILLS.serum, load: { ...BILLS.serum.load, ...load } });
 
+  it('names a scan\'s header flags in plain words, with no machine key in any text or title', () => {
+    const { container } = render(<ReviewHost bill={serum({ headerFlags: ['missing_netPayable', 'missing_taxableAmount', 'independent_read_disagrees_netPayable=1792'], header: { ...BILLS.serum.load.header, billType: 'CREDIT', dueDate: '' } })} />);
+    expect(headerRow()).toHaveTextContent('Net payable is missing.');
+    expect(headerRow()).toHaveTextContent('Taxable amount is missing.');
+    const words: string[] = [];
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement?.closest('textarea, [data-field-mirror], option')) words.push(node.textContent ?? '');
+    for (const el of container.querySelectorAll('[title], [aria-label]')) words.push(el.getAttribute('title') ?? '', el.getAttribute('aria-label') ?? '');
+    expect(words.filter(text => /\b[A-Za-z]+_[A-Za-z0-9_]+\b|\b[a-z]+[A-Z][a-z]+\b/.test(text))).toEqual([]);
+  });
+
   it('names who verified each row: by you for the signed-in user, otherwise by their name', async () => {
     const user = userEvent.setup();
     const base = rowValues(loadReview(BILLS.serum.load), 'header');

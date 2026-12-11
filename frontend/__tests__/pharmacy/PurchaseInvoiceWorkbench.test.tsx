@@ -868,7 +868,10 @@ describe('PurchaseInvoiceWorkbench', () => {
 
   it('shows the invoice progress and bill total comparison while the bill is still being reviewed', async () => {
     renderSavedInvoice(); await editSelectedInvoice();
-    expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent('0 of 2 rows verified · totals agree');
+    const guidance = document.getElementById('purchase-posting-guidance')!;
+    expect(guidance).toHaveTextContent('0 of 2 rows verified · totals agree');
+    expect(guidance).not.toHaveClass('truncate', 'text-ellipsis');
+    expect(guidance).not.toHaveAttribute('title');
     expect(totalsRow()).toHaveAttribute('data-status', 'agree');
     expect(within(totalsRow()).getByRole('status')).toHaveTextContent('Totals agree with the bill');
     expect(within(totalsRow()).getAllByText('✓ lines agree')).toHaveLength(4);
