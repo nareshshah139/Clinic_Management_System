@@ -1362,9 +1362,9 @@ describe('PurchaseInvoiceWorkbench', () => {
       mockPurchaseAccess = { ...mockPurchaseAccess, saveSupplier: true } as typeof mockPurchaseAccess;
       savedSuppliers([{ id: 's2', name: 'Zenith Pharma', gstNumber: '36ZZZZZ9999Z1Z1' }]);
       api.post.mockImplementation(async (url: string, body: any) => (url === '/pharmacy/purchase-invoices/suppliers' ? { id: 's3', ...body } : {}));
-      renderSavedInvoice(); await editSelectedInvoice();
+      renderSavedInvoice({ ...draftInvoice, distributorGstin: '36ABCDE1234F1Z1' }); await editSelectedInvoice();
       const panel = await fixes();
-      const save = within(panel).getByRole('checkbox', { name: 'Save Apex Distributors · 36ABCDE1234F1Z5 as a new supplier' });
+      const save = within(panel).getByRole('checkbox', { name: 'Save Apex Distributors · 36ABCDE1234F1Z1 as a new supplier' });
       const supplierSaves = () => api.post.mock.calls.filter(([url]: [string]) => url === '/pharmacy/purchase-invoices/suppliers');
       expect(save).not.toBeChecked();
       expect(supplierSaves()).toEqual([]);
@@ -1372,8 +1372,21 @@ describe('PurchaseInvoiceWorkbench', () => {
       apply(panel, 1);
       expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
       expect(supplierSaves()).toHaveLength(1);
-      expect(api.post).toHaveBeenCalledWith('/pharmacy/purchase-invoices/suppliers', { name: 'Apex Distributors', gstNumber: '36ABCDE1234F1Z5', verified: true });
+      expect(api.post).toHaveBeenCalledWith('/pharmacy/purchase-invoices/suppliers', { name: 'Apex Distributors', gstNumber: '36ABCDE1234F1Z1', verified: true });
       noInvoiceWrites();
+    });
+
+    it('does not offer to save a supplier whose GSTIN fails the check digit, and says so in the panel and the supplier section', async () => {
+      mockPurchaseAccess = { ...mockPurchaseAccess, saveSupplier: true } as typeof mockPurchaseAccess;
+      savedSuppliers([{ id: 's2', name: 'Zenith Pharma', gstNumber: '36ZZZZZ9999Z1Z1' }]);
+      renderSavedInvoice(); await editSelectedInvoice();
+      const panel = await fixes();
+      expect(within(panel).getByText(/Bill reads 36ABCDE1234F1Z5, which fails the GSTIN check/)).toBeVisible();
+      expect(within(panel).queryByRole('checkbox', { name: /as a new supplier/ })).not.toBeInTheDocument();
+      expect(within(panel).queryByRole('button', { name: /Pick the fixes to apply|Apply \d/ })).not.toBeInTheDocument();
+      expect(screen.getByText(/This GSTIN fails its check digit/)).toBeVisible();
+      expect(screen.getByRole('checkbox', { name: /I checked the supplier name and GSTIN/ })).toBeDisabled();
+      expect(api.post.mock.calls.filter(([url]: [string]) => url === '/pharmacy/purchase-invoices/suppliers')).toEqual([]);
     });
 
     it('keeps the bill GSTIN when saving the supplier under its corrected GSTIN fails', async () => {
@@ -1732,7 +1745,7 @@ describe('PurchaseInvoiceWorkbench', () => {
 
   it('saves a verified supplier in the checklist without changing stock and restores Save & Process', async () => {
     mockPurchaseAccess = { ...mockPurchaseAccess, saveSupplier: true } as typeof mockPurchaseAccess;
-    const invoice = { ...draftInvoice, status: 'RECONCILIATION_FAILED',
+    const invoice = { ...draftInvoice, status: 'RECONCILIATION_FAILED', distributorGstin: '36ABCDE1234F1Z1',
       reconciliationIssues: ['AUTO: Automatic intake requires one active saved supplier with matching name and GSTIN. Select a saved supplier or review manually.'] };
     api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [invoice] });
     api.post.mockResolvedValue({ id: 'supplier-1', name: invoice.distributorName, gstNumber: invoice.distributorGstin });

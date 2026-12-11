@@ -307,3 +307,22 @@ describe('suggested fixes: where the scan read the value', () => {
     }
   });
 });
+
+describe('a fix that only advises', () => {
+  const advisory: SuggestedFix = {
+    id: 'header:gstin-check', where: 'Bill', what: 'Supplier GSTIN', notes: ['Bill reads 36ABCDE1234F1Z5, which fails the GSTIN check'],
+    preselect: null, choices: [], target: 'distributor-gstin',
+  } as unknown as SuggestedFix;
+
+  it('shows its note and Edit, and no apply button when nothing can be picked', () => {
+    render(<PurchaseSuggestedFixes fixes={[advisory]} picks={{}} disabled={false} onPick={jest.fn()} onApply={jest.fn()} onEdit={jest.fn()} />);
+    expect(screen.getByText(/fails the GSTIN check/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Edit Bill Supplier GSTIN' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /Pick the fixes to apply|Apply \d/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps the apply button when another fix can be picked', () => {
+    render(<PurchaseSuggestedFixes fixes={[advisory, rateFix()]} picks={{}} disabled={false} onPick={jest.fn()} onApply={jest.fn()} onEdit={jest.fn()} />);
+    expect(screen.getByRole('button', { name: 'Pick the fixes to apply' })).toBeDisabled();
+  });
+});

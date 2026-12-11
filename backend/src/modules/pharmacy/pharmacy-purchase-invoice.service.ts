@@ -9,6 +9,7 @@ import { markScan } from './purchase-scan-progress';
 import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
 import { batchUnitLabel, canonicalPurchasePack, isPackContentUnit, normalizedIdentity, purchaseNameKey, purchasePackLabel, siblingUnitLabel, verifyPurchaseRead } from './purchase-invoice-identity';
 import { compactNameMatches, sameNameDifferences } from './purchase-name-lookup';
+import { gstinCheckDigitHolds } from './gstin-check-digit';
 import { AppliedLesson, applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, CatalogueChange, CatalogueDrug, LearningExampleRow, lessonLookupKeys, Origin, pickOcrRead, productRawKey, PurchaseOcrRead, trustedLessonsEnabled } from './purchase-learning';
 import { forgetPurchaseLesson, LearnedBoosts, listPurchaseLessons, loadPurchaseLearnedAliases, loadPurchaseLessons, purchaseLearningMetrics, recordPurchaseOutcome } from './purchase-learning.repository';
 import { PURCHASE_INVOICE_EXTRACTION_PROMPT, PURCHASE_INVOICE_VERIFICATION_PROMPT, PURCHASE_INVOICE_SOURCE_PROMPT, PURCHASE_INVOICE_OCR_PROMPT_VERSION } from './purchase-invoice-ocr.prompts';
@@ -161,8 +162,8 @@ export class PharmacyPurchaseInvoiceService {
   /**
    * @cc [owner:nareshshah139,label:security;product] supplier-gstin-correction-boundary
    * A verified correction MUST affect only the active supplier in the authenticated branch.
-   * Stale revisions and GSTINs assigned to another branch-local supplier MUST fail before writes.
-   * Retrying an already-applied GSTIN MUST NOT write another correction.
+   * Stale revisions, GSTINs that fail their check digit, and GSTINs assigned to another branch-local
+   * supplier MUST fail before writes. Retrying an already-applied GSTIN MUST NOT write another correction.
    */
   /**
    * @cc [owner:nareshshah139,label:product] supplier-gstin-correction-audit
@@ -178,6 +179,7 @@ export class PharmacyPurchaseInvoiceService {
         !reason || reason.length < 3 || reason.length > 300 || !Number.isFinite(expectedAt.getTime())) {
       throw new BadRequestException('Enter a valid GSTIN and correction reason, then verify the new value against the original invoice.');
     }
+    this.requireGstinCheckDigit(gstNumber);
     return this.prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`purchase-supplier:${branchId}`}))`;
       const supplier = await tx.supplier.findFirst({ where: { id, branchId, isActive: true }, select: PURCHASE_SUPPLIER });
@@ -207,7 +209,8 @@ export class PharmacyPurchaseInvoiceService {
   /**
    * @cc [owner:nareshshah139,label:product] verified-supplier-save
    * A verified supplier save MUST reuse one exact active identity or create a new branch-local
-   * identity, returning its revision. Conflicting or inactive identities MUST fail without writes.
+   * identity, returning its revision. Conflicting or inactive identities, and a GSTIN that fails its
+   * check digit, MUST fail without writes; the check-digit failure MUST be a 400 that names the GSTIN.
    */
   async savePurchaseSupplier(dto: SavePharmacyPurchaseSupplierDto, branchId: string) {
     const name = dto.name?.trim();
@@ -216,6 +219,7 @@ export class PharmacyPurchaseInvoiceService {
         !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstNumber || '') || dto.verified !== true) {
       throw new BadRequestException('Enter a supplier name and valid GSTIN, then confirm both against the original invoice.');
     }
+    this.requireGstinCheckDigit(gstNumber);
     return this.prisma.$transaction(async tx => {
       // Serialize invoice-page saves per branch so retries/concurrent reviewers
       // reuse the supplier rather than creating ambiguous duplicate matches.
@@ -234,6 +238,12 @@ export class PharmacyPurchaseInvoiceService {
         'A supplier with this name or GSTIN already exists. Select the matching active supplier here, or ask a supplier administrator to correct or reactivate its record. You can still verify this invoice through manual review.');
       return tx.supplier.create({ data: { branchId, name, gstNumber, isActive: true }, select: PURCHASE_SUPPLIER });
     });
+  }
+
+  private requireGstinCheckDigit(gstNumber: string | undefined) {
+    if (!gstNumber || !gstinCheckDigitHolds(gstNumber)) {
+      throw new BadRequestException(`GSTIN ${gstNumber} fails its check digit. It was probably misread or mistyped: compare it character by character with the original invoice.`);
+    }
   }
 
   private async supplierIssues(tx: any, dto: CreatePharmacyPurchaseInvoiceDto, branchId: string): Promise<string[]> {
