@@ -33,9 +33,10 @@ const headerRules: [RegExp, (p: Amounts) => boolean][] = [
  * A server reconciliation issue MUST be reported resolved only when the payload Save would send
  * satisfies the same rule within Rs 1, compared in whole paise: header taxable, GST and net, line taxable, GST and total sums,
  * and each line's taxable, GST and total. An unrecognised issue, or a line issue whose line is gone,
- * MUST stay. The function MUST NOT change the payload or the saved issues.
+ * MUST stay. Once a row was removed since the save (linesMoved), every line issue MUST stay, because
+ * its number may name another row. The function MUST NOT change the payload or the saved issues.
  */
-export function resolvedServerIssues(issues: readonly string[], payload: Amounts): Set<string> {
+export function resolvedServerIssues(issues: readonly string[], payload: Amounts, { linesMoved = false }: { linesMoved?: boolean } = {}): Set<string> {
   const items: Amounts[] = Array.isArray(payload.items) ? payload.items : [];
   const resolved = new Set<string>();
   for (const raw of issues) {
@@ -43,7 +44,7 @@ export function resolvedServerIssues(issues: readonly string[], payload: Amounts
     const header = headerRules.find(([pattern]) => pattern.test(text));
     if (header) { if (header[1](payload)) resolved.add(raw); continue; }
     const line = /^Line (\d+):\s*([\s\S]*)$/i.exec(text);
-    const item = line ? items[Number(line[1]) - 1] : undefined;
+    const item = line && !linesMoved ? items[Number(line[1]) - 1] : undefined;
     const rule = line && lineRules.find(([pattern]) => pattern.test(line[2]));
     if (item && rule && rule[1](item)) resolved.add(raw);
   }
