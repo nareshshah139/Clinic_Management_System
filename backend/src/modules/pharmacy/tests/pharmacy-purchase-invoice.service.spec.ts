@@ -316,6 +316,16 @@ describe('PharmacyPurchaseInvoiceService', () => {
     );
   });
 
+  it('accepts a difference of exactly Rs 1.00 in whole paise, where the rupee amounts differ by a little more as floats', async () => {
+    const dto = { ...validDto(), grossAmount: 15.1, tradeDiscount: 0, taxableAmount: 15.1, totalCgst: 0, totalSgst: 0, totalGst: 0, netPayable: 16.1 };
+    dto.items = [{ ...dto.items[0], quantityPurchased: 1, freeQuantity: 0, purchaseRate: 15.1, taxableAmount: 15.1, cgstPercent: 0, sgstPercent: 0, gstAmount: 0, lineTotal: 15.1 }];
+    expect(16.1 - 15.1).toBeGreaterThan(1);
+    prisma.pharmacyPurchaseInvoice.create.mockImplementation(({ data }: any) => ({ id: 'purchase-1', ...data, items: [] }));
+    const saved = await service.createDraft(dto, branchId, userId);
+    expect(saved.reconciliationIssues).toEqual([]);
+    expect(saved.status).toBe('DRAFT');
+  });
+
   it('flags reconciliation mismatches before review', async () => {
     const dto = validDto();
     dto.netPayable = 1300;

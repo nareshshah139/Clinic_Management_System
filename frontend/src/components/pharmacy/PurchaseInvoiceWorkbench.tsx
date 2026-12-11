@@ -2469,7 +2469,7 @@ function PurchaseInvoiceEditor({
     const calculated = buildDraftPayload(header, lines) as Record<string, any>;
     const compare = (printed: Record<string, unknown> | null, values: Record<string, any>, fields: Record<string, string>, prefix: string) => {
       for (const [key, label] of Object.entries(fields)) {
-        if (printed?.[key] != null && printed[key] !== '' && Math.abs(Number(printed[key]) - Number(values[key])) > 1) errors.push(`${prefix}${label} differs from the calculated amount. Correct the printed value or line entries against the original.`);
+        if (printed?.[key] != null && printed[key] !== '' && Math.abs(Math.round(Number(printed[key]) * 100) - Math.round(Number(values[key]) * 100)) > 100) errors.push(`${prefix}${label} differs from the calculated amount. Correct the printed value or line entries against the original.`);
       }
     };
     compare(originalAmounts, calculated, printedHeaderAmounts(originalAmounts), 'Printed ');

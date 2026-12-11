@@ -115,7 +115,8 @@ export class PharmacyPurchaseInvoiceService {
   /**
    * @cc [owner:nareshshah139,label:product] purchase-reconciliation-tolerance
    * Monetary reconciliation MUST accept differences up to and including INR 1 after rounding
-   * each amount to paise. PurchaseReviewSummary MUST use the same limit for its comparison notice.
+   * each amount to paise, comparing whole paise so a difference of exactly INR 1.00 is never read as
+   * more. PurchaseReviewSummary MUST use the same limit for its comparison notice.
    */
   private readonly tolerance = 1;
   private readonly logger = new Logger(PharmacyPurchaseInvoiceService.name);
@@ -3374,9 +3375,8 @@ export class PharmacyPurchaseInvoiceService {
   }
 
   private withinTolerance(expected: number, actual: number): boolean {
-    return (
-      Math.abs(this.money(expected) - this.money(actual)) <= this.tolerance
-    );
+    const paise = (value: number) => Math.round(this.money(value) * 100);
+    return Math.abs(paise(expected) - paise(actual)) <= this.tolerance * 100;
   }
 
   private money(value: unknown): number {
