@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from 'react';
 import { ReviewStatus, reviewColors, type ReviewTone } from '@/components/ui/ReviewStatus';
-import { purchaseReviewIssue, type PurchaseReviewIssue } from '@/lib/purchase-invoice-review';
+import { purchaseRateCheckUnsettled, purchaseReviewIssue, type PurchaseReviewIssue } from '@/lib/purchase-invoice-review';
 import { stockUnitFor } from '@/lib/stock-unit';
 
 export const PurchaseFieldReviewContext = createContext<Record<string, ReviewTone>>({});
@@ -27,11 +27,12 @@ export function purchaseExpiryInvalid(month: string, year: string) {
 /**
  * @cc [owner:nareshshah139,label:validation] checked-field-eligibility
  * Missing flagged fields, malformed GSTIN, incomplete credit terms, invalid expiry and invalid
- * stock quantities or prices MUST remain unconfirmable even after a correction event.
+ * stock quantities or prices MUST remain unconfirmable even after a correction event, as MUST a
+ * line GST-rate check until the rate is a positive standard slab or explicitly confirmed as 0%.
  */
 export function purchaseCheckInvalid(issue: PurchaseReviewIssue, values: Record<string, string>) {
   const value = issue.field ? values[issue.field]?.trim() : undefined;
-  return !!issue.requiresUpload || (!!issue.field && issue.field !== 'manufacturer' && !value)
+  return !!issue.requiresUpload || purchaseRateCheckUnsettled(issue, values) || (!!issue.field && issue.field !== 'manufacturer' && !value)
     || (issue.field === 'expiryMonth' && purchaseExpiryInvalid(values.expiryMonth, values.expiryYear))
     || (issue.field === 'packUnitType' && !stockUnitFor(value))
     || (issue.field === 'distributorGstin' && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(value || ''))
