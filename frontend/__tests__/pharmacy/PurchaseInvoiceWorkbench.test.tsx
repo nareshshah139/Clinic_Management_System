@@ -750,17 +750,17 @@ describe('PurchaseInvoiceWorkbench', () => {
     fireEvent.change(screen.getByLabelText('Upload invoice PDF or image'), { target: { files: [new File(['test'], 'approval.pdf', { type: 'application/pdf' })] } });
     fireEvent.click(screen.getByRole('button', { name: 'Scan bill' }));
     await screen.findByDisplayValue('APX-001');
-    expect(screen.getByText('uncertain bill type')).toBeInTheDocument();
+    expect(screen.getByText('Check bill type.', { selector: '[data-slot=badge]' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Bill Type'), { target: { value: 'CASH' } });
-    expect(screen.getByText('uncertain bill type')).toBeInTheDocument();
+    expect(screen.getByText('Check bill type.', { selector: '[data-slot=badge]' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Verify header' }));
-    expect(screen.queryByText('uncertain bill type')).not.toBeInTheDocument();
+    expect(screen.queryByText('Check bill type.', { selector: '[data-slot=badge]' })).not.toBeInTheDocument();
     const recovered = JSON.parse(sessionStorage.getItem('purchase-intake:branch-1:user-1:new')!);
     expect(recovered.ocrSummary.flags).toEqual(['uncertain_bill_type']);
     view.unmount();
     render(<PurchaseInvoiceWorkbench />);
     await screen.findByDisplayValue('APX-001');
-    expect(screen.queryByText('uncertain bill type')).not.toBeInTheDocument();
+    expect(screen.queryByText('Check bill type.', { selector: '[data-slot=badge]' })).not.toBeInTheDocument();
     saveCurrentInvoice();
     await waitFor(() => expect(api.createPharmacyPurchaseInvoiceDraft).toHaveBeenCalledWith(expect.objectContaining({ billType: 'CASH', ocrFlags: [] })));
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
@@ -3823,6 +3823,16 @@ describe('PurchaseInvoiceWorkbench', () => {
       await settle();
       expect(totalsStatus()).toHaveTextContent('No printed totals to compare');
       expect(within(totalsRow()).getByLabelText('Reported Net payable')).toHaveValue('');
+    });
+
+    it('names the scan\'s flags in words in the scan summary and the header, never by key', async () => {
+      const { container } = scan({ draft: { ...scanned, ocrFlags: [...scanned.ocrFlags, 'independent_read_disagrees_netPayable=112'] }, extraction: extraction(ALL) });
+      await findLineRow(1);
+      expect(await screen.findAllByText('Net payable is missing.')).not.toHaveLength(0);
+      const words: string[] = [];
+      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement?.closest('textarea, [data-field-mirror], option, script')) words.push(node.textContent ?? '');
+      expect(words.filter(text => /\b[a-z]+_[A-Za-z_]+\b|\b(?:netPayable|taxableAmount)\b/.test(text))).toEqual([]);
     });
 
     it('agrees when the bill printed only its net payable and that net matches', async () => {

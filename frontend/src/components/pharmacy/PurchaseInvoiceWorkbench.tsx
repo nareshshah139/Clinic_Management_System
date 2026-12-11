@@ -3793,7 +3793,7 @@ function PurchaseInvoiceEditor({
                       <div className="mt-2 flex flex-wrap gap-2">
                         {pending.header.map((flag) => (
                           <Badge key={flag} variant="destructive">
-                            {flag.replaceAll("_", " ")}
+                            {purchaseReviewIssue(flag).message}
                           </Badge>
                         ))}
                       </div>
