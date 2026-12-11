@@ -55,7 +55,7 @@ async function openIntake(saved = intake()) {
   api.get.mockImplementation(async (url: string) => (url === '/inventory/workspace/intake' ? [saved] : url.includes('/suppliers') ? [supplier] : []) as never);
   render(<PurchaseInvoiceWorkbench intakeId={saved.id} />);
   await screen.findByText('Saved supplier matched');
-  await screen.findByRole('button', { name: /Confirm reviewed values & add stock/ });
+  await waitFor(() => expect(document.querySelector('[data-purchase-next-step]')).toBeInTheDocument());
 }
 
 beforeEach(() => {
