@@ -1,6 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { BILLS, ReviewHost, SKIN_GSTIN_FIXED, SKIN_GSTIN_READ } from './review-table.fixture';
+import { BILLS, ReviewHost, SKIN_GSTIN_FIXED, SKIN_GSTIN_READ, type SyntheticBill } from './review-table.fixture';
 
 const rowsNeedingVerification = () => screen.getAllByRole('group').filter(row => row.dataset.reviewRow && row.dataset.status === 'open');
 const lineRow = (n: number) => screen.getByRole('group', { name: new RegExp(`^Line ${n} ·`) });
@@ -387,5 +387,42 @@ describe('ReviewTable: amounts and whole text', () => {
     expect(within(headerRow()).getByText('Goods Received')).toBeInTheDocument();
     expect(within(lineRow(1)).getByText('Line total (calc)')).toBeInTheDocument();
     expect(container.querySelectorAll('.truncate, .text-ellipsis, [class*="line-clamp"]')).toHaveLength(0);
+  });
+});
+
+describe('ReviewTable: defects found in review', () => {
+  const serum = (load: Partial<SyntheticBill['load']>): SyntheticBill => ({ ...BILLS.serum, load: { ...BILLS.serum.load, ...load } });
+
+  it('shows every typed decimal of a rate, and a calculated amount rounded as posting rounds it', async () => {
+    const user = userEvent.setup();
+    render(<ReviewHost bill={serum({ lines: [{ ...BILLS.serum.load.lines[0], quantityPurchased: '1', freeQuantity: '0', discountPercent: '0', cgstPercent: '0', sgstPercent: '0', purchaseRate: '2.675' }] })} />);
+    expect(cell('l1-rate')).toHaveValue('2.675');
+    await user.click(within(lineRow(1)).getByRole('button', { name: 'Line 1 details' }));
+    expect(within(lineRow(1)).getByText('Line total (calc)').parentElement).toHaveTextContent('2.68');
+  });
+
+  it('accepts a grouped amount typed in TCS and keeps text that is not an amount red', async () => {
+    const user = userEvent.setup();
+    render(<ReviewHost bill={BILLS.serum} />);
+    await user.click(within(totalsRow()).getByRole('button', { name: 'Totals details' }));
+    const tcs = cell('tcs-amount');
+    await user.click(tcs);
+    await user.keyboard('{Control>}a{/Control}1,000.00');
+    await user.tab();
+    expect(tcs).toHaveValue('1,000.00');
+    expect(tcs).not.toHaveAttribute('aria-invalid');
+    await user.click(tcs);
+    expect(tcs).toHaveValue('1000.00');
+    await user.keyboard('{Control>}a{/Control}Rs 10');
+    await user.tab();
+    expect(tcs).toHaveAttribute('aria-invalid', 'true');
+    expect(totalsStatus()).toHaveTextContent('TCS must be an amount, such as 1000.00');
+  });
+
+  it('reads "No printed totals to compare" for a bill that prints no total, and asks for the net payable', () => {
+    render(<ReviewHost bill={serum({ reported: { items: [{}] } })} />);
+    expect(totalsRow()).toHaveAttribute('data-status', 'differ');
+    expect(totalsStatus()).toHaveTextContent('No printed totals to compare');
+    expect(cell('invoice-reported-netPayable')).toHaveAttribute('aria-invalid', 'true');
   });
 });

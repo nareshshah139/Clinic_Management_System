@@ -12,8 +12,34 @@ const TOLERANCE = 1;
 
 export type LineAmounts = { gross: number; taxable: number; cgst: number; sgst: number; igst: number; gst: number; total: number };
 
+/**
+ * @cc [owner:nareshshah139,label:calculation] purchase-paise-rounding
+ * An amount MUST round to whole paise on its decimal value, half away from zero, so 2.675 is 2.68 and -2.675 is
+ * -2.68. Posting, comparing and showing an amount MUST all use this one rounding.
+ */
+export function paise(value: number) {
+  const scaled = Number((Math.abs(value) * 100).toPrecision(15));
+  return Math.sign(value) * Math.round(scaled);
+}
+
 export function money(value: number) {
-  return Math.round(value * 100) / 100;
+  return paise(value) / 100;
+}
+
+const GROUPED = /^(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d+)?$/;
+
+/**
+ * @cc [owner:nareshshah139,label:validation] purchase-amount-input
+ * A typed amount MUST be stored as a plain number when its reading is unambiguous: en-IN ("1,00,000.50") or
+ * international ("100,000.50") digit grouping and a leading minus sign, "-" or "−", are removed. Any other text MUST be
+ * stored as typed, so it stays visible and invalid.
+ */
+export function plainAmount(text: string) {
+  const trimmed = text.trim();
+  const sign = /^[-−]/.test(trimmed) ? '-' : '';
+  const digits = sign ? trimmed.slice(1).trim() : trimmed;
+  if (GROUPED.test(digits)) return sign + digits.replace(/,/g, '');
+  return sign && digits !== '' && Number.isFinite(Number(digits)) && !/^[-+]/.test(digits) ? sign + digits : text;
 }
 
 export function numeric(value: string | number | undefined | null) {
@@ -46,6 +72,12 @@ export function calculateLine(line: LineForm): LineAmounts {
   const gst = money(cgst + sgst + igst);
   return { gross, taxable, cgst, sgst, igst, gst, total: money(taxable + gst) };
 }
+
+/** Bill adjustments a reviewer types in the totals details, each an amount. */
+export const ADJUSTMENT_LABELS = {
+  tradeDiscount: 'Trade discount', specialDiscount: 'Special discount', cashDiscount: 'Cash discount', damageAdjustment: 'Damage adjustment',
+  visibilityAmount: 'Visibility amount', creditDebitAdjustment: 'Credit/debit adjustment', tcsAmount: 'TCS', rounding: 'Rounding',
+} as const;
 
 function headerDiscountTotal(header: HeaderForm) {
   return money(numeric(header.tradeDiscount) + numeric(header.specialDiscount) + numeric(header.cashDiscount)
@@ -141,13 +173,16 @@ export function draftIssues(header: HeaderForm, lines: readonly LineForm[]): Dra
   if (header.dueDate && !dueDate) onHeader('Due date must be valid', 'dueDate');
   if (invoiceDate && goodsDate && goodsDate < invoiceDate) onHeader('Goods received date cannot be before invoice date', 'goodsReceivedDate');
   if (invoiceDate && dueDate && dueDate < invoiceDate) onHeader('Due date cannot be before invoice date', 'dueDate');
+  for (const [key, label] of Object.entries(ADJUSTMENT_LABELS) as [keyof typeof ADJUSTMENT_LABELS, string][]) {
+    if (header[key].trim() && !Number.isFinite(Number(header[key]))) issues.push({ scope: 'bill', field: key, message: `${label} must be an amount, such as 1000.00` });
+  }
   if (Math.abs(numeric(header.rounding)) > 1) issues.push({ scope: 'bill', field: 'rounding', message: 'Rounding adjustment cannot exceed Rs. 1' });
   if (lines.length === 0) issues.push({ scope: 'bill', message: 'At least one purchase line is required' });
 
   lines.forEach((line, index) => {
     const onLine = (message: string, field?: string) => issues.push({ scope: index, field, message: `Line ${index + 1}: ${message}` });
     if (!line.productName?.trim()) onLine('product is required', 'productName');
-    for (const field of ['quantityPurchased', 'freeQuantity', 'purchaseRate', 'mrp', 'discountPercent', 'specialDiscountPercent', 'schemeAmount', 'cgstPercent', 'sgstPercent', 'igstPercent'] as const) {
+    for (const field of ['quantityPurchased', 'freeQuantity', 'purchaseRate', 'mrp', 'oldMrp', 'discountPercent', 'specialDiscountPercent', 'schemeAmount', 'cgstPercent', 'sgstPercent', 'igstPercent'] as const) {
       if (line[field].trim() && !Number.isFinite(Number(line[field]))) onLine(`${field} must be a finite number`, field);
     }
     if (Number(line.igstPercent) > 0 && (Number(line.cgstPercent) > 0 || Number(line.sgstPercent) > 0)) onLine('use either IGST or CGST and SGST, not both', 'igstPercent');
@@ -312,7 +347,7 @@ export type AmountDiff =
   | { scope: 'header'; key: ReportedAmountKey; printed: number; calculated: number }
   | { scope: 'line'; localId: string; position: number; key: PrintedLineKey; printed: number; calculated: number };
 
-const differs = (printed: number | undefined, calculated: number) => printed !== undefined && Math.abs(printed - calculated) > TOLERANCE;
+const differs = (printed: number | undefined, calculated: number) => printed !== undefined && Math.abs(paise(printed) - paise(calculated)) > paise(TOLERANCE);
 
 export function lineAmountDiffs(lines: readonly LineForm[], printed: Printed): Extract<AmountDiff, { scope: 'line' }>[] {
   return lines.flatMap((line, position) => {

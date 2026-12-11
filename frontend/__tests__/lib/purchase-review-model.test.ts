@@ -1,4 +1,4 @@
-import { buildDraftPayload, preserveInvoiceTotals } from '@/lib/purchase-review/calc';
+import { buildDraftPayload, money, preserveInvoiceTotals } from '@/lib/purchase-review/calc';
 import { cellView } from '@/lib/purchase-review/checks';
 import {
   LINE_CELLS, cellDomId, formatGst, loadReview, parseGst, printedFromReported, readCell, rowValues, rowVerified, type ReviewState,
@@ -116,9 +116,44 @@ describe('review model: bill-wide picks', () => {
     expect(act(picked, { type: 'pickBillWide', fix, choice: null }).lines[0].batchNumber).toBe('TB-x');
   });
 
+  it('keeps a hand edit made after the pick when the pick is undone or switched', () => {
+    const fix = gstRateFix(['a', 'b']);
+    const edited = act(loaded(), { type: 'pickBillWide', fix, choice: 0 }, { type: 'edit', ref: { row: 'a', field: 'gst' }, value: '5+5' }, { type: 'edit', ref: { row: 'a', field: 'gstAmount' }, value: '100' });
+    const undone = act(edited, { type: 'pickBillWide', fix, choice: null });
+    expect(undone.lines.map(formatGst)).toEqual(['5+5', '6+6']);
+    expect(undone.printed.lines.a.gstAmount).toBe('100');
+    const switched = act(edited, { type: 'pickBillWide', fix, choice: 1 });
+    expect(switched.printed.lines.a.gstAmount).toBe('100');
+    expect(act(switched, { type: 'pickBillWide', fix, choice: null }).lines.map(formatGst)).toEqual(['5+5', '6+6']);
+  });
+
   it('never reaches a line that joined after the pick', () => {
     const picked = act(loaded(), { type: 'pickBillWide', fix: gstRateFix(['a', 'b']), choice: 0 }, { type: 'addLine', line: line('c') });
     expect(formatGst(picked.lines[2])).toBe('6+6');
+  });
+});
+
+describe('review model: typed amounts', () => {
+  it.each([
+    [{ row: 'totals', field: 'tcsAmount' }, '1,000.00', '1000.00'],
+    [{ row: 'totals', field: 'cashDiscount' }, '1,00,000.50', '100000.50'],
+    [{ row: 'totals', field: 'rounding' }, '−0.40', '-0.40'],
+    [{ row: 'totals', field: 'netPayable' }, '2,240', '2240'],
+    [{ row: 'a', field: 'oldMrp' }, '1,250.50', '1250.50'],
+    [{ row: 'a', field: 'purchaseRate' }, '1,000', '1000'],
+    [{ row: 'a', field: 'lineTotal' }, '1,120.00', '1120.00'],
+  ] as const)('stores %o typed as %s as the plain amount %s', (ref, typed, stored) => {
+    expect(readCell(act(loaded(), { type: 'edit', ref, value: typed }), ref)).toBe(stored);
+  });
+
+  it.each(['1,0', '10,00', 'Rs 10', '1.000,50', '--5'])('keeps %s as typed, since it is not one plain amount', typed => {
+    expect(readCell(act(loaded(), { type: 'edit', ref: { row: 'totals', field: 'tcsAmount' }, value: typed }), { row: 'totals', field: 'tcsAmount' })).toBe(typed);
+  });
+
+  it('rounds half a paisa away from zero on the decimal value, as posting does', () => {
+    expect([money(2.675), money(-2.675), money(1.005), money(0.125)]).toEqual([2.68, -2.68, 1.01, 0.13]);
+    const payload = buildDraftPayload(loaded().header, [line('a', { quantityPurchased: '1', purchaseRate: '2.675', cgstPercent: '0', sgstPercent: '0' })]) as { items: { lineTotal: number }[] };
+    expect(payload.items[0].lineTotal).toBe(2.68);
   });
 });
 
@@ -197,6 +232,30 @@ describe('review model: evidence across save and recovery', () => {
     expect(restored.evidence.b.verified).toEqual({ crop: true, at: meantime.at });
     expect(red(act(withProducts(loaded({ revision: '2026-12-02T08:00:00.000Z' })), { type: 'restoreEvidence', record }))).toEqual(['header', 'a', 'b']);
     expect(red(act(withProducts(loaded({ revision: null })), { type: 'restoreEvidence', record }))).toEqual(['header', 'a', 'b']);
+  });
+
+  it('leaves a row the reviewer un-verified in the meantime alone when a late record arrives', () => {
+    const verified = act(loaded(), verify('header'), verify('a'), verify('b'));
+    const record = decodeEvidence(JSON.parse(JSON.stringify(encodeEvidence(verified, revision))));
+    const withProducts = (state: ReviewState) => act(state, ...verified.lines.map(entry => ({ type: 'productResolved' as const, id: entry.localId, resolution: verified.products[entry.localId] })));
+    const opened = act(withProducts(loaded({ revision })), verify('b'), { type: 'unverify', row: 'b' });
+    expect(red(act(opened, { type: 'restoreEvidence', record }))).toEqual(['b']);
+  });
+
+  it('reopens a saved line green when the bill printed none of its amounts, and red when a stored amount no longer equals the calculation', () => {
+    const unprinted = loaded({ reported: { netPayable: 2240, items: [{}, { taxableAmount: 1000, gstAmount: 120, lineTotal: 1120 }] } });
+    const verified = act(unprinted, verify('header'), verify('a'), verify('b'));
+    const record = decodeEvidence(JSON.parse(JSON.stringify(encodeEvidence(verified, revision))));
+    const saved = preserveInvoiceTotals(buildDraftPayload(verified.header, verified.lines), verified.printed, verified.lines) as Record<string, unknown> & { items: Record<string, unknown>[] };
+    const withProducts = (state: ReviewState) => act(state, ...verified.lines.map(entry => ({ type: 'productResolved' as const, id: entry.localId, resolution: verified.products[entry.localId] })));
+    const reopen = (reported: Record<string, unknown>) => withProducts(loadReview(bill({ reported, evidence: record })));
+
+    expect(saved.items[0]).toMatchObject({ taxableAmount: 1000, gstAmount: 120, lineTotal: 1120 });
+    const same = reopen(saved);
+    expect(red(same)).toEqual([]);
+    expect(same.printed.lines.a).toEqual({ taxableAmount: null, gstAmount: null, lineTotal: null });
+    expect(red(reopen({ ...saved, items: [{ ...saved.items[0], lineTotal: 1500 }, saved.items[1]] }))).toEqual(['a']);
+    expect(red(act(withProducts(loadReview(bill({ reported: saved }))), { type: 'restoreEvidence', record }))).toEqual([]);
   });
 
   it('decodes a malformed record to nothing', () => {

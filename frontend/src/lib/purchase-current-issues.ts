@@ -5,7 +5,8 @@ const money = (value: unknown) => {
   const parsed = Number(value ?? 0);
   return Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : 0;
 };
-const within = (expected: number, actual: unknown) => Math.abs(money(expected) - money(actual)) <= TOLERANCE;
+const paise = (value: unknown) => Math.round(money(value) * 100);
+const within = (expected: number, actual: unknown) => Math.abs(paise(expected) - paise(actual)) <= TOLERANCE * 100;
 const sum = (items: Amounts[], key: string) => items.reduce((total, item) => total + money(item[key]), 0);
 
 const lineRules: [RegExp, (item: Amounts) => boolean][] = [
@@ -30,7 +31,7 @@ const headerRules: [RegExp, (p: Amounts) => boolean][] = [
 /**
  * @cc [owner:nareshshah139,label:product] purchase-resolved-server-issues
  * A server reconciliation issue MUST be reported resolved only when the payload Save would send
- * satisfies the same rule within Rs 1: header taxable, GST and net, line taxable, GST and total sums,
+ * satisfies the same rule within Rs 1, compared in whole paise: header taxable, GST and net, line taxable, GST and total sums,
  * and each line's taxable, GST and total. An unrecognised issue, or a line issue whose line is gone,
  * MUST stay. The function MUST NOT change the payload or the saved issues.
  */

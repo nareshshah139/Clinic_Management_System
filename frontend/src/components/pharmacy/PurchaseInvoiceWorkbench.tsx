@@ -65,7 +65,7 @@ import {
   validateDraft,
 } from "@/lib/purchase-review/calc";
 import {
-  defaultHeader as newHeader, emptyLine as newLine, formString, lineFromExtracted as readLine, loadReview, reviewReducer,
+  defaultHeader as newHeader, emptyLine as newLine, formString, lineFromExtracted as readLine, lineIdentityChanged, loadReview, reviewReducer,
   type ExtractedPurchaseLine, type LocalId, type Printed, type ReviewAction, type ReviewLoad,
 } from "@/lib/purchase-review/model";
 import { REVIEW_POLICY, nextStep, pendingFlags, reviewRows, rowStatus, submission, totalsView, type ReviewContext, type ReviewedDraft } from "@/lib/purchase-review/checks";
@@ -945,10 +945,10 @@ function PurchaseInvoiceEditor({
     });
   };
 
-  const IDENTITY_CELLS = new Set(["productName", "packSize", "packUnitType"]);
   /**
    * Every change the table makes goes through here: it drops the approval, catalogue answers and
-   * pending writes that belonged to the earlier values, as an edit in the old form did.
+   * pending writes that belonged to the earlier values, as an edit in the old form did. Catalogue
+   * answers by line go with any change to what a line's product is, however it was made.
    */
   const reviewDispatch = (action: ReviewAction) => {
     if (action.type === "undoLearning") {
@@ -968,7 +968,7 @@ function PurchaseInvoiceEditor({
       setManualReviewCandidateId(null);
     }
     dispatchReview(action);
-    if (action.type === "removeLine" || (action.type === "edit" && action.ref.row !== "header" && action.ref.row !== "totals" && IDENTITY_CELLS.has(action.ref.field))) {
+    if (lineIdentityChanged(review, reviewReducer(review, action))) {
       setMasterMatches([]);
       setMasterStatuses({});
     }
@@ -1892,6 +1892,7 @@ function PurchaseInvoiceEditor({
             payload,
           );
       if (!attemptCurrent(attempt)) return;
+      dispatchReview({ type: "saved", lines: submitted.lines.map(line => line.localId) });
       setRecovery(null);
       if (serverDraft) {
         try {
@@ -2739,7 +2740,7 @@ function PurchaseInvoiceEditor({
       const result = await apiClient.post<PurchaseInvoice>(`/pharmacy/purchase-invoices/${activeInvoice.id}/reject`, { expectedUpdatedAt: activeInvoice.updatedAt, reason: reason.trim() });
       if (!attemptCurrent(attempt)) return;
       if (!isPurchaseReadback(result, activeInvoice.id) || result.status !== 'CANCELLED' || result.stockCommittedAt) throw new Error('Rejection was not confirmed. Reload this invoice.');
-      setActiveInvoice(result); setEditingId(null); setError(null); setNotice('Invoice rejected. No stock was added; the original and audit history are retained.');
+      setActiveInvoice(result); setDraftServerRevision(result.updatedAt || null); setError(null); setNotice('Invoice rejected. No stock was added; the original and audit history are retained.');
     } catch (err) { if (attemptCurrent(attempt)) { setError(getErrorMessage(err)); setRevisionConflict('Reload the saved invoice to confirm rejection before continuing.'); } }
     finally { setSaving(false); }
   };
@@ -2890,7 +2891,7 @@ function PurchaseInvoiceEditor({
   };
   const verifiedCount = reviewRows(review).length - rowsLeft;
   const differingTotals = totalsCheck.comparisons.filter(entry => entry.state === "differs").map(entry => TOTALS_LABEL[entry.key]);
-  const progress = `${verifiedCount} of ${reviewRows(review).length} rows verified · ${totalsCheck.agree && !totalsCheck.issues.length ? "totals agree" : differingTotals.length ? `totals differ: ${differingTotals.join(", ")}` : totalsCheck.lineDiffs.length ? "line amounts differ" : "totals need checking"}`;
+  const progress = `${verifiedCount} of ${reviewRows(review).length} rows verified · ${totalsCheck.agree && !totalsCheck.issues.length ? "totals agree" : differingTotals.length ? `totals differ: ${differingTotals.join(", ")}` : totalsCheck.lineDiffs.length ? "line amounts differ" : !totalsCheck.printed && !totalsCheck.issues.length ? "no printed totals to compare" : "totals need checking"}`;
   const actionsShown = (!showIntakeHome || !activeInvoice) && (hasDraftContent || manualEntry);
   const importInterrupted = !!(importAttemptId || recoveryAttemptId || unknownStockInvoiceId || rejectedImportId);
   const recoverButtonInline = importInterrupted || !actionsShown;
@@ -2909,7 +2910,7 @@ function PurchaseInvoiceEditor({
     : undefined;
   const tableLocked = draftWriteBlocked || stockStatusUnknown || stockAdded || (!!activeInvoice && (!editingSelectedInvoice || ["REVIEWED", "STOCK_COMMITTED", "CANCELLED"].includes(activeInvoice.status)));
   /** The bill on view as the server last reported it settled; a hold on the draft or an unknown outcome is not settled. */
-  const tableSettled: Settled | undefined = !activeInvoice || !editingSelectedInvoice || stockStatusUnknown || draftWriteBlocked ? undefined
+  const tableSettled: Settled | undefined = !activeInvoice || stockStatusUnknown || draftWriteBlocked ? undefined
     : stockAdded ? "committed" : activeInvoice.status === "REVIEWED" ? "reviewed" : activeInvoice.status === "CANCELLED" ? "cancelled" : undefined;
   const tableAccess = {
     edit: access.create && !savedFormLocked,

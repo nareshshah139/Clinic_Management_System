@@ -32,7 +32,7 @@ export function isCosmeticHsn(hsn: string | undefined | null): boolean {
 
 /**
  * A line has no saved product to weigh: the server found none, or it only offered differently named
- * products the reviewer created from other lines of this bill.
+ * products the reviewer created from this bill's lines.
  */
 function noSavedCandidate(line: KindLine, createdOnBill: ReadonlySet<string>): boolean {
   if (line.recommendedAction === 'CREATE_NEW') return line.candidates.length === 0;
@@ -44,7 +44,7 @@ function noSavedCandidate(line: KindLine, createdOnBill: ReadonlySet<string>): b
  * @cc [owner:nareshshah139,label:product] purchase-cosmetic-create-shortcut
  * A one-press product kind MAY be offered only for a line whose HSN is in headings 3303 to 3307 and
  * whose server answer is CREATE_NEW with no candidate, or REVIEW_MATCHES whose every candidate has a
- * different name and was created on this bill for another line. The label MUST name the kind. A line
+ * different name and was created from this bill's lines since it was loaded. The label MUST name the kind. A line
  * with a missing or other HSN, a candidate saved before this bill or with the same name, or another
  * server answer MUST get none, so medicines never do.
  */

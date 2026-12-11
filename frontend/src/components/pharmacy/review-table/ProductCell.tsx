@@ -30,24 +30,11 @@ type ProductCellProps = {
 };
 
 /**
- * @cc [owner:nareshshah139,label:product] purchase-cosmetic-create-shortcut
- * A one-press product kind MAY be offered only for a line whose HSN is in headings 3303 to 3307 and
- * whose server answer is CREATE_NEW with no candidate, or REVIEW_MATCHES whose every candidate has a
- * different name and was created on this bill for another line. The label MUST name the kind, and a
- * candidate MUST stay shown with Confirm Match beside it. A line with a missing or other HSN, a
- * candidate saved before this bill or with the same name, or another server answer MUST get none.
- */
-/**
- * @cc [owner:nareshshah139,label:product] purchase-create-for-identical-lines
- * Lines MAY share one create only when product name, pack, unit and manufacturer are identical after
- * trimming and case folding. A group label MUST name every line it covers, and a line that differs in
- * any of those four MUST NOT join the group. The function MUST NOT change its input.
- */
-/**
  * @cc [owner:nareshshah139,label:product] review-product-cell-explicit
  * The product cell MUST show the line's catalogue state in words. Creating, confirming a saved product or choosing a
- * kind MUST happen only on the reviewer's click, never on load, and a CREATE_NEW answer MUST NOT show a suggested saved
- * product or Confirm Match.
+ * kind MUST happen only on the reviewer's click, never on load. A CREATE_NEW answer MUST NOT show a suggested saved
+ * product or Confirm Match; any other answer's first candidate MUST stay shown with Confirm Match beside it, also beside
+ * the one-press kind.
  */
 export function ProductCell(props: ProductCellProps) {
   const { resolution, match, group } = props;

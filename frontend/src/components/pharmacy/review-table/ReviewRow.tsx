@@ -383,13 +383,16 @@ const TOTALS_CAPTION: Partial<Record<TotalsCell, string>> = { grossAmount: "Gros
  * @cc [owner:nareshshah139,label:calculation] review-totals-rows-computed
  * The totals rows MUST be computed from the lines and MUST offer no Verify. Each printed total MUST show its calculated
  * amount beside it: agreeing, within Rs 1 with the difference as information, differing, or not printed. The status
- * MUST name every differing total and the count of lines whose printed amounts differ.
+ * MUST name every differing total and the count of lines whose printed amounts differ. A bill that prints no total MUST
+ * read "No printed totals to compare", in red, and ask for the printed net payable in its cell. A bill cell whose value
+ * is not an amount MUST be red with its message.
  */
 export function TotalsRows({ ui, detail }: { ui: RowUi; detail?: ReactNode }) {
   const totals = totalsView(ui.state);
   const byKey = new Map(totals.comparisons.map(entry => [entry.key, entry]));
   const differing = totals.comparisons.filter(entry => entry.state === "differs").map(entry => reportedHeaderAmounts[entry.key]);
   const agree = totals.agree && !totals.issues.length;
+  const unprinted = !totals.printed && !totals.issues.length && !totals.lineDiffs.length;
   const open = ui.detailOpen("totals");
   const cell = (field: TotalsCell) => {
     const comparison = field === "rounding" ? undefined : byKey.get(field as keyof typeof reportedHeaderAmounts);
@@ -399,7 +402,9 @@ export function TotalsRows({ ui, detail }: { ui: RowUi; detail?: ReactNode }) {
       className: "@min-[64em]:m-0.5",
     });
     const view = props.view;
-    props.hot = comparison?.state === "differs" || !!props.choices?.length;
+    const askNet = !totals.printed && field === "netPayable";
+    props.hot = view.hot || askNet || comparison?.state === "differs" || !!props.choices?.length;
+    if (askNet && !view.why) props.why = "enter the net payable printed on the bill";
     props.note = !comparison ? (props.choices?.length ? undefined : "from the bill")
       : comparison.state === "match" ? <span className="text-success-text">✓ lines agree</span>
       : comparison.state === "within" ? <span className="text-info-text">lines {amount(comparison.calculated)} · within Rs 1 ({amount(comparison.difference ?? 0)})</span>
@@ -423,8 +428,8 @@ export function TotalsRows({ ui, detail }: { ui: RowUi; detail?: ReactNode }) {
         {TOTALS_ROW.map(field => <div key={field} className="@max-[64em]:order-3">{cell(field)}</div>)}
         <div className="flex flex-wrap items-start justify-end gap-1.5 pt-1 pr-2 @max-[64em]:contents">
           <div role="status" className={cn("mr-auto py-0.5 pr-2 pl-1 text-[calc(0.71875rem+var(--app-text-increase))] leading-tight @max-[64em]:order-2 @max-[64em]:col-span-2 @max-[64em]:pl-6", agree ? "text-success-text" : "text-destructive-text")}>
-            <b className={cn("block font-semibold", agree ? "text-success-text" : "text-destructive")}>{agree ? "Totals agree with the bill" : "Totals differ"}</b>
-            {agree ? <span className="block text-foreground">gross, taxable, GST and net</span> : <>
+            <b className={cn("block font-semibold", agree ? "text-success-text" : "text-destructive")}>{agree ? "Totals agree with the bill" : unprinted ? "No printed totals to compare" : "Totals differ"}</b>
+            {agree ? <span className="block text-foreground">gross, taxable, GST and net</span> : unprinted ? <span className="block">enter the net payable from the bill</span> : <>
               {differing.length > 0 && <span className="block">{differing.join(", ")}</span>}
               {totals.lineDiffs.length > 0 && <span className="block">{totals.lineDiffs.length === 1 ? "1 line's printed amount differs" : `${new Set(totals.lineDiffs.map(diff => diff.localId)).size} lines' printed amounts differ`}</span>}
               {totals.issues.map(issue => <span key={issue} className="block">{issue}</span>)}

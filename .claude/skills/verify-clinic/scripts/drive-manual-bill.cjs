@@ -72,6 +72,12 @@ async function fillBill(page, run, steps) {
     for (const [label, key] of [["Pack Size", "pack"], ["HSN", "hsn"], ["MRP", "mrp"], ["Product", "product"], ["Batch", "batch"], ["Expiry", "exp"], ["Paid Qty", "qty"], ["Free Qty", "free"], ["Rate", "rate"]])
       await act(`line ${i + 1} fill ${label}`, () => T.cell(row, label).fill(l[key]));
   }
+  // Totals agree only against a printed total, so the reviewer types the bill's net payable. This synthetic bill prints
+  // the amount its lines add up to, which the cell's note shows.
+  const totals = T.totals(page);
+  const net = T.cell(totals, "Reported Net payable");
+  const printed = /lines\s+([\d,]+\.\d\d)/.exec(await totals.locator("[data-review-cell-box]", { has: net }).innerText())?.[1];
+  await act("fill Net payable from the bill", () => net.fill(String(printed).replace(/,/g, "")));
 }
 
 // A line that is not in inventory shows "Not in inventory" in its product cell. A skin-care HSN offers one press

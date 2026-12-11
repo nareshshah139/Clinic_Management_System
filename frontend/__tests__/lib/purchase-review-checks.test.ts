@@ -1,7 +1,7 @@
 import {
-  REVIEW_POLICY, canVerify, cellView, isBillWide, nextStep, offeredChoices, openChecks, pendingFlags, rowStatus, submission, totalsView, type ReviewContext,
+  NO_PRINTED_TOTALS, REVIEW_POLICY, canVerify, cellView, isBillWide, nextStep, offeredChoices, openChecks, pendingFlags, rowStatus, submission, totalsView, type ReviewContext,
 } from '@/lib/purchase-review/checks';
-import { lineAmountDiffs } from '@/lib/purchase-review/calc';
+import { buildDraftPayload, lineAmountDiffs, validateDraft } from '@/lib/purchase-review/calc';
 import type { ReviewState } from '@/lib/purchase-review/model';
 import type { SuggestedFix } from '@/lib/purchase-suggested-fixes';
 import { FAILS_CHECK, GSTIN, act, header, line, loaded, verify } from './purchase-review.fixture';
@@ -309,5 +309,71 @@ describe('review checks: which flags Verify may settle', () => {
     const verified = act(state, verify('header'));
     expect(pendingFlags(verified).header).toEqual([]);
     expect(pendingFlags(act(verified, { type: 'edit', ref: { row: 'header', field: 'invoiceNumber' }, value: 'INV-2' })).header).toEqual([flag]);
+  });
+});
+
+describe('review checks: defects found in review', () => {
+  const tcs = { row: 'totals', field: 'tcsAmount' } as const;
+
+  it.each([
+    ['TCS', tcs],
+    ['trade discount', { row: 'totals', field: 'tradeDiscount' }],
+    ['rounding', { row: 'totals', field: 'rounding' }],
+  ] as const)('makes a %s that is not an amount hot, and blocks the final step, submission and save', (_label, ref) => {
+    const state = allVerified(act(loaded(), { type: 'edit', ref, value: 'Rs 10' }));
+    const view = cellView(state, ref);
+    expect(view.hot).toBe(true);
+    expect(view.why).toMatch(/must be an amount, such as 1000\.00/);
+    expect(nextStep(state).kind).toBe('check-totals');
+    expect(submission(state).errors).toContain(view.why);
+    expect(validateDraft(state.header, state.lines)).toContain(view.why);
+  });
+
+  it('accepts a grouped amount typed in a money cell as the amount it reads', () => {
+    const state = allVerified(act(loaded({ reported: { netPayable: 3240, items: [{ lineTotal: 1120 }, { lineTotal: 1120 }] } }), { type: 'edit', ref: tcs, value: '1,000.00' }));
+    expect(cellView(state, tcs).hot).toBe(false);
+    expect(submission(state).errors).toEqual([]);
+    expect((buildDraftPayload(state.header, state.lines) as { tcsAmount: number }).tcsAmount).toBe(1000);
+  });
+
+  it('blocks Verify of a line whose Old MRP is not an amount, on its cell', () => {
+    const state = act(loaded(), { type: 'edit', ref: { row: 'a', field: 'oldMrp' }, value: 'old' });
+    expect(kinds(state, 'a')).toEqual([['invalid', 'a.oldMrp']]);
+    expect(cellView(state, { row: 'a', field: 'oldMrp' }).hot).toBe(true);
+  });
+
+  it('does not read totals as agreeing when the bill prints no total, and keeps totals flags pending', () => {
+    const flagged = loaded({ headerFlags: ['uncertain_grand_total'], reported: { items: [{ lineTotal: 1120 }, { lineTotal: 1120 }] } });
+    const state = allVerified(flagged);
+    expect(totalsView(state)).toMatchObject({ printed: false, agree: false });
+    expect(nextStep(state).kind).toBe('check-totals');
+    expect(pendingFlags(state).header).toEqual(['uncertain_grand_total']);
+    expect(submission(state).errors).toContain(NO_PRINTED_TOTALS);
+    const net = act(state, { type: 'edit', ref: { row: 'totals', field: 'netPayable' }, value: '2240' });
+    expect(totalsView(net)).toMatchObject({ printed: true, agree: true });
+    expect(pendingFlags(net).header).toEqual([]);
+    expect(nextStep(net).kind).toBe('final');
+  });
+
+  it('treats a difference of exactly Rs 1.00 as within tolerance, in paise', () => {
+    const lineAt = (lineTotal: string) => loaded({ lines: [line('a', { quantityPurchased: '1', purchaseRate: '15.10', cgstPercent: '0', sgstPercent: '0' })], reported: { netPayable: 15.1, items: [{ lineTotal }] } });
+    expect(lineAmountDiffs(lineAt('16.10').lines, lineAt('16.10').printed)).toEqual([]);
+    expect(kinds(lineAt('16.10'), 'a')).toEqual([]);
+    expect(lineAmountDiffs(lineAt('16.11').lines, lineAt('16.11').printed)).toHaveLength(1);
+  });
+
+  it('keeps a saved line issue on its own line after lines are added or removed, and drops it with its line', () => {
+    const ctx = { serverIssues: ['Line 2: packUnitType must be a stock unit: Strip, Bottle, Tube'] };
+    const server = (state: ReviewState, row: string) => kinds(state, row, ctx).filter(([kind]) => kind === 'server');
+    const state = act(loaded(), { type: 'edit', ref: { row: 'b', field: 'packUnitType' }, value: 'Jar' });
+    expect(server(state, 'b')).toEqual([['server', 'b.packUnitType']]);
+    const c = line('c', { packUnitType: 'Jar' });
+    const moved = act(state, { type: 'removeLine', id: 'a' }, { type: 'addLine', line: c });
+    expect(server(moved, 'b')).toEqual([['server', 'b.packUnitType']]);
+    expect(openChecks(moved, 'b', ctx).find(check => check.kind === 'server')?.message).toMatch(/^Line 1:/);
+    expect(server(moved, 'c')).toEqual([]);
+    const gone = act(state, { type: 'removeLine', id: 'b' }, { type: 'addLine', line: c });
+    expect(server(gone, 'c')).toEqual([]);
+    expect(server(act(gone, { type: 'saved', lines: ['a', 'c'] }), 'c')).toEqual([['server', 'c.packUnitType']]);
   });
 });

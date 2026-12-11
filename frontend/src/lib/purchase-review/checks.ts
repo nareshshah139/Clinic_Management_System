@@ -7,7 +7,7 @@ import type { SavedSupplier, SuggestedFix } from '../purchase-suggested-fixes';
 import { stockUnitFor } from '../stock-unit';
 import {
   amountDiffMessage, amountDiffs, buildDraftPayload, calculateTotals, draftIssues, draftWarnings, lineAmountDiffs, missingStockFields,
-  preserveInvoiceTotals, printedNumber, purchaseExpiryInvalid, reportedAmountErrors, reportedHeaderAmounts, reportedLineAmounts,
+  paise, preserveInvoiceTotals, printedNumber, purchaseExpiryInvalid, reportedAmountErrors, reportedHeaderAmounts, reportedLineAmounts,
   type AmountDiff, type DraftIssue, type ReportedAmountKey,
 } from './calc';
 import {
@@ -93,8 +93,19 @@ const billIssues = perState(state => draftIssues(state.header, state.lines));
 const billMissingStock = perState(state => missingStockFields(state.header, state.lines));
 const billLineDiffs = perState(state => lineAmountDiffs(state.lines, state.printed));
 
+const LINE_ISSUE = /^(\s*(?:(?:AUTO|OCR):\s*)*)Line (\d+):/i;
+
+/** A saved line issue renumbered to where its line is now, or null when that line was removed. */
+function renumbered(state: ReviewState, raw: string): string | null {
+  const line = LINE_ISSUE.exec(raw);
+  if (!line) return raw;
+  const id = state.savedLines[Number(line[2]) - 1];
+  const at = id === undefined ? -1 : position(state, id);
+  return at < 0 ? null : raw.replace(LINE_ISSUE, `$1Line ${at + 1}:`);
+}
+
 const currentServerIssues = perStateAndContext((state, ctx) => {
-  const issues = ctx.serverIssues ?? [];
+  const issues = (ctx.serverIssues ?? []).flatMap(raw => renumbered(state, raw) ?? []);
   if (!issues.length) return [];
   const resolved = resolvedServerIssues(issues, savedPayload(state));
   return issues.filter(raw => !resolved.has(raw)).map(raw => purchaseReviewIssue(raw));
@@ -113,15 +124,18 @@ const PRODUCT_CHECK: Record<string, string> = {
   incomplete: 'The saved product is missing details', unchecked: 'The product has not been checked against inventory yet',
 };
 
+const NO_CONTEXT: ReviewContext = {};
+const rowChecks = perStateAndContext(() => new Map<RowId, OpenCheck[]>());
+
 /**
  * @cc [owner:nareshshah139,label:product] review-row-open-checks
  * Verify MUST be blocked while the row has an invalid value, an upload, catalogue, historical or unknown check, a
  * product that is not exact-ready, a printed line amount more than Rs 1 from its calculated amount, a GSTIN that fails
- * its check digit, or an unsaved supplier. Each check MUST name its cause and its cell.
+ * its check digit, or a current saved server issue. The header MUST also be blocked by a supplier that is not saved,
+ * but only when the context carries the loaded supplier list, which it does only for a user who can save suppliers.
+ * A saved line issue MUST follow its line through adds and removes and MUST be dropped with a removed line. Each check
+ * MUST name its cause and its cell.
  */
-const NO_CONTEXT: ReviewContext = {};
-const rowChecks = perStateAndContext(() => new Map<RowId, OpenCheck[]>());
-
 export function openChecks(state: ReviewState, row: RowId, ctx: ReviewContext = NO_CONTEXT): OpenCheck[] {
   const cached = rowChecks(state, ctx);
   if (!cached.has(row)) cached.set(row, computeOpenChecks(state, row, ctx));
@@ -280,10 +294,21 @@ const cellFixes = perStateAndContext((state, ctx) => {
   return byCell;
 });
 
+/** Checks on the bill's own cells, which belong to no row: an adjustment that is not an amount, an invalid printed total. */
+const totalsCellChecks = perState(state => {
+  const checks: { field: string; message: string }[] = billIssues(state).flatMap(issue => issue.scope === 'bill' && issue.field ? [{ field: issue.field, message: issue.message }] : []);
+  for (const [key, label] of Object.entries(reportedHeaderAmounts)) {
+    const value = state.printed.header[key as ReportedAmountKey];
+    if (value !== null && (printedNumber(value) === undefined || Number(value) < 0)) checks.push({ field: key, message: `Reported ${label}: enter a non-negative amount from the invoice.` });
+  }
+  return checks;
+});
+
 export function cellView(state: ReviewState, ref: CellRef, ctx: ReviewContext = NO_CONTEXT): CellView {
   const value = readCell(state, ref);
   const row = rowOf(ref);
-  const checks = row ? openChecks(state, row, ctx).filter(check => sameCell(check.cell, ref)) : [];
+  const checks = row ? openChecks(state, row, ctx).filter(check => sameCell(check.cell, ref))
+    : totalsCellChecks(state).filter(check => check.field === ref.field);
   const fixes = cellFixes(state, ctx).get(`${ref.row}:${ref.field}`) ?? [];
   const learned = learnedFor(state, ref);
   const base = row ? state.evidence[row]?.base[ref.field] : undefined;
@@ -308,8 +333,10 @@ export type TotalsComparison = {
 export type TotalsView = {
   comparisons: TotalsComparison[];
   lineDiffs: Extract<AmountDiff, { scope: 'line' }>[];
-  /** Problems with the bill as a whole: invalid printed totals, rounding over Rs 1, no lines. */
+  /** Problems with the bill as a whole: invalid printed totals or adjustments, rounding over Rs 1, no lines. */
   issues: string[];
+  /** Whether the bill prints at least one total to compare. */
+  printed: boolean;
   agree: boolean;
 };
 
@@ -320,21 +347,24 @@ const TOTALS_ROW: readonly ReportedAmountKey[] = ['grossAmount', 'taxableAmount'
  * Differences up to and including Rs 1 MUST show their amount as informational, not as an error and not as
  * verification. Larger differences MUST request correction. A missing printed total MUST stay unknown. Totals MUST show
  * as agreeing only when every printed total (gross, taxable, GST and net, and any printed CGST, SGST or IGST) agrees
- * within that tolerance and no line's printed amount differs from its calculated amount by more than Rs 1. Each
- * differing line MUST be listed with both amounts. Totals MUST be computed and MUST NOT be verified by a click.
+ * within that tolerance, no line's printed amount differs from its calculated amount by more than Rs 1, and the bill
+ * prints at least one total to compare; a bill that prints none MUST read as having no printed totals to compare, not
+ * as agreeing. Amounts MUST be compared in whole paise. Each differing line MUST be listed with both amounts. Totals
+ * MUST be computed and MUST NOT be verified by a click.
  */
 export function totalsView(state: ReviewState): TotalsView {
   const totals = calculateTotals(state.header, state.lines);
   const comparisons = (Object.keys(reportedHeaderAmounts) as ReportedAmountKey[]).map((key): TotalsComparison => {
     const printed = printedNumber(state.printed.header[key]) ?? null;
-    const difference = printed === null ? null : (Math.round(totals[key] * 100) - Math.round(printed * 100)) / 100;
+    const difference = printed === null ? null : (paise(totals[key]) - paise(printed)) / 100;
     const comparison = difference === null ? 'unknown' : difference === 0 ? 'match' : Math.abs(difference) <= 1 ? 'within' : 'differs';
     return { key, place: TOTALS_ROW.includes(key) ? 'row' : 'detail', calculated: totals[key], printed, difference, state: comparison };
   });
   const lineDiffs = lineAmountDiffs(state.lines, state.printed);
   const headerPrintedErrors = reportedAmountErrors({ header: state.printed.header, lines: {} }, []);
   const issues = [...draftIssues(state.header, state.lines).filter(issue => issue.scope === 'bill').map(issue => issue.message), ...headerPrintedErrors];
-  return { comparisons, lineDiffs, issues, agree: !comparisons.some(entry => entry.state === 'differs') && !lineDiffs.length };
+  const printed = comparisons.some(entry => entry.state !== 'unknown');
+  return { comparisons, lineDiffs, issues, printed, agree: printed && !comparisons.some(entry => entry.state === 'differs') && !lineDiffs.length };
 }
 
 export type NextStep =
@@ -400,12 +430,14 @@ export type ReviewedDraft = {
   evidence: Record<RowId, RowEvidence>;
 };
 
+export const NO_PRINTED_TOTALS = 'Enter at least the net payable printed on the bill, so the totals can be compared.';
 const REMAINING_CHECKS = 'Resolve the remaining upload or invoice checks before confirming. Unknown checks require correction and another scan, or complete manual entry from the original.';
 
 /**
  * @cc [owner:nareshshah139,label:state] current-reviewed-submission
  * Final confirmation MUST capture current values, every row's verification, and printed amounts together. Invalid
- * values, unknown checks, rows not verified at their current values, and unreconciled amounts MUST yield no submission.
+ * values, unknown checks, rows not verified at their current values, unreconciled amounts and a bill with no printed
+ * total to compare MUST yield no submission.
  */
 export function submission(state: ReviewState, ctx: ReviewContext = NO_CONTEXT): { draft: ReviewedDraft; errors: [] } | { draft: null; errors: string[] } {
   const errors = [
@@ -414,6 +446,7 @@ export function submission(state: ReviewState, ctx: ReviewContext = NO_CONTEXT):
     ...draftWarnings(state.lines),
     ...missingStockFields(state.header, state.lines).map(issue => issue.message),
     ...amountDiffs(state.header, state.lines, state.printed).map(amountDiffMessage),
+    ...(totalsView(state).printed ? [] : [NO_PRINTED_TOTALS]),
   ];
   const left = reviewRows(state).filter(row => rowStatus(state, row, ctx) === 'open').length;
   if (left) errors.push(`${left} ${left === 1 ? 'row' : 'rows'} to verify`);

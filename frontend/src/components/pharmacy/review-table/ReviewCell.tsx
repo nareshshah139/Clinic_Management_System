@@ -1,16 +1,28 @@
 "use client";
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { money } from "@/lib/purchase-review/calc";
 import type { CellView } from "@/lib/purchase-review/checks";
 import type { SuggestedFix } from "@/lib/purchase-suggested-fixes";
 
 export type InlineChoice = { fix: SuggestedFix; choice: number; label: string; title: string; /** Known differences shown beside the choice. */ note?: string };
 
-export const amount = (value: number) =>
-  (value < -0.004 ? "−" : "") + Math.abs(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const grouped = (value: number, decimals: number) =>
+  (value < 0 ? "−" : "") + Math.abs(value).toLocaleString("en-IN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 
-/** A typed money value as the table shows it; text that is not a plain number shows as typed, so a bad value stays visible. */
-const shownAmount = (value: string) => value.trim() !== "" && Number.isFinite(Number(value)) ? amount(Number(value)) : value;
+/** A calculated amount, rounded to paise exactly as posting rounds it. */
+export const amount = (value: number) => grouped(money(value), 2);
+
+/**
+ * A typed money value as the table shows it: grouped, with at least two decimals and every decimal typed, so a rate of
+ * 12.345 never reads as 12.35. Text that is not a plain number shows as typed, so a bad value stays visible.
+ */
+const shownAmount = (value: string) => {
+  const text = value.trim();
+  if (text === "" || !Number.isFinite(Number(text))) return value;
+  const decimals = /\.(\d+)$/.exec(text)?.[1].length ?? 0;
+  return grouped(Number(text), Math.min(20, Math.max(2, decimals)));
+};
 
 export const FIX_BUTTON =
   "inline-flex min-h-[1.65em] h-auto max-w-full items-center rounded-[5px] text-left [overflow-wrap:anywhere] border border-dashed border-destructive bg-background px-1.5 text-[calc(0.71875rem+var(--app-text-increase))] font-semibold text-destructive-text hover:border-solid hover:bg-destructive-soft @max-[64em]:min-h-8 @max-[64em]:text-[calc(0.75rem+var(--app-text-increase))]";
@@ -61,6 +73,12 @@ type CellProps = {
   onEnter?: () => void;
 };
 
+/** The check message a cell shows: its own, or the view's unless a fix in the cell already says what is wrong. */
+export const cellWhy = (props: Pick<CellProps, "why" | "choices" | "view">) => props.why ?? (props.choices?.length ? undefined : props.view.why);
+
+/** Where a cell's check message is, inside the cell or under the row's cells; the field names it with aria-describedby. */
+export const whyId = (cellId: string) => `${cellId}-why`;
+
 /**
  * @cc [owner:nareshshah139,label:accessibility] review-cell-whole-value
  * A cell MUST show its whole value at every width and text size: a text value longer than its cell wraps onto more lines
@@ -70,9 +88,9 @@ type CellProps = {
  */
 /**
  * @cc [owner:nareshshah139,label:calculation] review-cell-amount-format
- * A money cell that is not being edited MUST show its value, and its struck-through verified value, as en-IN with two
- * decimals ("1,120.00"); text that is not a plain number MUST show as typed. Editing MUST start from the stored value, and
- * showing or leaving the cell MUST NOT change the stored value.
+ * A money cell that is not being edited MUST show its value, and its struck-through verified value, as en-IN with at
+ * least two decimals and every decimal it holds ("1,120.00", "12.345"); text that is not a plain number MUST show as
+ * typed. Editing MUST start from the stored value, and showing or leaving the cell MUST NOT change the stored value.
  */
 /**
  * @cc [owner:nareshshah139,label:product] review-fixes-inline
@@ -80,12 +98,6 @@ type CellProps = {
  * row MUST sit in the cell it changes. A fix that changes several lines MUST show once above the table, unpicked, with
  * undo, and MUST show no crop.
  */
-/** The check message a cell shows: its own, or the view's unless a fix in the cell already says what is wrong. */
-export const cellWhy = (props: Pick<CellProps, "why" | "choices" | "view">) => props.why ?? (props.choices?.length ? undefined : props.view.why);
-
-/** Where a cell's check message is, inside the cell or under the row's cells; the field names it with aria-describedby. */
-export const whyId = (cellId: string) => `${cellId}-why`;
-
 export function ReviewCell(props: CellProps) {
   const { view, readOnly, onEdit } = props;
   const input = useRef<HTMLInputElement & HTMLSelectElement & HTMLTextAreaElement>(null);

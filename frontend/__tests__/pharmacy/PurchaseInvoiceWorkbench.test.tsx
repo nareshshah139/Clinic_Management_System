@@ -2561,6 +2561,40 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(await screen.findByText(/saved. Stock not added. Check the bill before adding stock/i)).toBeInTheDocument();
   });
 
+  it('drops the catalogue answer for a line whose product name an inline fix changes', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        draft: {
+          distributorName: 'Apex Distributors', distributorGstin: '36ABCDE1234F1Z1', distributorDlNo: 'TS/HYD/20B/12345', invoiceNumber: 'APX-001',
+          invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', billType: 'CASH', source: 'OCR',
+          items: [{
+            productName: 'Azithral 500 Tablet', manufacturer: 'Alembic', packSize: 'Strip of 3', packUnitType: 'Tablet', hsnCode: '3004', batchNumber: 'AZT2401',
+            expiryMonth: 12, expiryYear: 2027, quantityPurchased: 1, freeQuantity: 0, mrp: 120, purchaseRate: 100, discountPercent: 0, specialDiscountPercent: 0,
+            cgstPercent: 6, sgstPercent: 6, igstPercent: 0, ocrConfidence: 0.86, ocrFlags: ['independent_read_disagrees_productName=Azee%20500%20Tablet'],
+          }],
+        },
+        extraction: { fileName: 'apex-invoice.pdf', pageCount: 1, includedPageCount: 1, flags: [] },
+        masterMatches: { matches: [{
+          lineIndex: 0, ocr: { productName: 'Azithral 500 Tablet' }, recommendedAction: 'MATCH_EXISTING',
+          candidates: [{ drug: { id: 'drug-1', name: 'Azithral 500mg Tablet', price: 125, manufacturerName: 'Alembic Pharmaceuticals', packSizeLabel: 'Strip of 3' }, score: 92, confidence: 'HIGH', reasons: ['name exact/near match'] }],
+        }] },
+      }),
+    });
+
+    render(<PurchaseInvoiceWorkbench />);
+    fireEvent.change(screen.getByLabelText('Upload invoice PDF or image'), { target: { files: [new File(['pdf'], 'apex-invoice.pdf', { type: 'application/pdf' })] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Scan bill' }));
+    expect(await screen.findByText('Possible match: Azithral 500mg Tablet · Strip of 3 · Alembic Pharmaceuticals')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '→ Azee 500 Tablet' }));
+
+    expect(await screen.findByDisplayValue('Azee 500 Tablet')).toBeInTheDocument();
+    expect(screen.queryByText(/Possible match: Azithral 500mg Tablet/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm Match' })).not.toBeInTheDocument();
+  });
+
   it('prefills purchase intake from invoice OCR before saving the reviewed draft', async () => {
     api.createPharmacyPurchaseInvoiceDraft.mockResolvedValue({
       ...draftInvoice,
@@ -3903,6 +3937,24 @@ describe('PurchaseInvoiceWorkbench', () => {
       for (const row of rows()) {
         expect(row).toHaveTextContent('Cancelled');
         expect(row).not.toHaveTextContent(/Needs verification|Verified|Reviewed|Posted/);
+      }
+      expectLocked();
+    });
+
+    it('reads Cancelled on every row right after Reject, from the rejected bill\'s status', async () => {
+      const rejected = { ...draftInvoice, status: 'CANCELLED', updatedAt: '2026-09-14T09:00:00.000Z' };
+      api.post.mockImplementation(async (url: string) => url === `/pharmacy/purchase-invoices/${draftInvoice.id}/reject` ? rejected : {});
+      renderSavedInvoice(draftInvoice);
+      await editSelectedInvoice();
+      if (!screen.queryByRole('button', { name: 'Reject invoice' })) openMoreOptions();
+      fireEvent.click(screen.getByRole('button', { name: 'Reject invoice' }));
+      fireEvent.change(await screen.findByLabelText('Why is this invoice being rejected?'), { target: { value: 'Synthetic duplicate' } });
+      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reject invoice' }));
+      expect(await screen.findByText(/Invoice rejected\. No stock was added/)).toBeInTheDocument();
+      for (const row of rows()) {
+        expect(row).toHaveAttribute('data-status', 'cancelled');
+        expect(row).toHaveTextContent('Cancelled');
+        expect(row).not.toHaveTextContent(/Needs verification|Verified/);
       }
       expectLocked();
     });

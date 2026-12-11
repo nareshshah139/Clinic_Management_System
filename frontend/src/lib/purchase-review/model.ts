@@ -4,7 +4,7 @@ import type { HeaderForm, LineForm } from '../purchase-invoice-types';
 import { flagsAfterUndo, parseLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, type LearnedCorrection } from '../purchase-learning';
 import { stockUnitLabel } from '../stock-unit';
 import type { FixPatch, SuggestedFix } from '../purchase-suggested-fixes';
-import type { ReportedAmountKey } from './calc';
+import { calculateLine, paise, plainAmount, type ReportedAmountKey } from './calc';
 import type { EvidenceRecord } from './persist';
 
 export type LocalId = LineForm['localId'];
@@ -195,6 +195,8 @@ export type RowValues = Readonly<Record<string, string>>;
 export type RowEvidence = {
   base: RowValues;
   verified: null | { crop: boolean; at: string };
+  /** The reviewer verified or un-verified this row since the reading loaded, so a late saved record leaves it alone. */
+  acted?: true;
 };
 
 export type ReviewState = {
@@ -206,9 +208,14 @@ export type ReviewState = {
   headerLearned: LearnedCorrection[];
   products: Record<LocalId, CatalogueResolution>;
   evidence: Record<RowId, RowEvidence>;
-  billWide: Record<string, { choice: number; before: Record<LocalId, { line: Partial<LineForm>; printed: Partial<PrintedLine> }>; printedHeader?: Partial<Printed['header']> }>;
+  billWide: Record<string, BillWidePick>;
   revision: string | null;
+  /** Line ids in the order the saved invoice holds them, so a saved line issue finds its line after adds and removes. */
+  savedLines: LocalId[];
 };
+
+type FieldChange<T> = { before: Partial<T>; wrote: Partial<T> };
+type BillWidePick = { choice: number; lines: Record<LocalId, { line: FieldChange<LineForm>; printed: FieldChange<PrintedLine> }>; printedHeader: FieldChange<Printed['header']> };
 
 export const EMPTY_PRINTED_LINE: PrintedLine = { taxableAmount: null, gstAmount: null, lineTotal: null };
 const PRINTED_KEYS: readonly PrintedKey[] = ['grossAmount', 'taxableAmount', 'totalCgst', 'totalSgst', 'totalIgst', 'totalGst', 'netPayable'];
@@ -259,7 +266,9 @@ export function readCell(state: Pick<ReviewState, 'header' | 'lines' | 'printed'
   return line ? LINE_CELLS.find(spec => spec.field === ref.field)!.read({ line, printed: state.printed.lines[ref.row] ?? EMPTY_PRINTED_LINE }) : '';
 }
 
-function writeCell(state: ReviewState, ref: CellRef, value: string): ReviewState {
+function writeCell(state: ReviewState, ref: CellRef, typed: string): ReviewState {
+  const spec = ref.row === 'header' ? undefined : ref.row === 'totals' ? TOTALS_CELLS.find(entry => entry.field === ref.field) : LINE_CELLS.find(entry => entry.field === ref.field);
+  const value = spec?.money ? plainAmount(typed) : typed;
   if (ref.row === 'header') return { ...state, header: HEADER_CELLS.find(spec => spec.field === ref.field)!.write(state.header, value) };
   if (ref.row === 'totals') {
     const next = TOTALS_CELLS.find(spec => spec.field === ref.field)!.write({ header: state.header, printed: state.printed.header }, value);
@@ -322,25 +331,63 @@ export function loadReview(input: ReviewLoad): ReviewState {
     products: {},
     billWide: {},
     revision: input.revision ?? null,
+    savedLines: lines.map(line => line.localId),
   };
   const rows: RowId[] = ['header', ...lines.map(line => line.localId)];
   return restoreEvidence({ ...base, evidence: Object.fromEntries(rows.map(row => [row, freshEvidence(base, row)])) }, input.evidence);
 }
 
 /**
+ * A saved invoice stores the calculated amount where the bill printed none, so reopened it reads as printed. A record
+ * that saw the amount as not printed takes it back to not printed, but only while it still equals the calculation.
+ */
+function unprintedAsRecorded(state: ReviewState, row: LocalId, base: RowValues): PrintedLine | null {
+  const line = state.lines.find(entry => entry.localId === row);
+  const printed = state.printed.lines[row];
+  if (!line || !printed) return null;
+  const amounts = calculateLine(line);
+  const calculated: Record<PrintedLineKey, number> = { taxableAmount: amounts.taxable, gstAmount: amounts.gst, lineTotal: amounts.total };
+  let changed = false;
+  const next = { ...printed };
+  for (const key of LINE_KEYS) {
+    const value = printed[key];
+    if (base[key] !== '' || value === null || value.trim() === '' || !Number.isFinite(Number(value))) continue;
+    if (paise(Number(value)) !== paise(calculated[key])) return null;
+    next[key] = null;
+    changed = true;
+  }
+  return changed ? next : null;
+}
+
+/**
  * @cc [owner:nareshshah139,label:state] restored-evidence-never-overrides
- * A saved record that arrives after loading MUST follow the same revision and value rules as one given at load,
- * and MUST NOT replace a verification the reviewer made in the meantime.
+ * A saved record that arrives after loading MUST follow the same revision and value rules as one given at load. It
+ * MUST NOT change a row the reviewer verified or un-verified in the meantime. An amount the record saw as not printed
+ * MUST match a reopened amount only when that amount equals the line's calculated amount, and the row then reads it
+ * as not printed again; any other amount MUST NOT match.
  */
 function restoreEvidence(state: ReviewState, record: EvidenceRecord | null | undefined): ReviewState {
   if (!record || !state.revision || record.revision !== state.revision) return state;
   const evidence = { ...state.evidence };
+  const printedLines = { ...state.printed.lines };
   for (const entry of record.rows) {
     const row = entry.key === 'header' ? 'header' : state.lines[entry.key]?.localId;
-    if (!row || !evidence[row] || evidence[row].verified) continue;
-    if (sameValues(withoutProduct(rowValues(state, row)), withoutProduct(entry.base))) evidence[row] = { base: entry.base, verified: entry.verified };
+    if (!row || !evidence[row] || evidence[row].verified || evidence[row].acted) continue;
+    const unprinted = row === 'header' ? null : unprintedAsRecorded(state, row, entry.base);
+    const candidate = unprinted ? { ...state, printed: { ...state.printed, lines: { ...state.printed.lines, [row]: unprinted } } } : state;
+    if (!sameValues(withoutProduct(rowValues(candidate, row)), withoutProduct(entry.base))) continue;
+    evidence[row] = { base: entry.base, verified: entry.verified };
+    if (unprinted) printedLines[row] = unprinted;
   }
-  return { ...state, evidence };
+  return { ...state, evidence, printed: { ...state.printed, lines: printedLines } };
+}
+
+/** Whether a change altered what any line's product is, or removed a line, so catalogue answers by line no longer hold. */
+export function lineIdentityChanged(before: Pick<ReviewState, 'lines'>, after: Pick<ReviewState, 'lines'>) {
+  return before.lines.some(line => {
+    const next = after.lines.find(entry => entry.localId === line.localId);
+    return !next || next.productName !== line.productName || next.packSize !== line.packSize || next.packUnitType !== line.packUnitType;
+  });
 }
 
 export type ReviewAction =
@@ -354,7 +401,8 @@ export type ReviewAction =
   | { type: 'addLine'; line: LineForm }
   | { type: 'removeLine'; id: LocalId }
   | { type: 'productResolved'; id: LocalId; resolution: CatalogueResolution; patch?: Partial<LineForm> }
-  | { type: 'undoLearning'; scope: RowId; correction: LearnedCorrection };
+  | { type: 'undoLearning'; scope: RowId; correction: LearnedCorrection }
+  | { type: 'saved'; lines: LocalId[] };
 
 function applyPatch(state: ReviewState, patch: FixPatch): ReviewState {
   switch (patch.target) {
@@ -390,6 +438,21 @@ function undoLearning(state: ReviewState, scope: RowId, correction: LearnedCorre
   };
 }
 
+/** The values a pick replaced, for every field that still holds what the pick wrote; a field edited since keeps its edit. */
+function untouched<T extends object>(current: T, change: FieldChange<T>): Partial<T> {
+  return Object.fromEntries(Object.entries(change.before).filter(([key]) => current[key as keyof T] === change.wrote[key as keyof T])) as Partial<T>;
+}
+
+function change<T extends object>(current: T, values: Partial<T> | undefined): FieldChange<T> {
+  const keys = Object.keys(values ?? {}) as (keyof T)[];
+  return { before: Object.fromEntries(keys.map(key => [key, current[key]])) as Partial<T>, wrote: { ...values } as Partial<T> };
+}
+
+/**
+ * @cc [owner:nareshshah139,label:state] bill-wide-pick-keeps-edits
+ * Undoing or switching a bill-wide pick MUST put back only the fields that still hold what the pick wrote. A field the
+ * reviewer edited after the pick MUST keep the edit.
+ */
 function unpickBillWide(state: ReviewState, fixId: string): ReviewState {
   const picked = state.billWide[fixId];
   if (!picked) return state;
@@ -398,10 +461,10 @@ function unpickBillWide(state: ReviewState, fixId: string): ReviewState {
   return {
     ...state,
     billWide,
-    lines: state.lines.map(line => picked.before[line.localId] ? { ...line, ...picked.before[line.localId].line } : line),
+    lines: state.lines.map(line => picked.lines[line.localId] ? { ...line, ...untouched(line, picked.lines[line.localId].line) } : line),
     printed: {
-      header: { ...state.printed.header, ...picked.printedHeader },
-      lines: Object.fromEntries(Object.entries(state.printed.lines).map(([id, printed]) => [id, picked.before[id] ? { ...printed, ...picked.before[id].printed } : printed])),
+      header: { ...state.printed.header, ...untouched(state.printed.header, picked.printedHeader) },
+      lines: Object.fromEntries(Object.entries(state.printed.lines).map(([id, printed]) => [id, picked.lines[id] ? { ...printed, ...untouched(printed, picked.lines[id].printed) } : printed])),
     },
   };
 }
@@ -410,27 +473,23 @@ function pickBillWide(state: ReviewState, fix: SuggestedFix, choice: number | nu
   const cleared = unpickBillWide(state, fix.id);
   const patch = choice === null ? null : fix.choices[choice]?.patch;
   if (!patch || patch.target !== 'lines') return cleared;
-  const before: ReviewState['billWide'][string]['before'] = {};
+  const changes: BillWidePick['lines'] = {};
   const lines = cleared.lines.map(line => {
     const values = patch.values[line.localId];
     const notPrinted = patch.reported?.lines?.[line.localId];
     if (!values && !notPrinted) return line;
-    before[line.localId] = {
-      line: Object.fromEntries(Object.keys(values ?? {}).map(key => [key, line[key as keyof LineForm]])),
-      printed: Object.fromEntries(Object.keys(notPrinted ?? {}).map(key => [key, (cleared.printed.lines[line.localId] ?? EMPTY_PRINTED_LINE)[key as PrintedLineKey]])),
-    };
+    changes[line.localId] = { line: change(line, values), printed: change(cleared.printed.lines[line.localId] ?? EMPTY_PRINTED_LINE, notPrinted) };
     return values ? identityEdited(line, { ...line, ...values }) : line;
   });
   const printedLines = { ...cleared.printed.lines };
   for (const [id, keys] of Object.entries(patch.reported?.lines ?? {})) {
     if (printedLines[id]) printedLines[id] = { ...printedLines[id], ...keys };
   }
-  const printedHeader = Object.fromEntries(Object.keys(patch.reported?.header ?? {}).map(key => [key, cleared.printed.header[key as PrintedKey]]));
   return {
     ...cleared,
     lines,
     printed: { header: { ...cleared.printed.header, ...patch.reported?.header }, lines: printedLines },
-    billWide: { ...cleared.billWide, [fix.id]: { choice: choice!, before, printedHeader } },
+    billWide: { ...cleared.billWide, [fix.id]: { choice: choice!, lines: changes, printedHeader: change(cleared.printed.header, patch.reported?.header) } },
   };
 }
 
@@ -457,10 +516,10 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       return pickBillWide(state, action.fix, action.choice);
     case 'verify':
       if (!state.evidence[action.row]) return state;
-      return { ...state, evidence: { ...state.evidence, [action.row]: { base: rowValues(state, action.row), verified: { crop: action.crop, at: action.at } } } };
+      return { ...state, evidence: { ...state.evidence, [action.row]: { base: rowValues(state, action.row), verified: { crop: action.crop, at: action.at }, acted: true } } };
     case 'unverify':
       if (!state.evidence[action.row]) return state;
-      return { ...state, evidence: { ...state.evidence, [action.row]: { ...state.evidence[action.row], verified: null } } };
+      return { ...state, evidence: { ...state.evidence, [action.row]: { ...state.evidence[action.row], verified: null, acted: true } } };
     case 'addLine': {
       const line = { ...action.line, serialNumber: String(state.lines.length + 1), ocrFlags: '' };
       const next = { ...state, lines: [...state.lines, line], printed: { ...state.printed, lines: { ...state.printed.lines, [line.localId]: EMPTY_PRINTED_LINE } }, flags: { ...state.flags, lines: { ...state.flags.lines, [line.localId]: [] } } };
@@ -486,6 +545,8 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       };
     case 'undoLearning':
       return undoLearning(state, action.scope, action.correction);
+    case 'saved':
+      return { ...state, savedLines: [...action.lines] };
   }
 }
 
