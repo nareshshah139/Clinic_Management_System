@@ -3826,6 +3826,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       scan({ draft: { ...scanned, ocrFlags: ['missing_taxableAmount'] }, extraction: extraction(ALL.filter(key => key !== 'netPayable')) });
       await findLineRow(1);
       await waitFor(() => expect(totalsStatus()).toHaveTextContent('Totals agree with the bill'));
+      expect(totalsStatus()).toHaveTextContent(/^Totals agree with the bill\s*Net payable$/);
       expect(within(totalsRow()).getByLabelText('Reported Net payable')).toHaveValue('112.00');
       expect(within(totalsRow()).getByLabelText('Reported Gross')).toHaveValue('');
     });
@@ -3834,6 +3835,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       scan({ draft: { ...scanned, totalCgst: 6, totalSgst: 6, ocrFlags: [] }, extraction: extraction() });
       await findLineRow(1);
       await waitFor(() => expect(totalsStatus()).toHaveTextContent('Totals agree with the bill'));
+      expect(totalsStatus()).toHaveTextContent('gross, taxable, GST and net');
     });
 
     it('still has none to compare after the tab reloads', async () => {
