@@ -46,6 +46,13 @@ describe('resolvedServerIssues', () => {
     expect(resolvedServerIssues([gst], payload({ items: [line(), line()] })).has(gst)).toBe(true);
   });
 
+  it('keeps every saved line issue once a row was removed since the save, because its number no longer names its row', () => {
+    const gst = 'Line 2: GST mismatch, expected 18 from taxable and GST rate';
+    const afterRemoval = payload({ items: [line(), line()] });
+    expect(resolvedServerIssues([gst], afterRemoval, { linesMoved: true }).has(gst)).toBe(false);
+    expect(resolvedServerIssues([headerGst], payload({ totalGst: 18 }), { linesMoved: true }).has(headerGst)).toBe(true);
+  });
+
   it('checks the per-line taxable rule from quantity, rate and discounts', () => {
     const issue = 'Line 1: quantity, rate and discounts do not reconcile with the taxable amount.';
     expect(resolvedServerIssues([issue], payload()).has(issue)).toBe(true);
