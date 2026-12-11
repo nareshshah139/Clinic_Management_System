@@ -40,6 +40,7 @@ databaseTests('Registering a patient who is already registered, on PostgreSQL', 
     const { status, body } = await refusal(register('Usha P', '9154590788'));
 
     expect(status).toBe(409);
+    expect(body.code).toBe('PATIENT_ALREADY_REGISTERED');
     expect(body.message).toContain('already registered');
     expect(body.existingPatient).toMatchObject({ id: first.id, name: 'Usha P', phone: '9154590788' });
     expect(await rows()).toBe(1);

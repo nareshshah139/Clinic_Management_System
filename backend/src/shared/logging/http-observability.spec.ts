@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Get,
   INestApplication,
@@ -33,6 +34,13 @@ class TestController {
     throw new BadRequestException({
       message: ['name is required'],
       details: { field: 'name' },
+    });
+  }
+  @Get('conflict/:code') conflict(@Param('code') code: string) {
+    throw new ConflictException({
+      code,
+      message: 'Usha P (9154590788) is already registered in this branch.',
+      existingPatient: { id: 'private-patient-id', phone: '9154590788' },
     });
   }
   @Get('expired') expired() {
@@ -138,6 +146,33 @@ describe('HTTP diagnostics at the Nest boundary', () => {
       'unauthenticated',
     ]);
   });
+
+  it('names which conflict refused a request without logging the patient it found', async () => {
+    const found = await request(app.getHttpServer())
+      .get('/patients/conflict/PATIENT_ALREADY_REGISTERED')
+      .expect(409);
+    expect(found.body).toMatchObject({
+      code: 'PATIENT_ALREADY_REGISTERED',
+      existingPatient: { id: 'private-patient-id' },
+      errorCode: 'conflict',
+    });
+    expect(JSON.parse(lines[0])).toMatchObject({
+      status: 409,
+      errorCode: 'conflict',
+      reasonCode: 'PATIENT_ALREADY_REGISTERED',
+    });
+    expect(lines[0]).not.toMatch(/Usha|9154590788|private-patient-id/);
+  });
+
+  it.each(['PATIENT_9154590788', 'patient_taken', 'A_B'])(
+    'logs no reason for a code that is not a fixed word code: %s',
+    async (code) => {
+      await request(app.getHttpServer())
+        .get(`/patients/conflict/${code}`)
+        .expect(409);
+      expect(JSON.parse(lines[0])).not.toHaveProperty('reasonCode');
+    },
+  );
 
   it('replaces untrusted request IDs and removes unexpected exception details', async () => {
     const result = await request(app.getHttpServer())
