@@ -122,6 +122,53 @@ describe('PatientsManagement table', () => {
     expect(alert.parentElement).toBe(within(dialog).getByRole('button', { name: 'Create' }).parentElement);
   });
 
+  it('links to the patient already on file when the server refuses a duplicate', async () => {
+    const message = 'Ananya Reddy (9848010000) is already registered in this branch.';
+    (apiClient.createPatient as jest.Mock).mockRejectedValueOnce(
+      Object.assign(new Error(message), { status: 409, body: { code: 'PATIENT_ALREADY_REGISTERED', message, existingPatient: PATIENTS[0] } }),
+    );
+    render(<PatientsManagement />);
+    await screen.findByRole('link', { name: 'Ananya Reddy' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'New Patient' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'First Name' }), 'Ananya');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Last Name' }), 'Reddy');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Phone' }), '9848010000');
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.scrollIntoView = () => undefined;
+    fireEvent.keyDown(within(dialog).getByRole('combobox', { name: 'Gender' }), { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Female' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent(message);
+    expect(within(alert).getByRole('link', { name: 'Open Ananya Reddy' })).toHaveAttribute('href', '/dashboard/patients/p-ananya');
+  });
+
+  it('offers no patient link for a refusal that names nobody', async () => {
+    const message = 'More than one patient matches these details. Search for the patient by name or phone and pick them from the list.';
+    (apiClient.createPatient as jest.Mock).mockRejectedValueOnce(
+      Object.assign(new Error(message), { status: 409, body: { code: 'PATIENT_AMBIGUOUS_MATCH', message } }),
+    );
+    render(<PatientsManagement />);
+    await screen.findByRole('link', { name: 'Ananya Reddy' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'New Patient' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'First Name' }), 'Meera');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Phone' }), '9848012345');
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.scrollIntoView = () => undefined;
+    fireEvent.keyDown(within(dialog).getByRole('combobox', { name: 'Gender' }), { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Female' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent(message);
+    expect(within(alert).queryByRole('link')).not.toBeInTheDocument();
+  });
+
   it('exports the columns the table shows plus the patient code', async () => {
     let exported: Blob | undefined;
     const createObjectURL = jest.fn((blob: Blob) => { exported = blob; return 'blob:patients'; });
