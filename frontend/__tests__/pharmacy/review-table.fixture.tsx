@@ -142,7 +142,7 @@ const missingAll = (state: ReviewState) =>
  * Stand-in for the Workbench in T3: owns the reducer, runs the catalogue and supplier effects synchronously, and renders
  * the bar's main button from `nextStep`. Picked bill-wide fixes stay listed after the fixes are rebuilt.
  */
-export function ReviewHost({ bill, withSource = true, bar = true, locked = false, settled, pageUrl = blankPage }: { bill: SyntheticBill; withSource?: boolean; bar?: boolean; locked?: boolean; settled?: Settled; pageUrl?: string }) {
+export function ReviewHost({ bill, withSource = true, bar = true, locked = false, settled, pageUrl = blankPage, userId }: { bill: SyntheticBill; withSource?: boolean; bar?: boolean; locked?: boolean; settled?: Settled; pageUrl?: string; userId?: string }) {
   const [state, dispatch] = useReducer(reviewReducer, bill.load, load => missingAll(loadReview(load)));
   const [suppliers, setSuppliers] = useState<SavedSupplier[]>(bill.suppliers);
   const [whole, setWhole] = useState(false);
@@ -165,7 +165,7 @@ export function ReviewHost({ bill, withSource = true, bar = true, locked = false
   }));
   return <>
     <ReviewTable
-      ref={table} state={state} dispatch={dispatch} ctx={ctx} source={source} matches={matches} title={bill.title} locked={locked} settled={settled}
+      ref={table} state={state} dispatch={dispatch} ctx={ctx} source={source} matches={matches} title={bill.title} locked={locked} settled={settled} userId={userId}
       access={{ edit: true, verify: true, catalogDetails: true, sourceHighlights: true }}
       newLine={() => { serial.current += 1; return emptyLine(`l${serial.current}`, serial.current, '2028'); }}
       onSaveSupplier={supplier => setSuppliers(list => [...list, { id: `sup-${list.length + 1}`, name: supplier.name, gstNumber: supplier.gstNumber }])}

@@ -47,6 +47,8 @@ export type ReviewTableProps = {
   newLine: () => LineForm;
   /** False once the product check has answered or cannot run; unchecked products then read as not checked. */
   productChecking?: boolean;
+  /** The signed-in user, so each verified row names who verified it. */
+  userId?: string;
   /** Opens the whole bill, centred on the source field given. */
   onWholeBill?: (focus?: string) => void;
   onSaveSupplier?: (supplier: { name: string; gstNumber: string }) => void;
@@ -249,7 +251,7 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
   }));
 
   const ui: RowUi = {
-    state, ctx, access, status, settled, canCrop, crop, productChecking: props.productChecking ?? true,
+    state, ctx, access, status, settled, canCrop, crop, productChecking: props.productChecking ?? true, userId: props.userId,
     view: ref => {
       const view = cellView(state, ref, ctx);
       return settled && ref.row !== "totals" ? { ...view, hot: false, why: undefined, fixes: [] } : view;

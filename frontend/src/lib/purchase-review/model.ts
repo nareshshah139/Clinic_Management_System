@@ -192,9 +192,11 @@ export function cellForField(row: 'header' | LocalId, field: string): CellRef | 
 }
 
 export type RowValues = Readonly<Record<string, string>>;
+/** Who verified a row, as the server stamped it. A verification made in this tab has none: it is the current user's. */
+export type Verifier = { id: string; name?: string };
 export type RowEvidence = {
   base: RowValues;
-  verified: null | { crop: boolean; at: string };
+  verified: null | { crop: boolean; at: string; by?: Verifier };
   /** The reviewer verified or un-verified this row since the reading loaded, so a late saved record leaves it alone. */
   acted?: true;
 };

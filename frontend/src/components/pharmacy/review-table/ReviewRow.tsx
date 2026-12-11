@@ -55,6 +55,8 @@ export type RowUi = {
   verify: (row: RowId) => void;
   /** Whether a product check is running, so an unchecked product reads as checking rather than not checked. */
   productChecking: boolean;
+  /** The signed-in user, so a row they verified reads "by you" and anyone else's reads with that person's name. */
+  userId?: string;
   unverify: (row: RowId) => void;
 };
 
@@ -108,11 +110,17 @@ type ActionsProps = {
   layout: "header" | "line";
 };
 
+/** Who verified a row, as its status names them: "you" for a verification made in this tab or stamped with the user. */
+export function verifierName(by: { id: string; name?: string } | undefined, userId: string | undefined) {
+  return !by || by.id === userId ? "you" : by.name || "another user";
+}
+
 /**
  * @cc [owner:nareshshah139,label:accessibility] review-line-status-compact
  * On a desktop line row the status MUST sit above Crop and Verify in one narrow column. While checks are open it MUST
  * show a red mark and the count of open checks, with "Needs verification" kept for screen readers; otherwise it MUST show
- * its words. Checks that belong to no cell MUST show under the row's cells, not in the status column.
+ * its words, and a verified row MUST name its verifier ("by you" or "by" and a name) and say when it was verified with
+ * its crop. Checks that belong to no cell MUST show under the row's cells, not in the status column.
  */
 function RowActions({ ui, row, name, checks, layout }: ActionsProps) {
   const status = ui.status[row];
@@ -151,7 +159,7 @@ function RowActions({ ui, row, name, checks, layout }: ActionsProps) {
           counted && line ? "text-[calc(0.71875rem+var(--app-text-increase))]" : "text-[calc(0.65625rem+var(--app-text-increase))] font-normal text-muted-foreground",
           line ? !counted && "before:content-['_·_']" : "block",
         )}>
-          {verified ? (evidence?.crop ? "with crop" : "by you") : `${checks.length} open`}
+          {verified ? <>by {verifierName(evidence?.by, ui.userId)}{evidence?.crop && <> · <span>with crop</span></>}</> : `${checks.length} open`}
         </small>
       )}
       {!line && !verified && checks.some(check => !check.cell) && (

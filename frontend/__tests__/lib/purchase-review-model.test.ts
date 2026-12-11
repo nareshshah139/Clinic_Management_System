@@ -258,8 +258,14 @@ describe('review model: evidence across save and recovery', () => {
     expect(red(act(withProducts(loadReview(bill({ reported: saved }))), { type: 'restoreEvidence', record }))).toEqual([]);
   });
 
+  it('keeps the verifier the server stamped on each row, with its name', () => {
+    const raw = { version: 1, revision, rows: [{ key: 'header', base: {}, verified: { crop: false, at: revision, by: { id: 'u-asha', name: 'Asha Rao' } } }, { key: 0, base: {}, verified: { crop: true, at: revision, by: { id: 'u-gone' } } }] };
+    expect(decodeEvidence(raw)?.rows.map(row => row.verified?.by)).toEqual([{ id: 'u-asha', name: 'Asha Rao' }, { id: 'u-gone' }]);
+  });
+
   it('decodes a malformed record to nothing', () => {
-    for (const raw of [null, {}, { version: 2, revision: 'r', rows: [] }, { version: 1, revision: 'r', rows: [{ key: -1, base: {}, verified: null }] }, { version: 1, revision: 'r', rows: [{ key: 0, base: { a: 1 }, verified: null }] }]) {
+    for (const raw of [null, {}, { version: 2, revision: 'r', rows: [] }, { version: 1, revision: 'r', rows: [{ key: -1, base: {}, verified: null }] }, { version: 1, revision: 'r', rows: [{ key: 0, base: { a: 1 }, verified: null }] },
+      { version: 1, revision: 'r', rows: [{ key: 0, base: {}, verified: { crop: false, at: 'r', by: { id: 5 } } }] }]) {
       expect(decodeEvidence(raw)).toBeNull();
     }
   });

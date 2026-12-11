@@ -459,8 +459,12 @@ export function PurchaseInvoiceWorkbench({
  */
 /**
  * @cc [owner:nareshshah139,label:product] invoice-field-color-evidence
- * A row MUST show Verified only after the reviewer verifies it at its current values, or while the server reports the
- * invoice reviewed or committed. A row with an unresolved error MUST stay red, and its Verify MUST stay disabled. Empty
+ * A row MUST show Verified only after a reviewer verifies it at its current values, or while the server reports the
+ * invoice reviewed or committed. A row another person verified MUST stay green when the bill is reopened at the same
+ * values and count as verified for every user. Each verified row MUST name its verifier: "by you" only when the signed-in
+ * user verified it, in this tab or as the server stamped it, otherwise "by" and that person's name. The verifier MUST
+ * come from the server's stamp, never from what a client sent. A row with an unresolved error MUST stay red, and its
+ * Verify MUST stay disabled. Empty
  * OCR flags MUST NOT make a row green. Any change to a verified row's values or product resolution, by an edit, an
  * inline fix, a bill-wide pick, or after saving or recovering a draft, MUST return the row to needs verification and
  * show the verified value struck through. Confirming final approval MUST NOT invalidate a current successful catalogue
@@ -1824,7 +1828,9 @@ function PurchaseInvoiceEditor({
   };
   /**
    * @cc [owner:nareshshah139,label:state] saved-review-evidence-read
-   * Opening a saved invoice MUST read the review record saved beside it for any user who can read purchases. A missing,
+   * Opening a saved invoice MUST read the review record saved beside it for any user who can read purchases, review-only
+   * users included, and MUST restore each row's verifier as the server named it, so rows another person verified read
+   * green with that person's name. Evidence restored from an ordinary saved draft MUST follow the same rule. A missing,
    * unreadable or stale record, or one that arrives after the editor moved on, MUST change no row.
    */
   const restoreSavedEvidence = (invoiceId: string) => {
@@ -3809,6 +3815,7 @@ function PurchaseInvoiceEditor({
                       title={[header.distributorName, header.invoiceNumber, `${lines.length} ${lines.length === 1 ? "line" : "lines"}`].filter(Boolean).join(" · ")}
                       newLine={() => emptyLine(lines.length + 1)}
                       productChecking={catalogue.state === "pending" || (catalogue.state === "unchecked" && canCheckCatalogue)}
+                      userId={user?.id}
                       onWholeBill={focus => { if (focus) setSelectedSourceId(focus); setWholeBill(true); }}
                       onSaveSupplier={savingSupplier ? undefined : saveSupplier}
                       onFixChoice={chooseFix}

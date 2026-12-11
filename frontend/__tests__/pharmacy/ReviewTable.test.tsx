@@ -1,5 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { loadReview, rowValues } from '@/lib/purchase-review/model';
 import { BILLS, ReviewHost, SKIN_GSTIN_FIXED, SKIN_GSTIN_READ, type SyntheticBill } from './review-table.fixture';
 
 const rowsNeedingVerification = () => screen.getAllByRole('group').filter(row => row.dataset.reviewRow && row.dataset.status === 'open');
@@ -392,6 +393,21 @@ describe('ReviewTable: amounts and whole text', () => {
 
 describe('ReviewTable: defects found in review', () => {
   const serum = (load: Partial<SyntheticBill['load']>): SyntheticBill => ({ ...BILLS.serum, load: { ...BILLS.serum.load, ...load } });
+
+  it('names who verified each row: by you for the signed-in user, otherwise by their name', async () => {
+    const user = userEvent.setup();
+    const base = rowValues(loadReview(BILLS.serum.load), 'header');
+    const bill = serum({ evidence: { version: 1, revision: BILLS.serum.load.revision!, rows: [{ key: 'header', base, verified: { crop: false, at: '2026-12-08T10:00:00.000Z', by: { id: 'u-asha', name: 'Asha Rao' } } }] } });
+    const { rerender } = render(<ReviewHost bill={bill} userId="u-me" />);
+    expect(headerRow()).toHaveAttribute('data-status', 'verified');
+    expect(within(headerRow()).getByText('by Asha Rao')).toBeInTheDocument();
+    rerender(<ReviewHost bill={bill} userId="u-asha" />);
+    expect(within(headerRow()).getByText('by you')).toBeInTheDocument();
+    rerender(<ReviewHost bill={bill} userId="u-me" />);
+    await user.click(within(headerRow()).getByRole('button', { name: 'Mark header as needing verification again' }));
+    await user.click(within(headerRow()).getByRole('button', { name: 'Verify header' }));
+    expect(within(headerRow()).getByText('by you')).toBeInTheDocument();
+  });
 
   it('shows every typed decimal of a rate, and a calculated amount rounded as posting rounds it', async () => {
     const user = userEvent.setup();
