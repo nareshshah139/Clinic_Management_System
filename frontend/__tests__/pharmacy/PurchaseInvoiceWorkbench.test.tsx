@@ -950,6 +950,33 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
+  describe('a bill that prints only a combined GST total', () => {
+    // Shaped like a combined-GST% distributor bill: rows 9% + 9%, footer prints GST but no CGST/SGST/IGST,
+    // which the scan and the saved invoice store as 0.
+    const combinedGstBill = {
+      ...draftInvoice, totalGst: 18, netPayable: 118, totalCgst: 0, totalSgst: 0, totalIgst: 0,
+      items: [{ ...draftInvoice.items[0], cgstPercent: 9, sgstPercent: 9, gstAmount: 18, lineTotal: 118 }],
+    };
+
+    it('confirms without treating the unprinted CGST, SGST and IGST as printed 0', async () => {
+      renderSavedInvoice(combinedGstBill);
+      await editSelectedInvoice();
+      fireEvent.click(await reviewConfirmation());
+      await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalled());
+      expect(screen.queryByText(/Printed (?:CGST|SGST|IGST) differs/)).not.toBeInTheDocument();
+      expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ totalCgst: 9, totalSgst: 9, totalIgst: 0, totalGst: 18 }));
+    });
+
+    it('still blocks a printed CGST and SGST that differ from the calculated amounts', async () => {
+      renderSavedInvoice({ ...combinedGstBill, totalCgst: 4, totalSgst: 14 });
+      await editSelectedInvoice();
+      fireEvent.click(await reviewConfirmation());
+      expect(await screen.findByText(/Printed CGST differs from the calculated amount/)).toBeVisible();
+      expect(screen.getByText(/Printed SGST differs from the calculated amount/)).toBeVisible();
+      expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+    });
+  });
+
   it('does not infer global verification after removing a product line', async () => {
     renderSavedInvoice({ ...draftInvoice, items: [...draftInvoice.items, { ...draftInvoice.items[0], id: 'line-2', lineNumber: 2 }] });
     await editSelectedInvoice();

@@ -73,6 +73,7 @@ import {
   headerReviewValues,
   reportedAmountErrors,
   reportedHeaderAmounts,
+  printedHeaderAmounts,
   reportedLineAmounts,
 } from "@/lib/purchase-invoice-totals";
 import { usePurchasePermissions } from "@/hooks/usePurchasePermissions";
@@ -2442,7 +2443,7 @@ function PurchaseInvoiceEditor({
         if (printed?.[key] != null && printed[key] !== '' && Math.abs(Number(printed[key]) - Number(values[key])) > 1) errors.push(`${prefix}${label} differs from the calculated amount. Correct the printed value or line entries against the original.`);
       }
     };
-    compare(originalAmounts, calculated, reportedHeaderAmounts, 'Printed ');
+    compare(originalAmounts, calculated, printedHeaderAmounts(originalAmounts), 'Printed ');
     if (Array.isArray(originalAmounts?.items)) originalAmounts.items.forEach((item, index) => { if (calculated.items[index]) compare(item, calculated.items[index], reportedLineAmounts, `Line ${index + 1} printed `); });
     if (!errors.length) {
       const confirmTotals = (flags: string[], values: Record<string, string>, scope: string, index?: number) => flags.filter(flag => {
