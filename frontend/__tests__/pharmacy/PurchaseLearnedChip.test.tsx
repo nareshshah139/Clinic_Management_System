@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PurchaseLearnedChips } from '@/components/pharmacy/PurchaseLearnedChip';
-import { PurchaseOcrChecklist } from '@/components/pharmacy/PurchaseOcrChecklist';
+import { groupPurchaseOcrFlags, purchaseBlockingIssues, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
 import { readLearnedCorrections, serializeLearnedCorrections, undoConflicts, undoLearnedCorrection, type LearnedCorrection } from '@/lib/purchase-learning';
 
 type Row = { productName: string; manufacturer: string; ocrFlags: string; learnedCorrections?: string };
@@ -17,6 +17,13 @@ const learnedRow: Row = {
   ]),
 };
 
+function CheckList({ flags }: { flags: string[] }) {
+  return <ul aria-label="Line 1 checks">{groupPurchaseOcrFlags(purchaseBlockingIssues(flags), 0).map(group => {
+    const issue = purchaseReviewIssue(group[0], 0);
+    return <li key={issue.key}>{issue.message}</li>;
+  })}</ul>;
+}
+
 function Line() {
   const [row, setRow] = useState(learnedRow);
   const flags = row.ocrFlags.split(',').map(flag => flag.trim()).filter(Boolean);
@@ -25,7 +32,7 @@ function Line() {
     <input aria-label="Manufacturer" value={row.manufacturer} readOnly />
     <PurchaseLearnedChips label="Line 1 learned corrections" corrections={readLearnedCorrections(row.learnedCorrections)}
       onUndo={correction => setRow(current => undoLearnedCorrection(current, correction, 'ocrFlags'))} />
-    <PurchaseOcrChecklist flags={flags} lineIndex={0} values={{ productName: row.productName, batchNumber: '' }} />
+    <CheckList flags={flags} />
   </div>;
 }
 

@@ -13,29 +13,6 @@ export type PurchaseReviewIssue = {
   category?: 'manual' | 'supplier' | 'product' | 'totals' | 'historical';
 };
 
-export type PurchaseCheckStop = { id: string; issue: PurchaseReviewIssue };
-
-/**
- * @cc [owner:nareshshah139,label:state] purchase-check-navigation-index
- * Checks MUST be derived from current issues in header/row order, deduplicated by field and
- * identified by stable row ID. Missing rows MUST be omitted; navigation grants no review evidence.
- */
-export function purchaseCheckStops(headerFlags: string[], rows: readonly { localId: string; flags: string[] }[], corrections: readonly PurchaseReviewIssue[]): PurchaseCheckStop[] {
-  const issues = [
-    ...headerFlags.map(flag => purchaseReviewIssue(flag)),
-    ...rows.flatMap((row, index) => row.flags.map(flag => ({ ...purchaseReviewIssue(flag, index), lineIndex: index }))),
-    ...corrections,
-  ].sort((a, b) => (a.lineIndex ?? -1) - (b.lineIndex ?? -1));
-  const stops = new Map<string, PurchaseCheckStop>();
-  for (const issue of issues) {
-    const scope = issue.lineIndex === undefined ? 'header' : rows[issue.lineIndex]?.localId;
-    if (!scope) continue;
-    const id = `${scope}:${issue.field || issue.key.slice(issue.key.indexOf(':') + 1)}`;
-    if (!stops.has(id)) stops.set(id, { id, issue });
-  }
-  return [...stops.values()];
-}
-
 /**
  * @cc [owner:nareshshah139,label:accessibility] purchase-correction-target-visible
  * Jumping to a correction MUST open enclosing disclosures and focus the field or section.
@@ -50,7 +27,26 @@ export function focusPurchaseField(id: string) {
   }
   if (!target.matches('input, select, textarea, button, a, [tabindex]')) target.tabIndex = -1;
   target.focus({ preventScroll: true });
-  target.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+  scrollUnlessVisible(target, { block: 'center', behavior: 'instant' });
+}
+
+const STICKY_BAR = 120;
+
+export function scrollUnlessVisible(target: HTMLElement, options: ScrollIntoViewOptions) {
+  const box = target.getBoundingClientRect();
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (let parent = target.parentElement; parent; parent = parent.parentElement) {
+    const { overflowY } = window.getComputedStyle(parent);
+    if (/auto|scroll/.test(overflowY) && parent.scrollHeight > parent.clientHeight) {
+      const frame = parent.getBoundingClientRect();
+      top = Math.max(top, frame.top);
+      bottom = Math.min(bottom, frame.bottom);
+      break;
+    }
+  }
+  const visible = (box.width > 0 || box.height > 0) && box.top >= top && box.bottom <= bottom - STICKY_BAR;
+  if (!visible) target.scrollIntoView?.(options);
 }
 
 const SECOND_READ_VALUE = /(independent_read_disagrees_\w+)=[\w.!~*'()%-]*/gi;

@@ -42,9 +42,11 @@ jest.mock('@/components/layout/dashboard-user-context', () => ({ useDashboardUse
 jest.mock('@/components/inventory/optimization/DataQualityStrip', () => ({ DataQualityStrip: () => null }));
 jest.mock('@/components/pharmacy/PurchaseLearningCard', () => ({ PurchaseLearningCard: () => null }));
 jest.mock('@/components/pharmacy/PurchaseInvoiceWorkbench', () => ({
-  PurchaseInvoiceWorkbench: ({ importedDraft }: any) => (
+  PurchaseInvoiceWorkbench: ({ importedDraft, onReviewFocus }: any) => (
     <section>
       <h3>Scan or enter bill</h3>
+      <button onClick={() => onReviewFocus?.(true)}>Start review</button>
+      <button onClick={() => onReviewFocus?.(false)}>End review</button>
       {importedDraft && <p>Imported draft {importedDraft.draft.invoiceNumber}</p>}
     </section>
   ),
@@ -222,6 +224,25 @@ it('offers Scan, CSV and Gmail as the three methods of one Bill intake task', as
   fireEvent.mouseDown(screen.getByRole('tab', { name: 'Gmail' }));
   expect(await screen.findByRole('heading', { name: 'Invoice attachments from Gmail' })).toBeInTheDocument();
   expect(url()).toEqual({ area: 'purchases', view: 'intake', method: 'gmail' });
+});
+
+it('folds the area, task and intake navigation into one Inventory menu while a bill is in review, and restores it afterwards', async () => {
+  mockUrl.set('/dashboard/inventory?area=purchases&view=intake');
+  render(<InventoryWorkspace />);
+  expect(await screen.findByRole('tablist', { name: 'Bill intake method' })).toBeInTheDocument();
+  expect(screen.queryByText('Inventory menu')).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Start review' }));
+  expect(screen.queryByRole('tablist', { name: 'Bill intake method' })).not.toBeInTheDocument();
+  const menu = screen.getByText('Inventory menu').closest('details') as HTMLDetailsElement;
+  expect(menu.open).toBe(false);
+  expect(within(menu).getByRole('navigation', { name: 'Inventory areas' })).toBeInTheDocument();
+  expect(within(menu).getByRole('navigation', { name: 'Purchases tasks' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Inventory' })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'End review' }));
+  expect(await screen.findByRole('tablist', { name: 'Bill intake method' })).toBeInTheDocument();
+  expect(screen.queryByText('Inventory menu')).not.toBeInTheDocument();
 });
 
 it('reaches Payments & dues and Credits & vouchers as tabs of Purchase bills, keeping the supplier filter', async () => {

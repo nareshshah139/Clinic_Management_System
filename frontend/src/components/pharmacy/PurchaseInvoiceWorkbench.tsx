@@ -39,25 +39,27 @@ import {
   type PurchaseProductCatalog,
 } from "./PurchaseProductDetails";
 import { PurchaseManualMatchSearch } from "./PurchaseManualMatchSearch";
-import { PurchaseSuggestedFixes } from "./PurchaseSuggestedFixes";
+import { PurchaseReviewTable } from "./PurchaseReviewTable";
+import { PurchaseNewProductsRow } from "./PurchaseNewProductsRow";
 import { PurchaseSupplierReview } from "./PurchaseSupplierReview";
 import { usePurchaseSuppliers } from "./usePurchaseSuppliers";
 import { PurchaseLearnedChips } from "./PurchaseLearnedChip";
 import { parseLearnedCorrections, readLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, flagsAfterUndo, undoConflicts, type LearnedCorrection } from "@/lib/purchase-learning";
 import { applyFixPlan, withoutLearnedCheck, withoutStaleScanUnit } from "./purchase-fix-apply";
 import { PurchaseScanProgress } from "./PurchaseScanProgress";
-import { appliedFixes, fixCoverage, pickFix, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
+import { appliedFixes, fixCoverage, pickFix, planFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
+import { purchaseReviewRows, readOnlyReviewRows, type ReviewRow, type ReviewRows } from "@/lib/purchase-review-rows";
+import { describeBulkResult, type BulkResult, type BulkRunContext } from "@/lib/purchase-bulk-products";
 import { AgreedTermHint, AgreedTermsPanel, useAgreedTerms } from "./AgreedTerms";
-import { PurchaseOcrChecklist } from "./PurchaseOcrChecklist";
-import { PurchaseReviewSummary, checksLeftLabel, invoiceTotalState, reviewLeftLabel } from "./PurchaseReviewSummary";
+import { PurchaseReviewSummary, billTotalLine, invoiceTotalState } from "./PurchaseReviewSummary";
 import { PurchaseReviewSection, useReviewDisclosure } from "./PurchaseReviewSection";
 import { ReviewStatus, ReviewLegend, reviewColors, type ReviewTone } from "@/components/ui/ReviewStatus";
-import { PurchaseFieldReviewContext, PurchaseFieldStatus, usePurchaseFieldTone, purchaseCheckInvalid, purchaseExpiryInvalid, pendingPurchaseOcrFlags, purchaseCheckSnapshot, confirmPurchaseChecks, type PurchaseCheckedFields } from "./PurchaseFieldReview";
-import { PurchaseHelp, PurchaseStatusCue } from "./PurchaseHelp";
+import { PurchaseFieldReviewContext, PurchaseFieldStatus, usePurchaseFieldTone, purchaseCheckInvalid, pendingPurchaseOcrFlags, purchaseCheckSnapshot, confirmPurchaseChecks, type PurchaseCheckedFields } from "./PurchaseFieldReview";
+import { PurchaseHelp } from "./PurchaseHelp";
 import {
   focusPurchaseField,
   groupPurchaseOcrFlags,
-  purchaseCheckStops,
+  scrollUnlessVisible,
   purchaseBlockingIssues,
   purchaseInvoiceStatusLabel,
   purchaseInvoiceReviewTone,
@@ -73,12 +75,12 @@ import {
   headerReviewValues,
   reportedAmountErrors,
   reportedHeaderAmounts,
-  printedHeaderAmounts,
   reportedLineAmounts,
 } from "@/lib/purchase-invoice-totals";
 import { usePurchasePermissions } from "@/hooks/usePurchasePermissions";
 import { previewPurchaseTerms, applyPurchaseTerms, undoPurchaseTerms, type SharedTerms, type SharedTermPreview } from "@/lib/purchase-invoice-batch";
 import { apiClient } from "@/lib/api";
+import { gstinOf } from "@/lib/gstin";
 import { handleUnauthorizedRedirect } from "@/lib/authRedirect";
 import { getErrorMessage } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -112,6 +114,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useConfirm, usePrompt } from "@/components/ui/confirm-dialog";
 import { NativeSelect } from '@/components/ui/native-select';
 import { STOCK_UNITS, stockUnitFor, stockUnitLabel } from '@/lib/stock-unit';
+import { calculateLine, calculateTotals, commitPreflightErrors, draftWarnings, missingStockFieldErrors, money, numeric, validateDraft, type LineAmounts } from '@/lib/purchase-commit-preflight';
 import type { BillType, HeaderForm, LineForm, MasterCandidate, MasterDrug, MasterMatch, SourceType } from '@/lib/purchase-invoice-types';
 
 type PurchaseStatus =
@@ -277,16 +280,6 @@ type MasterStatus = {
   message?: string;
 };
 
-type LineAmounts = {
-  gross: number;
-  taxable: number;
-  cgst: number;
-  sgst: number;
-  igst: number;
-  gst: number;
-  total: number;
-};
-
 type ImportAttemptOutcome = { attemptId?: string; outcome?: string; invoiceId?: string | null };
 
 function liveImportAgreesWithAttempt(data: OcrExtractionResponse, attempt: ImportAttemptOutcome, attemptId: string) {
@@ -295,8 +288,6 @@ function liveImportAgreesWithAttempt(data: OcrExtractionResponse, attempt: Impor
   if (data.automation?.status === "DUPLICATE") return ["DRAFT_SAVED", "STOCK_COMMITTED"].includes(attempt.outcome || "") && !!data.invoice?.id && attempt.invoiceId === data.invoice.id;
   return false;
 }
-
-const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 const currency = new Intl.NumberFormat("en-IN", {
   style: "currency",
@@ -341,16 +332,6 @@ function todayInput() {
 
 function nextExpiryYear() {
   return String(new Date().getFullYear() + 1);
-}
-
-function money(value: number) {
-  return Math.round(value * 100) / 100;
-}
-
-function numeric(value: string | number | undefined | null) {
-  if (value === "" || value === null || value === undefined) return 0;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function optionalString(value: string) {
@@ -438,85 +419,6 @@ function emptyLine(serialNumber: number): LineForm {
   };
 }
 
-function calculateLine(line: LineForm): LineAmounts {
-  const purchasedQty = numeric(line.quantityPurchased);
-  const rate = numeric(line.purchaseRate);
-  const discountPercent = Math.min(
-    100,
-    Math.max(0, numeric(line.discountPercent)),
-  );
-  const specialDiscountPercent = Math.min(
-    100,
-    Math.max(0, numeric(line.specialDiscountPercent)),
-  );
-  const discountMultiplier = Math.max(
-    0,
-    1 - (discountPercent + specialDiscountPercent) / 100,
-  );
-  const gross = money(purchasedQty * rate);
-  const taxable = money(
-    gross * discountMultiplier - numeric(line.schemeAmount),
-  );
-  const cgst = money((taxable * numeric(line.cgstPercent)) / 100);
-  const sgst = money((taxable * numeric(line.sgstPercent)) / 100);
-  const igst = money((taxable * numeric(line.igstPercent)) / 100);
-  const gst = money(cgst + sgst + igst);
-  return {
-    gross,
-    taxable,
-    cgst,
-    sgst,
-    igst,
-    gst,
-    total: money(taxable + gst),
-  };
-}
-
-function headerDiscountTotal(header: HeaderForm) {
-  return money(
-    numeric(header.tradeDiscount) +
-      numeric(header.specialDiscount) +
-      numeric(header.cashDiscount) +
-      numeric(header.damageAdjustment) +
-      numeric(header.visibilityAmount) +
-      numeric(header.creditDebitAdjustment),
-  );
-}
-
-function calculateTotals(header: HeaderForm, lines: LineForm[]) {
-  const lineAmounts = lines.map(calculateLine);
-  const taxableAmount = money(
-    lineAmounts.reduce((sum, line) => sum + line.taxable, 0),
-  );
-  const totalCgst = money(
-    lineAmounts.reduce((sum, line) => sum + line.cgst, 0),
-  );
-  const totalSgst = money(
-    lineAmounts.reduce((sum, line) => sum + line.sgst, 0),
-  );
-  const totalIgst = money(
-    lineAmounts.reduce((sum, line) => sum + line.igst, 0),
-  );
-  const totalGst = money(totalCgst + totalSgst + totalIgst);
-  const adjustments = headerDiscountTotal(header);
-  const grossAmount = money(taxableAmount + adjustments);
-  const tcsAmount = money(numeric(header.tcsAmount));
-  const rounding = money(numeric(header.rounding));
-  const netPayable = money(taxableAmount + totalGst + tcsAmount + rounding);
-
-  return {
-    grossAmount,
-    taxableAmount,
-    totalCgst,
-    totalSgst,
-    totalIgst,
-    totalGst,
-    tcsAmount,
-    rounding,
-    netPayable,
-  };
-}
-
 /**
  * @cc [owner:nareshshah139,label:calculation] purchase-receipt-margin-basis
  * Quantity summaries MUST use paid plus free quantities in each declared stock unit, without
@@ -568,143 +470,6 @@ function calculateReceiptSummary(lines: LineForm[]) {
         ? ((expectedSales - taxableCost) / expectedSales) * 100
         : null,
   };
-}
-
-function parseDateInput(value: string) {
-  const parsed = new Date(`${value}T00:00:00`);
-  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
-}
-
-function isExpiredLine(line: LineForm) {
-  const month = numeric(line.expiryMonth);
-  const year = numeric(line.expiryYear);
-  if (!Number.isInteger(month) || !Number.isInteger(year)) return false;
-  const expiry = new Date(year, month, 0, 23, 59, 59, 999);
-  return expiry.getTime() < Date.now();
-}
-
-function validateDraft(header: HeaderForm, lines: LineForm[]) {
-  const errors: string[] = [];
-  const requiredHeader: Array<[keyof HeaderForm, string]> = [
-    ["distributorName", "Distributor name"],
-    ["distributorGstin", "Distributor GSTIN"],
-    ["invoiceNumber", "Invoice number"],
-    ["invoiceDate", "Invoice date"],
-  ];
-
-  for (const [key, label] of requiredHeader) {
-    if (!header[key].trim()) errors.push(`${label} is required`);
-  }
-
-  if (!["CASH", "CREDIT"].includes(header.billType))
-    errors.push("Select the verified bill type");
-  const gstin = header.distributorGstin.trim().toUpperCase();
-  if (gstin && !GSTIN_PATTERN.test(gstin)) {
-    errors.push("Distributor GSTIN must be a valid 15-character GSTIN");
-  }
-
-  const invoiceDate = parseDateInput(header.invoiceDate);
-  const goodsDate = header.goodsReceivedDate
-    ? parseDateInput(header.goodsReceivedDate)
-    : undefined;
-  const dueDate = header.dueDate ? parseDateInput(header.dueDate) : undefined;
-  if (!invoiceDate) errors.push("Invoice date must be valid");
-  if (header.goodsReceivedDate && !goodsDate) {
-    errors.push("Goods received date must be valid");
-  }
-  if (header.dueDate && !dueDate) errors.push("Due date must be valid");
-  if (invoiceDate && goodsDate && goodsDate < invoiceDate) {
-    errors.push("Goods received date cannot be before invoice date");
-  }
-  if (invoiceDate && dueDate && dueDate < invoiceDate) {
-    errors.push("Due date cannot be before invoice date");
-  }
-  if (Math.abs(numeric(header.rounding)) > 1) {
-    errors.push("Rounding adjustment cannot exceed Rs. 1");
-  }
-
-  if (lines.length === 0) {
-    errors.push("At least one purchase line is required");
-  }
-
-  lines.forEach((line, index) => {
-    const prefix = `Line ${index + 1}`;
-    const requiredLine: Array<[keyof LineForm, string]> = [
-      ["productName", "product"],
-    ];
-    for (const [key, label] of requiredLine) {
-      if (!line[key]?.trim()) errors.push(`${prefix}: ${label} is required`);
-    }
-
-    for (const field of ['quantityPurchased', 'freeQuantity', 'purchaseRate', 'mrp', 'discountPercent', 'specialDiscountPercent', 'schemeAmount', 'cgstPercent', 'sgstPercent', 'igstPercent'] as const) {
-      if (line[field].trim() && !Number.isFinite(Number(line[field]))) errors.push(`${prefix}: ${field} must be a finite number`);
-    }
-    if (Number(line.igstPercent) > 0 && (Number(line.cgstPercent) > 0 || Number(line.sgstPercent) > 0)) errors.push(`${prefix}: use either IGST or CGST and SGST, not both`);
-    const purchased = numeric(line.quantityPurchased);
-    const free = numeric(line.freeQuantity);
-    if (!Number.isInteger(purchased) || !Number.isInteger(free)) {
-      errors.push(
-        `${prefix}: purchase and free quantities must be whole numbers`,
-      );
-    }
-    if (purchased < 0 || free < 0)
-      errors.push(`${prefix}: quantities cannot be negative`);
-    if (purchased + free <= 0) {
-      errors.push(
-        `${prefix}: purchased plus free quantity must be greater than zero`,
-      );
-    }
-    if (numeric(line.purchaseRate) < 0 || numeric(line.mrp) < 0) {
-      errors.push(`${prefix}: purchase rate and MRP cannot be negative`);
-    }
-    if (purchaseExpiryInvalid(line.expiryMonth, line.expiryYear)) {
-      errors.push(`${prefix}: expiry month/year is invalid`);
-    }
-    if (numeric(line.schemeAmount) < 0 || calculateLine(line).taxable < 0)
-      errors.push(
-        `${prefix}: scheme amount must be nonnegative and cannot exceed discounted line value`,
-      );
-    const discount = numeric(line.discountPercent);
-    const specialDiscount = numeric(line.specialDiscountPercent);
-    if (
-      discount < 0 ||
-      discount > 100 ||
-      specialDiscount < 0 ||
-      specialDiscount > 100
-    ) {
-      errors.push(`${prefix}: discount percentages must be between 0 and 100`);
-    }
-    if (discount + specialDiscount > 100) {
-      errors.push(`${prefix}: combined discounts cannot exceed 100%`);
-    }
-    for (const [field, label] of [
-      [line.cgstPercent, "CGST"],
-      [line.sgstPercent, "SGST"],
-      [line.igstPercent, "IGST"],
-    ] as Array<[string, string]>) {
-      const rate = numeric(field);
-      if (rate < 0 || rate > 100)
-        errors.push(`${prefix}: ${label} must be 0 to 100`);
-    }
-    if (line.ocrConfidence.trim()) {
-      const confidence = numeric(line.ocrConfidence);
-      if (confidence < 0 || confidence > 1) {
-        errors.push(`${prefix}: OCR confidence must be between 0 and 1`);
-      }
-    }
-  });
-
-  return errors;
-}
-
-function draftWarnings(lines: LineForm[]) {
-  return lines
-    .map((line, index) =>
-      isExpiredLine(line)
-        ? `Line ${index + 1}: expired batches can be saved for correction but cannot be reviewed or committed`
-        : undefined,
-    )
-    .filter(Boolean) as string[];
 }
 
 function buildDraftPayload(header: HeaderForm, lines: LineForm[]) {
@@ -916,6 +681,7 @@ export function PurchaseInvoiceWorkbench({
   onImported,
   onBack,
   onInvoice,
+  onReviewFocus,
   draftKey,
   onNew,
 }: {
@@ -929,6 +695,7 @@ export function PurchaseInvoiceWorkbench({
   onImported?: () => void;
   onBack?: () => void;
   onInvoice?: (id: string) => void;
+  onReviewFocus?: (active: boolean) => void;
   draftKey?: string;
   onNew?: () => void;
 } = {}) {
@@ -950,6 +717,7 @@ export function PurchaseInvoiceWorkbench({
       onImported={onImported}
       onBack={onBack}
       onInvoice={onInvoice}
+      onReviewFocus={onReviewFocus}
       onNew={onNew}
     />
   );
@@ -966,8 +734,9 @@ export function PurchaseInvoiceWorkbench({
 /**
  * @cc [owner:nareshshah139,label:product;target] purchase-required-controls-visible
  * All controls required to resolve the active invoice’s blockers MUST remain discoverable and
- * keyboard reachable, with the next action and persisted stock state visible without expanding
- * unrelated sections.
+ * keyboard reachable. Every field that needs the reviewer MUST be reachable from its row in the
+ * review table, and jumping from a row MUST open the field, with the next action and persisted
+ * stock state visible without expanding unrelated sections.
  * Acceptance: INV-41. Validation and open gaps:
  * docs/qa/inventory-workflow-contract-review.md. This is a target obligation, not a pass claim.
  */
@@ -1055,6 +824,7 @@ function PurchaseInvoiceEditor({
   onImported,
   onBack,
   onInvoice,
+  onReviewFocus,
   draftKey,
   onNew,
 }: {
@@ -1069,6 +839,7 @@ function PurchaseInvoiceEditor({
   onImported?: () => void;
   onBack?: () => void;
   onInvoice?: (id: string) => void;
+  onReviewFocus?: (active: boolean) => void;
   draftKey?: string;
   onNew?: () => void;
 }) {
@@ -1081,11 +852,20 @@ function PurchaseInvoiceEditor({
     error: permissionsError,
   } = usePurchasePermissions(user?.id);
   const supplierDirectory = usePurchaseSuppliers(access.create || access.read);
+  const branchId = user?.branchId;
+  const [clinicGstin, setClinicGstin] = useState("");
+  useEffect(() => {
+    if (!branchId) { setClinicGstin(""); return; }
+    let live = true;
+    Promise.resolve().then(() => apiClient.getClinicDetails(branchId))
+      .then(details => { if (live) setClinicGstin(gstinOf(details?.gstNumber)); })
+      .catch(() => { if (live) setClinicGstin(""); });
+    return () => { live = false; };
+  }, [branchId]);
   const [savingSupplier, setSavingSupplier] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [batchOpen, setBatchOpen] = useState(false);
   const [selectedRows, setSelectedRows] = useState<string[]>([]);
-  const [checkCursor, setCheckCursor] = useState<{ id: string; order: string[] } | null>(null);
   const [sharedTerms, setSharedTerms] = useState<SharedTerms>({ kind: 'gst', mode: 'split', rate: '' });
   const [batchState, setBatchState] = useState<{ kind: 'idle' } | { kind: 'preview' | 'applied'; proposal: SharedTermPreview; invoiceId: string | null }>({ kind: 'idle' });
   const [checkedOcr, setCheckedOcr] = useState<Record<string, PurchaseCheckedFields>>({});
@@ -1153,10 +933,7 @@ function PurchaseInvoiceEditor({
     requestAnimationFrame(() => {
       if (!mounted.current || generation !== editorGeneration.current) return;
       actionFeedbackRef.current?.focus({ preventScroll: true });
-      actionFeedbackRef.current?.scrollIntoView?.({
-        behavior: "smooth",
-        block: "start",
-      });
+      if (actionFeedbackRef.current) scrollUnlessVisible(actionFeedbackRef.current, { behavior: "smooth", block: "start" });
     });
   };
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1170,7 +947,6 @@ function PurchaseInvoiceEditor({
   >(null);
   const [masterMatches, setMasterMatches] = useState<MasterMatch[]>([]);
   const [masterConfirming, setMasterConfirming] = useState<string | null>(null);
-  const [fixPicks, setFixPicks] = useState<FixPicks>({});
   const [masterRefreshing, setMasterRefreshing] = useState(false);
   const [reopeningReview, setReopeningReview] = useState(false);
   const [catalogueIssue, setCatalogueIssue] = useState(false);
@@ -1195,8 +971,9 @@ function PurchaseInvoiceEditor({
   };
   const focusProductMatching = () => requestAnimationFrame(() => {
     const section = document.getElementById("purchase-master-matching");
+    for (let parent = section?.parentElement; parent; parent = parent.parentElement) if (parent instanceof HTMLDetailsElement) parent.open = true;
     section?.focus({ preventScroll: true });
-    section?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    if (section) scrollUnlessVisible(section, { behavior: "smooth", block: "start" });
   });
 
   const [masterStatuses, setMasterStatuses] = useState<
@@ -1217,6 +994,10 @@ function PurchaseInvoiceEditor({
     attempt: PurchaseAttempt; match: MasterMatch; candidate: MasterCandidate; line: LineForm; mismatches: string[]; reference?: string;
   } | null>(null);
   const editorGeneration = useRef(0);
+  const billSnapshot = JSON.stringify([header, lines, originalAmounts]);
+  const [loadedSnapshot, setLoadedSnapshot] = useState<string | null>(null);
+  useEffect(() => { setLoadedSnapshot(billSnapshot); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingId, activeInvoice?.id, activeInvoice?.updatedAt, draftServerRevision]);
   const catalogueIdentity = { generation: editorGeneration.current, scope: recoveryKey || 'purchase', invoiceId: editingId || activeInvoice?.id, fingerprint: catalogueFingerprint(lines), sequence: catalogueSequence.current };
   const catalogueIdentityRef = useRef(catalogueIdentity);
   catalogueIdentityRef.current = catalogueIdentity;
@@ -1588,7 +1369,7 @@ function PurchaseInvoiceEditor({
   };
 
   const resetDraft = () => {
-    setBatchState({ kind: 'idle' }); setSelectedRows([]); setBatchOpen(false); setCheckCursor(null);
+    setBatchState({ kind: 'idle' }); setSelectedRows([]); setBatchOpen(false);
     invalidatePending();
     setCheckedOcr({});
     setShowIntakeHome(false);
@@ -1885,9 +1666,9 @@ function PurchaseInvoiceEditor({
   };
 
   // One step for every picked fix: the reviewer has already seen each bill value beside its suggestion.
-  const applySuggestedFixes = async (fixes: readonly SuggestedFix[]) => {
+  const applySuggestedFixes = async (fixes: readonly SuggestedFix[], picks: FixPicks = {}) => {
     if (!access.create) return;
-    const plan = planFixes(appliedFixes(fixes, fixPicks));
+    const plan = planFixes(appliedFixes(fixes, picks));
     if (!plan.count) return;
     const undos: typeof plan.undos = [];
     for (const undo of plan.undos) {
@@ -1946,6 +1727,72 @@ function PurchaseInvoiceEditor({
     } finally {
       if (attemptCurrent(attempt)) setMasterConfirming(null);
     }
+  };
+
+  const beginBulkRun = (): BulkRunContext => {
+    const attempt = captureAttempt();
+    const request = ++matchRequest.current;
+    const confirmed = new Map<number, MasterConfirmationResponse>();
+    const current = () => attemptCurrent(attempt) && request === matchRequest.current;
+    setMasterConfirming("bulk-products");
+    setNotice(null);
+    setError(null);
+    return {
+      isCurrent: current,
+      api: {
+        create: async (lineIndex, catalog) => {
+          const response = await apiClient.confirmPharmacyPurchaseMaster<MasterConfirmationResponse>({ action: "CREATE_NEW", catalog, item: linePayload(lines[lineIndex]) });
+          confirmed.set(lineIndex, response);
+          return { drugId: response.drug.id };
+        },
+        match: async (lineIndex, drugId) => {
+          const response = await apiClient.confirmPharmacyPurchaseMaster<MasterConfirmationResponse>({ action: "MATCH_EXISTING", drugId, item: linePayload(lines[lineIndex]) });
+          confirmed.set(lineIndex, response);
+          return response;
+        },
+      },
+      finish: (result: BulkResult) => {
+        try {
+          if (!result.stopped && confirmed.size && current()) {
+            invalidatePending();
+            setManualReviewCandidateId(null);
+            setLines(rows => rows.map((line, index) => { const patch = confirmed.get(index)?.linePatch; return patch ? patchedLine(line, patch) : line; }));
+            setMasterStatuses(statuses => ({ ...statuses, ...Object.fromEntries([...confirmed].map(([lineIndex, response]) =>
+              [lineIndex, { action: response.action, drug: response.drug, message: response.message }])) }));
+            setNotice(describeBulkResult(result));
+          }
+        } finally {
+          if (attemptCurrent(attempt)) setMasterConfirming(null);
+        }
+      },
+    };
+  };
+
+  const chooseRowFix = async (row: ReviewRow, choiceIndex: number) => {
+    if (row.fix) await applySuggestedFixes([row.fix], pickFix({}, row.fix, choiceIndex));
+  };
+  const acceptRows = async (rows: readonly ReviewRow[]) => {
+    await applySuggestedFixes(rows.flatMap(row => row.fix ? [row.fix] : []));
+  };
+  const saveRowInput = (row: ReviewRow, value: string) => {
+    if (row.input) updateHeaderFields({ [row.input.field]: value });
+  };
+  const goToRow = (row: ReviewRow) => {
+    const target = row.target;
+    if (!target) return;
+    focusPurchaseField(target);
+    if (target === 'purchase-totals') document.getElementById(target)?.querySelectorAll('details').forEach(details => { details.open = true; });
+    if (row.kind === 'line-fields') {
+      const card = document.getElementById(target);
+      const empty = card && Array.from(card.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input:not([type=checkbox]):not([type=hidden]), select')).find(field => !field.value);
+      empty?.focus({ preventScroll: true });
+    }
+  };
+  const focusFirstOpenRow = () => {
+    const open = document.querySelector<HTMLElement>('#purchase-review-checklist [data-row-key][data-review-state="warning"]');
+    const control = open?.querySelector<HTMLElement>('input:not([disabled]), button:not([disabled]), a[href]');
+    if (control) control.focus({ preventScroll: true });
+    else focusPurchaseField('purchase-review-checklist');
   };
 
   /**
@@ -2405,7 +2252,7 @@ function PurchaseInvoiceEditor({
           draft.items?.length === 1 ? "" : "s"
         } from ${ocrFile.name}. Review the draft before saving${
           flagCount
-            ? `; ${flagCount} OCR flag${flagCount === 1 ? "" : "s"} need attention`
+            ? ". Fix the rows below"
             : ""
         }.`,
       );
@@ -2439,15 +2286,7 @@ function PurchaseInvoiceEditor({
       checks[line.localId] = review.checked;
       return { ...line, ocrFlags: review.flags.join(', ') };
     });
-    const errors = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts), ...draftWarnings(lines), ...missingStockFields];
-    const calculated = buildDraftPayload(header, lines) as Record<string, any>;
-    const compare = (printed: Record<string, unknown> | null, values: Record<string, any>, fields: Record<string, string>, prefix: string) => {
-      for (const [key, label] of Object.entries(fields)) {
-        if (printed?.[key] != null && printed[key] !== '' && Math.abs(Number(printed[key]) - Number(values[key])) > 1) errors.push(`${prefix}${label} differs from the calculated amount. Correct the printed value or line entries against the original.`);
-      }
-    };
-    compare(originalAmounts, calculated, printedHeaderAmounts(originalAmounts), 'Printed ');
-    if (Array.isArray(originalAmounts?.items)) originalAmounts.items.forEach((item, index) => { if (calculated.items[index]) compare(item, calculated.items[index], reportedLineAmounts, `Line ${index + 1} printed `); });
+    const errors = commitPreflightErrors(header, lines, originalAmounts, missingStockFields);
     if (!errors.length) {
       const confirmTotals = (flags: string[], values: Record<string, string>, scope: string, index?: number) => flags.filter(flag => {
         const issue = purchaseReviewIssue(flag, index);
@@ -2655,7 +2494,7 @@ function PurchaseInvoiceEditor({
   };
 
   const editSavedDraft = (invoice: PurchaseInvoice) => {
-    setBatchState({ kind: 'idle' }); setSelectedRows([]); setCheckCursor(null);
+    setBatchState({ kind: 'idle' }); setSelectedRows([]);
     invalidatePending();
     setCatalogueIssue(false);
     applyExtractedDraft({
@@ -3178,10 +3017,7 @@ function PurchaseInvoiceEditor({
   const navigateIntake = (showHome: boolean) => {
     setShowIntakeHome(showHome);
     headingRef.current?.focus({ preventScroll: true });
-    workbenchRef.current?.scrollIntoView?.({
-      behavior: "smooth",
-      block: "start",
-    });
+    if (workbenchRef.current) scrollUnlessVisible(workbenchRef.current, { behavior: "smooth", block: "start" });
   };
 
   const viewingSavedInvoice = !!activeInvoice && !editingSelectedInvoice;
@@ -3283,20 +3119,25 @@ function PurchaseInvoiceEditor({
     (!stockAdded && !["REVIEWED", "CANCELLED"].includes(activeInvoice.status));
   const editingChecks =
     !savedFormLocked && (!activeInvoice || editingSelectedInvoice);
-  const shownFixes = editingChecks && access.create && !draftWriteBlocked && !stockStatusUnknown
-    ? suggestedFixes({
+  const missingStockFields = editingChecks ? missingStockFieldErrors(header, lines) : [];
+  const reviewOnlyView = !access.create && !!access.review && !stockAdded && hasDraftContent && !["REVIEWED", "CANCELLED"].includes(activeInvoice?.status ?? "");
+  const rowsActive = (editingChecks || reviewOnlyView) && !draftWriteBlocked && !stockStatusUnknown;
+  const catalogueStatus = catalogue.state === 'assessed' && !catalogueCurrent(catalogue.request) ? 'pending'
+    : catalogue.state === 'unchecked' && canCheckCatalogue ? 'pending' : catalogue.state;
+  const reviewRows: ReviewRows = rowsActive
+    ? purchaseReviewRows({
       header, headerFlags: currentHeaderFlags, headerLearned, lines: lines.map((line, index) => ({ line, flags: currentLineFlags[index] })),
       printedAmounts: originalAmounts, totals, catalogue: catalogueRows, masterMatches, matchedLines: new Set(Object.keys(masterStatuses).map(Number)),
       suppliers: supplierDirectory.loaded && !supplierDirectory.loading && !supplierDirectory.loadError ? supplierDirectory.suppliers : null,
-      canSaveSupplier: !!access.saveSupplier, today: todayInput(),
+      canSaveSupplier: !!access.saveSupplier, today: todayInput(), clinicGstin,
+      missingStockFields, serverIssues: loadedSnapshot === billSnapshot ? activeIssues : [], catalogueStatus, catalogueProductSaved: catalogue.state === "failed" && catalogue.productSaved,
+      canCreateProducts: !!(access.create && access.catalogDetails), canEditProduct: !!access.editProduct,
     })
-    : [];
+    : { rows: [], blockingCount: 0, acceptable: [] };
+  const shownFixes = reviewRows.rows.flatMap(row => row.fix ? [row.fix] : []);
   const covered = fixCoverage(shownFixes);
   const uncoveredFlags = (flags: string[], scope: string, lineIndex?: number) =>
     flags.filter(flag => !covered.fields.has(`${scope}:${purchaseReviewIssue(flag, lineIndex).field}`));
-  const uncoveredBlockers = catalogueBlockers.filter(row => !covered.productLines.has(row.lineIndex));
-  const retryUseful = catalogue.state !== 'assessed' || !uncoveredBlockers.length || uncoveredBlockers.some(row => row.resolution.state !== 'missing');
-  const catalogueChecks = stockAdded || activeInvoice?.status === 'CANCELLED' || catalogueReady ? 0 : catalogueBlockers.length ? uncoveredBlockers.length : 1;
   const coveredOcrKeys = new Set([
     ...(editingChecks
       ? currentHeaderFlags.map((flag) => purchaseReviewIssue(flag).key)
@@ -3319,35 +3160,6 @@ function PurchaseInvoiceEditor({
         )
       : []),
   ]);
-  const missingStockFields = editingChecks
-    ? [
-        ...(!header.distributorDlNo.trim()
-          ? ["distributorDlNo is required before review"]
-          : []),
-        ...(!header.goodsReceivedDate
-          ? ["goodsReceivedDate is required before review"]
-          : []),
-        ...(header.billType === "CREDIT" && !header.dueDate
-          ? ["dueDate is required before review"]
-          : []),
-        ...lines.flatMap((line, index) =>
-          (
-            [
-              "productName",
-              "packSize",
-              "packUnitType",
-              "hsnCode",
-              "batchNumber",
-            ] as const
-          )
-            .filter((field) => field === "packUnitType" ? !stockUnitFor(line.packUnitType) : !line[field].trim())
-            .map(
-              (field) =>
-                `Line ${index + 1}: ${field} is required before review`,
-            ),
-        ),
-      ]
-    : [];
   const flaggedFields = new Set([
     ...currentHeaderFlags.map(flag => purchaseReviewIssue(flag)),
     ...currentLineFlags.flatMap((flags, index) => flags.map(flag => purchaseReviewIssue(flag, index))),
@@ -3369,20 +3181,7 @@ function PurchaseInvoiceEditor({
     (issue) =>
       !manualIssueKeys.has(issue.key) && issue.key !== "header:supplier-match",
   );
-  const manualConfidenceLines = otherReviewIssues
-    .filter(
-      (issue) =>
-        manualIssueKeys.has(issue.key) && issue.key.endsWith(":confidence"),
-    )
-    .map((issue) => (issue.lineIndex ?? 0) + 1);
   const flagGroupsLeft = (flags: string[], scope: string, lineIndex?: number) => groupPurchaseOcrFlags(uncoveredFlags(flags, scope, lineIndex), lineIndex).length;
-  const confirmationCount = editingChecks
-    ? flagGroupsLeft(currentHeaderFlags, "header") +
-      currentLineFlags.reduce(
-        (sum, flags, index) => sum + flagGroupsLeft(flags, lines[index].localId, index),
-        0,
-      )
-    : activeOcrFlags;
   // Evidence wins over a previous confirmation: unresolved corrections stay red or amber.
   const fieldTones: Record<string, ReviewTone> = {};
   const invoiceVerified = !stockStatusUnknown && !draftWriteBlocked &&
@@ -3427,138 +3226,63 @@ function PurchaseInvoiceEditor({
     readLearnedCorrections(line.learnedCorrections).some(correction => !covered.learned.has(`${line.localId}:${correction.field}`)) ||
     Object.entries(fieldTones).some(([id, tone]) => id.startsWith(`${line.localId}-`) && (tone === "error" || tone === "warning"));
   const rowShown = (line: LineForm, index: number) => !editingChecks || (rowOpen[line.localId] ?? lineNeedsYou(line, index));
-  const checkSession = `${previewDocument?.id || "manual"}:${activeInvoice?.id || "new"}`;
-  const checksRemaining = confirmationCount + correctionIssues.length + manualConfidenceLines.length + catalogueChecks;
-  const reviewLeft = reviewLeftLabel(shownFixes.length, checksRemaining);
-  const checklistCueTone = Object.values(fieldTones).includes("error") || correctionIssues.some(issue => issue.category !== "historical") ? "error" : confirmationCount || otherReviewIssues.length || !invoiceVerified ? "warning" : "success";
-  const cueRestatesFixes = editingChecks && shownFixes.length > 0 && checksRemaining === 0 && checklistCueTone !== "error";
-  const reviewHelp = <PurchaseHelp label="Review checks">Correct any mistakes against the original. The final action confirms all current valid values together; missing or invalid values still need correction.</PurchaseHelp>;
-  const reviewChecklist = (
-    <section
-      id="purchase-review-checklist"
-      aria-labelledby="purchase-review-checklist-title"
-      className="space-y-4 border-t pt-4"
-    >
-      <div>
-        <div className="flex items-center gap-1">
-          <h4 id="purchase-review-checklist-title" className="font-semibold">
-            Check before adding stock
-          </h4>
-          {cueRestatesFixes && reviewHelp}
-        </div>
-        {!cueRestatesFixes && <div className="mt-1 flex items-center gap-1">
-          <PurchaseStatusCue tone={checklistCueTone}>
-            {editingChecks ? reviewLeft || (invoiceVerified ? "Review confirmed" : "Ready for your final check") : "Open Review issues to continue"}
-          </PurchaseStatusCue>
-          {reviewHelp}
-        </div>}
-      </div>
-      <PurchaseSuggestedFixes fixes={shownFixes} picks={fixPicks} disabled={busy || masterRefreshing || masterConfirming !== null}
-        onPick={(fix, index) => setFixPicks(current => pickFix(current, fix, index))} onApply={() => void applySuggestedFixes(shownFixes)} onEdit={focusPurchaseField} />
-      {catalogueChecks > 0 && <section aria-label="Invoice product checks" className="space-y-3 rounded-md border border-warning-border bg-warning-soft/40 p-4 text-sm">
-        <h5 className="font-semibold">{catalogue.state === 'pending' ? 'Checking invoice products…' : 'Products need attention'}</h5>
-        {catalogue.state === 'failed' && <p role="alert">{catalogue.productSaved ? 'Product details saved. Invoice check could not finish. Retry the check without saving again.' : 'Invoice products could not be checked. Retry the check before final review.'}</p>}
-        {uncoveredBlockers.map(row => <div key={row.localId} className="space-y-2">
-          <p className="font-medium">Line {row.lineIndex + 1} · {row.resolution.state === 'incomplete' ? row.resolution.product.name : row.name}</p>
-          {row.resolution.state === 'incomplete' ? <>
-            <p>Missing {row.resolution.missingFields.map(field => catalogueFieldLabels[field]).join(', ')}.</p>
-            <p>Check the product type first. Enter verified details from the product label.</p>
-            {access.editProduct && !savedFormLocked && !draftWriteBlocked ? <Button type="button" variant="outline" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => openCatalogueDetails(row)}>Complete {row.resolution.product.name} details</Button> : <p>A colleague with product-edit permission must complete this saved product.</p>}
-          </> : <p>{row.resolution.state === 'missing' ? 'Not in inventory. Search or create it below.' : row.resolution.state === 'ambiguous' ? 'More than one saved product matches. Ask a catalogue editor to resolve the duplicates.' : 'This product has not been checked.'}</p>}
-        </div>)}
-        {catalogue.state !== 'pending' && !catalogueBlockers.length && <p>Check the saved products before final review. Your invoice entries are retained.</p>}
-        <div className="flex flex-wrap gap-2">
-          {(access.create || access.review) && retryUseful && <Button type="button" variant="outline" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => refreshMasterMatches()}>Retry product check</Button>}
-        </div>
-      </section>}
-      <PurchaseSupplierReview
-        name={
-          !activeInvoice || editingSelectedInvoice
-            ? header.distributorName
-            : activeInvoice.distributorName
-        }
-        gstNumber={supplierGstin}
-        directory={supplierDirectory}
-        canLoad={access.create || access.read}
-        canSave={!!access.saveSupplier}
-        canEdit={!!access.editSupplier}
-        offered={covered.supplier}
-        readOnly={!editingChecks}
-        disabled={editsLocked}
-        nextAction={postingLabel}
-        onChange={(distributorName, distributorGstin) =>
-          updateHeaderFields({ distributorName, distributorGstin })
-        }
-        onSaved={() => setManualReviewCandidateId(null)}
-        onBusy={setSavingSupplier}
-        onEdit={
-          activeInvoice && access.create && !savedFormLocked
-            ? () => editSavedDraft(activeInvoice)
-            : undefined
-        }
-      />
-      {agreedTerms.supplier && <AgreedTermsPanel supplierName={agreedTerms.supplier.name} terms={agreedTerms.terms} />}
-      {editingChecks && (
-        <>
-          <PurchaseOcrChecklist flags={uncoveredFlags(currentHeaderFlags, "header")} values={reviewHeader} />
-          {lines.map((line, index) => <PurchaseOcrChecklist key={line.localId} flags={uncoveredFlags(currentLineFlags[index], line.localId, index)} lineIndex={index} lineId={line.localId} values={line} />)}
-        </>
-      )}
-      {correctionIssues.length > 0 && (
-        <ul className="space-y-2 text-sm">
-          {correctionIssues.map((issue) => {
-            const lineId =
-              issue.lineIndex === undefined
-                ? undefined
-                : lines[issue.lineIndex]?.localId;
-            const target =
-              issue.target &&
-              (lineId && issue.field
-                ? `${lineId}-${issue.target}`
-                : issue.target);
-            return (
-              <li key={issue.key} className={`space-y-2 rounded-md border p-3 ${reviewColors[issue.category === "historical" ? "warning" : "error"]}`}>
-                <div className="flex items-start gap-1"><PurchaseStatusCue tone={issue.category === "historical" ? "warning" : "error"}>{issue.message}</PurchaseStatusCue><PurchaseHelp label={`${issue.lineIndex === undefined ? '' : `Line ${issue.lineIndex + 1} `}${issue.label} correction`}>This check needs a correction and cannot be dismissed with a confirmation.</PurchaseHelp></div>
-                {issue.category === "historical" ? <p className="max-w-prose text-muted-foreground">{issue.help}</p> : <details><summary className="cursor-pointer text-muted-foreground">How to fix</summary><p className="mt-2 max-w-prose text-muted-foreground">{issue.help}</p></details>}
-                {editingChecks && target && (
-                  <a
-                    className="inline-block underline underline-offset-4"
-                    onClick={() => focusPurchaseField(target)}
-                    href={`#${target}`}
-                  >
-                    Go to {issue.label}
-                  </a>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {manualConfidenceLines.length > 0 && (
-        <div className="space-y-2 border-t pt-3 text-sm">
-          <PurchaseStatusCue tone="warning">Manual review: line{manualConfidenceLines.length === 1 ? "" : "s"} {manualConfidenceLines.join(", ")}</PurchaseStatusCue>
-          <p className="text-muted-foreground">Check these products against the bill, then save corrections.</p>
-          <details><summary className="cursor-pointer">Why a check is needed</summary>
-          {manualConfidenceLines.map((lineNumber) => {
-            const confidence = activeInvoice?.items?.[lineNumber - 1]?.ocrConfidence;
-            return typeof confidence === "number" && Number.isFinite(confidence) && confidence >= 0 && confidence <= 1
-              ? <p key={lineNumber}>Line {lineNumber}: {numberFormat.format(Math.floor(confidence * 10000) / 100)}% reading confidence; automatic intake requires at least 98%.</p>
-              : null;
-          })}
-          <p className="max-w-prose text-muted-foreground">Check these lines against the original. Retrying keeps the same confidence score. Resolve the corrections above, then confirm the final review to continue.</p>
-          </details>
-        </div>
-      )}
-      {editingChecks &&
-        confirmationCount === 0 &&
-        otherReviewIssues.length === 0 &&
-        !shownFixes.length && (
-          <PurchaseStatusCue tone="warning">No outstanding OCR checks — compare with the bill</PurchaseStatusCue>
-        )}
-    </section>
-  );
+  const rowsWorking = editsLocked;
+  const matchFor = (lineIndex: number): MasterMatch => masterMatches.find(entry => entry.lineIndex === lineIndex)
+    ?? { lineIndex, ocr: {}, candidates: [], recommendedAction: "CREATE_NEW" };
+  const reviewTable = rowsActive && (hasDraftContent || manualEntry) ? (
+    <PurchaseReviewTable
+      rows={reviewRows.rows}
+      lineIds={lines.map(line => line.localId)}
+      settled={catalogueStatus === "assessed"}
+      busy={rowsWorking}
+      viewOnly={!access.create}
+      working={rowsWorking ? "Working…" : undefined}
+      totalLine={billTotalLine(calculatedNet, sourceAmounts?.netPayable)}
+      confirmId="purchase-confirm-action"
+      onChoose={chooseRowFix}
+      onAccept={acceptRows}
+      onSaveInput={saveRowInput}
+      onGo={goToRow}
+      onRetryCatalogue={() => void refreshMasterMatches()}
+      onAddDetails={row => { const found = catalogueRows.find(entry => entry.lineIndex === row.lines?.[0]); if (found) openCatalogueDetails(found); }}
+      newProducts={<PurchaseNewProductsRow
+        lines={lines} catalogueRows={catalogueRows} masterMatches={masterMatches} masterStatuses={masterStatuses}
+        access={{ create: !!access.create, catalogDetails: !!access.catalogDetails }}
+        disabled={rowsWorking || savedFormLocked || draftWriteBlocked}
+        beginRun={beginBulkRun}
+        onCreateOne={(lineIndex, catalog) => confirmMasterLine(matchFor(lineIndex), "CREATE_NEW", undefined, catalog)}
+        onMatchSaved={(lineIndex, drug) => { void confirmMasterLine(matchFor(lineIndex), "MATCH_EXISTING", { drug, score: 0, confidence: "LOW" }); }}
+      />}
+    />
+  ) : null;
+  const reviewFocus = !showIntakeHome && (!!reviewTable || !!activeInvoice);
+  const foldClass = reviewFocus ? "px-1 py-1" : "rounded-lg border p-4";
+  const stack = reviewFocus ? "space-y-2" : "space-y-5";
+  useEffect(() => {
+    onReviewFocus?.(reviewFocus);
+  }, [reviewFocus, onReviewFocus]);
+  useEffect(() => () => onReviewFocus?.(false), [onReviewFocus]);
+  const awaitingFix = !rowsActive && !!activeInvoice && !editingSelectedInvoice && !stockAdded && ["REVIEWED", "CANCELLED"].every(status => activeInvoice.status !== status);
+  const readOnlyTable = awaitingFix && !stockStatusUnknown ? (
+    <PurchaseReviewTable
+      readOnly
+      rows={readOnlyReviewRows(activeIssues, (activeInvoice?.items || []).map(item => item.ocrConfidence))}
+      lineIds={[]}
+      settled={false}
+      busy={false}
+      confirmId="purchase-confirm-action"
+      onChoose={() => undefined}
+      onAccept={() => undefined}
+      onSaveInput={() => undefined}
+      onGo={() => undefined}
+      onRetryCatalogue={() => undefined}
+      onAddDetails={() => undefined}
+      onFixThese={activeInvoice && access.create && !savedFormLocked ? () => editSavedDraft(activeInvoice) : undefined}
+    />
+  ) : null;
+  const allDetailsOpen = header.source === "MANUAL" || header.source === "CSV";
 
-  const recoveryIssues = recovery && (recovery.kind === 'review' || recovery.kind === 'catalogue') ? recovery.issues : correctionIssues;
+  const recoveryIssues = recovery && (recovery.kind === 'review' || recovery.kind === 'catalogue') ? recovery.issues : [];
   const comparisonDifferences = comparison ? purchaseDifferences(
     { header: comparison.local.header, lines: comparison.local.lines },
     { header: Object.fromEntries(Object.entries(comparison.local.header).map(([key]) => [key, ['invoiceDate', 'goodsReceivedDate', 'dueDate'].includes(key) ? dateInputFromIso(comparison.saved[key as keyof PurchaseInvoice] as string) : formString(comparison.saved[key as keyof PurchaseInvoice], defaultHeader()[key as keyof HeaderForm])])), lines: (comparison.saved.items || []).map((line, index) => lineFromExtracted(line as unknown as ExtractedPurchaseLine, index)) },
@@ -3572,40 +3296,6 @@ function PurchaseInvoiceEditor({
     setManualEntry(true);
     if (issue.category === 'product') void openProductRecovery();
     requestAnimationFrame(() => focusPurchaseField(target));
-  };
-  const allCheckStops = editingChecks && !draftWriteBlocked && !stockStatusUnknown
-    ? purchaseCheckStops(currentHeaderFlags, lines.map((line, index) => ({ localId: line.localId, flags: currentLineFlags[index] })), [
-      ...correctionIssues.filter(issue => issue.lineIndex === undefined),
-      ...uniquePurchaseReviewIssues([...missingStockFields, ...validateDraft(header, lines), ...draftWarnings(lines)]),
-    ])
-    : [];
-  const checkStops = allCheckStops.filter(stop => !covered.fields.has(stop.id));
-  const activeCheckIndex = checkStops.findIndex(stop => stop.id === checkCursor?.id);
-  const activeCheck = checkStops[activeCheckIndex]?.issue;
-  const adjacentCheck = (direction: -1 | 1) => {
-    if (!checkCursor) return direction === 1 ? checkStops[0] : undefined;
-    if (activeCheckIndex >= 0) return checkStops[activeCheckIndex + direction];
-    const priorIndex = checkCursor.order.indexOf(checkCursor.id);
-    const candidates = direction === 1 ? checkCursor.order.slice(priorIndex + 1) : checkCursor.order.slice(0, priorIndex).reverse();
-    const nextId = candidates.find(id => checkStops.some(stop => stop.id === id));
-    return checkStops.find(stop => stop.id === nextId);
-  };
-  const navigateCheck = (direction: -1 | 1) => {
-    if (busy || !checkStops.length) return;
-    const stop = adjacentCheck(direction);
-    if (!stop) {
-      setCheckCursor(null);
-      focusPurchaseField('purchase-review-checklist');
-      return;
-    }
-    setCheckCursor({ id: stop.id, order: checkStops.map(item => item.id) });
-    if (stop.issue.category === 'product') focusRecoveryIssue(stop.issue);
-    else {
-      const target = purchaseRecoveryTarget(stop.issue, lines.map(line => line.localId));
-      const rowId = stop.issue.lineIndex === undefined ? undefined : lines[stop.issue.lineIndex]?.localId;
-      const rowTarget = target === 'purchase-line-items' && rowId ? `${rowId}-review` : undefined;
-      focusPurchaseField(rowTarget && document.getElementById(rowTarget) ? rowTarget : target && document.getElementById(target) ? target : 'purchase-review-checklist');
-    }
   };
   const rejectSavedInvoice = async () => {
     if (!activeInvoice?.updatedAt || !access.create || !access.review || busy || draftWriteBlocked) return;
@@ -3739,7 +3429,7 @@ function PurchaseInvoiceEditor({
     </section>
   );
 
-  const invalidReviewValues = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts), ...draftWarnings(lines), ...missingStockFields];
+  const preflightErrors = commitPreflightErrors(header, lines, originalAmounts, missingStockFields);
   const hardOcrFlags = [
     ...confirmPurchaseChecks(currentHeaderFlags, reviewHeader, checkedOcr.header).flags,
     ...lines.flatMap((line, index) => confirmPurchaseChecks(currentLineFlags[index], line, checkedOcr[line.localId], index).flags),
@@ -3755,10 +3445,12 @@ function PurchaseInvoiceEditor({
           ? "Confirming this invoice requires create and review permissions."
           : !catalogueReady
             ? "Resolve the product checks before adding stock."
-            : invalidReviewValues.length > 0
-              ? invalidReviewValues[0]
+            : preflightErrors.length > 0
+              ? preflightErrors[0]
               : hardOcrFlags.length > 0
                 ? "Resolve the upload or unsupported invoice checks. Correct the source and scan again, or enter the complete invoice manually."
+                : reviewRows.blockingCount > 0
+                ? `${reviewRows.blockingCount} left to fix above.`
                 : !reviewDate
                 ? "Enter the goods received date before adding stock."
                 : null;
@@ -3812,7 +3504,12 @@ function PurchaseInvoiceEditor({
       {batchState.kind === 'applied' && <Button type="button" variant="outline" disabled={batchDisabled || batchState.invoiceId !== editingId} onClick={undoShared}>Undo shared terms</Button>}
     </div>
   </details>;
-  const actionsWait = editingChecks && shownFixes.length > 0;
+  const rowBacked = !!postingBlocker && !stockStatusUnknown && !draftWriteBlocked && !historicalStockHold && access.review && access.create;
+  const guidance = editingChecks && postingBlocker
+    ? rowBacked && reviewRows.blockingCount > 0
+      ? <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusFirstOpenRow(); }}>{reviewRows.blockingCount} left to fix above.</a>
+      : postingBlocker
+    : null;
   const actionsShown = (!showIntakeHome || !activeInvoice) && (hasDraftContent || manualEntry);
   const importInterrupted = !!(importAttemptId || recoveryAttemptId || unknownStockInvoiceId || rejectedImportId);
   const recoverButtonInline = importInterrupted || !actionsShown;
@@ -3826,11 +3523,11 @@ function PurchaseInvoiceEditor({
   const processOption = access.automate && !stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice);
   const moreOptionsHeld = [...heldFallbackActions, ...(!recoverButtonInline && !showDelegatedRecovery ? [recoverImportButton] : [])];
   const invoiceActions = (
-    <section aria-label="Invoice actions" className={`${actionsWait ? "" : "sticky bottom-0 z-20 "}space-y-2 border-t bg-background py-3`}>
+    <section aria-label="Invoice actions" className="sticky bottom-0 z-20 space-y-2 border-t bg-background py-3">
       {duplicateRefusal ? <div role="alert" className="flex flex-wrap items-center gap-2">
         <ReviewStatus tone="error">Nothing added</ReviewStatus>
         <span className="text-sm">{duplicateRefusal.existingInvoice ? `Already on ${duplicateRefusal.existingInvoice.invoiceNumber} · ${purchaseInvoiceStatusLabel(duplicateRefusal.existingInvoice)}` : 'Already on a saved invoice'}</span>
-      </div> : !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden">{editingChecks && postingBlocker ? <>{postingBlocker}{!checkStops.length && !shownFixes.length && <> <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusPurchaseField('purchase-review-checklist'); }}>Review checks</a></>}</> : <>{!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : ''}</>}</p>}
+      </div> : !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden">{guidance ?? (!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : '')}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {stockStatusUnknown ? (
           <Button variant="outline" onClick={() => unknownStockInvoiceId && refreshStockStatus(unknownStockInvoiceId)} disabled={busy}>Refresh stock status</Button>
@@ -3847,7 +3544,7 @@ function PurchaseInvoiceEditor({
         ) : canReview && !access.commit && !access.create ? (
           <Button onClick={reviewInvoice} disabled={busy}>Mark Reviewed</Button>
         ) : !activeInvoice || editingSelectedInvoice ? (
-          <Button className="h-auto min-h-10 max-w-full whitespace-normal text-left" onClick={() => saveAndPostInvoice(access.commit)} disabled={busy || !!postingBlocker} aria-busy={busy} aria-label={confirmLabel} aria-describedby="purchase-posting-guidance">
+          <Button id="purchase-confirm-action" className="h-auto min-h-10 max-w-full whitespace-normal text-left" onClick={() => saveAndPostInvoice(access.commit)} disabled={busy || !!postingBlocker} aria-busy={busy} aria-label={confirmLabel} aria-describedby="purchase-posting-guidance">
             {busy && <Spinner className="h-4 w-4 " />}
             {confirmLabel}
           </Button>
@@ -3874,11 +3571,6 @@ function PurchaseInvoiceEditor({
           </div>
         </details>}
       </div>
-      {checkStops.length > 0 && <nav aria-label="Invoice checks" className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="mr-auto text-sm text-muted-foreground" aria-live="polite">{!activeCheck ? checksLeftLabel(checkStops.length) : `Check ${activeCheckIndex + 1} of ${checkStops.length} · ${activeCheck.lineIndex === undefined ? '' : `Line ${activeCheck.lineIndex + 1} `}${activeCheck.label}`}</span>
-        <Button type="button" size="sm" variant="ghost" aria-label="Previous check" disabled={busy || !adjacentCheck(-1)} onClick={() => navigateCheck(-1)}>Previous</Button>
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => navigateCheck(1)}>{adjacentCheck(1) ? 'Next check' : 'Back to review'}</Button>
-      </nav>}
     </section>
   );
 
@@ -3982,7 +3674,7 @@ function PurchaseInvoiceEditor({
             setSelectedSourceId(id);
         }}
         ref={workbenchRef}
-        className="space-y-5 [&_[id]]:scroll-mt-40 [&_[id]]:scroll-mb-48 md:[&_[id]]:scroll-mt-24 md:[&_[id]]:scroll-mb-32 [&_input]:min-w-0 [&_[data-slot=card]]:shadow-none"
+        className={`${reviewFocus ? "space-y-3" : "space-y-5"} [overflow-anchor:none] [&_[id]]:scroll-mt-40 [&_[id]]:scroll-mb-48 md:[&_[id]]:scroll-mt-24 md:[&_[id]]:scroll-mb-32 [&_input]:min-w-0 [&_[data-slot=card]]:shadow-none`}
         onClick={(event) => {
           const link = (event.target as HTMLElement).closest('a[href^="#"]');
           const target =
@@ -4122,10 +3814,10 @@ function PurchaseInvoiceEditor({
                 : "Stock added - saved receipt"}
             </h4>
             <ul className="divide-y">
-              {activeInvoice.committedItems.map((item) => (
+              {activeInvoice.committedItems.map((item, index) => (
                 <li
                   className="flex flex-wrap justify-between gap-2 py-2 text-sm"
-                  key={item.inventoryItemId}
+                  key={`${item.inventoryItemId}:${index}`}
                 >
                   <a
                     className="underline"
@@ -4159,7 +3851,7 @@ function PurchaseInvoiceEditor({
         )}
         <div
           hidden={!!activeInvoice && !showIntakeHome}
-          className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between"
+          className={reviewFocus ? "flex flex-wrap items-center justify-between gap-3" : "flex flex-col gap-3 md:flex-row md:items-start md:justify-between"}
         >
           <div>
             <h3
@@ -4176,6 +3868,7 @@ function PurchaseInvoiceEditor({
           <div hidden={!hasDraftContent && !manualEntry} className="flex flex-wrap gap-2">
             <Button
               variant="outline"
+              size={reviewFocus ? "sm" : undefined}
               onClick={() => {
                 resetDraft();
                 onNew?.();
@@ -4208,13 +3901,16 @@ function PurchaseInvoiceEditor({
           </div>
         )}
 
-        {!showIntakeHome && !activeInvoice && recentInvoices}
-        {!showIntakeHome && <details><summary className="cursor-pointer text-sm">Review status guide</summary><ReviewLegend /></details>}
+        {!showIntakeHome && !activeInvoice && !reviewFocus && recentInvoices}
+        {!showIntakeHome && !reviewFocus && <details><summary className="cursor-pointer text-sm">Review status guide</summary><ReviewLegend /></details>}
         {!showIntakeHome && <PurchaseReviewSummary
+          compact={reviewFocus}
+          legend={<details><summary className="cursor-pointer text-sm">Review status guide</summary><ReviewLegend /></details>}
           hasContent={hasDraftContent}
           stockReceivedEarlier={linkedReceipt}
           saved={activeInvoice?.status === "REVIEWED"} committed={stockAdded} cancelled={activeInvoice?.status === "CANCELLED"} unknown={stockStatusUnknown}
-          fixes={shownFixes.length} checks={checksRemaining} lines={sourceLines.length}
+          tableShown={rowsActive}
+          hasTotalRow={reviewRows.rows.some(row => row.kind === "bill-total")}
           calculated={calculatedNet}
           printed={sourceAmounts?.netPayable} />}
 
@@ -4298,7 +3994,7 @@ function PurchaseInvoiceEditor({
         <div
           className={
             showSourcePreview
-              ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
+              ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(300px,36%)]"
               : ""
           }
         >
@@ -4436,10 +4132,7 @@ function PurchaseInvoiceEditor({
                     )}
                   </>
                 )}
-                {!stockAdded &&
-                  activeInvoice.status !== "REVIEWED" &&
-                  activeInvoice.status !== "CANCELLED" &&
-                  reviewChecklist}
+                {readOnlyTable}
               </section>
             )}
 
@@ -4469,16 +4162,16 @@ function PurchaseInvoiceEditor({
               </Alert>
             )}
 
-            <div className="space-y-5">
+            <div className={stack}>
               <div
-                className="space-y-5 min-w-0"
+                className={`${stack} min-w-0`}
                 hidden={
                   !showIntakeHome && !!activeInvoice && !editingSelectedInvoice
                 }
               >
                 <details
                   hidden={savedFormLocked}
-                  className="rounded-lg border p-4"
+                  className={foldClass}
                   open={showIntakeHome || (!editingSelectedInvoice && !hasDraftContent && !manualEntry)}
                 >
                   <summary className="cursor-pointer text-sm font-medium">
@@ -4552,7 +4245,7 @@ function PurchaseInvoiceEditor({
                     )}
                   </div>
                 )}
-                {ocrSummary && !showIntakeHome && !savedFormLocked && (pagesExcluded || currentHeaderFlags.length > 0) && (
+                {ocrSummary && !showIntakeHome && !savedFormLocked && pagesExcluded && (
                   <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
                     {pagesExcluded && <>
                     <span className="font-medium">
@@ -4569,15 +4262,6 @@ function PurchaseInvoiceEditor({
                       {(ocrSummary.includedPageCount || 1) === 1 ? "" : "s"}
                       .
                     </span></>}
-                    {currentHeaderFlags.length ? (
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {currentHeaderFlags.map((flag) => (
-                          <Badge key={flag} variant="destructive">
-                            {flag.replaceAll("_", " ")}
-                          </Badge>
-                        ))}
-                      </div>
-                    ) : null}
                   </div>
                 )}
 
@@ -4587,45 +4271,40 @@ function PurchaseInvoiceEditor({
                   hidden={showIntakeHome || (!hasDraftContent && !manualEntry)}
                   aria-label="Invoice details and products"
                 >
-                  {!activeInvoice && (hasDraftContent || manualEntry) && reviewChecklist}
+                  {reviewTable}
+                  <details id="purchase-all-details" open={allDetailsOpen} className={`${reviewFocus ? "mt-1" : "mt-3"} rounded-md border`}>
+                  <summary className="cursor-pointer px-3 py-2 text-sm font-medium">All bill details</summary>
+                  <div className="space-y-3 p-3">
+                  {(hasDraftContent || manualEntry) && <>
+                    <PurchaseSupplierReview
+                      name={!activeInvoice || editingSelectedInvoice ? header.distributorName : activeInvoice.distributorName}
+                      gstNumber={supplierGstin}
+                      directory={supplierDirectory}
+                      canLoad={access.create || access.read}
+                      canSave={!!access.saveSupplier}
+                      canEdit={!!access.editSupplier}
+                      offered={covered.supplier}
+                      readOnly={!editingChecks}
+                      disabled={editsLocked}
+                      nextAction={postingLabel}
+                      onChange={(distributorName, distributorGstin) =>
+                        updateHeaderFields({ distributorName, distributorGstin })
+                      }
+                      onSaved={() => setManualReviewCandidateId(null)}
+                      onBusy={setSavingSupplier}
+                      onEdit={activeInvoice && access.create && !savedFormLocked ? () => editSavedDraft(activeInvoice) : undefined}
+                    />
+                    {agreedTerms.supplier && <AgreedTermsPanel supplierName={agreedTerms.supplier.name} terms={agreedTerms.terms} />}
+                  </>}
                   <fieldset
                     disabled={savedFormLocked || editsLocked}
-                    className="mt-3 space-y-3 min-w-0"
+                    className="min-w-0 space-y-3"
                   >
                     <section aria-labelledby="purchase-bill-details-title" className="space-y-2 border-t pt-3">
                         <h4 id="purchase-bill-details-title" className="flex items-center gap-2 text-base font-semibold">
                           <Truck className="h-4 w-4" />
                           Distributor Bill
                         </h4>
-                        {headerFlags && (
-                          <section
-                            id="purchase-header-checks"
-                            className="space-y-3 border-b pb-4"
-                          >
-                            <details>
-                              <summary className="cursor-pointer text-sm text-muted-foreground">
-                                Advanced OCR flags
-                              </summary>
-                              <Label htmlFor="invoice-ocr-flags">
-                                Invoice OCR Flags
-                              </Label>
-                              <Input
-                                id="invoice-ocr-flags"
-                                readOnly
-                                disabled={
-                                  savedFormLocked ||
-                                  saving ||
-                                  extracting ||
-                                  processing
-                                }
-                                value={headerFlags}
-                                onChange={(event) =>
-                                  setHeaderFlags(event.target.value)
-                                }
-                              />
-                            </details>
-                          </section>
-                        )}
                         <PurchaseLearnedChips corrections={headerLearned.filter(correction => !covered.learned.has(`header:${correction.field}`))} label="Supplier learned corrections" disabled={savedFormLocked || busy} onUndo={undoHeaderLearning} />
                         <div className="grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-3">
                           {!showSupplierReview && (
@@ -4868,7 +4547,7 @@ function PurchaseInvoiceEditor({
 
                     {lines.some((line) => line.productName.trim()) &&
                       !savedFormLocked && (
-                        <details open={(!catalogueReady && (!shownFixes.length || uncoveredBlockers.length > 0)) || undefined} className="border-y py-2"><summary className="cursor-pointer py-1 text-sm font-medium">Product matching and catalogue details</summary><Card id="purchase-master-matching" tabIndex={-1}>
+                        <details className="border-y py-2"><summary className="cursor-pointer py-1 text-sm font-medium">Product matching and catalogue details</summary><Card id="purchase-master-matching" tabIndex={-1}>
                           <CardHeader>
                             <CardTitle className="flex items-center gap-2">
                               <FileSearch className="h-5 w-5" />
@@ -5371,12 +5050,14 @@ function PurchaseInvoiceEditor({
                       </div>
                     )}
                   </fieldset>
+                  </div>
+                  </details>
                 </section>
               </div>
 
               <aside className="space-y-5 min-w-0">
                 {(unlinkedUploads.length > 0 || uploadListError) && (
-                  <details className="rounded-lg border p-4">
+                  <details className={foldClass}>
                     <summary className="cursor-pointer text-sm font-medium">
                       Saved uploads ({unlinkedUploads.length})
                     </summary>

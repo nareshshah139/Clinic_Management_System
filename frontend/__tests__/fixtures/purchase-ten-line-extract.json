@@ -1,0 +1,610 @@
+{
+  "draft": {
+    "distributorName": "SAMPLE PHARMA DISTRIBUTORS",
+    "distributorAddress": "12 Example Road, Hyderabad",
+    "distributorGstin": "36AAOFS4821K1ZP",
+    "distributorDlNo": "21/HD/TS/2020/W; 21/HD/TS/2020/WR",
+    "distributorFoodLicense": "10000000000001",
+    "invoiceNumber": "T1000010",
+    "invoiceDate": "2026-11-30",
+    "billType": "CREDIT",
+    "eWayBillNo": "",
+    "casesTransport": "",
+    "lrNo": "",
+    "salesmanName": "TEST SALESMAN",
+    "salesmanContact": "",
+    "buyerCode": "B10001",
+    "doctorNameOrRegNo": "",
+    "urcCode": "",
+    "handwrittenNotes": "",
+    "source": "OCR",
+    "grossAmount": 69109.66,
+    "tradeDiscount": 0,
+    "specialDiscount": 0,
+    "cashDiscount": 0,
+    "damageAdjustment": 0,
+    "visibilityAmount": 0,
+    "creditDebitAdjustment": 0,
+    "taxableAmount": 69109.66,
+    "totalCgst": 0,
+    "totalSgst": 0,
+    "totalIgst": 0,
+    "totalGst": 12439.74,
+    "tcsAmount": 0,
+    "rounding": -0.4,
+    "netPayable": 81549,
+    "ocrFlags": [],
+    "items": [
+      {
+        "serialNumber": 1,
+        "productName": "ATODERM CREME 200ML",
+        "manufacturer": "BIODER",
+        "packSize": "200ML",
+        "packUnitType": "",
+        "likelyPackUnitType": "Bottle",
+        "hsnCode": "330499",
+        "batchNumber": "07964",
+        "expiryMonth": 3,
+        "expiryYear": 2029,
+        "quantityPurchased": 10,
+        "freeQuantity": 5,
+        "mrp": 799,
+        "discountPercent": 0,
+        "specialDiscountPercent": 0,
+        "schemeAmount": 0,
+        "purchaseRate": 584.03,
+        "taxableAmount": 5840.3,
+        "cgstPercent": 0,
+        "sgstPercent": 0,
+        "igstPercent": 0,
+        "gstAmount": 1051.25,
+        "lineTotal": 6891.55,
+        "ocrConfidence": 0.96,
+        "ocrFlags": [
+          "missing_packUnitType"
+        ],
+        "ocrSourceRef": "cmxiq9wgc00077dgd5z6h9kxr:0",
+        "ocrLineKey": "cmxiq9wgc00077dgd5z6h9kxr:78498bbf4877:0"
+      },
+      {
+        "serialNumber": 2,
+        "productName": "ATODERM INTEN BAUME (B)",
+        "manufacturer": "BIODER",
+        "packSize": "200ML",
+        "packUnitType": "",
+        "likelyPackUnitType": "Bottle",
+        "hsnCode": "330499",
+        "batchNumber": "31851",
+        "expiryMonth": 11,
+        "expiryYear": 2028,
+        "quantityPurchased": 6,
+        "freeQuantity": 3,
+        "mrp": 1849,
+        "discountPercent": 0,
+        "specialDiscountPercent": 0,
+        "schemeAmount": 0,
+        "purchaseRate": 1351.49,
+        "taxableAmount": 8108.94,
+        "cgstPercent": 0,
+        "sgstPercent": 0,
+        "igstPercent": 0,
+        "gstAmount": 1459.61,
+        "lineTotal": 9568.55,
+        "ocrConfidence": 0.95,
+        "ocrFlags": [
+          "missing_packUnitType"
+        ],
+        "ocrSourceRef": "cmxiq9wgc00077dgd5z6h9kxr:1",
+        "ocrLineKey": "cmxiq9wgc00077dgd5z6h9kxr:78498bbf4877:1"
+      },
+      {
+        "serialNumber": 3,
+        "productName": "ATODERM INTEN MOUSSANT",
+        "manufacturer": "BIODER",
+        "packSize": "200ML",
+        "packUnitType": "",
+        "likelyPackUnitType": "Bottle",
+        "hsnCode": "330499",
+        "batchNumber": "00761",
+        "expiryMonth": 1,
+        "expiryYear": 2029,
+        "quantityPurchased": 4,
+        "freeQuantity": 2,
+        "mrp": 849,
+        "discountPercent": 0,
+        "specialDiscountPercent": 0,
+        "schemeAmount": 0,
+        "purchaseRate": 620.58,
+        "taxableAmount": 2482.32,
+        "cgstPercent": 0,
+        "sgstPercent": 0,
+        "igstPercent": 0,
+        "gstAmount": 446.82,
+        "lineTotal": 2929.14,
+        "ocrConfidence": 0.95,
+        "ocrFlags": [
+          "missing_packUnitType"
+        ],
+        "ocrSourceRef": "cmxiq9wgc00077dgd5z6h9kxr:2",
+        "ocrLineKey": "cmxiq9wgc00077dgd5z6h9kxr:78498bbf4877:2"
+      },
+      {
+        "serialNumber": 4,
+        "productName": "CICABIO ARNICA+",
+        "manufacturer": "BIODER",
+        "packSize": "40ML",
+        "packUnitType": "",
+        "likelyPackUnitType": "Tube",
+        "hsnCode": "330499",
+        "batchNumber": "00761",
+        "expiryMonth": 1,
+        "expiryYear": 2029,
+        "quantityPurchased": 4,
+        "freeQuantity": 2,
+        "mrp": 1399,
+        "discountPercent": 0,
+        "specialDiscountPercent": 0,
+        "schemeAmount": 0,
+        "purchaseRate": 1022.57,
+        "taxableAmount": 4090.28,
+        "cgstPercent": 0,
+        "sgstPercent": 0,
+        "igstPercent": 0,
+        "gstAmount": 736.25,
+        "lineTotal": 4826.53,
+        "ocrConfidence": 0.95,
+        "ocrFlags": [
+          "missing_packUnitType"
+        ],
+        "ocrSourceRef": "cmxiq9wgc00077dgd5z6h9kxr:3",
+        "ocrLineKey": "cmxiq9wgc00077dgd5z6h9kxr:78498bbf4877:3"
+      },
+      {
+        "serialNumber": 5,
+        "productName": "PHOTODERM XDEF ULTRAFLUID IN",
+        "manufacturer": "BIODER",
+        "packSize": "40ML",
+        "packUnitType": "",
+        "likelyPackUnitType": "Bottle",
+        "hsnCode": "33049990",
+        "batchNumber": "35151BT7",
+        "expiryMonth": 12,
+        "expiryYear": 2028,
+        "quantityPurchased": 10,
+        "freeQuantity": 5,
+        "mrp": 2199,
+        "discountPercent": 0,
+        "specialDiscountPercent": 0,
+        "schemeAmount": 0,
+        "purchaseRate": 1607.37,
+        "taxableAmount": 16073.7,
+        "cgstPercent": 0,
+        "sgstPercent": 0,
+        "igstPercent": 0,
+        "gstAmount": 2893.27,
+        "lineTotal": 18966.97,
+        "ocrConfidence": 0.93,
+        "ocrFlags": [
+          "missing_packUnitType"
+        ],
+        "ocrSourceRef": "cmxiq9wgc00077dgd5z6h9kxr:4",
+        "ocrLineKey": "cmxiq9wgc00077dgd5z6h9kxr:78498bbf4877:4"
+      },
+      {
+        "serialNumber": 6,
+        "productName": "PHOTODERM XDEF ULTRAFLUID TI",
+        "manufacturer": "BIODER",
+        "packSize": "40ML",
+        "packUnitType": "",
+        "likelyPackUnitType": "Bottle",
+        "hsnCode": "33049990",
+        "batchNumber": "26151BT1",
+        "expiryMonth": 9,
+        "expiryYear": 2028,
+        "quantityPurchased": 2,
+        "freeQuantity": 0,
+        "mrp": 2249,
+        "discountPercent": 0,
+        "specialDiscountPercent": 0,
+        "schemeAmount": 0,
+        "purchaseRate": 1643.92,
+        "taxableAmount": 3287.84,
+        "cgstPercent": 0,
+        "sgstPercent": 0,
+        "igstPercent": 0,
+        "gstAmount": 591.81,
+        "lineTotal": 3879.65,
+        "ocrConfidence": 0.93,
+        "ocrFlags": [
+          "missing_packUnitType"
+        ],
+        "ocrSourceRef": "cmxiq9wgc00077dgd5z6h9kxr:5",
+        "ocrLineKey": "cmxiq9wgc00077dgd5z6h9kxr:78498bbf4877:5"
+      },
+      {
+        "serialNumber": 7,
+        "productName": "PHOTODERM XDEF ULTRAFLUID TI",
+        "manufacturer": "BIODER",
+        "packSize": "40ML",
+        "packUnitType": "",
+        "likelyPackUnitType": "Bottle",
+        "hsnCode": "33049990",
+        "batchNumber": "26151BT1",
+        "expiryMonth": 9,
+        "expiryYear": 2028,
+        "quantityPurchased": 4,
+        "freeQuantity": 2,
+        "mrp": 2249,
+        "discountPercent": 0,
+        "specialDiscountPercent": 0,
+        "schemeAmount": 0,
+        "purchaseRate": 1643.92,
+        "taxableAmount": 6575.68,
+        "cgstPercent": 0,
+        "sgstPercent": 0,
+        "igstPercent": 0,
+        "gstAmount": 1183.62,
+        "lineTotal": 7759.3,
+        "ocrConfidence": 0.94,
+        "ocrFlags": [
+          "missing_packUnitType"
+        ],
+        "ocrSourceRef": "cmxiq9wgc00077dgd5z6h9kxr:6",
+        "ocrLineKey": "cmxiq9wgc00077dgd5z6h9kxr:78498bbf4877:6"
+      },
+      {
+        "serialNumber": 8,
+        "productName": "PHOTODERM XDEF ULTRAFLUID TI",
+        "manufacturer": "BIODER",
+        "packSize": "40ML",
+        "packUnitType": "",
+        "likelyPackUnitType": "Bottle",
+        "hsnCode": "33049990",
+        "batchNumber": "26151BT1",
+        "expiryMonth": 9,
+        "expiryYear": 2028,
+        "quantityPurchased": 0,
+        "freeQuantity": 1,
+        "mrp": 2249,
+        "discountPercent": 0,
+        "specialDiscountPercent": 0,
+        "schemeAmount": 0,
+        "purchaseRate": 1643.92,
+        "taxableAmount": 0,
+        "cgstPercent": 0,
+        "sgstPercent": 0,
+        "igstPercent": 0,
+        "gstAmount": 0,
+        "lineTotal": 0,
+        "ocrConfidence": 0.94,
+        "ocrFlags": [
+          "missing_packUnitType"
+        ],
+        "ocrSourceRef": "cmxiq9wgc00077dgd5z6h9kxr:7",
+        "ocrLineKey": "cmxiq9wgc00077dgd5z6h9kxr:78498bbf4877:7"
+      },
+      {
+        "serialNumber": 9,
+        "productName": "SEBIUM HYDRA",
+        "manufacturer": "BIODER",
+        "packSize": "40ML",
+        "packUnitType": "",
+        "likelyPackUnitType": "Tube",
+        "hsnCode": "33049990",
+        "batchNumber": "06261",
+        "expiryMonth": 3,
+        "expiryYear": 2029,
+        "quantityPurchased": 10,
+        "freeQuantity": 5,
+        "mrp": 1349,
+        "discountPercent": 0,
+        "specialDiscountPercent": 0,
+        "schemeAmount": 0,
+        "purchaseRate": 986.06,
+        "taxableAmount": 9860.6,
+        "cgstPercent": 0,
+        "sgstPercent": 0,
+        "igstPercent": 0,
+        "gstAmount": 1774.91,
+        "lineTotal": 11635.51,
+        "ocrConfidence": 0.95,
+        "ocrFlags": [
+          "missing_packUnitType",
+          "independent_read_disagrees_hsnCode=330499"
+        ],
+        "ocrSourceRef": "cmxiq9wgc00077dgd5z6h9kxr:8",
+        "ocrLineKey": "cmxiq9wgc00077dgd5z6h9kxr:78498bbf4877:8"
+      },
+      {
+        "serialNumber": 10,
+        "productName": "SEBIUM MOUSSANT ( M-1599)",
+        "manufacturer": "BIODER",
+        "packSize": "200ML",
+        "packUnitType": "",
+        "likelyPackUnitType": "Bottle",
+        "hsnCode": "330499",
+        "batchNumber": "11852",
+        "expiryMonth": 4,
+        "expiryYear": 2028,
+        "quantityPurchased": 10,
+        "freeQuantity": 5,
+        "mrp": 1749,
+        "discountPercent": 0,
+        "specialDiscountPercent": 0,
+        "schemeAmount": 0,
+        "purchaseRate": 1279,
+        "taxableAmount": 12790,
+        "cgstPercent": 0,
+        "sgstPercent": 0,
+        "igstPercent": 0,
+        "gstAmount": 2302.2,
+        "lineTotal": 15092.2,
+        "ocrConfidence": 0.95,
+        "ocrFlags": [
+          "missing_packUnitType"
+        ],
+        "ocrSourceRef": "cmxiq9wgc00077dgd5z6h9kxr:9",
+        "ocrLineKey": "cmxiq9wgc00077dgd5z6h9kxr:78498bbf4877:9"
+      }
+    ],
+    "sourceDocumentId": "cmxiq9wgc00077dgd5z6h9kxr"
+  },
+  "masterMatches": {
+    "matches": [
+      {
+        "lineIndex": 0,
+        "ocr": {
+          "productName": "ATODERM CREME 200ML",
+          "manufacturer": "BIODER",
+          "packSize": "200ML",
+          "packUnitType": "",
+          "hsnCode": "330499",
+          "batchNumber": "07964",
+          "mrp": 799,
+          "purchaseRate": 584.03,
+          "expiryMonth": 3,
+          "expiryYear": 2029,
+          "ocrConfidence": 0.96,
+          "ocrFlags": [
+            "missing_packUnitType"
+          ]
+        },
+        "candidates": [],
+        "catalogueResolution": {
+          "state": "missing"
+        },
+        "matchLabel": "Not in inventory",
+        "recommendedAction": "CREATE_NEW"
+      },
+      {
+        "lineIndex": 1,
+        "ocr": {
+          "productName": "ATODERM INTEN BAUME (B)",
+          "manufacturer": "BIODER",
+          "packSize": "200ML",
+          "packUnitType": "",
+          "hsnCode": "330499",
+          "batchNumber": "31851",
+          "mrp": 1849,
+          "purchaseRate": 1351.49,
+          "expiryMonth": 11,
+          "expiryYear": 2028,
+          "ocrConfidence": 0.95,
+          "ocrFlags": [
+            "missing_packUnitType"
+          ]
+        },
+        "candidates": [],
+        "catalogueResolution": {
+          "state": "missing"
+        },
+        "matchLabel": "Not in inventory",
+        "recommendedAction": "CREATE_NEW"
+      },
+      {
+        "lineIndex": 2,
+        "ocr": {
+          "productName": "ATODERM INTEN MOUSSANT",
+          "manufacturer": "BIODER",
+          "packSize": "200ML",
+          "packUnitType": "",
+          "hsnCode": "330499",
+          "batchNumber": "00761",
+          "mrp": 849,
+          "purchaseRate": 620.58,
+          "expiryMonth": 1,
+          "expiryYear": 2029,
+          "ocrConfidence": 0.95,
+          "ocrFlags": [
+            "missing_packUnitType"
+          ]
+        },
+        "candidates": [],
+        "catalogueResolution": {
+          "state": "missing"
+        },
+        "matchLabel": "Not in inventory",
+        "recommendedAction": "CREATE_NEW"
+      },
+      {
+        "lineIndex": 3,
+        "ocr": {
+          "productName": "CICABIO ARNICA+",
+          "manufacturer": "BIODER",
+          "packSize": "40ML",
+          "packUnitType": "",
+          "hsnCode": "330499",
+          "batchNumber": "00761",
+          "mrp": 1399,
+          "purchaseRate": 1022.57,
+          "expiryMonth": 1,
+          "expiryYear": 2029,
+          "ocrConfidence": 0.95,
+          "ocrFlags": [
+            "missing_packUnitType"
+          ]
+        },
+        "candidates": [],
+        "catalogueResolution": {
+          "state": "missing"
+        },
+        "matchLabel": "Not in inventory",
+        "recommendedAction": "CREATE_NEW"
+      },
+      {
+        "lineIndex": 4,
+        "ocr": {
+          "productName": "PHOTODERM XDEF ULTRAFLUID IN",
+          "manufacturer": "BIODER",
+          "packSize": "40ML",
+          "packUnitType": "",
+          "hsnCode": "33049990",
+          "batchNumber": "35151BT7",
+          "mrp": 2199,
+          "purchaseRate": 1607.37,
+          "expiryMonth": 12,
+          "expiryYear": 2028,
+          "ocrConfidence": 0.93,
+          "ocrFlags": [
+            "missing_packUnitType"
+          ]
+        },
+        "candidates": [],
+        "catalogueResolution": {
+          "state": "missing"
+        },
+        "matchLabel": "Not in inventory",
+        "recommendedAction": "CREATE_NEW"
+      },
+      {
+        "lineIndex": 5,
+        "ocr": {
+          "productName": "PHOTODERM XDEF ULTRAFLUID TI",
+          "manufacturer": "BIODER",
+          "packSize": "40ML",
+          "packUnitType": "",
+          "hsnCode": "33049990",
+          "batchNumber": "26151BT1",
+          "mrp": 2249,
+          "purchaseRate": 1643.92,
+          "expiryMonth": 9,
+          "expiryYear": 2028,
+          "ocrConfidence": 0.93,
+          "ocrFlags": [
+            "missing_packUnitType"
+          ]
+        },
+        "candidates": [],
+        "catalogueResolution": {
+          "state": "missing"
+        },
+        "matchLabel": "Not in inventory",
+        "recommendedAction": "CREATE_NEW"
+      },
+      {
+        "lineIndex": 6,
+        "ocr": {
+          "productName": "PHOTODERM XDEF ULTRAFLUID TI",
+          "manufacturer": "BIODER",
+          "packSize": "40ML",
+          "packUnitType": "",
+          "hsnCode": "33049990",
+          "batchNumber": "26151BT1",
+          "mrp": 2249,
+          "purchaseRate": 1643.92,
+          "expiryMonth": 9,
+          "expiryYear": 2028,
+          "ocrConfidence": 0.94,
+          "ocrFlags": [
+            "missing_packUnitType"
+          ]
+        },
+        "candidates": [],
+        "catalogueResolution": {
+          "state": "missing"
+        },
+        "matchLabel": "Not in inventory",
+        "recommendedAction": "CREATE_NEW"
+      },
+      {
+        "lineIndex": 7,
+        "ocr": {
+          "productName": "PHOTODERM XDEF ULTRAFLUID TI",
+          "manufacturer": "BIODER",
+          "packSize": "40ML",
+          "packUnitType": "",
+          "hsnCode": "33049990",
+          "batchNumber": "26151BT1",
+          "mrp": 2249,
+          "purchaseRate": 1643.92,
+          "expiryMonth": 9,
+          "expiryYear": 2028,
+          "ocrConfidence": 0.94,
+          "ocrFlags": [
+            "missing_packUnitType"
+          ]
+        },
+        "candidates": [],
+        "catalogueResolution": {
+          "state": "missing"
+        },
+        "matchLabel": "Not in inventory",
+        "recommendedAction": "CREATE_NEW"
+      },
+      {
+        "lineIndex": 8,
+        "ocr": {
+          "productName": "SEBIUM HYDRA",
+          "manufacturer": "BIODER",
+          "packSize": "40ML",
+          "packUnitType": "",
+          "hsnCode": "33049990",
+          "batchNumber": "06261",
+          "mrp": 1349,
+          "purchaseRate": 986.06,
+          "expiryMonth": 3,
+          "expiryYear": 2029,
+          "ocrConfidence": 0.95,
+          "ocrFlags": [
+            "missing_packUnitType",
+            "independent_read_disagrees_hsnCode=330499"
+          ]
+        },
+        "candidates": [],
+        "catalogueResolution": {
+          "state": "missing"
+        },
+        "matchLabel": "Not in inventory",
+        "recommendedAction": "CREATE_NEW"
+      },
+      {
+        "lineIndex": 9,
+        "ocr": {
+          "productName": "SEBIUM MOUSSANT ( M-1599)",
+          "manufacturer": "BIODER",
+          "packSize": "200ML",
+          "packUnitType": "",
+          "hsnCode": "330499",
+          "batchNumber": "11852",
+          "mrp": 1749,
+          "purchaseRate": 1279,
+          "expiryMonth": 4,
+          "expiryYear": 2028,
+          "ocrConfidence": 0.95,
+          "ocrFlags": [
+            "missing_packUnitType"
+          ]
+        },
+        "candidates": [],
+        "catalogueResolution": {
+          "state": "missing"
+        },
+        "matchLabel": "Not in inventory",
+        "recommendedAction": "CREATE_NEW"
+      }
+    ]
+  },
+  "extraction": {
+    "flags": []
+  }
+}

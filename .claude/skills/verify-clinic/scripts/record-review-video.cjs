@@ -65,7 +65,7 @@ async function glide(page, handle, to, ms) {
   await page.goto(bill.url);
   await caption(page, `${label}: open the scanned bill`);
   await page.locator("#invoice-number").waitFor();
-  await page.getByText(/Products need attention|Suggested fixes/).first().waitFor();
+  await page.getByRole("region", { name: "Check before adding stock" }).waitFor();
   await page.waitForTimeout(1500);
   mark("review open");
   const words = await page.evaluate(() => (document.querySelector("main") || document.body).innerText.split(/\s+/).filter(Boolean).length);
@@ -76,9 +76,45 @@ async function glide(page, handle, to, ms) {
   await glide(page, scroll, 0, 2500);
   mark("scrolled");
 
+  const table = page.getByRole("region", { name: "Check before adding stock" });
   const panel = page.getByRole("region", { name: "Suggested fixes" });
   let outcome;
-  if (await panel.isVisible().catch(() => false)) {
+  if (await table.locator("li[data-row-key]").first().isVisible().catch(() => false)) {
+    await table.scrollIntoViewIfNeeded();
+    await caption(page, `${label}: one row for every check, the safe ones already suggested`);
+    await page.waitForTimeout(3000);
+    const row = (key) => table.locator(`[data-row-key="${key}"]`);
+    const picks = [
+      [row(`seed-${tag}-1:batchNumber`).getByRole("button", { name: /^Read again as B1/ }), "the second read of the batch is right"],
+      [row(`seed-${tag}-2:mrp`).getByRole("button", { name: "Read again as 160" }), "the second read of the MRP is right"],
+      [row("header:goodsReceivedDate").getByRole("button", { name: /^Accept/ }), "the goods arrived on the invoice date"],
+    ];
+    for (const [choice, why] of picks) {
+      await caption(page, `${label}: ${why}`);
+      await page.waitForTimeout(1000);
+      await choice.click();
+    }
+    await caption(page, `${label}: accept every suggested change in one click`);
+    await page.waitForTimeout(1500);
+    await table.getByRole("button", { name: /^Accept \d+ suggested$/ }).click();
+    await table.getByText(/^Done \(\d+\)$/).waitFor();
+    await page.waitForTimeout(2500);
+    const add = page.getByRole("button", { name: "Confirm reviewed values & add stock" });
+    await add.waitFor();
+    for (let waited = 0; !(await add.isEnabled()); waited += 500) {
+      if (waited > 30000) {
+        await page.screenshot({ path: path.join(out, `${label.toLowerCase()}-blocked.png`), fullPage: false });
+        const why = await page.locator("#purchase-posting-guidance").innerText().catch(() => "");
+        throw new Error(`Confirm stayed disabled after accepting the suggestions: ${why}`);
+      }
+      await page.waitForTimeout(500);
+    }
+    await caption(page, `${label}: add stock`);
+    await page.waitForTimeout(1200);
+    await add.click();
+    await page.getByText(/^Stock added$/).first().waitFor({ timeout: 60000 });
+    outcome = "Stock added";
+  } else if (await panel.isVisible().catch(() => false)) {
     await panel.scrollIntoViewIfNeeded();
     await caption(page, `${label}: one row for every mismatch, the safe ones already picked`);
     await page.waitForTimeout(3000);

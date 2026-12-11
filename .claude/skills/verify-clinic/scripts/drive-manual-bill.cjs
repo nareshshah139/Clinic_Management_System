@@ -11,16 +11,16 @@ const SUPPLIER = { name: "Shree Laxmi Vitality Pharma", gstin: "27AABCS1234F1ZR"
 const tag = Date.now().toString(36).toUpperCase();
 const cream = `Verify Barrier Cream ${tag}`;
 const tablet = `Verify Cetirizine 10 ${tag}`;
-const line = (o) => ({ pack: "100 g", unit: "Tube", expM: "8", expY: "2028", free: "0", hsn: "3304", kind: "Cosmetic / skin care", ...o });
+const line = (o) => ({ pack: "100 g", unit: "Tube", expM: "8", expY: "2028", free: "0", hsn: "3304", ...o });
 
 const RUNS = {
-  new: { label: "new product, desktop", viewport: DESKTOP, bill: `VER/${tag}/1`, lines: [line({ product: cream, batch: `BC${tag}A`, qty: "10", free: "2", rate: "320", mrp: "450" })] },
+  new: { label: "new product, desktop", viewport: DESKTOP, bill: `VER/${tag}/1`, newKind: "Cosmetic / skin care", lines: [line({ product: cream, batch: `BC${tag}A`, qty: "10", free: "2", rate: "320", mrp: "450" })] },
   known: { label: "known product + new batch, phone 390px", viewport: PHONE, bill: `VER/${tag}/2`, lines: [line({ product: cream, batch: `BC${tag}B`, qty: "6", rate: "318", mrp: "450" })] },
   multi: {
-    label: "two lines (known batch + new product), double-clicked final action", viewport: DESKTOP, bill: `VER/${tag}/3`, doubleClick: true,
+    label: "two lines (known batch + new product), double-clicked final action", viewport: DESKTOP, bill: `VER/${tag}/3`, doubleClick: true, newKind: "Other consumable",
     lines: [
       line({ product: cream, batch: `BC${tag}A`, qty: "4", rate: "320", mrp: "450" }),
-      line({ product: tablet, pack: "10 tablets", unit: "Strip", hsn: "3004", batch: `CT${tag}`, qty: "20", free: "5", rate: "18", mrp: "32", kind: "Other consumable" }),
+      line({ product: tablet, pack: "10 tablets", unit: "Strip", hsn: "3004", batch: `CT${tag}`, qty: "20", free: "5", rate: "18", mrp: "32" }),
     ],
   },
 };
@@ -63,21 +63,18 @@ async function fillBill(page, run, steps) {
 
 async function resolveUnmatchedProducts(page, run, steps) {
   const deadline = Date.now() + 90000;
-  const ready = page.getByText("Ready for your final check");
+  const confirm = page.getByRole("button", { name: "Confirm reviewed values & add stock" });
+  const create = page.getByRole("button", { name: /^Create \d+ products?$/ });
   while (Date.now() < deadline) {
     await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
-    if (await ready.isVisible().catch(() => false)) return true;
-    // Snapshot ids instead of holding a lazy locator: the panel re-renders after each confirmation.
-    const ids = await page.locator('select[id$="-new-kind"]:visible').evaluateAll((els) => els.map((e) => e.id)).catch(() => []);
-    if (ids.length) {
-      const id = ids[0];
-      const index = Number(id.match(/product-(\d+)-new-kind/)[1]);
-      steps.push(`line ${index + 1} choose product kind`);
-      await page.locator(`#${id}`).selectOption({ label: run.lines[index].kind }, { timeout: 5000 }).catch(() => {});
-      const create = page.getByRole("button", { name: "Create new item" }).first();
-      if (!(await create.isEnabled({ timeout: 5000 }).catch(() => false))) continue;
-      steps.push(`line ${index + 1} click Create new item`);
-      await Promise.all([page.waitForResponse((r) => r.url().includes("/master-confirmations"), { timeout: 30000 }), create.click()]);
+    if (await confirm.isEnabled().catch(() => false)) return true;
+    if (await create.first().isVisible().catch(() => false)) {
+      const row = page.locator('[data-row-key="new-products"]');
+      steps.push("choose product kind");
+      await row.getByRole("button", { name: run.newKind, exact: true }).click({ timeout: 5000 }).catch(() => {});
+      if (!(await create.first().isEnabled({ timeout: 5000 }).catch(() => false))) continue;
+      steps.push("click Create product");
+      await Promise.all([page.waitForResponse((r) => r.url().includes("/master-confirmations"), { timeout: 30000 }), create.first().click()]);
       continue;
     }
     await page.waitForTimeout(750);
@@ -100,7 +97,8 @@ async function receive(browser, state, dir, key, run, c) {
   await fillBill(page, run, steps);
   await shot(page, dir, `${key}-2-filled`);
   const ready = await resolveUnmatchedProducts(page, run, steps);
-  c.ok(`[${key}] checks reach "Ready for your final check"`, ready, await page.locator("main").innerText().then((t) => t.slice(t.indexOf("Check before adding stock"), t.indexOf("Check before adding stock") + 300)));
+  const review = page.getByRole("region", { name: "Check before adding stock" });
+  c.ok(`[${key}] the table reaches "0 left to fix" and Confirm is enabled`, ready && /(^|\n)\s*0 left to fix|Nothing to fix/.test(await review.innerText().catch(() => "")), await review.innerText().then((t) => t.slice(0, 300)).catch(() => "no table"));
   const primary = page.getByRole("button", { name: "Confirm reviewed values & add stock" });
   await primary.scrollIntoViewIfNeeded();
   if (run.viewport === PHONE) {

@@ -1,0 +1,259 @@
+{
+  "source": "Ten-line bill scan, 2026-12-11: items and masterMatches of the last /ocr/extract response",
+  "lines": [
+    {
+      "localId": "line-1",
+      "productName": "ATODERM CREME 200ML",
+      "manufacturer": "BIODER",
+      "packSize": "200ML",
+      "packUnitType": ""
+    },
+    {
+      "localId": "line-2",
+      "productName": "ATODERM INTEN BAUME (B)",
+      "manufacturer": "BIODER",
+      "packSize": "200ML",
+      "packUnitType": ""
+    },
+    {
+      "localId": "line-3",
+      "productName": "ATODERM INTEN MOUSSANT",
+      "manufacturer": "BIODER",
+      "packSize": "200ML",
+      "packUnitType": ""
+    },
+    {
+      "localId": "line-4",
+      "productName": "CICABIO ARNICA+",
+      "manufacturer": "BIODER",
+      "packSize": "40ML",
+      "packUnitType": ""
+    },
+    {
+      "localId": "line-5",
+      "productName": "PHOTODERM XDEF ULTRAFLUID IN",
+      "manufacturer": "BIODER",
+      "packSize": "40ML",
+      "packUnitType": ""
+    },
+    {
+      "localId": "line-6",
+      "productName": "PHOTODERM XDEF ULTRAFLUID TI",
+      "manufacturer": "BIODER",
+      "packSize": "40ML",
+      "packUnitType": ""
+    },
+    {
+      "localId": "line-7",
+      "productName": "PHOTODERM XDEF ULTRAFLUID TI",
+      "manufacturer": "BIODER",
+      "packSize": "40ML",
+      "packUnitType": ""
+    },
+    {
+      "localId": "line-8",
+      "productName": "PHOTODERM XDEF ULTRAFLUID TI",
+      "manufacturer": "BIODER",
+      "packSize": "40ML",
+      "packUnitType": ""
+    },
+    {
+      "localId": "line-9",
+      "productName": "SEBIUM HYDRA",
+      "manufacturer": "BIODER",
+      "packSize": "40ML",
+      "packUnitType": ""
+    },
+    {
+      "localId": "line-10",
+      "productName": "SEBIUM MOUSSANT ( M-1599)",
+      "manufacturer": "BIODER",
+      "packSize": "200ML",
+      "packUnitType": ""
+    }
+  ],
+  "catalogueRows": [
+    {
+      "localId": "line-1",
+      "lineIndex": 0,
+      "name": "ATODERM CREME 200ML",
+      "resolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "localId": "line-2",
+      "lineIndex": 1,
+      "name": "ATODERM INTEN BAUME (B)",
+      "resolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "localId": "line-3",
+      "lineIndex": 2,
+      "name": "ATODERM INTEN MOUSSANT",
+      "resolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "localId": "line-4",
+      "lineIndex": 3,
+      "name": "CICABIO ARNICA+",
+      "resolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "localId": "line-5",
+      "lineIndex": 4,
+      "name": "PHOTODERM XDEF ULTRAFLUID IN",
+      "resolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "localId": "line-6",
+      "lineIndex": 5,
+      "name": "PHOTODERM XDEF ULTRAFLUID TI",
+      "resolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "localId": "line-7",
+      "lineIndex": 6,
+      "name": "PHOTODERM XDEF ULTRAFLUID TI",
+      "resolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "localId": "line-8",
+      "lineIndex": 7,
+      "name": "PHOTODERM XDEF ULTRAFLUID TI",
+      "resolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "localId": "line-9",
+      "lineIndex": 8,
+      "name": "SEBIUM HYDRA",
+      "resolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "localId": "line-10",
+      "lineIndex": 9,
+      "name": "SEBIUM MOUSSANT ( M-1599)",
+      "resolution": {
+        "state": "missing"
+      }
+    }
+  ],
+  "masterMatches": [
+    {
+      "lineIndex": 0,
+      "ocr": {},
+      "candidates": [],
+      "recommendedAction": "CREATE_NEW",
+      "matchLabel": "Not in inventory",
+      "catalogueResolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "lineIndex": 1,
+      "ocr": {},
+      "candidates": [],
+      "recommendedAction": "CREATE_NEW",
+      "matchLabel": "Not in inventory",
+      "catalogueResolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "lineIndex": 2,
+      "ocr": {},
+      "candidates": [],
+      "recommendedAction": "CREATE_NEW",
+      "matchLabel": "Not in inventory",
+      "catalogueResolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "lineIndex": 3,
+      "ocr": {},
+      "candidates": [],
+      "recommendedAction": "CREATE_NEW",
+      "matchLabel": "Not in inventory",
+      "catalogueResolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "lineIndex": 4,
+      "ocr": {},
+      "candidates": [],
+      "recommendedAction": "CREATE_NEW",
+      "matchLabel": "Not in inventory",
+      "catalogueResolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "lineIndex": 5,
+      "ocr": {},
+      "candidates": [],
+      "recommendedAction": "CREATE_NEW",
+      "matchLabel": "Not in inventory",
+      "catalogueResolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "lineIndex": 6,
+      "ocr": {},
+      "candidates": [],
+      "recommendedAction": "CREATE_NEW",
+      "matchLabel": "Not in inventory",
+      "catalogueResolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "lineIndex": 7,
+      "ocr": {},
+      "candidates": [],
+      "recommendedAction": "CREATE_NEW",
+      "matchLabel": "Not in inventory",
+      "catalogueResolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "lineIndex": 8,
+      "ocr": {},
+      "candidates": [],
+      "recommendedAction": "CREATE_NEW",
+      "matchLabel": "Not in inventory",
+      "catalogueResolution": {
+        "state": "missing"
+      }
+    },
+    {
+      "lineIndex": 9,
+      "ocr": {},
+      "candidates": [],
+      "recommendedAction": "CREATE_NEW",
+      "matchLabel": "Not in inventory",
+      "catalogueResolution": {
+        "state": "missing"
+      }
+    }
+  ]
+}
