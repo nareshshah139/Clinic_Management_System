@@ -52,7 +52,8 @@ export type RowUi = {
   cropPanel: (row: string) => ReactNode;
   detailOpen: (row: string) => boolean;
   setDetail: (row: string, open: boolean) => void;
-  verify: (row: RowId) => void;
+  /** Verifies a row; `fromKeys` is a press of a focused Verify by Enter or Space. */
+  verify: (row: RowId, fromKeys?: boolean) => void;
   /** Whether a product check is running, so an unchecked product reads as checking rather than not checked. */
   productChecking: boolean;
   /** The signed-in user, so a row they verified reads "by you" and anyone else's reads with that person's name. */
@@ -127,6 +128,12 @@ export function verifierName(by: { id: string; name?: string } | undefined, user
  * its crop. Checks that belong to no cell MUST show under the row's cells, not in the status column.
  */
 /**
+ * @cc [owner:nareshshah139,label:accessibility] review-verify-keyboard
+ * A row's Verify MUST be in the Tab order while the row can be verified, after its cells, named "Verify header" or
+ * "Verify line N"; a Verify that cannot be pressed MUST be disabled and so skipped by Tab. Verifying from the keyboard
+ * MUST leave focus on the verified row, so Tab goes on into it and J walks on to the next row that needs verification.
+ */
+/**
  * @cc [owner:nareshshah139,label:accessibility] review-status-whole
  * A row's status, its verifier's name and its checks MUST wrap inside their column or strip at every width and text
  * size, never pushed past either edge of it. Below 70em the header's status and buttons MUST sit under its cells.
@@ -146,7 +153,7 @@ function RowActions({ ui, row, name, checks, layout }: ActionsProps) {
     </button>
   );
   const verifyButton = ui.access.verify && !verified && (
-    <button type="button" tabIndex={-1} aria-label={`Verify ${name}`} disabled={!!checks.length} title={blockers.length ? `Resolve first: ${blockers.join(", ")}` : undefined} onClick={() => ui.verify(row)}
+    <button type="button" aria-label={`Verify ${name}`} disabled={!!checks.length} title={blockers.length ? `Resolve first: ${blockers.join(", ")}` : undefined} onClick={event => ui.verify(row, event.detail === 0)}
       className={cn(ROW_BUTTON, "font-semibold hover:border-success-border hover:bg-success-soft disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-background", layout === "line" && "@max-[64em]:order-[18]")}>
       <span className="@max-[64em]:hidden">Verify</span><Check aria-hidden="true" className="size-4 @min-[64em]:hidden" />
     </button>

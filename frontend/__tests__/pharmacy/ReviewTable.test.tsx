@@ -405,6 +405,28 @@ describe('ReviewTable: defects found in review', () => {
     expect(words.filter(text => /\b[A-Za-z]+_[A-Za-z0-9_]+\b|\b[a-z]+[A-Z][a-z]+\b/.test(text))).toEqual([]);
   });
 
+  it('reaches Verify with Tab once a row can be verified, verifies it with Enter and keeps focus on that row', async () => {
+    const user = userEvent.setup();
+    render(<ReviewHost bill={BILLS.serum} />);
+    expect(headerRow()).toHaveAttribute('data-status', 'open');
+    await user.click(cell('due-date'));
+    await user.tab();
+    expect(document.activeElement).toBe(within(headerRow()).getByRole('button', { name: 'Verify header' }));
+    await user.keyboard('{Enter}');
+    expect(headerRow()).toHaveAttribute('data-status', 'verified');
+    expect(document.activeElement).toBe(headerRow());
+    await user.keyboard('j');
+    expect(document.activeElement).toBe(lineRow(1));
+  });
+
+  it('skips a Verify that cannot be pressed when tabbing out of a row', async () => {
+    const user = skin();
+    expect(within(lineRow(1)).getByRole('button', { name: 'Verify line 1' })).toBeDisabled();
+    await user.click(cell('l1-reported-lineTotal'));
+    await user.tab();
+    expect(document.activeElement).toBe(cell('l2-product'));
+  });
+
   it('names who verified each row: by you for the signed-in user, otherwise by their name', async () => {
     const user = userEvent.setup();
     const base = rowValues(loadReview(BILLS.serum.load), 'header');
