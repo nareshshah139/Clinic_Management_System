@@ -15,6 +15,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import Link from 'next/link';
 import { Plus, Search, Edit, Eye, Archive, Link as LinkIcon, Unlink, MessageSquare, Stethoscope, Download, MoreHorizontal, CalendarPlus, Copy } from 'lucide-react';
 import { apiClient } from '@/lib/api';
+import { existingPatientFrom } from '@/lib/registered-patient';
 import { track } from '@/lib/analytics';
 import { csvCell } from '@/lib/csv-cell';
 import { can } from '@/lib/role-capabilities';
@@ -174,7 +175,7 @@ export default function PatientsManagement() {
     return 20;
   });
   const [error, setError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<{ message: string; existing: Patient | null } | null>(null);
   const formErrorRef = useRef<HTMLParagraphElement>(null);
   const [missingFields, setMissingFields] = useState<RequiredPatientField[]>([]);
   const [doctors, setDoctors] = useState<Array<{ id: string; firstName?: string; lastName?: string }>>([]);
@@ -451,7 +452,7 @@ export default function PatientsManagement() {
         const abha = form.abhaId.trim();
         const isDigits = /^\d{14}$/.test(abha);
         if (!isDigits) {
-          setFormError('ABHA ID must be a 14-digit number');
+          setFormError({ message: 'ABHA ID must be a 14-digit number', existing: null });
           return;
         }
       }
@@ -498,7 +499,7 @@ export default function PatientsManagement() {
       resetForm();
     } catch (err: any) {
       console.error('Failed to save patient', err);
-      setFormError(err?.message || 'Failed to save patient. Please check your input and try again.');
+      setFormError({ message: err?.message || 'Failed to save patient. Please check your input and try again.', existing: existingPatientFrom(err) });
     } finally {
       setActionLoading(false);
     }
@@ -922,7 +923,10 @@ export default function PatientsManagement() {
             <div className="flex flex-wrap items-center justify-end gap-2 pt-4">
               {formError && (
                 <p ref={formErrorRef} role="alert" tabIndex={-1} className="mr-auto min-w-0 flex-1 basis-56 rounded-md border border-destructive-border bg-destructive-soft px-3 py-2 text-sm text-destructive-text">
-                  {formError}
+                  {formError.message}
+                  {formError.existing && (
+                    <> <Link href={`/dashboard/patients/${formError.existing.id}`} className="font-medium underline">Open {formError.existing.name}</Link></>
+                  )}
                 </p>
               )}
               <Button variant="outline" onClick={() => { setOpen(false); resetForm(); }}>Cancel</Button>
