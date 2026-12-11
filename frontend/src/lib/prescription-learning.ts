@@ -5,6 +5,7 @@ export interface LearnedPlanSuggestion {
   sourceLabel: string;
   supportingLabel?: string;
   diagnosisText: string;
+  diagnosisMatch: 'exact' | 'partial';
   confidence: number;
   evidenceCount: number;
   items: Array<Record<string, unknown>>;
@@ -30,6 +31,7 @@ interface FlatPlanRecord {
   sourceLabel: string;
   diagnosisText: string;
   diagnosisScore: number;
+  exactDiagnosis: boolean;
   confidence: number;
   evidenceCount: number;
   items: Array<Record<string, unknown>>;
@@ -82,12 +84,12 @@ const DIAGNOSIS_ALIAS_REPLACEMENTS: Array<{ pattern: RegExp; replacement: string
   { pattern: /\bpih\b/g, replacement: 'post inflammatory hyperpigmentation' },
   { pattern: /\bpost acne marks\b/g, replacement: 'post inflammatory hyperpigmentation' },
   { pattern: /\bav\b/g, replacement: 'acne vulgaris' },
-  { pattern: /\bacne\b/g, replacement: 'acne vulgaris' },
+  { pattern: /\bacne\b(?! vulgaris\b)/g, replacement: 'acne vulgaris' },
   { pattern: /\bad\b/g, replacement: 'atopic dermatitis' },
   { pattern: /\bsd\b/g, replacement: 'seborrheic dermatitis' },
   { pattern: /\bseb[\s-]*derm(?:atitis)?\b/g, replacement: 'seborrheic dermatitis' },
   { pattern: /\blp\b/g, replacement: 'lichen planus' },
-  { pattern: /\btinea\b/g, replacement: 'tinea corporis' },
+  { pattern: /\btinea\b(?! corporis\b)/g, replacement: 'tinea corporis' },
 ];
 
 function parseUnknown(value: unknown): unknown {
@@ -239,6 +241,19 @@ export function scoreDiagnosisMatch(query: string, candidate: string): number {
   }
 
   return Number(best.toFixed(4));
+}
+
+function diagnosisKey(value: string): string {
+  const phrases = normalizeWhitespace(value)
+    .split(DIAGNOSIS_DELIMITER)
+    .map((phrase) => expandDiagnosisAliases(phrase).split(WORD_DELIMITER).filter(Boolean).join(' '))
+    .filter(Boolean);
+  return [...new Set(phrases)].sort().join('|');
+}
+
+function isExactDiagnosis(query: string, candidate: string): boolean {
+  const key = diagnosisKey(query);
+  return key !== '' && key === diagnosisKey(candidate);
 }
 
 function normalizeInvestigations(value: unknown): string[] {
@@ -407,31 +422,46 @@ function normalizeItems(value: unknown): Array<Record<string, unknown>> {
 }
 
 function buildSignature(items: Array<Record<string, unknown>>, productKey: ProductKey): string {
-  return [...new Set(items.map(productKey).filter(Boolean))].sort().join('|');
+  return items.map((item) => buildMedicationSignature(item, productKey)).sort().join('\n');
 }
 
 function extractComboDrugNames(items: Array<Record<string, unknown>>): string[] {
   return uniqCaseInsensitive(items.map((entry) => extractDrugName(entry)).filter(Boolean));
 }
 
+const REGIMEN_FIELDS: ReadonlyArray<readonly string[]> = [
+  ['dosage'],
+  ['dosageUnit'],
+  ['frequency'],
+  ['dosePattern', 'dose_pattern'],
+  ['timing'],
+  ['duration'],
+  ['durationUnit'],
+  ['instructions'],
+  ['route'],
+  ['notes'],
+  ['applicationSite'],
+  ['applicationAmount'],
+  ['dayPart'],
+  ['leaveOn'],
+  ['washOffAfterMinutes'],
+  ['taperSchedule'],
+  ['weightMgPerKgPerDay'],
+  ['calculatedDailyDoseMg'],
+  ['pregnancyWarning'],
+  ['photosensitivityWarning'],
+  ['foodInstructions'],
+  ['pulseRegimen'],
+];
+
+function regimenValue(item: Record<string, unknown>, names: readonly string[]): string {
+  const value = names.map((name) => item[name]).find((entry) => entry !== undefined && entry !== null && entry !== '');
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return normalizeWhitespace(value).toLowerCase();
+}
+
 function buildMedicationSignature(item: Record<string, unknown>, productKey: ProductKey): string {
-  const durationRaw = item.duration;
-  const duration =
-    typeof durationRaw === 'number'
-      ? String(durationRaw)
-      : normalizeWhitespace(durationRaw);
-  return [
-    productKey(item),
-    normalizeWhitespace(item.dosage),
-    normalizeText(item.dosageUnit),
-    normalizeText(item.frequency),
-    normalizeText(item.dosePattern),
-    normalizeText(item.timing),
-    duration,
-    normalizeText(item.durationUnit),
-    normalizeText(item.instructions),
-    normalizeText(item.route),
-  ].join('|');
+  return JSON.stringify([productKey(item), ...REGIMEN_FIELDS.map((names) => regimenValue(item, names))]);
 }
 
 function mostCommonString(values: string[]): string {
@@ -528,6 +558,7 @@ function buildPatientRecord(
       : 'Auto-filled from this patient’s similar visit history',
     diagnosisText,
     diagnosisScore,
+    exactDiagnosis: isExactDiagnosis(diagnosis, diagnosisText),
     confidence: Math.min(0.99, diagnosisScore * 0.78 + recentBoost + (sameDoctor ? 0.08 : 0) + Math.min(0.08, items.length * 0.02)),
     evidenceCount: 1,
     items,
@@ -566,6 +597,7 @@ function buildTemplateRecord(
       : 'Auto-filled from a saved order set',
     diagnosisText,
     diagnosisScore,
+    exactDiagnosis: isExactDiagnosis(diagnosis, diagnosisText),
     confidence: Math.min(0.94, diagnosisScore * 0.82 + Math.min(0.1, items.length * 0.025)),
     evidenceCount: 1,
     items,
@@ -606,6 +638,7 @@ function buildDoctorPatternRecords(
         sourceLabel: '',
         diagnosisText,
         diagnosisScore,
+        exactDiagnosis: isExactDiagnosis(diagnosis, diagnosisText),
         confidence: 0,
         evidenceCount: 1,
         items,
@@ -634,12 +667,14 @@ function buildDoctorPatternRecords(
   return [...grouped.values()]
     .map((group) => {
       const representative = [...group].sort((a, b) => {
+        if (a.exactDiagnosis !== b.exactDiagnosis) return a.exactDiagnosis ? -1 : 1;
         if (b.diagnosisScore !== a.diagnosisScore) return b.diagnosisScore - a.diagnosisScore;
         return b.createdAtMs - a.createdAtMs;
       })[0];
       const avgScore = group.reduce((sum, record) => sum + record.diagnosisScore, 0) / group.length;
-      const followUpInstructions = mostCommonString(group.map((record) => record.followUpInstructions)) || representative.followUpInstructions;
-      const reviewDays = mostCommonNumber(group.map((record) => record.reviewDays)) ?? representative.reviewDays;
+      const advisors = representative.exactDiagnosis ? group.filter((record) => record.exactDiagnosis) : group;
+      const followUpInstructions = mostCommonString(advisors.map((record) => record.followUpInstructions)) || representative.followUpInstructions;
+      const reviewDays = mostCommonNumber(advisors.map((record) => record.reviewDays)) ?? representative.reviewDays;
       const evidenceCount = group.length;
 
       return {
@@ -656,7 +691,7 @@ function buildDoctorPatternRecords(
         evidenceCount,
         followUpInstructions,
         reviewDays,
-        investigations: mergeInvestigations(group),
+        investigations: mergeInvestigations(advisors),
       };
     })
     .sort((a, b) => {
@@ -776,6 +811,15 @@ function buildDoctorMedicationRecords(input: {
     });
 }
 
+function prescriptionsOfDoctor(prescriptions: unknown[] | undefined, doctorId: string | undefined): unknown[] {
+  const wanted = normalizeWhitespace(doctorId);
+  return (prescriptions || []).filter((entry) => {
+    const record = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    const owner = normalizeWhitespace(record.doctorId || asObject(record.doctor).id);
+    return !wanted || !owner || owner === wanted;
+  });
+}
+
 function rankCandidate(candidate: FlatPlanRecord): number {
   const sourceBias =
     candidate.sourceKind === 'patient-last-plan'
@@ -802,6 +846,31 @@ function rankMedicationCandidate(candidate: FlatMedicationRecord): number {
 }
 
 /**
+ * @cc [owner:nareshshah139,label:safety] learned-regimens-group-only-identical-lines
+ * Prescriptions MUST count toward one learned plan, and share its signature, only when their lines
+ * agree line for line, repeats included, in medicine (any batch of it) and every regimen field a
+ * line saves: dose, dose unit, frequency, dose pattern (dosePattern or dose_pattern), timing,
+ * duration, duration unit, instructions, route, notes, application site and amount, day part,
+ * leave-on, wash-off minutes, taper schedule, mg/kg/day, calculated daily dose, pregnancy and
+ * photosensitivity warnings, food instructions and pulse regimen,
+ * ignoring only case and spacing. A prescription that differs in any of them, even by a fraction
+ * sign such as ½, MUST NOT raise another's evidenceCount.
+ */
+/**
+ * @cc [owner:nareshshah139,label:safety] plan-reports-exact-or-partial-diagnosis-match
+ * A suggestion MUST report diagnosisMatch exact only when the typed and source diagnoses list the
+ * same diagnoses, ignoring case, spacing, punctuation, the order of the diagnoses and known
+ * shorthand; a source that lists more or fewer diagnoses, a longer description of one, or the same
+ * words in another order within one diagnosis MUST report partial. An exact plan MUST take its
+ * follow-up, review days and investigations only from sources whose diagnosis matches exactly.
+ */
+/**
+ * @cc [owner:nareshshah139,label:safety] ignores-other-doctors-prescriptions
+ * A doctor prescription that records a doctor other than doctorId MUST NOT be learned from or
+ * counted as evidence, so another doctor's pattern is never presented as the current doctor's. A
+ * prescription that records no doctor, or a call without doctorId, is kept.
+ */
+/**
  * @cc [owner:nareshshah139,label:safety] plan-suggested-only-for-a-matching-diagnosis
  * A plan MUST be suggested only when the typed diagnosis is at least 3 characters and matches the
  * source record's diagnosis above the similarity threshold, so a different condition's drugs are
@@ -819,9 +888,10 @@ export function buildLearnedPrescriptionPlan(input: {
 }): LearnedPlanSuggestion | null {
   const diagnosis = normalizeWhitespace(input.diagnosis);
   if (diagnosis.length < 3) return null;
+  const doctorPrescriptions = prescriptionsOfDoctor(input.doctorPrescriptions, input.doctorId);
   const productKey = productIdentity([
     ...linesOf(input.patientVisits, 'prescriptionItems', 'items'),
-    ...linesOf(input.doctorPrescriptions, 'items'),
+    ...linesOf(doctorPrescriptions, 'items'),
     ...linesOf(input.templates, 'items'),
   ]);
 
@@ -845,7 +915,7 @@ export function buildLearnedPrescriptionPlan(input: {
       return b.createdAtMs - a.createdAtMs;
     })[0] || null;
 
-  const doctorPatternCandidate = buildDoctorPatternRecords(input.doctorPrescriptions || [], diagnosis, productKey)[0] || null;
+  const doctorPatternCandidate = buildDoctorPatternRecords(doctorPrescriptions, diagnosis, productKey)[0] || null;
 
   const candidates = [patientCandidate, doctorPatternCandidate, templateCandidate]
     .filter((entry): entry is FlatPlanRecord => Boolean(entry))
@@ -854,7 +924,9 @@ export function buildLearnedPrescriptionPlan(input: {
   const primary = candidates[0];
   if (!primary || primary.confidence < 0.52) return null;
 
-  const fallbackFields = candidates.filter((entry) => entry.signature !== primary.signature);
+  const fallbackFields = candidates.filter(
+    (entry) => entry.signature !== primary.signature && (!primary.exactDiagnosis || entry.exactDiagnosis),
+  );
   const followUpInstructions =
     primary.followUpInstructions ||
     fallbackFields.map((entry) => entry.followUpInstructions).find(Boolean) ||
@@ -873,6 +945,7 @@ export function buildLearnedPrescriptionPlan(input: {
     sourceLabel: primary.sourceLabel,
     supportingLabel: buildSupportingLabel(primary, doctorPatternCandidate, templateCandidate),
     diagnosisText: primary.diagnosisText,
+    diagnosisMatch: primary.exactDiagnosis ? 'exact' : 'partial',
     confidence: Number(primary.confidence.toFixed(2)),
     evidenceCount: primary.evidenceCount,
     items: primary.items,
@@ -891,6 +964,12 @@ export function buildLearnedPrescriptionPlan(input: {
   };
 }
 
+/**
+ * @cc [owner:nareshshah139,label:safety] ignores-other-doctors-prescriptions
+ * A doctor prescription that records a doctor other than doctorId MUST NOT be learned from or
+ * counted as evidence, so another doctor's pattern is never presented as the current doctor's. A
+ * prescription that records no doctor, or a call without doctorId, is kept.
+ */
 /**
  * @cc [owner:nareshshah139,label:safety] suggested-sig-belongs-to-the-typed-drug
  * A suggested dose, frequency and duration MUST be learned only from entries of the typed product
@@ -913,10 +992,11 @@ export function buildLearnedMedicationSuggestion(input: {
   const diagnosis = normalizeWhitespace(input.diagnosis);
   if (drugName.length < 2 || diagnosis.length < 3) return null;
   const typed = { drugName, drugId: input.drugId, inventoryItemId: input.inventoryItemId };
+  const doctorPrescriptions = prescriptionsOfDoctor(input.doctorPrescriptions, input.doctorId);
   const productKey = productIdentity([
     typed,
     ...linesOf(input.patientVisits, 'prescriptionItems', 'items'),
-    ...linesOf(input.doctorPrescriptions, 'items'),
+    ...linesOf(doctorPrescriptions, 'items'),
   ]);
   const product = productKey(typed);
 
@@ -930,7 +1010,7 @@ export function buildLearnedMedicationSuggestion(input: {
   })[0] || null;
 
   const doctorCandidate = buildDoctorMedicationRecords({
-    prescriptions: input.doctorPrescriptions || [],
+    prescriptions: doctorPrescriptions,
     diagnosis,
     product,
     productKey,

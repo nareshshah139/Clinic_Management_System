@@ -32,7 +32,7 @@ import { handleUnauthorizedRedirect } from '@/lib/authRedirect';
 import { getErrorMessage } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { ensureGlobalPrintStyles } from '@/lib/printStyles';
-import { inferTimingFromDosePattern, PERIODIC_FREQUENCY_OPTIONS, getAllFrequencyOptions, addCustomFrequency, getTimingOptionsForFrequency, TIMING_OPTIONS, getAllTimingOptions, addCustomTiming, getAllDosePatternOptions, addCustomDosePattern, getAllDurationUnitOptions, addCustomDurationUnit } from '@/lib/frequency';
+import { inferFrequencyFromDosePattern, inferTimingFromDosePattern, PERIODIC_FREQUENCY_OPTIONS, getAllFrequencyOptions, addCustomFrequency, getTimingOptionsForFrequency, TIMING_OPTIONS, getAllTimingOptions, addCustomTiming, getAllDosePatternOptions, addCustomDosePattern, getAllDurationUnitOptions, addCustomDurationUnit } from '@/lib/frequency';
 import { printedInstructions, printedMedicineName, titleCaseDisplay } from '@/lib/medicine-names';
 import { buildLearnedPrescriptionPlan, type LearnedPlanSuggestion } from '@/lib/prescription-learning';
 import { editRegimenRow, beginRegimenSelection, applyRegimenSuggestion, acceptRegimenField, regimenLabels, type RegimenField, type RegimenRow } from '@/lib/medicine-regimen-defaults';
@@ -352,6 +352,40 @@ function printablePagesHtml(container: Element) {
  * Tele-video print content MUST include the consultation label beside the date
  * and the disclaimer above the signature, even when the signature is hidden.
  * Switching to In-person MUST remove both from regenerated preview and exports.
+ */
+/**
+ * @cc [owner:nareshshah139,label:safety] learned-plan-autofill-needs-exact-diagnosis
+ * Treatment MUST be filled automatically from a learned plan only when its diagnosis matches the
+ * typed diagnosis exactly. A partial match MUST fill nothing until the clinician applies it, and
+ * the suggestion MUST say whether the match is exact or partial.
+ */
+/**
+ * @cc [owner:nareshshah139,label:safety] learned-plan-never-applies-to-an-unsettled-diagnosis
+ * While the diagnosis input differs from the diagnosis the learned plan was built for, Reapply and
+ * Fill missing only MUST write nothing, so a plan for the previous diagnosis is never applied.
+ */
+/**
+ * @cc [owner:nareshshah139,label:safety] copied-line-frequency-never-guessed
+ * A medicine copied from an earlier prescription MUST take its frequency from the line, else from a
+ * dose pattern the shared parser reads. A line whose dose pattern cannot be read MUST get no
+ * frequency; only a line with neither a frequency nor a dose pattern keeps the legacy once daily.
+ */
+/**
+ * @cc [owner:nareshshah139,label:safety] picked-dose-pattern-never-keeps-a-default-frequency
+ * Picking a dose pattern in a medicine row or a new-template row MUST set the frequency the shared
+ * parser reads from it, else the pattern text itself, never a frequency left from before or a once
+ * daily default, so a saved template prescribes what the clinician picked.
+ */
+/**
+ * @cc [owner:nareshshah139,label:safety] learned-plan-forgets-the-previous-patient-and-doctor
+ * When the patient or doctor changes, the editor MUST drop the previous patient's history and the
+ * previous doctor's prescriptions before loading the new ones, so no learned plan is offered or
+ * applied from them while the new sources load.
+ */
+/**
+ * @cc [owner:nareshshah139,label:safety] removed-row-closes-its-medicine-search
+ * Removing a medicine row MUST close any open medicine search, so matches typed for the removed row
+ * can never be picked into the row that moves into its place.
  */
 function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, visitId, doctorId, doctorName, userRole = 'DOCTOR', onCreated, onClinicalDataChange, getClinicalSavePatch, onVisitSaved, onClinicalConflict, shouldPersistDraft, initialVisitSnapshot, onBeforeExport, holdVisitSave, readOnly = false, syncPrescriptionRef, pendingCarryRef, onItemsRebased, onPreview, reviewDate, printBgUrl, printTopMarginPx, printLeftMarginPx, printRightMarginPx, printBottomMarginPx, contentOffsetXPx, contentOffsetYPx, onChangeReviewDate, refreshKey, standalone = false, standaloneReason, includeSections: includeSectionsProp, onChangeIncludeSections, ensureVisitId, onChangeChiefComplaints, onChangeContentOffset, designAids, paperPreset, grayscale, bleedSafe, frames, onChangeFrames, patient, onSummaryChange, vitalsExtra, investigationResults, toolbarTarget, applyExtraVitals }: Props) {
   const visitVersionRef = useRef<number | undefined>(undefined);
@@ -856,6 +890,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
   // Change detection refs to prevent flickering - track if initial render is done and last content hash
   const initialRenderDoneRef = useRef(false);
   const lastContentHashRef = useRef<string | null>(null);
+  const requestedContentHashRef = useRef<string | null>(null);
   const [showRefillStamp, setShowRefillStamp] = useState<boolean>(false);
   const { showSignature, setShowSignature, signatureUrl, signatureWidth, signatureHeight, signatureLoading, signatureError, reloadSignature } = usePrescriptionSignature(visitData?.doctor?.id || doctorId, previewOpen);
   const [renderedSignatureUrl, setRenderedSignatureUrl] = useState<string | null>(null);
@@ -1868,7 +1903,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     const inferred = pattern ? inferFrequencyFromDosePattern(pattern) : null;
     if (inferred) return inferred;
     if (upper) return upper;
-    return 'ONCE_DAILY';
+    return pattern?.trim() ? '' : 'ONCE_DAILY';
   };
 
   const normalizeDurationUnit = (raw: any): DurationUnit => {
@@ -2102,6 +2137,8 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
       setLearningSourcesError('');
       setLastPrescription(null);
       setLastVisit(null);
+      setPatientHistoryForLearning([]);
+      setDoctorPrescriptionsForLearning([]);
 
       const [patientResult, doctorResult] = await Promise.allSettled([
         patientId ? Promise.resolve(patientId).then(loadPatientHistory).then(visitEntries) : Promise.resolve([]),
@@ -2153,6 +2190,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     currentVisitId: visitId,
     doctorId,
   }), [deferredDiagnosis, patientHistoryForLearning, doctorPrescriptionsForLearning, templates, visitId, doctorId]);
+  const learnedPlanSettled = diagnosis === deferredDiagnosis;
 
   const treatmentHasMeaningfulData = useMemo(
     () => Boolean(validItems.length || investigations.length || followUpInstructions.trim() || reviewDate),
@@ -2178,7 +2216,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
 
   const applyLearnedPlan = useCallback((plan: LearnedPlanSuggestion, options?: { force?: boolean }) => {
     const allowOverwrite = options?.force || treatmentIsEmpty || treatmentMachineOwned;
-    if (!allowOverwrite) return false;
+    if (!learnedPlanSettled || !allowOverwrite) return false;
 
     const mappedItems = plan.items
       .map(mapCopiedRxItem)
@@ -2215,6 +2253,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     }));
     return true;
   }, [
+    learnedPlanSettled,
     treatmentIsEmpty,
     treatmentMachineOwned,
     defaultInvestigationOptions,
@@ -2256,6 +2295,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
   };
 
   const mergeLearnedPlanMissingFields = useCallback((plan: LearnedPlanSuggestion) => {
+    if (!learnedPlanSettled) return false;
     if (treatmentIsEmpty) {
       return applyLearnedPlan(plan, { force: true });
     }
@@ -2341,6 +2381,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     });
     return true;
   }, [
+    learnedPlanSettled,
     treatmentIsEmpty,
     applyLearnedPlan,
     items,
@@ -2380,9 +2421,9 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
   useEffect(() => {
     if (readOnly || !learnedPlan || learnedPlanSuppressed || learnedPlanCurrent) return;
     if (!treatmentIsEmpty && !treatmentMachineOwned) return;
-    if (carriedDiagnosisStays || diagnosis !== deferredDiagnosis) return;
+    if (carriedDiagnosisStays || learnedPlan.diagnosisMatch !== 'exact') return;
     applyLearnedPlan(learnedPlan);
-  }, [readOnly, learnedPlan, learnedPlanSuppressed, learnedPlanCurrent, treatmentIsEmpty, treatmentMachineOwned, carriedDiagnosisStays, diagnosis, deferredDiagnosis, applyLearnedPlan]);
+  }, [readOnly, learnedPlan, learnedPlanSuppressed, learnedPlanCurrent, treatmentIsEmpty, treatmentMachineOwned, carriedDiagnosisStays, applyLearnedPlan]);
 
   // Throttle consecutive adds of the same drug (guards double/triple add)
   const lastDrugAddRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
@@ -2586,57 +2627,14 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     updateItem(rowIdx, preset);
   };
 
-  const inferFrequencyFromDosePattern = (pattern: string): Frequency | null => {
-    const raw = (pattern || '').trim().toLowerCase();
-    if (!raw) return null;
-
-    // Common textual shorthands
-    const map: Record<string, Frequency> = {
-      od: 'ONCE_DAILY',
-      qd: 'ONCE_DAILY',
-      once: 'ONCE_DAILY',
-      hs: 'ONCE_DAILY',
-      qhs: 'ONCE_DAILY',
-      bid: 'TWICE_DAILY',
-      bd: 'TWICE_DAILY',
-      twice: 'TWICE_DAILY',
-      tid: 'THREE_TIMES_DAILY',
-      thrice: 'THREE_TIMES_DAILY',
-      qid: 'FOUR_TIMES_DAILY',
-      q4h: 'EVERY_4_HOURS',
-      'every 4 hours': 'EVERY_4_HOURS',
-      q6h: 'EVERY_6_HOURS',
-      'every 6 hours': 'EVERY_6_HOURS',
-      q8h: 'EVERY_8_HOURS',
-      'every 8 hours': 'EVERY_8_HOURS',
-      q12h: 'EVERY_12_HOURS',
-      'every 12 hours': 'EVERY_12_HOURS',
-      prn: 'AS_NEEDED',
-    };
-    if (map[raw]) return map[raw];
-
-    // Try to infer from numeric pattern like 1-0-1, 0-1-0, 1-1-1, 2-0-2
-    const tokens = raw.split(/[^0-9]+/).filter(Boolean);
-    if (tokens.length > 0) {
-      const doses = tokens.map(t => Number(t)).filter(n => !Number.isNaN(n) && Number.isFinite(n));
-      if (doses.length > 0) {
-        const total = doses.reduce((a, b) => a + (b > 0 ? 1 : 0), 0);
-        if (total <= 0) return null;
-        if (total === 1) return 'ONCE_DAILY';
-        if (total === 2) return 'TWICE_DAILY';
-        if (total === 3) return 'THREE_TIMES_DAILY';
-        return 'FOUR_TIMES_DAILY';
-      }
-    }
-
-    return null;
-  };
-
   const lastVisitMedicines = (lastVisit?.medicines ?? []).map((row) => withoutQuantity(lastVisit?.fromPlan ? mapPlanRxItem(row) : mapPrevRxItem(row))).filter(Boolean) as PrescriptionItemForm[];
 
   const removeItem = (index: number) => {
     recordHistory();
     setItems(prev => prev.filter((_, i) => i !== index));
+    setRowDrugQueries({});
+    setRowDrugResults({});
+    setActiveSearchRow(null);
   };
 
   const addCustomSection = () => {
@@ -3549,6 +3547,18 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     removePreviewPrintHost();
   }, [removePreviewPrintHost]);
 
+  const previewPaginationIsCurrent = useCallback(
+    () => !pagedJsRunningRef.current && lastContentHashRef.current === requestedContentHashRef.current,
+    [],
+  );
+
+  /**
+   * @cc [owner:nareshshah139,label:product] print-needs-current-pagination
+   * Once the save before print resolves, browser print MUST dispatch only if
+   * pagination is idle and its last result was built from the current preview
+   * content. Otherwise it MUST NOT open the print dialog or leave a print host,
+   * and MUST tell the clinician to print again.
+   */
   const printPreviewInPlace = useCallback(async () => {
     if (exportPreviewPending || pagedJsProcessing) return;
     const container = pagedJsContainerRef.current || document.getElementById('pagedjs-container');
@@ -3558,6 +3568,10 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     }
 
     if (!await saveBeforeExport()) return;
+    if (!previewPaginationIsCurrent()) {
+      toast({ variant: 'destructive', title: 'Print failed', description: 'The preview changed while saving. Print again once pagination finishes.' });
+      return;
+    }
     cleanupPreviewPrintMode();
 
     const printHost = createPreviewPrintHost();
@@ -3595,10 +3609,15 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
         }
       });
     });
-  }, [cleanupPreviewPrintMode, createPreviewPrintHost, saveBeforeExport, toast, exportPreviewPending, pagedJsProcessing]);
+  }, [cleanupPreviewPrintMode, createPreviewPrintHost, saveBeforeExport, toast, exportPreviewPending, pagedJsProcessing, previewPaginationIsCurrent]);
 
+  /**
+   * @cc [owner:nareshshah139,label:product] pdf-needs-current-pagination
+   * A PDF for download, WhatsApp or email MUST be rendered only while pagination is idle and its
+   * last result was built from the current preview content; otherwise it MUST throw before capturing pages.
+   */
   const renderPreviewPdf = async () => {
-    if (exportPreviewPending || pagedJsProcessing) throw new Error('Wait for the prescription preview to finish updating.');
+    if (exportPreviewPending || pagedJsProcessing || !previewPaginationIsCurrent()) throw new Error('Wait for the prescription preview to finish updating.');
     const container = document.getElementById('pagedjs-container');
     if (!container?.querySelector('.pagedjs_page')) throw new Error('No paginated preview is ready yet.');
     const stylesheets = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')).map(element => element.outerHTML);
@@ -3801,6 +3820,8 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
       bleedSafe,
     });
     
+    requestedContentHashRef.current = contentHash;
+
     // Skip processing if: initial render is done AND content hash hasn't changed
     if (initialRenderDoneRef.current && lastContentHashRef.current === contentHash) {
       console.log('⏭️ Skipping Paged.js - content unchanged');
@@ -4613,12 +4634,6 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
   const undo = useCallback(() => stepHistory(undoStackRef, redoStackRef), [stepHistory]);
   const redo = useCallback(() => stepHistory(redoStackRef, undoStackRef), [stepHistory]);
 
-  const learnedPlanConfidenceLabel = useMemo(() => {
-    if (!learnedPlan) return '';
-    if (learnedPlan.confidence >= 0.84) return 'High confidence';
-    if (learnedPlan.confidence >= 0.68) return 'Practice-backed';
-    return 'Emerging pattern';
-  }, [learnedPlan]);
   const learnedPlanTitle = useMemo(() => {
     if (!diagnosis.trim()) return 'Enter a diagnosis to see treatment suggestions.';
     if (learningSourcesStatus === 'loading' && !learnedPlan) return 'Reading recent plans, patterns, and saved order sets…';
@@ -5388,9 +5403,15 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
                           <span className="inline-flex items-center rounded-full border bg-muted px-3 py-1 font-medium text-muted-foreground">
                             {learnedPlan.sourceLabel}
                           </span>
-                          <span className="inline-flex items-center rounded-full border border-success-border bg-success-soft px-3 py-1 font-medium text-success-text">
-                            {learnedPlanConfidenceLabel}
-                          </span>
+                          {learnedPlan.diagnosisMatch === 'exact' ? (
+                            <span className="inline-flex items-center rounded-full border border-success-border bg-success-soft px-3 py-1 font-medium text-success-text">
+                              Exact diagnosis match
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full border border-warning-border bg-warning-soft px-3 py-1 font-medium text-warning-text">
+                              Partial diagnosis match
+                            </span>
+                          )}
                           {learnedPlan.diagnosisText && (
                             <span className="inline-flex items-center rounded-full border bg-muted px-3 py-1 font-medium text-muted-foreground">
                               Matched on {learnedPlan.diagnosisText}
@@ -5462,6 +5483,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
                           <Button
                             type="button"
                             size="sm"
+                            disabled={!learnedPlanSettled}
                             onClick={() => { void applyLearnedPlan(learnedPlan, { force: true }); }}
                           >
                             <Wand2 className="mr-2 h-4 w-4" />
@@ -5472,6 +5494,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
                               type="button"
                               size="sm"
                               variant="outline"
+                              disabled={!learnedPlanSettled}
                               onClick={() => { void mergeLearnedPlanMissingFields(learnedPlan); }}
                             >
                               <Sparkles className="mr-2 h-4 w-4" />
@@ -7028,8 +7051,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
                                 if (v === '__CUSTOM__') { openCustomDialog('dosePattern', idx, true); return; }
                                 const inferred = inferFrequencyFromDosePattern(v);
                                 const inferredTiming = inferTimingFromDosePattern(v);
-                                const patch: any = { dosePattern: v };
-                                if (inferred) patch.frequency = inferred;
+                                const patch: any = { dosePattern: v, frequency: inferred || v };
                                 const effectiveFreq = inferred || it.frequency;
                                 const allowedTimings = getTimingOptionsForFrequency(effectiveFreq);
                                 if (!it.timing && inferredTiming && allowedTimings.includes(inferredTiming)) {

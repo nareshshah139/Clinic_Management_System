@@ -163,3 +163,22 @@ it('asks before clearing the prescription, and keeps every medicine when the doc
   await waitFor(() => expect(screen.queryByDisplayValue('Amoxicillin')).not.toBeInTheDocument());
   expect(screen.queryByDisplayValue('Cetirizine')).not.toBeInTheDocument();
 });
+
+describe('new template dose pattern', () => {
+  it('saves a pattern it cannot read as the frequency instead of once daily', async () => {
+    localStorage.setItem('clinic_custom_dose_patterns', JSON.stringify(['1-1-1-1-1']));
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.scrollIntoView = () => {};
+    render(<PrescriptionBuilder patientId="patient" visitId={null} doctorId="doctor" standalone />);
+    fireEvent.click(await screen.findByRole('button', { name: 'New template' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getAllByPlaceholderText('Medicine name')[0], { target: { value: 'Alpha' } });
+    fireEvent.keyDown(dialog.getByRole('combobox', { name: 'Dose pattern for Alpha' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: '1-1-1-1-1' }));
+    fireEvent.change(dialog.getByPlaceholderText('e.g., Acne follow-up (Derm)'), { target: { value: 'Five doses' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Create Template' }));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalled());
+    const saved = jest.mocked(apiClient.post).mock.calls.at(-1)![1] as { items: { frequency: string }[] };
+    expect(saved.items[0].frequency).toBe('1-1-1-1-1');
+  });
+});
