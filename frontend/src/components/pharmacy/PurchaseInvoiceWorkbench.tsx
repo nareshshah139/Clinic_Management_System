@@ -62,6 +62,7 @@ import {
   draftWarnings,
   preserveInvoiceTotals as preservePrintedTotals,
   reportedAmountErrors as printedAmountErrors,
+  reportedHeaderAmounts,
   validateDraft,
 } from "@/lib/purchase-review/calc";
 import {
@@ -200,6 +201,8 @@ type OcrExtractionResponse = {
     pageCount?: number;
     includedPageCount?: number;
     flags?: string[];
+    /** Header totals the bill did not print; the draft holds their calculated values. */
+    totalsNotPrinted?: string[];
     extractedAt?: string;
   };
 };
@@ -301,6 +304,12 @@ function freshLoad(header: HeaderForm = defaultHeader()): ReviewLoad {
 /** Printed amounts in the reading's own shape (items in line order), which saved drafts and the source viewer use. */
 function reportedFromPrinted(printed: Printed, lines: readonly LineForm[]): Record<string, unknown> {
   return { ...printed.header, items: lines.map(line => ({ ...printed.lines[line.localId] })) };
+}
+
+/** A scan fills each header total the bill did not print with its calculation and names it, so those load as not printed. */
+function scannedReading(draft: ExtractedPurchaseDraft, notPrinted: unknown): Record<string, unknown> {
+  if (!Array.isArray(notPrinted)) return draft;
+  return { ...draft, ...Object.fromEntries(notPrinted.filter(key => typeof key === "string" && key in reportedHeaderAmounts).map(key => [key, null])) };
 }
 
 /** Evidence kept in this tab belongs to the saved revision it was verified on, or to the unsaved draft. */
@@ -473,8 +482,10 @@ export function PurchaseInvoiceWorkbench({
 /**
  * @cc [owner:nareshshah139,label:product] invoice-verification-summary
  * Only a server-confirmed stock commit may show the final step as complete. Zero OCR flags MUST NOT imply human
- * verification. A missing printed total MUST stay unknown, also after Save draft and reopen by any user or from an
- * ordinary saved draft, until the reviewer enters it. A difference above one paise MUST be shown with its amount.
+ * verification. A missing printed total MUST stay unknown until the reviewer enters it: on a fresh scan, manual or
+ * automatic, whose server filled it with a calculation and named it not printed, after a reload, and after Save draft
+ * and reopen by any user or from an ordinary saved draft. A scan response without that list MUST load its totals as
+ * printed. A difference above one paise MUST be shown with its amount.
  * Linked receipts MUST name the final action Post bill.
  */
 /**
@@ -1023,6 +1034,7 @@ function PurchaseInvoiceEditor({
     matches?: MasterMatchResponse,
     overrides: Partial<HeaderForm> = {},
     revision: string | null = null,
+    totalsNotPrinted: unknown = extraction?.totalsNotPrinted,
   ) => {
     invalidatePending();
 
@@ -1098,7 +1110,7 @@ function PurchaseInvoiceEditor({
       lines: extractedLines.length ? extractedLines.map(lineFromExtracted) : [emptyLine(1)],
       headerFlags: purchaseBlockingIssues(draft.ocrFlags || extraction?.flags || []),
       headerLearned: parseLearnedCorrections(draft.learnedCorrections),
-      reported: draft as Record<string, unknown>,
+      reported: scannedReading(draft, totalsNotPrinted),
       revision,
     });
     setOcrSummary(extraction || null);
@@ -1366,7 +1378,7 @@ function PurchaseInvoiceEditor({
   };
 
   const applyAutomationResult = (
-    data: Pick<OcrExtractionResponse, "invoice" | "automation">,
+    data: Pick<OcrExtractionResponse, "invoice" | "automation" | "extraction">,
   ) => {
     const invoice =
       data.invoice && data.automation?.status === "SAVED_FOR_REVIEW"
@@ -1379,7 +1391,7 @@ function PurchaseInvoiceEditor({
           }
         : data.invoice;
     if (invoice) {
-      editSavedDraft(invoice);
+      editSavedDraft(invoice, data.extraction?.totalsNotPrinted);
       setUnlinkedUploads((current) =>
         current.filter(
           (document) =>
@@ -2043,7 +2055,7 @@ function PurchaseInvoiceEditor({
     }
   };
 
-  const editSavedDraft = (invoice: PurchaseInvoice) => {
+  const editSavedDraft = (invoice: PurchaseInvoice, totalsNotPrinted?: string[]) => {
     invalidatePending();
     setCatalogueIssue(false);
     applyExtractedDraft({
@@ -2052,7 +2064,7 @@ function PurchaseInvoiceEditor({
       goodsReceivedDate: dateInputFromIso(invoice.goodsReceivedDate),
       dueDate: dateInputFromIso(invoice.dueDate),
       ocrFlags: invoice.ocrFlags || [],
-    } as ExtractedPurchaseDraft, undefined, undefined, {}, invoice.updatedAt || null);
+    } as ExtractedPurchaseDraft, undefined, undefined, {}, invoice.updatedAt || null, totalsNotPrinted);
     restoreSavedEvidence(invoice.id);
     setEditingId(invoice.id);
     setDraftServerRevision(invoice.updatedAt || null);
@@ -2492,7 +2504,7 @@ function PurchaseInvoiceEditor({
   useEffect(() => {
     if (importedDraft?.draft && !importLock.current && !processLock.current && !unknownStockRef.current) {
       resetDraft();
-      applyExtractedDraft(importedDraft.draft);
+      applyExtractedDraft(importedDraft.draft, undefined, undefined, {}, null, importedDraft.extraction?.totalsNotPrinted);
       setSourceDocument(importedDraft.sourceDocument || null);
       setAdditionalSourceIds(importedDraft.draft.sourceDocumentIds || []);
       setNotice(

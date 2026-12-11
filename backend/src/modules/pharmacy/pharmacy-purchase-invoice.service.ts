@@ -72,6 +72,16 @@ type OcrPages = { imageDataUrls: string[]; pageCount: number; flags: string[] };
 type PreparedOcrUpload = Express.Multer.File & { ocrPages?: OcrPages };
 type PurchaseAutomationStatus = 'NOT_SAVED' | 'SAVED_FOR_REVIEW' | 'STOCK_COMMITTED' | 'DUPLICATE';
 type PurchaseAutomationResult = { invoice: any; automation: { status: PurchaseAutomationStatus; issues: string[] } };
+const SCAN_HEADER_TOTALS = [
+  'grossAmount',
+  'taxableAmount',
+  'totalCgst',
+  'totalSgst',
+  'totalIgst',
+  'totalGst',
+  'netPayable',
+] as const;
+type ScanHeaderTotal = (typeof SCAN_HEADER_TOTALS)[number];
 
 type PurchaseStockQuantities = {
   purchasedQuantity: number;
@@ -774,6 +784,7 @@ export class PharmacyPurchaseInvoiceService {
       });
     const raw = await rawPromise;
     let draft = this.normalizeExtractedPurchaseDraft(raw, document.flags);
+    const printed = this.printedHeaderTotals(raw);
     if (verify) try {
       markScan('checking');
       const verificationText = await extractWithCodexOAuth(
@@ -800,6 +811,9 @@ export class PharmacyPurchaseInvoiceService {
         pageCount: document.pageCount,
         includedPageCount: document.imageDataUrls.length,
         flags: draft.ocrFlags || [],
+        totalsNotPrinted: SCAN_HEADER_TOTALS.filter(
+          (key) => printed[key] === undefined,
+        ),
         extractedAt: new Date().toISOString(),
       },
     };
@@ -2636,6 +2650,35 @@ export class PharmacyPurchaseInvoiceService {
     }
   }
 
+  /**
+   * @cc [owner:nareshshah139,label:product] scan-unprinted-totals
+   * A header total counts as printed only when the model read a usable amount for it; a GST total read from printed CGST,
+   * SGST or IGST amounts that sum above zero counts as printed. The scan response MUST name every other header total in
+   * `extraction.totalsNotPrinted`, while its draft still holds the calculated value in that total's place and still
+   * flags a missing net payable or taxable amount.
+   */
+  private printedHeaderTotals(
+    raw: Record<string, any>,
+  ): Record<ScanHeaderTotal, number | undefined> {
+    const totalCgst = this.optionalMoney(raw?.totalCgst);
+    const totalSgst = this.optionalMoney(raw?.totalSgst);
+    const totalIgst = this.optionalMoney(raw?.totalIgst);
+    const splitGst = (totalCgst || 0) + (totalSgst || 0) + (totalIgst || 0);
+    return {
+      grossAmount: this.optionalMoney(raw?.grossAmount),
+      taxableAmount: this.optionalMoney(raw?.taxableAmount),
+      totalCgst,
+      totalSgst,
+      totalIgst,
+      totalGst:
+        this.optionalMoney(raw?.totalGst) ??
+        (splitGst ? this.money(splitGst) : undefined),
+      netPayable:
+        this.optionalMoney(raw?.netPayable) ??
+        this.optionalMoney(raw?.totalAmount),
+    };
+  }
+
   private normalizeExtractedPurchaseDraft(
     raw: Record<string, any>,
     documentFlags: string[],
@@ -2679,19 +2722,13 @@ export class PharmacyPurchaseInvoiceService {
     const lineTaxable = this.sum(items, (item) => item.taxableAmount || 0);
     const lineGst = this.sum(items, (item) => item.gstAmount || 0);
     const lineTotal = this.sum(items, (item) => item.lineTotal || 0);
-    const totalCgst = this.optionalMoney(raw?.totalCgst);
-    const totalSgst = this.optionalMoney(raw?.totalSgst);
-    const totalIgst = this.optionalMoney(raw?.totalIgst);
-    const totalGst =
-      this.optionalMoney(raw?.totalGst) ??
-      this.money((totalCgst || 0) + (totalSgst || 0) + (totalIgst || 0) || lineGst);
-    const taxableAmount = this.optionalMoney(raw?.taxableAmount) ?? lineTaxable;
+    const printed = this.printedHeaderTotals(raw);
+    const totalGst = printed.totalGst ?? this.money(lineGst);
+    const taxableAmount = printed.taxableAmount ?? lineTaxable;
     const tcsAmount = this.optionalMoney(raw?.tcsAmount) ?? 0;
     const rounding = this.optionalMoney(raw?.rounding) ?? 0;
     const netPayable =
-      this.optionalMoney(raw?.netPayable) ??
-      this.optionalMoney(raw?.totalAmount) ??
-      this.money(lineTotal + tcsAmount + rounding);
+      printed.netPayable ?? this.money(lineTotal + tcsAmount + rounding);
     const tradeDiscount = this.optionalMoney(raw?.tradeDiscount) ?? 0;
     const specialDiscount = this.optionalMoney(raw?.specialDiscount) ?? 0;
     const cashDiscount = this.optionalMoney(raw?.cashDiscount) ?? 0;
@@ -2700,7 +2737,7 @@ export class PharmacyPurchaseInvoiceService {
     const creditDebitAdjustment =
       this.optionalMoney(raw?.creditDebitAdjustment) ?? 0;
     const grossAmount =
-      this.optionalMoney(raw?.grossAmount) ??
+      printed.grossAmount ??
       this.money(
         taxableAmount +
           tradeDiscount +
@@ -2740,9 +2777,9 @@ export class PharmacyPurchaseInvoiceService {
       visibilityAmount,
       creditDebitAdjustment,
       taxableAmount,
-      totalCgst: totalCgst || 0,
-      totalSgst: totalSgst || 0,
-      totalIgst: totalIgst || 0,
+      totalCgst: printed.totalCgst || 0,
+      totalSgst: printed.totalSgst || 0,
+      totalIgst: printed.totalIgst || 0,
       totalGst,
       tcsAmount,
       rounding,

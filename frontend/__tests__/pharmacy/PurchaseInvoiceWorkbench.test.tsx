@@ -3788,6 +3788,90 @@ describe('PurchaseInvoiceWorkbench', () => {
     });
   });
 
+  describe('a fresh scan of a bill that printed no totals', () => {
+    const ALL = ['grossAmount', 'taxableAmount', 'totalCgst', 'totalSgst', 'totalIgst', 'totalGst', 'netPayable'];
+    /** The draft as the server sends it: every total it did not read is filled with its calculation. */
+    const scanned = {
+      distributorName: 'Apex Distributors', distributorGstin: '36ABCDE1234F1Z1', distributorDlNo: 'DL-TEST', invoiceNumber: 'APX-001',
+      invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', billType: 'CASH', source: 'OCR',
+      grossAmount: 100, taxableAmount: 100, totalCgst: 0, totalSgst: 0, totalIgst: 0, totalGst: 12, netPayable: 112,
+      ocrFlags: ['missing_netPayable', 'missing_taxableAmount'],
+      items: [{ ...draftInvoice.items[0], ocrConfidence: 0.99, ocrFlags: [] }],
+    };
+    const extraction = (totalsNotPrinted?: string[]) => ({ fileName: 'apex.pdf', pageCount: 1, includedPageCount: 1, flags: [], ...(totalsNotPrinted ? { totalsNotPrinted } : {}) });
+    const totalsStatus = () => within(totalsRow()).getByRole('status');
+
+    function scan(response: Record<string, unknown>, automate = false) {
+      (global.fetch as jest.Mock).mockResolvedValue({ ok: true, status: 200, json: async () => response });
+      const view = render(<PurchaseInvoiceWorkbench />);
+      fireEvent.change(screen.getByLabelText('Upload invoice PDF or image'), { target: { files: [new File(['synthetic'], 'apex.pdf', { type: 'application/pdf' })] } });
+      if (automate) importAutomatically();
+      else fireEvent.click(screen.getByRole('button', { name: 'Scan bill' }));
+      return view;
+    }
+
+    const zeroRated = { ...scanned, totalGst: 0, netPayable: 100, items: [{ ...scanned.items[0], cgstPercent: 0, sgstPercent: 0, gstAmount: 0, lineTotal: 100 }] };
+
+    it.each([['12% GST', scanned], ['0% GST', zeroRated]])('has no printed totals to compare on first open of a bill with %s lines', async (_case, draft) => {
+      scan({ draft, extraction: extraction(ALL) });
+      await findLineRow(1);
+      await waitFor(() => expect(totalsStatus()).toHaveTextContent('No printed totals to compare'));
+      expect(totalsRow()).toHaveAttribute('data-status', 'differ');
+      await settle();
+      expect(totalsStatus()).toHaveTextContent('No printed totals to compare');
+      expect(within(totalsRow()).getByLabelText('Reported Net payable')).toHaveValue('');
+    });
+
+    it('agrees when the bill printed only its net payable and that net matches', async () => {
+      scan({ draft: { ...scanned, ocrFlags: ['missing_taxableAmount'] }, extraction: extraction(ALL.filter(key => key !== 'netPayable')) });
+      await findLineRow(1);
+      await waitFor(() => expect(totalsStatus()).toHaveTextContent('Totals agree with the bill'));
+      expect(within(totalsRow()).getByLabelText('Reported Net payable')).toHaveValue('112.00');
+      expect(within(totalsRow()).getByLabelText('Reported Gross')).toHaveValue('');
+    });
+
+    it('reads a scan that names no unprinted totals as it always did', async () => {
+      scan({ draft: { ...scanned, totalCgst: 6, totalSgst: 6, ocrFlags: [] }, extraction: extraction() });
+      await findLineRow(1);
+      await waitFor(() => expect(totalsStatus()).toHaveTextContent('Totals agree with the bill'));
+    });
+
+    it('still has none to compare after the tab reloads', async () => {
+      const view = scan({ draft: scanned, extraction: extraction(ALL) });
+      await findLineRow(1);
+      await waitFor(() => expect(totalsStatus()).toHaveTextContent('No printed totals to compare'));
+      expect(JSON.parse(sessionStorage.getItem('purchase-intake:branch-1:user-1:new')!).originalAmounts).toMatchObject({ grossAmount: null, totalGst: null, netPayable: null });
+      view.unmount();
+      render(<PurchaseInvoiceWorkbench />);
+      await findLineRow(1);
+      await waitFor(() => expect(totalsStatus()).toHaveTextContent('No printed totals to compare'));
+    });
+
+    it('saves which totals the bill did not print beside the invoice, so it reopens with none to compare', async () => {
+      scan({ draft: scanned, extraction: extraction(ALL) });
+      await findLineRow(1);
+      await waitFor(() => expect(totalsStatus()).toHaveTextContent('No printed totals to compare'));
+      fireEvent.click(screen.getByRole('button', { name: /^Save draft$/ }));
+      await screen.findByText(/Invoice APX-001 saved/);
+      const record = api.post.mock.calls.find(([url, body]) => url === '/inventory/workspace/intake' && (body as { requestKey?: string } | undefined)?.requestKey === 'review:pinv-1');
+      expect(record?.[1]).toEqual(expect.objectContaining({ payload: expect.objectContaining({ totalsNotPrinted: ALL }) }));
+    });
+
+    it('has none to compare for a scan that arrives from Gmail', async () => {
+      render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...scanned, source: 'GMAIL' }, extraction: extraction(ALL) }} />);
+      await findLineRow(1);
+      await waitFor(() => expect(totalsStatus()).toHaveTextContent('No printed totals to compare'));
+    });
+
+    it('has none to compare when an automatic import saves the bill for review', async () => {
+      const saved = { ...draftInvoice, ...scanned, id: 'pinv-1', status: 'OCR_REVIEW_REQUIRED', invoiceDate: '2026-05-01T00:00:00.000Z', goodsReceivedDate: '2026-05-02T00:00:00.000Z', items: draftInvoice.items };
+      api.getPharmacyPurchaseInvoiceById.mockResolvedValue(saved);
+      scan({ draft: scanned, extraction: extraction(ALL), invoice: saved, automation: { status: 'SAVED_FOR_REVIEW', issues: ['Line 1: check it'] } }, true);
+      await findLineRow(1);
+      await waitFor(() => expect(totalsStatus()).toHaveTextContent('No printed totals to compare'));
+    });
+  });
+
   describe('verified rows across Save draft', () => {
     const before = '2026-12-01T08:00:00.000Z';
     const after = '2026-12-01T09:00:00.000Z';

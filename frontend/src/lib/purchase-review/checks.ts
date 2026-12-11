@@ -349,8 +349,10 @@ const TOTALS_ROW: readonly ReportedAmountKey[] = ['grossAmount', 'taxableAmount'
  * as agreeing only when every printed total (gross, taxable, GST and net, and any printed CGST, SGST or IGST) agrees
  * within that tolerance, no line's printed amount differs from its calculated amount by more than Rs 1, and the bill
  * prints at least one total to compare; a bill that prints none MUST read as having no printed totals to compare, not
- * as agreeing. That MUST still hold after the bill is saved and reopened: a calculated total the save stored where the
- * bill printed none MUST NOT count as printed. Amounts MUST be compared in whole paise. Each differing line MUST be
+ * as agreeing. That MUST hold from the first open of a fresh scan, where a calculated total the scan filled in and named
+ * as not printed MUST NOT count as printed, and still after the bill is saved and reopened, where a calculated total the
+ * save stored where the bill printed none MUST NOT count as printed. A GST total the scan read from printed CGST, SGST or
+ * IGST counts as printed. Amounts MUST be compared in whole paise. Each differing line MUST be
  * listed with both amounts. Totals MUST be computed and MUST NOT be verified by a click.
  */
 export function totalsView(state: ReviewState): TotalsView {
