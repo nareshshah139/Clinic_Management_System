@@ -68,11 +68,14 @@ async function verifyRows(page, { wait = 20000 } = {}) {
  * Value cells whose value does not fit the cell: scroll size more than 1px over client size in either direction (a text cell
  * wraps, so a cut-off value shows as extra height). A date keeps its text in the browser's own shadow tree, which scroll sizes
  * do not see, so its text (the date, or the "dd/mm/yyyy" pattern when blank, in the browser's date order) is laid out in a
- * hidden text field of the same size, font and padding, and measured there. Cells in a closed detail are not shown, so they
+ * hidden text field of the same size, font and padding, and measured there with no slack. Chromium pads each of a date's three
+ * parts by 1px on either side, so the copy carries 6px more padding: at 1280 a blank due date of 86.3px of text in an 89px
+ * field showed "dd/mm/yyy", while an invoice date of 82.4px showed whole. Cells in a closed detail are not shown, so they
  * are not counted.
  */
 const cutOffCells = (page) => page.evaluate(() => {
   const pattern = { day: "dd", month: "mm", year: "yyyy" };
+  const DATE_PART_PADDING = 6;
   const dateText = (value) => {
     const date = value ? new Date(`${value}T00:00:00Z`) : new Date(Date.UTC(2026, 11, 28));
     return new Intl.DateTimeFormat(undefined, { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }).formatToParts(date)
@@ -84,7 +87,7 @@ const cutOffCells = (page) => page.evaluate(() => {
     copy.type = "text";
     copy.className = input.className;
     const box = input.getBoundingClientRect();
-    copy.style.cssText = `position:absolute;visibility:hidden;left:0;top:0;width:${box.width}px;height:${box.height}px`;
+    copy.style.cssText = `position:absolute;visibility:hidden;left:0;top:0;width:${box.width}px;height:${box.height}px;padding-right:${parseFloat(getComputedStyle(input).paddingRight) + DATE_PART_PADDING}px`;
     input.parentElement.append(copy);
     copy.value = dateText(input.value);
     return copy;
@@ -95,15 +98,16 @@ const cutOffCells = (page) => page.evaluate(() => {
       const field = measured(input);
       const size = { shown: field.value, scrollWidth: field.scrollWidth, clientWidth: field.clientWidth, scrollHeight: field.scrollHeight, clientHeight: field.clientHeight };
       if (field !== input) field.remove();
-      const cut = size.shown !== "" && (size.scrollWidth > size.clientWidth + 1 || size.scrollHeight > size.clientHeight + 1);
+      const slack = input.type === "date" ? 0 : 1;
+      const cut = size.shown !== "" && (size.scrollWidth > size.clientWidth + slack || size.scrollHeight > size.clientHeight + 1);
       return cut && { id: input.id, field: input.dataset.reviewCell, value: input.value, ...size };
     })
     .filter(Boolean);
 });
 
 /**
- * Visible text in the table that an ellipsis or a line clamp may cut, or that runs past an edge that hides it. In the bar,
- * whose guidance line is one truncated line on phones by design (purchase-primary-names-next-step), only text actually cut.
+ * Visible text in the table and the bar that an ellipsis or a line clamp may cut, or that is wider than its own box: its
+ * scroll width over its client width, whether the box hides the overflow or lets it spill onto its neighbours.
  */
 const clippedText = (page) => page.evaluate(() => {
   const table = document.querySelector("#purchase-line-items");
@@ -115,12 +119,76 @@ const clippedText = (page) => page.evaluate(() => {
     const text = (el.innerText || "").trim();
     if (!text) continue;
     const style = getComputedStyle(el);
-    const over = el.scrollWidth > el.clientWidth + 1;
-    const inBar = !!bar?.contains(el);
-    const ellipsis = style.textOverflow === "ellipsis" && (!inBar || over);
-    const clamp = !!style.webkitLineClamp && style.webkitLineClamp !== "none" && (!inBar || el.scrollHeight > el.clientHeight + 1);
-    const hides = ["hidden", "clip"].includes(style.overflowX) && over;
-    if (ellipsis || clamp || hides) out.push({ text: text.slice(0, 60), ellipsis, clamp: !!clamp, hides, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
+    const over = el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1;
+    const ellipsis = style.textOverflow === "ellipsis";
+    const clamp = !!style.webkitLineClamp && style.webkitLineClamp !== "none";
+    if (ellipsis || clamp || over) out.push({ text: text.slice(0, 60), ellipsis, clamp, over, overflow: style.overflowX, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
+  }
+  return out;
+});
+
+/**
+ * Visible text that starts left of, or ends right of, a box that holds it: any element between the text and its row (or the
+ * bar) that is laid out as a box. Scroll widths only see overflow past the right edge, so text pushed out on the left (an
+ * end-aligned flex line wider than its column) is caught only here. Text escaping its box is clipped by it or painted over
+ * by the next cell.
+ */
+const escapedText = (page) => page.evaluate(() => {
+  const roots = [document.querySelector("#purchase-line-items"), document.querySelector('section[aria-label="Invoice actions"]')].filter(Boolean);
+  const out = [];
+  for (const root of roots) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode()) && out.length < 12;) {
+      const parent = node.parentElement;
+      const own = parent.getBoundingClientRect();
+      // A visually hidden label (a 1px box) is for screen readers; it is not laid out as text.
+      if (!node.textContent.trim() || own.width <= 1 || own.height <= 1 || parent.closest("details:not([open]) > :not(summary), .sr-only, textarea, [data-field-mirror], option, select") || getComputedStyle(parent).visibility !== "visible") continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = [...range.getClientRects()].filter((r) => r.width > 0.5);
+      if (!rects.length) continue;
+      const left = Math.min(...rects.map((r) => r.left));
+      const right = Math.max(...rects.map((r) => r.right));
+      const stop = parent.closest("[data-review-row]") ?? root;
+      for (let box = parent; box && stop.contains(box); box = box.parentElement) {
+        const style = getComputedStyle(box);
+        if (style.display === "contents" || style.display.startsWith("inline") && box !== parent) continue;
+        const b = box.getBoundingClientRect();
+        if (b.width <= 0) continue;
+        if (left < b.left - 1 || right > b.right + 1) {
+          out.push({ text: node.textContent.trim().slice(0, 60), side: left < b.left - 1 ? "left" : "right", by: Math.round(left < b.left - 1 ? b.left - left : right - b.right), box: `${box.tagName.toLowerCase()}${box.id ? `#${box.id}` : ""}${box.dataset.reviewCellBox !== undefined ? "[cell]" : ""}`, row: parent.closest("[data-review-row]")?.dataset.reviewRow ?? "bar" });
+          break;
+        }
+        if (box === stop) break;
+      }
+    }
+  }
+  return out;
+});
+
+/**
+ * Machine keys a person can see or hear on the review screen: snake_case ("missing_taxableAmount") or camelCase
+ * ("netPayable") words in visible text, titles and accessible names. Field values are left out, since a batch or an invoice
+ * number may be written that way on the bill.
+ */
+const rawKeys = (page) => page.evaluate(() => {
+  const root = document.querySelector("main") ?? document.body;
+  const KEY = /\b(?:[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+|[a-z]+(?:[A-Z][a-z0-9]+)+)\b/g;
+  const out = [];
+  const seen = new Set();
+  const note = (text, where) => {
+    for (const [word] of String(text).matchAll(KEY)) if (!seen.has(word) && out.length < 12) { seen.add(word); out.push({ word, where, text: String(text).trim().slice(0, 80) }); }
+  };
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walker.nextNode());) {
+    const parent = node.parentElement;
+    if (!node.textContent.trim() || parent.closest("textarea, [data-field-mirror], script, style, option, details:not([open]) > :not(summary)") || !parent.getClientRects().length || getComputedStyle(parent).visibility !== "visible") continue;
+    note(node.textContent, "text");
+  }
+  for (const el of root.querySelectorAll("[title], [aria-label]")) {
+    if (!el.getClientRects().length || el.closest("details:not([open]) > :not(summary)")) continue;
+    if (el.title) note(el.title, "title");
+    if (el.getAttribute("aria-label")) note(el.getAttribute("aria-label"), "name");
   }
   return out;
 });
@@ -245,4 +313,4 @@ async function storedValue(cell) {
   return cell.inputValue();
 }
 
-module.exports = { TABLE, FINAL, AMOUNT_FIELDS, amount, amountOf, storedValue, bill, header, totals, line, cell, mainButton, bar, openDetail, rows, barState, verifyRows, cutOffCells, clippedText, narrowMessages, brokenWords, rawAmounts, underBar, tableWidth };
+module.exports = { TABLE, FINAL, AMOUNT_FIELDS, amount, amountOf, storedValue, bill, header, totals, line, cell, mainButton, bar, openDetail, rows, barState, verifyRows, cutOffCells, clippedText, escapedText, rawKeys, narrowMessages, brokenWords, rawAmounts, underBar, tableWidth };

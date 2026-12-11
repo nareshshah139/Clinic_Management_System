@@ -83,7 +83,8 @@ export const whyId = (cellId: string) => `${cellId}-why`;
 /**
  * @cc [owner:nareshshah139,label:accessibility] review-cell-whole-value
  * A cell MUST show its whole value at every width and text size: a text value longer than its cell wraps onto more lines
- * and MUST NOT be cut off, ended with an ellipsis or scrolled out of view, and a date MUST show its whole date. A caption,
+ * and MUST NOT be cut off, ended with an ellipsis or scrolled out of view, and a date MUST show its whole date or its
+ * whole blank "dd/mm/yyyy" pattern. A caption,
  * note or check message MUST wrap rather than end with an ellipsis. On phones a cell MUST NOT be wider than its row, and an
  * inline fix's label MUST wrap inside the table.
  */

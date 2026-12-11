@@ -3086,8 +3086,9 @@ function PurchaseInvoiceEditor({
    * reads "Next to verify · N left" while any row needs verification, and jumps to the next red row and focuses its first
    * red cell. It reads "Check totals" while totals disagree. Then it shows the existing final action. Only the final
    * action may save for review or post. One activation MUST NOT run two steps, and a press on the bar straight after a
-   * step changes MUST NOT take focus from where that step put it. Under 640 px wide the bar MUST stay near 120 px tall,
-   * with guidance on one truncated line and a full-width main button, and the last row MUST still scroll clear of it.
+   * step changes MUST NOT take focus from where that step put it. Its guidance MUST show whole at every width and text size,
+   * wrapping rather than ending in an ellipsis. Under 640 px wide the bar MUST stay near 120 px tall, with the guidance on
+   * its own lines and a full-width main button, and the last row MUST still scroll clear of it.
    * While pinned, the bar MUST sit flush with the bottom of the window: the page's scroll padding MUST NOT leave a band
    * below it where page content shows.
    */
@@ -3111,7 +3112,7 @@ function PurchaseInvoiceEditor({
         <span className="text-sm">{duplicateRefusal.existingInvoice ? `Already on ${duplicateRefusal.existingInvoice.invoiceNumber} · ${purchaseInvoiceStatusLabel(duplicateRefusal.existingInvoice)}` : 'Already on a saved invoice'}</span>
       </div>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <p id="purchase-posting-guidance" role="status" className="min-w-0 flex-1 truncate text-sm empty:hidden max-sm:order-2 max-sm:basis-full max-sm:text-xs max-sm:leading-tight" title={guidance || undefined}>{guidance}</p>
+        <p id="purchase-posting-guidance" role="status" className="min-w-0 flex-1 text-sm text-pretty empty:hidden max-sm:order-2 max-sm:basis-full max-sm:text-xs max-sm:leading-tight">{guidance}</p>
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 empty:hidden max-sm:order-1 max-sm:flex-1 max-sm:flex-nowrap">
           {stockStatusUnknown ? (
             <Button variant="outline" onClick={() => unknownStockInvoiceId && refreshStockStatus(unknownStockInvoiceId)} disabled={busy}>Refresh stock status</Button>
@@ -3792,7 +3793,7 @@ function PurchaseInvoiceEditor({
                       <div className="mt-2 flex flex-wrap gap-2">
                         {pending.header.map((flag) => (
                           <Badge key={flag} variant="destructive">
-                            {flag.replaceAll("_", " ")}
+                            {purchaseReviewIssue(flag).message}
                           </Badge>
                         ))}
                       </div>

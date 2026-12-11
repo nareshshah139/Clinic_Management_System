@@ -52,7 +52,8 @@ export type RowUi = {
   cropPanel: (row: string) => ReactNode;
   detailOpen: (row: string) => boolean;
   setDetail: (row: string, open: boolean) => void;
-  verify: (row: RowId) => void;
+  /** Verifies a row; `fromKeys` is a press of a focused Verify by Enter or Space. */
+  verify: (row: RowId, fromKeys?: boolean) => void;
   /** Whether a product check is running, so an unchecked product reads as checking rather than not checked. */
   productChecking: boolean;
   /** The signed-in user, so a row they verified reads "by you" and anyone else's reads with that person's name. */
@@ -65,9 +66,13 @@ export type RowUi = {
  * on one line: a 12-character batch and its 13-character fix, a 5-digit quantity, a rate of "12,345.50", a line total of
  * "17,48,12,280.00". The line status fits Crop beside Verify with the status above them. Each grid's minimum fits the
  * 64em at which the table switches to the phone layout; the product (and the header's flexible cells) take the rest.
+ * A header date fits a blank "dd/mm/yyyy" in the red cell's heavier text (7em), Bill Type fits "Credit" and each word of
+ * its fixes, and the supplier leaves its check message 8em. Below 70em the header's status and buttons move under its
+ * cells, across the row, so the cells keep that room at a laptop's 1280px. On a phone narrower than 30em three cells
+ * cannot each hold a blank date, so the header pairs its dates and Bill Type two to a line.
  */
 export const LINE_GRID = "grid-cols-[1.6em_1.8em_minmax(11em,1fr)_10em_4.8em_3.9em_3.3em_5.7em_4.5em_9em_8.2em]";
-const HEADER_GRID = "grid-cols-[1.6em_1.8em_minmax(6.6em,1.2fr)_minmax(10.6em,1fr)_minmax(9.4em,1.2fr)_minmax(6.6em,.75fr)_minmax(6.6em,.75fr)_5em_minmax(6.6em,.75fr)_minmax(9.2em,1.4fr)]";
+const HEADER_GRID = "grid-cols-[1.6em_1.8em_minmax(8em,1.2fr)_minmax(10.6em,1fr)_minmax(8em,1.2fr)_minmax(7em,.75fr)_minmax(7em,.75fr)_minmax(6.6em,.75fr)_minmax(7em,.75fr)] @min-[70em]:grid-cols-[1.6em_1.8em_minmax(8em,1.2fr)_minmax(10.6em,1fr)_minmax(8em,1.2fr)_minmax(7em,.75fr)_minmax(7em,.75fr)_minmax(6.6em,.75fr)_minmax(7em,.75fr)_minmax(9.2em,1.4fr)]";
 const TOTALS_GRID = "grid-cols-[1.6em_1.8em_minmax(5.5em,.6fr)_repeat(5,minmax(7.5em,1fr))_minmax(9em,1.6fr)]";
 
 const ROW_BUTTON = "inline-flex min-h-[1.75em] h-auto py-px items-center whitespace-nowrap rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] @max-[64em]:min-h-10 @max-[64em]:w-10 @max-[64em]:justify-center @max-[64em]:rounded-lg @max-[64em]:px-0 @max-[64em]:font-semibold";
@@ -122,6 +127,17 @@ export function verifierName(by: { id: string; name?: string } | undefined, user
  * its words, and a verified row MUST name its verifier ("by you" or "by" and a name) and say when it was verified with
  * its crop. Checks that belong to no cell MUST show under the row's cells, not in the status column.
  */
+/**
+ * @cc [owner:nareshshah139,label:accessibility] review-verify-keyboard
+ * A row's Verify MUST be in the Tab order while the row can be verified, after its cells, named "Verify header" or
+ * "Verify line N"; a Verify that cannot be pressed MUST be disabled and so skipped by Tab. Verifying from the keyboard
+ * MUST leave focus on the verified row, so Tab goes on into it and J walks on to the next row that needs verification.
+ */
+/**
+ * @cc [owner:nareshshah139,label:accessibility] review-status-whole
+ * A row's status, its verifier's name and its checks MUST wrap inside their column or strip at every width and text
+ * size, never pushed past either edge of it. Below 70em the header's status and buttons MUST sit under its cells.
+ */
 function RowActions({ ui, row, name, checks, layout }: ActionsProps) {
   const status = ui.status[row];
   const verified = status === "verified";
@@ -137,7 +153,7 @@ function RowActions({ ui, row, name, checks, layout }: ActionsProps) {
     </button>
   );
   const verifyButton = ui.access.verify && !verified && (
-    <button type="button" tabIndex={-1} aria-label={`Verify ${name}`} disabled={!!checks.length} title={blockers.length ? `Resolve first: ${blockers.join(", ")}` : undefined} onClick={() => ui.verify(row)}
+    <button type="button" aria-label={`Verify ${name}`} disabled={!!checks.length} title={blockers.length ? `Resolve first: ${blockers.join(", ")}` : undefined} onClick={event => ui.verify(row, event.detail === 0)}
       className={cn(ROW_BUTTON, "font-semibold hover:border-success-border hover:bg-success-soft disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-background", layout === "line" && "@max-[64em]:order-[18]")}>
       <span className="@max-[64em]:hidden">Verify</span><Check aria-hidden="true" className="size-4 @min-[64em]:hidden" />
     </button>
@@ -147,9 +163,9 @@ function RowActions({ ui, row, name, checks, layout }: ActionsProps) {
   );
   const statusText = (
     <span className={cn(
-      "mr-auto whitespace-nowrap pt-0.5 text-[calc(0.71875rem+var(--app-text-increase))] font-semibold leading-tight @max-[64em]:mr-0 @max-[64em]:pt-0 @max-[64em]:pl-6 @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))]",
+      "mr-auto min-w-0 pt-0.5 text-[calc(0.71875rem+var(--app-text-increase))] font-semibold leading-tight @max-[64em]:mr-0 @max-[64em]:pt-0 @max-[64em]:pl-6 @max-[64em]:text-[calc(0.6875rem+var(--app-text-increase))]",
       status === "cancelled" ? "text-muted-foreground" : green ? "text-success-text" : "text-destructive",
-      line ? "@min-[64em]:basis-full @min-[64em]:whitespace-normal @max-[64em]:order-[20] @max-[64em]:basis-full" : "@max-[64em]:order-2 @max-[64em]:col-span-full",
+      line ? "@min-[64em]:basis-full @max-[64em]:order-[20] @max-[64em]:basis-full" : "@max-[64em]:order-2 @max-[64em]:col-span-full",
     )}>
       <i aria-hidden="true" className={cn("mr-1 inline-block size-2.5 rounded-[2px] align-[-1px]", status === "cancelled" ? "bg-muted-foreground/40" : green ? "bg-success" : "bg-destructive")} />
       <span className={cn(line && counted && "@min-[64em]:sr-only")}>{isSettled(status) ? SETTLED_WORDS[status] : verified ? "Verified" : status === "entered" ? "Entered" : "Needs verification"}</span>
@@ -171,14 +187,14 @@ function RowActions({ ui, row, name, checks, layout }: ActionsProps) {
   );
   if (!line) {
     return (
-      <div className="flex flex-wrap items-start justify-end gap-1.5 pt-1 pr-2 @max-[64em]:contents">
+      <div className="flex min-w-0 flex-wrap items-start justify-end-safe gap-1.5 pt-1 pr-2 @max-[70em]:col-[3/-1] @max-[70em]:pb-1 @max-[70em]:pl-[5px] @max-[64em]:contents">
         {statusText}
         <div className="flex items-start gap-1.5 @max-[64em]:order-1 @max-[64em]:col-start-[-2] @max-[64em]:justify-end">{cropButton}{verifyButton}{undo}</div>
       </div>
     );
   }
   return (
-    <div className="flex flex-wrap content-start items-start justify-end gap-x-1 gap-y-0.5 pt-0.5 pr-1.5 @max-[64em]:contents">
+    <div className="flex min-w-0 flex-wrap content-start items-start justify-end-safe gap-x-1 gap-y-0.5 pt-0.5 pr-1.5 @max-[64em]:contents">
       {statusText}{cropButton}{verifyButton}{undo}
     </div>
   );
@@ -216,7 +232,8 @@ export function HeaderRow({ ui, detail, onSaveSupplier }: { ui: RowUi; detail?: 
       caption: spec.label,
       kind: DATES.has(spec.field) ? "date" : spec.field === "billType" ? "select" : "text",
       options: spec.field === "billType" ? BILL_TYPES : undefined,
-      className: cn("@min-[64em]:my-0.5", spec.field === "distributorName" && "@max-[64em]:col-span-full", spec.field === "distributorGstin" && "@max-[64em]:col-span-2", "@max-[64em]:order-3"),
+      className: cn("@min-[64em]:my-0.5", spec.field === "distributorName" && "@max-[64em]:col-span-full", spec.field === "distributorGstin" && "@max-[64em]:col-span-2 @max-[30em]:col-span-4",
+        spec.field === "invoiceNumber" && "@max-[30em]:col-span-2", (DATES.has(spec.field) || spec.field === "billType") && "@max-[30em]:col-span-3", "@max-[64em]:order-3"),
     });
     if (spec.field === "distributorName") {
       base.choices = base.choices?.filter(choice => choice.fix !== newSupplier);
@@ -234,7 +251,7 @@ export function HeaderRow({ ui, detail, onSaveSupplier }: { ui: RowUi; detail?: 
 
   return (
     <div role="group" aria-label="Bill header" id="review-row-header" data-review-row="header" data-status={ui.status.header} tabIndex={-1} className={rowShell(ui.status.header)}>
-      <div className={cn(HEADER_GRID, "items-stretch @min-[64em]:grid @max-[64em]:grid @max-[64em]:grid-cols-[repeat(auto-fill,minmax(6.8rem,1fr))] @max-[64em]:gap-x-1 @max-[64em]:gap-y-0.5 @max-[64em]:py-1 @max-[64em]:pr-1 @max-[64em]:pl-2")}>
+      <div className={cn(HEADER_GRID, "items-stretch @min-[64em]:grid @max-[64em]:grid @max-[64em]:grid-cols-[repeat(auto-fill,minmax(6.8rem,1fr))] @max-[30em]:grid-cols-6 @max-[64em]:gap-x-1 @max-[64em]:gap-y-0.5 @max-[64em]:py-1 @max-[64em]:pr-1 @max-[64em]:pl-2")}>
         <button type="button" tabIndex={-1} aria-label="Bill header details" aria-expanded={open} onClick={() => ui.setDetail("header", !open)}
           className="mt-0.5 ml-0.5 h-[1.7em] w-[1.55em] rounded border-0 bg-transparent text-muted-foreground hover:bg-accent @max-[64em]:hidden">
           {open ? <ChevronDown aria-hidden="true" className="size-3" /> : <ChevronRight aria-hidden="true" className="size-3" />}
@@ -437,7 +454,7 @@ export function TotalsRows({ ui, detail }: { ui: RowUi; detail?: ReactNode }) {
           <span className="block text-muted-foreground @max-[64em]:hidden">computed, no click</span>
         </div>
         {TOTALS_ROW.map(field => <div key={field} className="@max-[64em]:order-3">{cell(field)}</div>)}
-        <div className="flex flex-wrap items-start justify-end gap-1.5 pt-1 pr-2 @max-[64em]:contents">
+        <div className="flex min-w-0 flex-wrap items-start justify-end-safe gap-1.5 pt-1 pr-2 @max-[64em]:contents">
           <div role="status" className={cn("mr-auto py-0.5 pr-2 pl-1 text-[calc(0.71875rem+var(--app-text-increase))] leading-tight @max-[64em]:order-2 @max-[64em]:col-span-2 @max-[64em]:pl-6", agree ? "text-success-text" : "text-destructive-text")}>
             <b className={cn("block font-semibold", agree ? "text-success-text" : "text-destructive")}>{agree ? "Totals agree with the bill" : unprinted ? "No printed totals to compare" : "Totals differ"}</b>
             {agree ? <span className="block text-foreground">{agreeing}</span> : unprinted ? <span className="block">enter the net payable from the bill</span> : <>

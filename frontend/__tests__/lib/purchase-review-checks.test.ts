@@ -1,7 +1,7 @@
 import {
   NO_PRINTED_TOTALS, REVIEW_POLICY, canVerify, cellView, isBillWide, nextStep, offeredChoices, openChecks, pendingFlags, rowStatus, submission, totalsView, type ReviewContext,
 } from '@/lib/purchase-review/checks';
-import { buildDraftPayload, lineAmountDiffs, validateDraft } from '@/lib/purchase-review/calc';
+import { buildDraftPayload, lineAmountDiffs, missingStockFields, validateDraft } from '@/lib/purchase-review/calc';
 import type { ReviewState } from '@/lib/purchase-review/model';
 import type { SuggestedFix } from '@/lib/purchase-suggested-fixes';
 import { FAILS_CHECK, GSTIN, act, header, line, loaded, verify } from './purchase-review.fixture';
@@ -10,6 +10,19 @@ const allVerified = (state: ReviewState) => act(state, verify('header'), ...stat
 const kinds = (state: ReviewState, row: string, ctx?: ReviewContext) => openChecks(state, row, ctx).map(check => [check.kind, check.cell && `${check.cell.row}.${check.cell.field}`]);
 const typed = { verifyTypedRows: false };
 const asTyped = (state: ReviewState) => ({ ...state, header: { ...state.header, source: 'MANUAL' as const } });
+
+describe('review checks: messages in words', () => {
+  it('names a field the server requires in words, never by its key', () => {
+    const state = loaded();
+    const issues = missingStockFields({ ...state.header, billType: 'CREDIT', dueDate: '', distributorDlNo: '' }, [{ ...state.lines[0], batchNumber: '', packSize: '' }]);
+    expect(issues.map(issue => issue.message)).toEqual(['Supplier drug license is missing.', 'Due date is missing.', 'Line 1: Pack size is missing.', 'Line 1: Batch is missing.']);
+  });
+
+  it('names a typed amount that is not a number in words', () => {
+    const state = loaded();
+    expect(validateDraft(state.header, [{ ...state.lines[0], schemeAmount: 'x' }])).toContain('Line 1: scheme amount must be a finite number');
+  });
+});
 
 describe('review checks: what blocks Verify', () => {
   it('blocks nothing on a clean bill, so every row can be verified', () => {

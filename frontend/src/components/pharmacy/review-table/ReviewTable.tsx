@@ -84,8 +84,9 @@ const detailKey = (ref: CellRef) => ref.row;
  * @cc [owner:nareshshah139,label:accessibility] purchase-check-keys-never-type
  * J and K MUST walk rows only while the caret is not in a cell, a modifier is not held, and no dialog is open. They MUST
  * focus the row, not a cell, so a repeated J or K never types. Enter on a focused row MUST put the caret in its first red
- * cell. In a cell, Tab and Shift+Tab MUST move across cells and on to the next or previous row. Enter MUST commit and
- * move down the column. Esc MUST restore the value the cell had when it was focused.
+ * cell. In a cell, Tab and Shift+Tab MUST move across cells, through the row's Verify while it can be pressed, and on to
+ * the next or previous row. Enter MUST commit and move down the column. Esc MUST restore the value the cell had when it
+ * was focused.
  */
 /**
  * @cc [owner:nareshshah139,label:product] review-table-settled-view
@@ -198,11 +199,12 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
     return row === "header" ? { row, field: HEADER_CELLS[0].field } : { row, field: LINE_CELLS[0].field };
   };
 
-  const verify = (row: RowId, viaCrop = false) => {
+  const verify = (row: RowId, { viaCrop = false, fromKeys = false } = {}) => {
     if (!access.verify || !canVerify(state, row, ctx)) return;
     dispatch({ type: "verify", row, crop: viaCrop || crop === row || cropSeen.has(row), at: new Date().toISOString() });
     if (!viaCrop) {
       if (crop === row) setCrop(null);
+      if (fromKeys) setFocus({ id: `review-row-${row}`, select: false });
       return;
     }
     const next = nextOpen(row, 1, row);
@@ -294,7 +296,7 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
           blockers={row === "totals" ? [] : openChecks(state, row, ctx).map(check => check.message)}
           verified={row !== "totals" && status[row] === "verified"}
           next={row !== "totals" && !!nextOpen(row, 1, row)}
-          onVerify={row === "totals" || !access.verify ? undefined : () => verify(row, true)}
+          onVerify={row === "totals" || !access.verify ? undefined : () => verify(row, { viaCrop: true })}
           onClose={() => setCrop(null)}
           onShowWhole={props.onWholeBill && (() => props.onWholeBill?.(row === "header" ? "invoice-number" : row === "totals" ? "invoice-reported-netPayable" : `${row}-product`))}
         />
@@ -302,7 +304,7 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
     },
     detailOpen: row => details.has(row),
     setDetail,
-    verify: row => verify(row),
+    verify: (row, fromKeys) => verify(row, { fromKeys }),
     unverify: row => dispatch({ type: "unverify", row }),
   };
 
@@ -354,7 +356,7 @@ export const ReviewTable = forwardRef<ReviewTableHandle, ReviewTableProps>(funct
           {access.edit && (
             <button type="button" className="inline-flex min-h-[1.7em] h-auto items-center rounded-md border bg-background px-2 text-[calc(0.75rem+var(--app-text-increase))] font-medium hover:bg-accent @max-[64em]:min-h-10 @max-[64em]:px-3 @max-[64em]:text-[calc(0.78125rem+var(--app-text-increase))]" onClick={addLine}>+ Add line</button>
           )}
-          {!locked && <span className={cn("text-[calc(0.71875rem+var(--app-text-increase))] text-muted-foreground @max-[64em]:hidden")}>Tab moves across a row and on to the next row. Enter goes down. Esc undoes the cell. J and K walk the rows that need verification.</span>}
+          {!locked && <span className={cn("text-[calc(0.71875rem+var(--app-text-increase))] text-muted-foreground @max-[64em]:hidden")}>Tab moves across a row, to its Verify when the row is ready, and on to the next row. Enter goes down. Esc undoes the cell. J and K walk the rows that need verification.</span>}
         </div>
         <TotalsRows ui={ui} detail={props.totalsDetail} />
       </div>

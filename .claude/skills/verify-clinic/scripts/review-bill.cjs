@@ -119,15 +119,30 @@ function fitBillOf(tag) {
   };
 }
 
-async function seedBill(page, state, tag, { newSupplier = false, combinedGst = false, fit = false } = {}) {
+// A scan as the stand-in scanner reads a bill that prints no totals: an unsaved supplier whose GSTIN fails its check digit,
+// a credit bill with no due date (so Bill Type and Due Date both offer "Due <date>" and "No due date"), two products not in
+// inventory, and the header flags such a scan raises, which the review must name in plain words.
+function scanBillOf(tag) {
+  const { header, lines } = billOf(tag);
+  const names = ["Synthocet 10 Tablet", "Placebrin 5 Capsule"];
+  const rows = [[10, "120"], [5, "80"]].map(([qty, rate], i) => ({ ...lines[i], localId: `scan-${tag}-${i + 1}`, productName: names[i], manufacturer: "Synthetic Labs", packSize: "10", ocrFlags: "",
+    learnedCorrections: undefined, quantityPurchased: String(qty), purchaseRate: rate, mrp: String(Number(rate) * 1.5), batchNumber: `SYN-${"AB"[i]}${tag.slice(-5)}`.toUpperCase() }));
+  return {
+    header: { ...header, distributorName: "Synthetic Wellness Distributors", distributorGstin: "36ABCDE1234F1Z5", invoiceNumber: `SYN-NOTOT-${tag}`, invoiceDate: day(-3), goodsReceivedDate: day(0), billType: "CREDIT", dueDate: "" },
+    lines: rows, invoiceNumber: `SYN-NOTOT-${tag}`, originalAmounts: {},
+    headerFlags: "missing_netPayable, missing_taxableAmount, independent_read_disagrees_netPayable=1792",
+  };
+}
+
+async function seedBill(page, state, tag, { newSupplier = false, combinedGst = false, fit = false, scan = false } = {}) {
   if (!newSupplier) {
     const supplier = await api(page, "POST", "/pharmacy/purchase-invoices/suppliers", { ...SUPPLIER, verified: true });
     if (supplier.status >= 400 && supplier.status !== 409) throw Error(`saving the supplier returned ${supplier.status}: ${JSON.stringify(supplier.body)}`);
   }
-  const bill = newSupplier ? newSupplierBillOf(tag) : combinedGst ? combinedGstBillOf(tag) : fit ? fitBillOf(tag) : billOf(tag);
+  const bill = newSupplier ? newSupplierBillOf(tag) : combinedGst ? combinedGstBillOf(tag) : fit ? fitBillOf(tag) : scan ? scanBillOf(tag) : billOf(tag);
   const saved = await api(page, "POST", "/inventory/workspace/intake", {
-    requestKey: `seed-${newSupplier ? "new-" : combinedGst ? "gst-" : fit ? "fit-" : ""}${tag}`, channel: "MANUAL", documentIds: [],
-    payload: { header: bill.header, lines: bill.lines, editingId: null, headerFlags: "", ocrSummary: null, originalAmounts: bill.originalAmounts, sourceDocument: null, additionalSourceIds: [], workflowReceiptId: "" },
+    requestKey: `seed-${newSupplier ? "new-" : combinedGst ? "gst-" : fit ? "fit-" : scan ? "scan-" : ""}${tag}`, channel: "MANUAL", documentIds: [],
+    payload: { header: bill.header, lines: bill.lines, editingId: null, headerFlags: bill.headerFlags ?? "", ocrSummary: null, originalAmounts: bill.originalAmounts, sourceDocument: null, additionalSourceIds: [], workflowReceiptId: "" },
   });
   if (saved.status >= 400 || !saved.body?.id) throw Error(`saving the intake draft returned ${saved.status}: ${JSON.stringify(saved.body)}`);
   return { ...bill, intakeId: saved.body.id, url: `${state.base}/dashboard/inventory?area=purchases&view=intake&intake=${saved.body.id}` };
