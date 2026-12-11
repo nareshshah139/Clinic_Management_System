@@ -39,3 +39,29 @@ it('rejects all invalid resulting percentages and mixed GST, while a GST replace
   const repair = previewPurchaseTerms(mixed, ['a'], { kind: 'gst', mode: 'integrated', rate: '18' }, 'draft');
   expect(applyPurchaseTerms(mixed, repair, 'draft')).toEqual([{ ...rows[0], cgstPercent: '0', sgstPercent: '0', igstPercent: '18' }]);
 });
+
+describe('an explicit 0% GST confirmation on a row', () => {
+  const row = (extra = {}) => ({ localId: 'a', productName: 'Free pack', discountPercent: '0', specialDiscountPercent: '0', cgstPercent: '0', sgstPercent: '0', igstPercent: '0', gstZeroConfirmed: 'yes', ...extra });
+
+  it('is cleared when shared GST terms change the row, and again on undo', () => {
+    const preview = previewPurchaseTerms([row()], ['a'], { kind: 'gst', mode: 'split', rate: '18' }, 'b');
+    const applied = applyPurchaseTerms([row()], preview, 'b');
+    expect(applied[0]).toMatchObject({ cgstPercent: '9', sgstPercent: '9', gstZeroConfirmed: '' });
+    const undone = undoPurchaseTerms([{ ...applied[0], gstZeroConfirmed: 'yes' }], preview).rows;
+    expect(undone[0]).toMatchObject({ cgstPercent: '0', sgstPercent: '0', gstZeroConfirmed: '' });
+  });
+
+  it('is kept when shared terms change only the discount', () => {
+    const preview = previewPurchaseTerms([row()], ['a'], { kind: 'discount', rate: '10' }, 'b');
+    const applied = applyPurchaseTerms([row()], preview, 'b');
+    expect(applied[0]).toMatchObject({ discountPercent: '10', gstZeroConfirmed: 'yes' });
+    expect(undoPurchaseTerms(applied, preview).rows[0]).toMatchObject({ discountPercent: '0', gstZeroConfirmed: 'yes' });
+  });
+
+  it('adds nothing to a row that has no confirmation', () => {
+    const { gstZeroConfirmed, ...plain } = row();
+    const preview = previewPurchaseTerms([plain], ['a'], { kind: 'gst', mode: 'split', rate: '18' }, 'b');
+    expect(applyPurchaseTerms([plain], preview, 'b')[0]).not.toHaveProperty('gstZeroConfirmed');
+  });
+});
+

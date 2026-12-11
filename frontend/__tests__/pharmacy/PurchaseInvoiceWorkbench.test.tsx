@@ -1009,6 +1009,27 @@ describe('PurchaseInvoiceWorkbench', () => {
         expect(submitted().items[1].ocrFlags).not.toContain(flag);
       });
 
+      it('clears the 0% tick when shared GST terms change the row, including on undo', async () => {
+        renderSavedInvoice(withFreeRow('gst_rate_not_standard_slab'));
+        await editSelectedInvoice();
+        const zero = screen.getByRole('checkbox', { name: 'Line 2: this product is 0% GST' });
+        fireEvent.click(zero);
+        fireEvent.click(screen.getByText('Apply GST or discount to selected rows'));
+        fireEvent.click(await screen.findByLabelText('Select line 2 for shared terms'));
+        fireEvent.change(screen.getByLabelText('GST mode'), { target: { value: 'split' } });
+        fireEvent.change(screen.getByLabelText('Total GST %'), { target: { value: '18' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Preview 1 selected rows' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Apply to 1 selected rows' }));
+        expect(screen.getAllByLabelText('CGST %')[1]).toHaveValue(9);
+        expect(zero).not.toBeChecked();
+        fireEvent.click(zero);
+        fireEvent.click(screen.getByRole('button', { name: 'Undo shared terms' }));
+        expect(screen.getAllByLabelText('CGST %')[1]).toHaveValue(0);
+        expect(zero).not.toBeChecked();
+        expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+        expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+      });
+
       it('clears it at 0% only after staff tick that the product is 0% GST, and a rate edit undoes the tick', async () => {
         renderSavedInvoice(withFreeRow('gst_rate_not_standard_slab'));
         await editSelectedInvoice();

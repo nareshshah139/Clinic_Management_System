@@ -1,7 +1,13 @@
 export type SharedTermRow = {
   localId: string; productName: string; discountPercent: string; specialDiscountPercent: string;
-  cgstPercent: string; sgstPercent: string; igstPercent: string;
+  cgstPercent: string; sgstPercent: string; igstPercent: string; gstZeroConfirmed?: string;
 };
+
+// An explicit 0% GST confirmation is for the rates it was given with, as in the line editor.
+function withCell<T extends SharedTermRow>(row: T, field: SharedTermField, value: string): T {
+  const next = { ...row, [field]: value };
+  return field !== 'discountPercent' && row.gstZeroConfirmed ? { ...next, gstZeroConfirmed: '' } : next;
+}
 export type SharedTerms = { kind: 'discount'; rate: string } | { kind: 'gst'; mode: 'split' | 'integrated'; rate: string };
 export type SharedTermField = 'discountPercent' | 'cgstPercent' | 'sgstPercent' | 'igstPercent';
 export type SharedTermPatch = { localId: string; productName: string; field: SharedTermField; before: string; after: string };
@@ -39,11 +45,12 @@ export function previewPurchaseTerms(rows: readonly SharedTermRow[], selectedIds
 /**
  * @cc [owner:nareshshah139,label:state] shared-preview-current-values
  * Applying a preview MUST reject a different invoice/draft basis or changed/missing target cells.
- * It changes only previewed cells and never performs network writes.
+ * It changes only previewed cells and never performs network writes. Changing a row's CGST, SGST
+ * or IGST, on apply or undo, MUST clear that row's explicit 0% GST confirmation.
  */
 export function applyPurchaseTerms<T extends SharedTermRow>(rows: readonly T[], preview: SharedTermPreview, basis: string): T[] {
   if (preview.basis !== basis || preview.patches.some(patch => rows.find(row => row.localId === patch.localId)?.[patch.field] !== patch.before)) throw new Error('The invoice changed. Preview the selected rows again.');
-  return rows.map(row => preview.patches.filter(patch => patch.localId === row.localId).reduce((next, patch) => ({ ...next, [patch.field]: patch.after }), row));
+  return rows.map(row => preview.patches.filter(patch => patch.localId === row.localId).reduce((next, patch) => withCell(next, patch.field, patch.after), row));
 }
 
 /**
@@ -55,7 +62,7 @@ export function undoPurchaseTerms<T extends SharedTermRow>(rows: readonly T[], p
   let reverted = 0, kept = 0;
   const next = rows.map(row => preview.patches.filter(patch => patch.localId === row.localId).reduce((result, patch) => {
     if (result[patch.field] !== patch.after) { kept++; return result; }
-    reverted++; return { ...result, [patch.field]: patch.before };
+    reverted++; return withCell(result, patch.field, patch.before);
   }, row));
   kept += preview.patches.filter(patch => !rows.some(row => row.localId === patch.localId)).length;
   return { rows: next, reverted, kept };
