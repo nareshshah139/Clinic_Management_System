@@ -3371,7 +3371,7 @@ function PurchaseInvoiceEditor({
     : [];
   // View-only: the saved issues stay as saved; the server re-checks every save.
   const savedTotalsResolved = editingChecks && activeIssues.length > 0
-    ? resolvedServerIssues(activeIssues, preserveInvoiceTotals(buildDraftPayload(header, lines), originalAmounts))
+    ? resolvedServerIssues(activeIssues, preserveInvoiceTotals(buildDraftPayload(header, lines), originalAmounts), { linesMoved: !!originalAmounts?.itemsChanged })
     : new Set<string>();
   const currentIssues = activeIssues.filter(issue => !savedTotalsResolved.has(issue));
   const flaggedFields = new Set([
@@ -3899,7 +3899,8 @@ function PurchaseInvoiceEditor({
    * action. Only the final action may save for review or post. One activation MUST NOT run two steps,
    * and a press on the bar straight after a step changes MUST NOT take focus from where that step put it.
    * J and K MUST only move between checks, and never inside an editable field.
-   * Under 640 px wide it MUST stay near 120 px tall: guidance on one truncated line, the check count and
+   * Under 640 px wide it MUST stay near 120 px tall: guidance on one line whose blocker text may truncate but whose
+   * Review checks link never does, the check count and
    * arrows beside a full-width main button, the last field still scrollable clear of it.
    */
   const invoiceActions = (
@@ -3910,7 +3911,7 @@ function PurchaseInvoiceEditor({
       </div>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 max-sm:gap-x-2 max-sm:gap-y-0.5">
         <div className="min-w-0 flex-1 basis-24 space-y-1 empty:hidden max-sm:contents sm:basis-48">
-          {!duplicateRefusal && !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden max-sm:order-1 max-sm:basis-full max-sm:truncate max-sm:text-xs max-sm:leading-tight">{editingChecks && postingBlocker ? <>{postingBlocker}{!checkStops.length && !shownFixes.length && <> <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusPurchaseField('purchase-review-checklist'); }}>Review checks</a></>}</> : <>{!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : ''}</>}</p>}
+          {!duplicateRefusal && !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden max-sm:order-1 max-sm:flex max-sm:basis-full max-sm:gap-1 max-sm:text-xs max-sm:leading-tight">{editingChecks && postingBlocker ? <><span className="max-sm:min-w-0 max-sm:truncate">{postingBlocker}</span>{!checkStops.length && !shownFixes.length && <> <a className="underline underline-offset-4 max-sm:shrink-0" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusPurchaseField('purchase-review-checklist'); }}>Review checks</a></>}</> : <>{!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : ''}</>}</p>}
           {checkStops.length > 0 && <nav aria-label="Invoice checks" className="flex items-center gap-x-1 max-sm:order-2 sm:flex-wrap sm:gap-x-2 sm:gap-y-1">
             <span className="mr-auto min-w-0 text-sm text-muted-foreground max-sm:sr-only" aria-live="polite">{!activeCheck ? checksLeftLabel(checkStops.length) : `Check ${activeCheckIndex + 1} of ${checkStops.length} · ${activeCheck.lineIndex === undefined ? '' : `Line ${activeCheck.lineIndex + 1} `}${activeCheck.label}`}</span>
             {activeCheck && <span aria-hidden="true" className="text-xs tabular-nums text-muted-foreground sm:hidden">{activeCheckIndex + 1}/{checkStops.length}</span>}

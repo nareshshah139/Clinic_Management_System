@@ -3341,6 +3341,10 @@ describe('PurchaseInvoiceWorkbench', () => {
     render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', ocrFlags } }} />);
     await screen.findByDisplayValue('APX-001');
     await waitFor(() => expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent(/^Resolve the product checks before adding stock\.( Review checks)?$/));
+    const guidance = document.getElementById('purchase-posting-guidance')!;
+    expect(guidance.className).not.toMatch(/truncate/);
+    const link = within(guidance).queryByRole('link', { name: 'Review checks' });
+    if (link) expect(link.closest('[class*="truncate"]')).toBeNull();
     await expectFinalBlocked();
   });
 
