@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NativeSelect } from '@/components/ui/native-select';
+import { gstinFormatOk, gstinValid } from '@/lib/gstin';
 import { supplierGstin as gstin, supplierIdentity as identity, type PurchaseSupplier as Supplier, type PurchaseSupplierDirectory } from './usePurchaseSuppliers';
 
 /**
@@ -22,9 +23,15 @@ import { supplierGstin as gstin, supplierIdentity as identity, type PurchaseSupp
 /**
  * @cc [owner:nareshshah139,label:product] supplier-gstin-verified-correction
  * Correcting a saved GSTIN MUST show the selected supplier's old value and the invoice's proposed
- * value, require a reason and verification, and require supplier-update permission. Changing
+ * value, require a reason and verification, and require supplier-update permission. The proposed
+ * value MUST pass the GSTIN check digit, and the section MUST say so when it fails. Changing
  * invoice identity or reloading suppliers MUST invalidate confirmation; success MUST be verified
  * from the server response without silently changing invoice fields.
+ */
+/**
+ * @cc [owner:nareshshah139,label:product] supplier-save-gstin-check
+ * A supplier MUST NOT be saved from the invoice screen under a GSTIN that fails its check digit, and
+ * the section MUST say the GSTIN fails the check instead of asking for it again.
  */
 export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, canSave, canEdit = false, offered = false, readOnly, disabled, nextAction = 'Save & Process', onChange, onSaved, onBusy, onEdit }: {
   name: string;
@@ -62,7 +69,8 @@ export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, ca
   const related = suppliers.some(supplier => identity(supplier.name) === identity(name) || gstin(gstNumber) && gstin(supplier.gstNumber) === gstin(gstNumber));
   const differentGstins = matches.length ? [] : suppliers.filter(supplier => identity(supplier.name) === identity(name) && gstin(supplier.gstNumber) !== gstin(gstNumber));
   const correcting = differentGstins.find(supplier => supplier.id === correctionId);
-  const valid = name.trim().length >= 2 && !!identity(name) && /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin(gstNumber));
+  const failsCheck = gstinFormatOk(gstin(gstNumber)) && !gstinValid(gstin(gstNumber));
+  const valid = name.trim().length >= 2 && !!identity(name) && gstinValid(gstin(gstNumber));
   const locked = readOnly || disabled || saving;
   const correctGstin = async () => {
     if (saveLock.current || locked || !canEdit || !valid || !correcting?.updatedAt || !correctionVerified || correctionReason.trim().length < 3 || loading || loadError) return;
@@ -142,6 +150,7 @@ export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, ca
     {canLoad && !loading && !loadError && differentGstins.length > 0 && <div className={`space-y-3 rounded-md border p-3 text-sm ${reviewColors.error}`}>
       <h6 className="font-semibold"><ReviewStatus tone="error">Supplier GSTIN differs</ReviewStatus></h6>
       <p>On this invoice: <strong className="break-all">{gstNumber || 'Not entered'}</strong></p>
+      {failsCheck && <p>This GSTIN fails its check digit, so it cannot replace the saved one. Compare it with the original invoice and correct the invoice field.</p>}
       {differentGstins.map(supplier => <div key={supplier.id} className="space-y-2">
         <p>Saved supplier: <strong className="break-all">{supplier.gstNumber || 'Not entered'}</strong></p>
         {canEdit && !readOnly && correctionId !== supplier.id && <Button type="button" variant="outline" disabled={locked || !valid || !supplier.updatedAt}
@@ -161,7 +170,7 @@ export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, ca
       {canEdit && <Button type="button" variant="outline" size="sm" disabled={locked || loading} onClick={() => { setCorrectionId(null); setCorrectionVerified(false); setError(''); void load(); }}>Reload saved suppliers</Button>}
     </div>}
     {!readOnly && matches.length === 0 && !related && canSave && <div className="space-y-3">
-      {!valid && <p className="text-sm text-muted-foreground">Enter the supplier name and its 15-character GSTIN before saving a supplier.</p>}
+      {!valid && <p className="text-sm text-muted-foreground">{failsCheck ? 'This GSTIN fails its check digit. Compare it with the original invoice and correct it before saving a supplier.' : 'Enter the supplier name and its 15-character GSTIN before saving a supplier.'}</p>}
       <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 shrink-0" checked={verified} disabled={locked || !valid || loading || loadError} onChange={event => setVerified(event.target.checked)} /><span>I checked the supplier name and GSTIN against the original invoice.</span></label>
       <Button type="button" variant="outline" disabled={locked || !valid || !verified || loading || loadError} onClick={save}>{saving ? 'Saving supplier…' : 'Save verified supplier'}</Button>
     </div>}

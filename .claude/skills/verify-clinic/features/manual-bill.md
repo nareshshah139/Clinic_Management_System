@@ -25,7 +25,7 @@ A pharmacist types a distributor's bill: supplier, bill number and one or more p
 Preconditions:
 
 - `doctor.cjs` reports `DOCTOR OK`; logged in as `pharmacist`.
-- The bill number is unused for GSTIN `27AABCS1234F1Z5` in this schema (the driver tags it per run).
+- The bill number is unused for GSTIN `27AABCS1234F1ZR` in this schema (the driver tags it per run).
 
 - **Run the whole proof.** Run `node .claude/skills/verify-clinic/scripts/drive-manual-bill.cjs`. It prints a PASS or FAIL line per check, then `PASS n/n checks · evidence <dir>`, and exits 0 only if all checks pass. Use `--only new,duplicate` to rerun a subset; `duplicate` needs `new` in the same run.
 - **Open the form.** Go to the intake route and click `getByRole('link', { name: 'Type instead' })`. `#distributor-name` takes focus, and the badge under "Check before adding stock" counts the open checks.
