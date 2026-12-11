@@ -473,7 +473,8 @@ export function PurchaseInvoiceWorkbench({
 /**
  * @cc [owner:nareshshah139,label:product] invoice-verification-summary
  * Only a server-confirmed stock commit may show the final step as complete. Zero OCR flags MUST NOT imply human
- * verification. A missing printed total MUST stay unknown. A difference above one paise MUST be shown with its amount.
+ * verification. A missing printed total MUST stay unknown, also after Save draft and reopen by any user or from an
+ * ordinary saved draft, until the reviewer enters it. A difference above one paise MUST be shown with its amount.
  * Linked receipts MUST name the final action Post bill.
  */
 /**
@@ -1811,12 +1812,14 @@ function PurchaseInvoiceEditor({
 
   /**
    * @cc [owner:nareshshah139,label:product] saved-review-evidence-write
-   * After a draft save, verified rows MUST be saved under `review:<invoiceId>`, keyed to the revision that save
-   * returned. A failed write MUST NOT fail the save and MUST be reported, so rows reopen needing verification.
+   * After a draft save, verified rows and the header totals the bill did not print MUST be saved under
+   * `review:<invoiceId>`, keyed to the revision that save returned, since the saved invoice stores calculated totals in
+   * their place. A failed write MUST NOT fail the save and MUST be reported, so rows reopen needing verification and the
+   * reviewer knows to check the totals against the bill.
    */
   const keepReviewEvidence = async (invoice: PurchaseInvoice, state: typeof review) => {
     const record = encodeEvidence(state, invoice.updatedAt || "");
-    if (!record.rows.some(row => row.verified)) return true;
+    if (!record.rows.some(row => row.verified) && !record.totalsNotPrinted.length) return true;
     if (!invoice.updatedAt) return false;
     try {
       const saved = await apiClient.get<{ record: { version: number } | null }>(reviewRecordUrl(invoice.id));
@@ -1830,7 +1833,9 @@ function PurchaseInvoiceEditor({
    * @cc [owner:nareshshah139,label:state] saved-review-evidence-read
    * Opening a saved invoice MUST read the review record saved beside it for any user who can read purchases, review-only
    * users included, and MUST restore each row's verifier as the server named it, so rows another person verified read
-   * green with that person's name. Evidence restored from an ordinary saved draft MUST follow the same rule. A missing,
+   * green with that person's name. It MUST restore the header totals the bill did not print as not printed, so a bill
+   * that printed none reopens with no printed totals to compare. Evidence restored from an ordinary saved draft MUST
+   * follow the same rule. A missing,
    * unreadable or stale record, or one that arrives after the editor moved on, MUST change no row.
    */
   const restoreSavedEvidence = (invoiceId: string) => {
@@ -1925,7 +1930,7 @@ function PurchaseInvoiceEditor({
       setNotice(
         created.status === "STOCK_COMMITTED" || created.stockCommittedAt
           ? `Invoice ${created.invoiceNumber}: ${purchaseInvoiceStatusLabel(created)}.`
-          : `Invoice ${created.invoiceNumber} saved. Stock not added. Check the bill before adding stock.${checksKept ? "" : " Row checks were not saved, so rows will need verifying again when this bill is reopened."}`,
+          : `Invoice ${created.invoiceNumber} saved. Stock not added. Check the bill before adding stock.${checksKept ? "" : " Review checks were not saved, so rows will need verifying again and totals checking against the bill when this bill is reopened."}`,
       );
       return created;
     } catch (err) {

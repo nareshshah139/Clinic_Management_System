@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, act, within, configure } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within, configure, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PurchaseInvoiceWorkbench } from '@/components/pharmacy/PurchaseInvoiceWorkbench';
 import { apiClient } from '@/lib/api';
@@ -3879,9 +3879,72 @@ describe('PurchaseInvoiceWorkbench', () => {
       });
       const view = await verifyAndSave();
       expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledTimes(1);
-      expect(screen.getByText(/Invoice APX-001 saved\. Stock not added\..*Row checks were not saved, so rows will need verifying again when this bill is reopened\./)).toBeInTheDocument();
+      expect(screen.getByText(/Invoice APX-001 saved\. Stock not added\..*Review checks were not saved, so rows will need verifying again and totals checking against the bill when this bill is reopened\./)).toBeInTheDocument();
       await reopenElsewhere(view);
       await allRed();
+    });
+
+    describe('a bill that printed no totals', () => {
+      const totalsStatus = () => within(totalsRow()).getByRole('status');
+      const noTotals = () => waitFor(() => {
+        expect(totalsStatus()).toHaveTextContent('No printed totals to compare');
+        expect(totalsRow()).toHaveAttribute('data-status', 'differ');
+      });
+
+      async function saveWithoutTotals(verifyRows: boolean) {
+        const view = renderSavedInvoice(twoLines);
+        await editSelectedInvoice();
+        for (const label of ['Reported Gross', 'Reported Taxable', 'Reported GST total', 'Reported Net payable']) {
+          fireEvent.change(within(totalsRow()).getByLabelText(label), { target: { value: '' } });
+        }
+        await noTotals();
+        if (verifyRows) await waitFor(() => { verifyAllRows(); expect(statuses()).toEqual(['verified', 'verified', 'verified']); });
+        fireEvent.click(screen.getByRole('button', { name: /^Save draft$/ }));
+        await screen.findByText(/Invoice APX-001 saved/);
+        expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ netPayable: 224 }));
+        return view;
+      }
+
+      it.each([['no row', false], ['every row', true]])('still has none to compare when reopened in a new browser with %s verified, until the net is entered', async (_case, verifyRows) => {
+        const view = await saveWithoutTotals(verifyRows);
+        await reopenElsewhere(view);
+        await noTotals();
+        await settle();
+        await noTotals();
+        fireEvent.change(screen.getByLabelText('Reported Net payable'), { target: { value: '224' } });
+        expect(totalsStatus()).toHaveTextContent('Totals agree with the bill');
+      });
+
+      it('still has none to compare for a user who can review but not create', async () => {
+        const view = await saveWithoutTotals(false);
+        mockPurchaseAccess = { read: true, create: false, review: true, commit: false, automate: false };
+        await reopenElsewhere(view);
+        await noTotals();
+        await settle();
+        await noTotals();
+      });
+
+      it('still has none to compare when an intake draft saved from the reopened bill is restored', async () => {
+        const view = await saveWithoutTotals(false);
+        await reopenElsewhere(view);
+        await noTotals();
+        fireEvent.change(screen.getAllByLabelText('Product')[1], { target: { value: '' } });
+        fireEvent.click(screen.getByRole('button', { name: /^Save draft$/ }));
+        await screen.findByText(/Unfinished invoice saved to the server/);
+        const intake = api.post.mock.calls.map(([, body]: any[]) => body).filter(body => body?.payload?.originalAmounts).at(-1);
+        expect(intake.payload.originalAmounts).toMatchObject({ grossAmount: null, taxableAmount: null, totalGst: null, netPayable: null });
+
+        cleanup();
+        sessionStorage.clear();
+        api.get.mockImplementation(async (url: string) => url === '/inventory/workspace/intake' ? [{ ...intake, id: 'intake-1', version: 1 }]
+          : url === '/inventory/workspace/intake/review/pinv-1' ? { record: stored } : []);
+        api.getPharmacyPurchaseInvoiceById.mockResolvedValue(saved);
+        render(<PurchaseInvoiceWorkbench intakeId="intake-1" />);
+        await findLineRow(2);
+        await noTotals();
+        await settle();
+        await noTotals();
+      });
     });
 
     it('reopens with the saved checks for a user who can review but not create, and writes nothing', async () => {

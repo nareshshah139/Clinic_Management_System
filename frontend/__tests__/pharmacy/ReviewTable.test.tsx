@@ -397,7 +397,7 @@ describe('ReviewTable: defects found in review', () => {
   it('names who verified each row: by you for the signed-in user, otherwise by their name', async () => {
     const user = userEvent.setup();
     const base = rowValues(loadReview(BILLS.serum.load), 'header');
-    const bill = serum({ evidence: { version: 1, revision: BILLS.serum.load.revision!, rows: [{ key: 'header', base, verified: { crop: false, at: '2026-12-08T10:00:00.000Z', by: { id: 'u-asha', name: 'Asha Rao' } } }] } });
+    const bill = serum({ evidence: { version: 1, revision: BILLS.serum.load.revision!, rows: [{ key: 'header', base, verified: { crop: false, at: '2026-12-08T10:00:00.000Z', by: { id: 'u-asha', name: 'Asha Rao' } } }], totalsNotPrinted: [] } });
     const { rerender } = render(<ReviewHost bill={bill} userId="u-me" />);
     expect(headerRow()).toHaveAttribute('data-status', 'verified');
     expect(within(headerRow()).getByText('by Asha Rao')).toBeInTheDocument();

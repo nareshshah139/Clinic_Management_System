@@ -1,5 +1,5 @@
 import { buildDraftPayload, money, preserveInvoiceTotals } from '@/lib/purchase-review/calc';
-import { cellView } from '@/lib/purchase-review/checks';
+import { cellView, totalsView } from '@/lib/purchase-review/checks';
 import {
   LINE_CELLS, cellDomId, formatGst, loadReview, parseGst, printedFromReported, readCell, rowValues, rowVerified, type ReviewState,
 } from '@/lib/purchase-review/model';
@@ -262,6 +262,42 @@ describe('review model: evidence across save and recovery', () => {
     expect(same.printed.lines.a).toEqual({ taxableAmount: null, gstAmount: null, lineTotal: null });
     expect(red(reopen({ ...saved, items: [{ ...saved.items[0], lineTotal: 1500 }, saved.items[1]] }))).toEqual(['a']);
     expect(red(act(withProducts(loadReview(bill({ reported: saved }))), { type: 'restoreEvidence', record }))).toEqual([]);
+  });
+
+  describe('a bill that printed no header totals, saved and reopened', () => {
+    const items = [{ taxableAmount: 1000, gstAmount: 120, lineTotal: 1120 }, { taxableAmount: 1000, gstAmount: 120, lineTotal: 1120 }];
+    const save = (state: ReviewState) => ({
+      saved: preserveInvoiceTotals(buildDraftPayload(state.header, state.lines), state.printed, state.lines) as Record<string, unknown>,
+      record: decodeEvidence(JSON.parse(JSON.stringify(encodeEvidence(state, revision)))),
+    });
+    const noTotals = loaded({ reported: { items } });
+
+    it('reopens with no printed totals to compare, whether or not any row was verified, at load or when the record arrives later', () => {
+      for (const state of [noTotals, act(noTotals, verify('header'), verify('a'), verify('b'))]) {
+        const { saved, record } = save(state);
+        expect(saved).toMatchObject({ grossAmount: 2000, taxableAmount: 2000, totalGst: 240, netPayable: 2240 });
+        expect(totalsView(loadReview(bill({ reported: saved, revision, evidence: record }))).printed).toBe(false);
+        expect(totalsView(act(loadReview(bill({ reported: saved, revision })), { type: 'restoreEvidence', record })).printed).toBe(false);
+      }
+    });
+
+    it('keeps a printed net typed before the save, and reads a changed stored total as differing, never as agreeing', () => {
+      const { saved, record } = save(act(noTotals, { type: 'edit', ref: { row: 'totals', field: 'netPayable' }, value: '2240' }));
+      const reopened = totalsView(loadReview(bill({ reported: saved, revision, evidence: record })));
+      expect(reopened).toMatchObject({ printed: true, agree: true });
+      expect(reopened.comparisons.filter(entry => entry.state !== 'unknown').map(entry => entry.key)).toEqual(['netPayable']);
+
+      const changed = totalsView(loadReview(bill({ reported: { ...saved, grossAmount: 2100 }, revision, evidence: save(noTotals).record })));
+      expect(changed).toMatchObject({ printed: true, agree: false });
+      expect(changed.comparisons.find(entry => entry.key === 'grossAmount')?.state).toBe('differs');
+    });
+
+    it('leaves the stored totals as printed for a stale record or one saved before totals were recorded', () => {
+      const { saved, record } = save(noTotals);
+      expect(totalsView(loadReview(bill({ reported: saved, revision: '2026-12-02T08:00:00.000Z', evidence: record }))).printed).toBe(true);
+      const older = decodeEvidence({ version: 1, revision, rows: [] });
+      expect(totalsView(loadReview(bill({ reported: saved, revision, evidence: older }))).agree).toBe(true);
+    });
   });
 
   it('keeps the verifier the server stamped on each row, with its name', () => {

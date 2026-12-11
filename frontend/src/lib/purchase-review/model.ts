@@ -4,7 +4,7 @@ import type { HeaderForm, LineForm } from '../purchase-invoice-types';
 import { flagsAfterUndo, parseLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, type LearnedCorrection } from '../purchase-learning';
 import { stockUnitLabel } from '../stock-unit';
 import type { FixPatch, SuggestedFix } from '../purchase-suggested-fixes';
-import { calculateLine, paise, plainAmount, type ReportedAmountKey } from './calc';
+import { calculateLine, calculateTotals, paise, plainAmount, printedNumber, type ReportedAmountKey } from './calc';
 import type { EvidenceRecord } from './persist';
 
 export type LocalId = LineForm['localId'];
@@ -364,12 +364,25 @@ function unprintedAsRecorded(state: ReviewState, row: LocalId, base: RowValues):
   return changed ? next : null;
 }
 
+/** Header totals the same way: a total the record saw as not printed is not printed again while it equals the calculation. */
+function totalsAsRecorded(state: ReviewState, record: EvidenceRecord): Printed['header'] {
+  const totals = calculateTotals(state.header, state.lines);
+  const header = { ...state.printed.header };
+  for (const key of record.totalsNotPrinted) {
+    const value = printedNumber(header[key]);
+    if (value !== undefined && paise(value) === paise(totals[key])) header[key] = null;
+  }
+  return header;
+}
+
 /**
  * @cc [owner:nareshshah139,label:state] restored-evidence-never-overrides
  * A saved record that arrives after loading MUST follow the same revision and value rules as one given at load. It
  * MUST NOT change a row the reviewer verified or un-verified in the meantime. An amount the record saw as not printed
  * MUST match a reopened amount only when that amount equals the line's calculated amount, and the row then reads it
- * as not printed again; any other amount MUST NOT match.
+ * as not printed again; any other amount MUST NOT match. A header total the record saw as not printed MUST read as not
+ * printed again only while the reopened total equals the calculated total in paise; any other total MUST stay as
+ * stored, so a changed total reads as differing, never as agreeing.
  */
 function restoreEvidence(state: ReviewState, record: EvidenceRecord | null | undefined): ReviewState {
   if (!record || !state.revision || record.revision !== state.revision) return state;
@@ -384,7 +397,7 @@ function restoreEvidence(state: ReviewState, record: EvidenceRecord | null | und
     evidence[row] = { base: entry.base, verified: entry.verified };
     if (unprinted) printedLines[row] = unprinted;
   }
-  return { ...state, evidence, printed: { ...state.printed, lines: printedLines } };
+  return { ...state, evidence, printed: { header: totalsAsRecorded(state, record), lines: printedLines } };
 }
 
 /** Whether a change altered what any line's product is, or removed a line, so catalogue answers by line no longer hold. */
