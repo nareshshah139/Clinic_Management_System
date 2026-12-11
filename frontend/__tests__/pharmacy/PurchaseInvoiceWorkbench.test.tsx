@@ -476,8 +476,11 @@ describe('PurchaseInvoiceWorkbench', () => {
     await user.keyboard('{Control>}a{/Control}Y');
     expect(screen.getByLabelText('Pack Size')).toHaveValue('Y');
     expect(screen.getByLabelText('Goods Received')).not.toHaveAttribute('readonly');
-    await act(async () => { releases.splice(0).forEach(release => release()); });
-    await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenCalledTimes(checksBefore + 2));
+    // Each pause in typing longer than the check's debounce starts another check, so how many run depends on how fast
+    // the keys land. What matters is that the last check is for the values on screen.
+    await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenLastCalledWith(expect.objectContaining({
+      items: [expect.objectContaining({ productName: 'Cosglo New CreamAbc', batchNumber: 'Z', packSize: 'Y' })],
+    })));
     await act(async () => { releases.splice(0).forEach(release => release()); });
     await reviewConfirmation();
     expect(product).toHaveValue('Cosglo New CreamAbc');
