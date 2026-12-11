@@ -2,7 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { PurchaseOcrChecklist } from '@/components/pharmacy/PurchaseOcrChecklist';
 import { confirmPurchaseChecks, pendingPurchaseOcrFlags } from '@/components/pharmacy/PurchaseFieldReview';
-import { uniquePurchaseReviewIssues, groupPurchaseOcrFlags } from '@/lib/purchase-invoice-review';
+import { uniquePurchaseReviewIssues, groupPurchaseOcrFlags, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
 
 describe('Purchase OCR review controls', () => {
   it('combines old AUTO/OCR duplicates and missing-field variants into one issue per line', () => {
@@ -145,5 +145,17 @@ describe('GST rate taken from the bill total', () => {
     expect(review.flags).toEqual([]);
     expect(pendingPurchaseOcrFlags([], values, review.checked)).toEqual([]);
     expect(pendingPurchaseOcrFlags([], { ...values, invoiceNumber: 'INV-2' }, review.checked)).toEqual([flag]);
+  });
+});
+
+describe('GST rate read from a combined GST% column', () => {
+  it.each([
+    ['gst_rate_not_standard_slab', 'Line 2: The GST rate read from this product is not a standard GST rate, so it was left at 0%.'],
+    ['gst_amount_disagrees_with_rate', 'Line 2: The GST amount printed for this product does not match its GST rate.'],
+  ])('explains %s in plain words and points to the product rows', (flag, message) => {
+    const issue = purchaseReviewIssue(`Line 2: ${flag}`);
+    expect(issue.message).toBe(message);
+    expect(issue.target).toBe('purchase-line-items');
+    expect(issue.category).toBe('totals');
   });
 });

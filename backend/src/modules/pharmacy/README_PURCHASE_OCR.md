@@ -103,6 +103,14 @@ the header gets the blocking flag `gst_rate_inferred_from_bill_total`. The foote
 which products carry which rate, so staff compare the rates with the original and confirm
 the check; automatic intake never posts such a bill. A footer that prints only a total GST
 names no tax type, so its rows stay at 0% for staff to correct.
+A row that prints one combined GST% column (for example `18.0`) is read into `gstPercent`
+and split into equal CGST and SGST halves. The model often returns CGST/SGST/IGST as 0 for
+columns such a bill does not print, so an all-zero split beside a positive `gstPercent` counts
+as unprinted; printed non-zero CGST, SGST or IGST rates still win, and a 0% row stays 0%. This
+rate is read from the row, so it does not add `gst_rate_inferred_from_bill_total`. A combined
+rate that is not a standard slab leaves the row at 0% with the line flag
+`gst_rate_not_standard_slab`, and a printed row GST amount more than Rs 1 away from
+taxable × rate keeps the rate but adds `gst_amount_disagrees_with_rate`.
 Products must resolve
 to exactly one active, complete master record by name, manufacturer and canonical pack size;
 a unique exact name/pack match can fill a missing manufacturer from the master.

@@ -151,4 +151,73 @@ describe('GST rates of a scanned purchase bill', () => {
       expect(draft.ocrFlags).toEqual([]);
     });
   });
+  describe('rows that print one combined GST rate', () => {
+    const SLAB = 'gst_rate_not_standard_slab';
+    const MISMATCH = 'gst_amount_disagrees_with_rate';
+    const zeros = { cgstPercent: 0, sgstPercent: 0, igstPercent: 0 };
+    const totalOnly = { totalCgst: 0, totalSgst: 0, totalIgst: 0, totalGst: 1440 };
+
+    it('reads a combined GST% column although the split rates came back as 0 (real distributor bill)', () => {
+      const taxable = [5840.30, 8108.94, 2482.32, 4090.28, 16073.70, 3287.84, 6575.68, 0, 9860.60, 12790.00];
+      const gst = [1051.25, 1459.61, 446.82, 736.25, 2893.27, 591.81, 1183.62, 0, 1774.91, 2302.20];
+      const items = taxable.map((amount, index) => row(`Item${index + 1}`, amount, {
+        gstPercent: 18, ...zeros, gstAmount: gst[index],
+        ...(amount === 0 ? { quantityPurchased: 0, freeQuantity: 10, purchaseRate: 0 } : {}),
+      }));
+      const draft = scan(bill(items, {
+        taxableAmount: 69109.66, totalGst: 12439.74, totalCgst: 0, totalSgst: 0, totalIgst: 0,
+        rounding: -0.40, netPayable: 81549,
+      }));
+      expect(rates(draft)).toEqual(taxable.map(() => [9, 9, 0]));
+      expect(Math.round(lineGst(draft) * 100) / 100).toBe(12439.74);
+      expect(draft.ocrFlags).not.toContain(INFERRED);
+      expect(draft.ocrFlags).toEqual([]);
+      expect(draft.items.map((item: any) => item.ocrFlags)).toEqual(taxable.map(() => []));
+    });
+
+    it('reads the combined rate when the split rates are null', () => {
+      const draft = scan(bill(rows({ gstPercent: 18, cgstPercent: null, sgstPercent: null, igstPercent: null }), totalOnly));
+      expect(rates(draft)).toEqual([[9, 9, 0], [9, 9, 0], [9, 9, 0]]);
+      expect(draft.ocrFlags).toEqual([]);
+    });
+
+    it('halves a 12% combined rate', () => {
+      const draft = scan(bill(rows({ gstPercent: 12, ...zeros }), { ...totalOnly, totalGst: 960 }));
+      expect(rates(draft)).toEqual([[6, 6, 0], [6, 6, 0], [6, 6, 0]]);
+    });
+
+    it('leaves a combined rate that is not a standard slab at 0% and flags the row', () => {
+      const draft = scan(bill(rows({ gstPercent: 17, ...zeros }), totalOnly));
+      expect(rates(draft)).toEqual([[0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+      expect(draft.items.map((item: any) => item.ocrFlags)).toEqual([[SLAB], [SLAB], [SLAB]]);
+      expect(draft.ocrFlags).toEqual([]);
+    });
+
+    it('keeps printed split rates beside a combined rate', () => {
+      const draft = scan(bill(rows({ gstPercent: 5, cgstPercent: 2.5, sgstPercent: 2.5, igstPercent: 0 }), { totalCgst: 200, totalSgst: 200, totalGst: 400 }));
+      expect(rates(draft)).toEqual([[2.5, 2.5, 0], [2.5, 2.5, 0], [2.5, 2.5, 0]]);
+      expect(draft.items.map((item: any) => item.ocrFlags)).toEqual([[], [], []]);
+    });
+
+    it('keeps a printed IGST rate beside a combined rate', () => {
+      const draft = scan(bill(rows({ gstPercent: 18, cgstPercent: 0, sgstPercent: 0, igstPercent: 18 }), { totalCgst: 0, totalSgst: 0, totalIgst: 1440 }));
+      expect(rates(draft)).toEqual([[0, 0, 18], [0, 0, 18], [0, 0, 18]]);
+    });
+
+    it('leaves a 0% row at 0%', () => {
+      const draft = scan(bill(rows({ gstPercent: 0, ...zeros }), { totalCgst: 0, totalSgst: 0, totalGst: 0, netPayable: 8000 }));
+      expect(rates(draft)).toEqual([[0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+      expect(draft.items.map((item: any) => item.ocrFlags)).toEqual([[], [], []]);
+    });
+
+    it('keeps the rate but flags a row whose printed GST amount disagrees with it by more than Rs 1', () => {
+      const items = [row('Alpha', 4000, { gstPercent: 18, ...zeros, gstAmount: 480 }),
+        row('Beta', 2500, { gstPercent: 18, ...zeros, gstAmount: 450.9 })];
+      const draft = scan(bill(items, { taxableAmount: 6500, ...totalOnly, totalGst: 930.9 }));
+      expect(rates(draft)).toEqual([[9, 9, 0], [9, 9, 0]]);
+      expect(draft.items.map((item: any) => item.gstAmount)).toEqual([480, 450.9]);
+      expect(draft.items.map((item: any) => item.ocrFlags)).toEqual([[MISMATCH], []]);
+      expect(draft.ocrFlags).not.toContain(INFERRED);
+    });
+  });
 });

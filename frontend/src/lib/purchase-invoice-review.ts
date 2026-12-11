@@ -140,6 +140,16 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
       message: `${prefix}The GST rate was taken from the bill total, not read from each product.`,
       help: 'Compare every product\'s GST rate with the original bill. If the bill mixes rates, correct each product. Then confirm the invoice.' };
   }
+  if (/gst_rate_not_standard_slab/i.test(body)) {
+    return { ...base, category: 'totals', key: `${index ?? 'header'}:gst-rate-not-slab`, label: 'GST rate', target: 'purchase-line-items',
+      message: `${prefix}The GST rate read from this product is not a standard GST rate, so it was left at 0%.`,
+      help: 'Compare the product\'s GST % with the original bill and enter the correct rate. Then Save & Process to check the totals again.' };
+  }
+  if (/gst_amount_disagrees_with_rate/i.test(body)) {
+    return { ...base, category: 'totals', key: `${index ?? 'header'}:gst-amount-vs-rate`, label: 'GST amount', target: 'purchase-line-items',
+      message: `${prefix}The GST amount printed for this product does not match its GST rate.`,
+      help: 'Compare the product\'s taxable amount, GST % and GST amount with the original bill. Correct whichever was misread, then Save & Process to check it again.' };
+  }
   if (/\bexpired batch(?:es)?\b/i.test(body)) {
     return { ...base, key: `${index ?? 'header'}:expiryMonth:expired`, field: 'expiryMonth', label: 'expiry', target: 'expiry-month',
       message: prefix + body,
