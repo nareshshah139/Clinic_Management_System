@@ -2761,7 +2761,8 @@ export class PharmacyPurchaseInvoiceService {
    * count as unprinted beside a positive combined rate.
    * Printed non-zero CGST, SGST or IGST rates MUST win. A combined rate outside the standard slabs
    * MUST leave the row at 0% with the `gst_rate_not_standard_slab` line flag. A row-read rate is
-   * read, not inferred, so it MUST NOT add `gst_rate_inferred_from_bill_total`.
+   * read, not inferred, so it MUST NOT add `gst_rate_inferred_from_bill_total`. A row that prints
+   * a positive GST amount but ends with no rate MUST get the blocking `gst_rate_missing` flag.
    */
   private rowGstRates(raw: Record<string, any>, igstOnlyFooter = false): GstRates & { combinedRate?: number; flag?: string } {
     const combined = this.optionalMoney(raw?.gstPercent ?? raw?.taxPercent) ?? 0;
@@ -2839,6 +2840,11 @@ export class PharmacyPurchaseInvoiceService {
       !this.withinTolerance((taxableAmount * rowGst.combinedRate) / 100, printedGstAmount)
     ) {
       flags.push('gst_amount_disagrees_with_rate');
+    }
+    // A printed GST amount with no established rate must not post at 0%, even when the amount
+    // is within the Rs 1 line tolerance of 0% (a small row on a bill whose footer is unsplit).
+    if (!rowGst.flag && cgstPercent + sgstPercent + igstPercent === 0 && (printedGstAmount ?? 0) > 0) {
+      flags.push('gst_rate_missing');
     }
     const gstAmount =
       printedGstAmount ??

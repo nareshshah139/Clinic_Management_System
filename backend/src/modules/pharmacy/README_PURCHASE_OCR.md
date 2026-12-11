@@ -112,8 +112,12 @@ rate is read from the row, so it does not add `gst_rate_inferred_from_bill_total
 rate that is not a standard slab leaves the row at 0% with the line flag
 `gst_rate_not_standard_slab`, and a printed row GST amount more than Rs 1 away from
 taxable × rate keeps the rate but adds `gst_amount_disagrees_with_rate`.
-Both line flags are manual checks: staff correct the row and confirm the invoice, and any later
-edit to the row brings the check back. A footer that prints only a GST total stores CGST, SGST and
+A row that prints a positive GST amount but ends with no rate gets the blocking line flag
+`gst_rate_missing`, so automatic import never posts it at 0% even when the amount is within the
+Rs 1 line tolerance. These line flags are manual checks: staff correct the row and confirm the
+invoice, and any later edit to the row brings the check back. `gst_rate_not_standard_slab` and
+`gst_rate_missing` clear only once the row's CGST+SGST+IGST is a positive standard slab, or after
+staff tick "This product is 0% GST" on the line; editing a rate clears that tick. A footer that prints only a GST total stores CGST, SGST and
 IGST as 0; review and reconciliation treat that as unprinted, so the header split is not compared
 with the GST total, while the GST total is still checked against the rows and the net payable.
 Products must resolve

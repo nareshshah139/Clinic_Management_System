@@ -261,4 +261,40 @@ describe('GST rates of a scanned purchase bill', () => {
       expect(found).toEqual(expect.arrayContaining([expect.stringMatching(/Header GST mismatch: CGST\+SGST\+IGST is 1200/)]));
     });
   });
+
+  describe('a row that prints a GST amount but no rate', () => {
+    const MISSING = 'gst_rate_missing';
+    const svc = () => new PharmacyPurchaseInvoiceService({} as any) as any;
+    const smallRows = () => ['Alpha', 'Beta', 'Gamma'].map(name => row(name, 15, { gstAmount: 0.75, lineTotal: 15.75 }));
+    const smallBill = bill(smallRows(), {
+      taxableAmount: 45, grossAmount: 45, totalCgst: 0, totalSgst: 0, totalIgst: 0, totalGst: 2.25, netPayable: 47.25, billType: 'CASH',
+    });
+
+    it('flags every such row so automatic import cannot post it at 0% (each row is within the Rs 1 tolerance)', () => {
+      const service = svc();
+      const draft = service.normalizeExtractedPurchaseDraft(smallBill, []);
+      expect(rates(draft)).toEqual([[0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+      expect(draft.items.map((item: any) => item.ocrFlags)).toEqual([[MISSING], [MISSING], [MISSING]]);
+      const result = service.validatePurchaseInvoice(draft);
+      expect(result.unresolvedOcrFlags).toBe(3);
+      expect(result.status).toBe('OCR_REVIEW_REQUIRED');
+    });
+
+    it('does not flag a row whose rate was read, or a row with no GST amount', () => {
+      const draft = scan(bill([row('Alpha', 4000, { gstPercent: 18, gstAmount: 720 }), row('Beta', 2500, { cgstPercent: 9, sgstPercent: 9, gstAmount: 450 }),
+        row('Gamma', 1500, { gstAmount: 0 })], { totalGst: 1170, totalCgst: 0, totalSgst: 0, totalIgst: 0 }));
+      expect(draft.items.map((item: any) => item.ocrFlags)).toEqual([[], [], []]);
+    });
+
+    it('does not flag rows whose rate came from the bill total', () => {
+      const draft = scan(bill([row('Alpha', 4000, { gstAmount: 720 }), row('Beta', 2500, { gstAmount: 450 }), row('Gamma', 1500, { gstAmount: 270 })]));
+      expect(rates(draft)).toEqual([[9, 9, 0], [9, 9, 0], [9, 9, 0]]);
+      expect(draft.items.map((item: any) => item.ocrFlags)).toEqual([[], [], []]);
+    });
+
+    it('flags it once, not twice, beside a rate that is not a standard slab', () => {
+      const draft = scan(bill([row('Alpha', 4000, { gstPercent: 17, gstAmount: 680 })], { taxableAmount: 4000, totalGst: 680, totalCgst: 0, totalSgst: 0 }));
+      expect(draft.items[0].ocrFlags).toEqual(['gst_rate_not_standard_slab']);
+    });
+  });
 });

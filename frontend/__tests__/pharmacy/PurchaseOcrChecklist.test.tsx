@@ -152,6 +152,7 @@ describe('GST rate read from a combined GST% column', () => {
   it.each([
     ['gst_rate_not_standard_slab', 'Line 2: The GST rate read from this product is not a standard GST rate, so it was left at 0%.'],
     ['gst_amount_disagrees_with_rate', 'Line 2: The GST amount printed for this product does not match its GST rate.'],
+    ['gst_rate_missing', 'Line 2: This product shows a GST amount but no GST rate was read.'],
   ])('explains %s in plain words and points to the product rows', (flag, message) => {
     const issue = purchaseReviewIssue(`Line 2: ${flag}`);
     expect(issue.message).toBe(message);

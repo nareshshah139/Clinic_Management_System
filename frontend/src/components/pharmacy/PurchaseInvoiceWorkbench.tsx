@@ -1489,7 +1489,10 @@ function PurchaseInvoiceEditor({
     const index = lines.findIndex(line => line.localId === localId);
     const line = lines[index];
     if (!line) return;
-    const next = withoutStaleScanUnit(line, { ...line, [key]: value, ...(["productName", "manufacturer", "packSize", "packUnitType"].includes(key) ? { recordPackOnProduct: undefined } : {}) });
+    const next = withoutStaleScanUnit(line, { ...line, [key]: value,
+      ...(["productName", "manufacturer", "packSize", "packUnitType"].includes(key) ? { recordPackOnProduct: undefined } : {}),
+      // A 0% confirmation is for the rates it was given with; a rate edit needs a fresh one.
+      ...(["cgstPercent", "sgstPercent", "igstPercent"].includes(key) ? { gstZeroConfirmed: "" } : {}) });
     const review = confirmPurchaseChecks(pendingPurchaseOcrFlags(currentLineFlags[index], next, checkedOcr[localId], index), next, checkedOcr[localId], index, key);
     setCheckedOcr(current => ({ ...current, [localId]: review.checked }));
     setLines(current => current.map(row => row.localId === localId ? { ...next, ocrFlags: review.flags.join(', ') } : row));
@@ -5122,6 +5125,13 @@ function PurchaseInvoiceEditor({
 <Field id={`${line.localId}-cgst`} label="CGST %" value={line.cgstPercent} type="number" min="0" step="0.01" onChange={event => updateLine(line.localId, "cgstPercent", event.target.value)} />
 <Field id={`${line.localId}-sgst`} label="SGST %" value={line.sgstPercent} type="number" min="0" step="0.01" onChange={event => updateLine(line.localId, "sgstPercent", event.target.value)} />
 <Field id={`${line.localId}-igst`} label="IGST %" value={line.igstPercent} type="number" min="0" step="0.01" onChange={event => updateLine(line.localId, "igstPercent", event.target.value)} />
+{currentLineFlags[index].some(flag => /:gst-rate-(?:not-slab|missing)$/.test(purchaseReviewIssue(flag, index).key)) && (
+  <label className="col-span-2 flex min-h-8 items-center gap-2 text-sm">
+    <input type="checkbox" aria-label={`Line ${index + 1}: this product is 0% GST`} checked={line.gstZeroConfirmed === "yes"} disabled={savedFormLocked || editsLocked}
+      onChange={event => updateLine(line.localId, "gstZeroConfirmed", event.target.checked ? "yes" : "")} />
+    This product is 0% GST
+  </label>
+)}
                                 </div>
                                 <details className="border-t pt-2" open={currentLineFlags[index].some(flag => ['manufacturer','hsnCode','oldMrp','specialDiscountPercent','schemeAmount'].includes(purchaseReviewIssue(flag, index).field || '')) || !line.hsnCode.trim() || validationErrors.some(message => message.startsWith(`Line ${index + 1}`)) || undefined}>
                                   <summary className="cursor-pointer py-1 text-sm font-medium">Other commercial details</summary>
