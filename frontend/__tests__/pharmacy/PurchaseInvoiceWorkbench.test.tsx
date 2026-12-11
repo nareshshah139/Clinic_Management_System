@@ -950,6 +950,121 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
+  describe('a bill that prints only a combined GST total', () => {
+    // Shaped like a combined-GST% distributor bill: rows 9% + 9%, footer prints GST but no CGST/SGST/IGST,
+    // which the scan and the saved invoice store as 0.
+    const combinedGstBill = {
+      ...draftInvoice, totalGst: 18, netPayable: 118, totalCgst: 0, totalSgst: 0, totalIgst: 0,
+      items: [{ ...draftInvoice.items[0], cgstPercent: 9, sgstPercent: 9, gstAmount: 18, lineTotal: 118 }],
+    };
+
+    it('confirms without treating the unprinted CGST, SGST and IGST as printed 0', async () => {
+      renderSavedInvoice(combinedGstBill);
+      await editSelectedInvoice();
+      fireEvent.click(await reviewConfirmation());
+      await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalled());
+      expect(screen.queryByText(/Printed (?:CGST|SGST|IGST) differs/)).not.toBeInTheDocument();
+      // The split stays unprinted (0) so a reopened draft does not treat a calculated split as printed.
+      expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ totalCgst: 0, totalSgst: 0, totalIgst: 0, totalGst: 18 }));
+    });
+
+    it.each(['gst_amount_disagrees_with_rate', 'gst_rate_not_standard_slab'])('clears %s once staff correct the row rate and confirm', async (flag) => {
+      renderSavedInvoice({ ...combinedGstBill, unresolvedOcrFlags: 1,
+        items: [{ ...combinedGstBill.items[0], cgstPercent: 6, sgstPercent: 6, ocrFlags: [flag] }] });
+      await editSelectedInvoice();
+      fireEvent.change(screen.getByLabelText('CGST %'), { target: { value: '9' } });
+      fireEvent.change(screen.getByLabelText('SGST %'), { target: { value: '9' } });
+      fireEvent.click(await reviewConfirmation());
+      await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalled());
+      const saved = api.updatePharmacyPurchaseInvoiceDraft.mock.calls[0][1] as any;
+      expect(saved.items[0]).toMatchObject({ cgstPercent: 9, sgstPercent: 9 });
+      expect(saved.items[0].ocrFlags).not.toContain(flag);
+    });
+
+    describe('a row whose GST rate must be set before it can be confirmed', () => {
+      // A free-only row has taxable 0, so every amount check passes at any rate.
+      const freeRow = (flag: string) => ({ ...combinedGstBill.items[0], id: 'line-2', lineNumber: 2, productName: 'Azithral Free Pack', batchNumber: 'AZT2402',
+        quantityPurchased: 0, freeQuantity: 5, taxableAmount: 0, cgstPercent: 0, sgstPercent: 0, gstAmount: 0, lineTotal: 0, ocrFlags: [flag] });
+      const withFreeRow = (flag: string) => ({ ...combinedGstBill, unresolvedOcrFlags: 1, items: [combinedGstBill.items[0], freeRow(flag)] });
+      const submitted = () => api.updatePharmacyPurchaseInvoiceDraft.mock.calls[0][1] as any;
+
+      it('does not clear a non-standard rate on a free-only row by confirming without a rate', async () => {
+        renderSavedInvoice(withFreeRow('gst_rate_not_standard_slab'));
+        await editSelectedInvoice();
+        const confirm = await screen.findByRole('button', { name: 'Confirm reviewed values & add stock' });
+        expect(confirm).toBeDisabled();
+        expect(within(screen.getByRole('list', { name: 'Line 2 checks' })).getByRole('listitem')).toHaveAttribute('data-review-state', 'error');
+        fireEvent.click(confirm);
+        expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+      });
+
+      it.each(['gst_rate_not_standard_slab', 'gst_rate_missing'])('clears %s once a standard rate is set', async (flag) => {
+        renderSavedInvoice(withFreeRow(flag));
+        await editSelectedInvoice();
+        fireEvent.change(screen.getAllByLabelText('CGST %')[1], { target: { value: '9' } });
+        fireEvent.change(screen.getAllByLabelText('SGST %')[1], { target: { value: '9' } });
+        fireEvent.click(await reviewConfirmation());
+        await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalled());
+        expect(submitted().items[1]).toMatchObject({ cgstPercent: 9, sgstPercent: 9 });
+        expect(submitted().items[1].ocrFlags).not.toContain(flag);
+      });
+
+      it('clears the 0% tick when shared GST terms change the row, including on undo', async () => {
+        renderSavedInvoice(withFreeRow('gst_rate_not_standard_slab'));
+        await editSelectedInvoice();
+        const zero = screen.getByRole('checkbox', { name: 'Line 2: this product is 0% GST' });
+        fireEvent.click(zero);
+        fireEvent.click(screen.getByText('Apply GST or discount to selected rows'));
+        fireEvent.click(await screen.findByLabelText('Select line 2 for shared terms'));
+        fireEvent.change(screen.getByLabelText('GST mode'), { target: { value: 'split' } });
+        fireEvent.change(screen.getByLabelText('Total GST %'), { target: { value: '18' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Preview 1 selected rows' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Apply to 1 selected rows' }));
+        expect(screen.getAllByLabelText('CGST %')[1]).toHaveValue(9);
+        expect(zero).not.toBeChecked();
+        fireEvent.click(zero);
+        fireEvent.click(screen.getByRole('button', { name: 'Undo shared terms' }));
+        expect(screen.getAllByLabelText('CGST %')[1]).toHaveValue(0);
+        expect(zero).not.toBeChecked();
+        expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+        expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+      });
+
+      it('clears it at 0% only after staff tick that the product is 0% GST, and a rate edit undoes the tick', async () => {
+        renderSavedInvoice(withFreeRow('gst_rate_not_standard_slab'));
+        await editSelectedInvoice();
+        const zero = screen.getByRole('checkbox', { name: 'Line 2: this product is 0% GST' });
+        fireEvent.click(zero);
+        fireEvent.change(screen.getAllByLabelText('CGST %')[1], { target: { value: '5' } });
+        expect(zero).not.toBeChecked();
+        fireEvent.change(screen.getAllByLabelText('CGST %')[1], { target: { value: '0' } });
+        fireEvent.click(zero);
+        fireEvent.click(await reviewConfirmation());
+        await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalled());
+        expect(submitted().items[1]).toMatchObject({ cgstPercent: 0, sgstPercent: 0, igstPercent: 0 });
+        expect(submitted().items[1].ocrFlags).not.toContain('gst_rate_not_standard_slab');
+      });
+    });
+
+    it('keeps blocking a flagged row whose rate still disagrees with its printed GST amount', async () => {
+      renderSavedInvoice({ ...combinedGstBill, unresolvedOcrFlags: 1,
+        items: [{ ...combinedGstBill.items[0], cgstPercent: 6, sgstPercent: 6, ocrFlags: ['gst_amount_disagrees_with_rate'] }] });
+      await editSelectedInvoice();
+      fireEvent.click(await reviewConfirmation());
+      expect(await screen.findByText(/Line 1 printed GST differs from the calculated amount/)).toBeVisible();
+      expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+    });
+
+    it('still blocks a printed CGST and SGST that differ from the calculated amounts', async () => {
+      renderSavedInvoice({ ...combinedGstBill, totalCgst: 4, totalSgst: 14 });
+      await editSelectedInvoice();
+      fireEvent.click(await reviewConfirmation());
+      expect(await screen.findByText(/Printed CGST differs from the calculated amount/)).toBeVisible();
+      expect(screen.getByText(/Printed SGST differs from the calculated amount/)).toBeVisible();
+      expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+    });
+  });
+
   it('does not infer global verification after removing a product line', async () => {
     renderSavedInvoice({ ...draftInvoice, items: [...draftInvoice.items, { ...draftInvoice.items[0], id: 'line-2', lineNumber: 2 }] });
     await editSelectedInvoice();
@@ -1335,9 +1450,9 @@ describe('PurchaseInvoiceWorkbench', () => {
       mockPurchaseAccess = { ...mockPurchaseAccess, saveSupplier: true } as typeof mockPurchaseAccess;
       savedSuppliers([{ id: 's2', name: 'Zenith Pharma', gstNumber: '36ZZZZZ9999Z1Z1' }]);
       api.post.mockImplementation(async (url: string, body: any) => (url === '/pharmacy/purchase-invoices/suppliers' ? { id: 's3', ...body } : {}));
-      renderSavedInvoice(); await editSelectedInvoice();
+      renderSavedInvoice({ ...draftInvoice, distributorGstin: '36ABCDE1234F1Z1' }); await editSelectedInvoice();
       const panel = await fixes();
-      const save = within(panel).getByRole('checkbox', { name: 'Save Apex Distributors · 36ABCDE1234F1Z5 as a new supplier' });
+      const save = within(panel).getByRole('checkbox', { name: 'Save Apex Distributors · 36ABCDE1234F1Z1 as a new supplier' });
       const supplierSaves = () => api.post.mock.calls.filter(([url]: [string]) => url === '/pharmacy/purchase-invoices/suppliers');
       expect(save).not.toBeChecked();
       expect(supplierSaves()).toEqual([]);
@@ -1345,8 +1460,21 @@ describe('PurchaseInvoiceWorkbench', () => {
       apply(panel, 1);
       expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
       expect(supplierSaves()).toHaveLength(1);
-      expect(api.post).toHaveBeenCalledWith('/pharmacy/purchase-invoices/suppliers', { name: 'Apex Distributors', gstNumber: '36ABCDE1234F1Z5', verified: true });
+      expect(api.post).toHaveBeenCalledWith('/pharmacy/purchase-invoices/suppliers', { name: 'Apex Distributors', gstNumber: '36ABCDE1234F1Z1', verified: true });
       noInvoiceWrites();
+    });
+
+    it('does not offer to save a supplier whose GSTIN fails the check digit, and says so in the panel and the supplier section', async () => {
+      mockPurchaseAccess = { ...mockPurchaseAccess, saveSupplier: true } as typeof mockPurchaseAccess;
+      savedSuppliers([{ id: 's2', name: 'Zenith Pharma', gstNumber: '36ZZZZZ9999Z1Z1' }]);
+      renderSavedInvoice(); await editSelectedInvoice();
+      const panel = await fixes();
+      expect(within(panel).getByText(/Bill reads 36ABCDE1234F1Z5, which fails the GSTIN check/)).toBeVisible();
+      expect(within(panel).queryByRole('checkbox', { name: /as a new supplier/ })).not.toBeInTheDocument();
+      expect(within(panel).queryByRole('button', { name: /Pick the fixes to apply|Apply \d/ })).not.toBeInTheDocument();
+      expect(screen.getByText(/This GSTIN fails its check digit/)).toBeVisible();
+      expect(screen.getByRole('checkbox', { name: /I checked the supplier name and GSTIN/ })).toBeDisabled();
+      expect(api.post.mock.calls.filter(([url]: [string]) => url === '/pharmacy/purchase-invoices/suppliers')).toEqual([]);
     });
 
     it('keeps the bill GSTIN when saving the supplier under its corrected GSTIN fails', async () => {
@@ -1705,7 +1833,7 @@ describe('PurchaseInvoiceWorkbench', () => {
 
   it('saves a verified supplier in the checklist without changing stock and restores Save & Process', async () => {
     mockPurchaseAccess = { ...mockPurchaseAccess, saveSupplier: true } as typeof mockPurchaseAccess;
-    const invoice = { ...draftInvoice, status: 'RECONCILIATION_FAILED',
+    const invoice = { ...draftInvoice, status: 'RECONCILIATION_FAILED', distributorGstin: '36ABCDE1234F1Z1',
       reconciliationIssues: ['AUTO: Automatic intake requires one active saved supplier with matching name and GSTIN. Select a saved supplier or review manually.'] };
     api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [invoice] });
     api.post.mockResolvedValue({ id: 'supplier-1', name: invoice.distributorName, gstNumber: invoice.distributorGstin });

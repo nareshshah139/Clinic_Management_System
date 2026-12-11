@@ -64,6 +64,8 @@ export type LineForm = {
   igstPercent: string;
   ocrConfidence: string;
   ocrFlags: string;
+  /** 'yes' when staff explicitly confirmed this line as 0% GST; any rate edit clears it. */
+  gstZeroConfirmed?: string;
 };
 
 type TextKeys<T> = { [K in keyof T]-?: T[K] extends string ? K : never }[keyof T];

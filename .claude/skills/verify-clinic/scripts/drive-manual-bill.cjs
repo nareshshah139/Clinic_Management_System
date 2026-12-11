@@ -7,7 +7,7 @@ const { arg, loadState, evidenceDir, sql, openPage, recorder, checker } = requir
 const INTAKE = "/dashboard/inventory?area=purchases&view=intake";
 const DESKTOP = { width: 1280, height: 900 };
 const PHONE = { width: 390, height: 844 };
-const SUPPLIER = { name: "Shree Laxmi Vitality Pharma", gstin: "27AABCS1234F1Z5", dl: "MH-PUN-SLV-2026" };
+const SUPPLIER = { name: "Shree Laxmi Vitality Pharma", gstin: "27AABCS1234F1ZR", dl: "MH-PUN-SLV-2026" };
 const tag = Date.now().toString(36).toUpperCase();
 const cream = `Verify Barrier Cream ${tag}`;
 const tablet = `Verify Cetirizine 10 ${tag}`;
