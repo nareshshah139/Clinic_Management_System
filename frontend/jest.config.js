@@ -14,6 +14,8 @@ const customJestConfig = {
   testPathIgnorePatterns: [
     '<rootDir>/.next/',
     '<rootDir>/node_modules/',
+    // Shared synthetic data for suites, not a suite itself.
+    '\\.fixture\\.[jt]sx?$',
     // Waived stale visit-form suite. Remove this when the test is updated
     // for the current patient-context loading flow and visit UI controls.
     '<rootDir>/__tests__/visits/MedicalVisitForm.test.tsx',

@@ -70,6 +70,11 @@ describe('resolvedServerIssues', () => {
     expect(resolvedServerIssues(issues, payload({ netPayable: 140 })).size).toBe(2);
   });
 
+  it('settles a header net issue exactly Rs 1.00 off, compared in whole paise', () => {
+    const net = 'Header net payable mismatch: taxable+GST+TCS+rounding is 15.1, supplied net payable is 16.1';
+    expect(resolvedServerIssues([net], { taxableAmount: 15.1, totalGst: 0, tcsAmount: 0, rounding: 0, netPayable: 16.1, items: [] }).has(net)).toBe(true);
+  });
+
   it('never hides a line issue whose line is gone', () => {
     const issue = 'Line 5: line total mismatch, taxable plus GST is 118';
     expect(resolvedServerIssues([issue], payload()).has(issue)).toBe(false);

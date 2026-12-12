@@ -14,6 +14,7 @@ import { batchDeleteBlock, jsonObject, money, movementDelta, writeStockMovement 
 import { inventoryNamePresentation, inventoryProductName } from './inventory-names';
 import { displayDay } from './supplier-return';
 import { clinicDay, peopleById } from '../pharmacy/register-utils';
+import { nameVerifiers, stampVerifiers, verifierIds } from './review-verifiers';
 import { PharmacySupplierCreditService } from '../pharmacy/pharmacy-supplier-credit.service';
 import { EVERY_ALLOCATION, creditBalance } from '../pharmacy/supplier-credit-balance';
 import { classifyMovement, loadSourceContext, parseTimelineQuery, readInventoryTimeline, SourceContext } from './inventory-timeline';
@@ -265,20 +266,44 @@ async timeline(actor: WorkflowActor, q: Record<string, any> = {}) {
    * @cc [owner:nareshshah139,label:product] partial-intake-recovery
    * Incomplete invoice fields MUST be savable independently of posting validation. Source links
    * MUST refer to this branch's retained files; saving intake MUST NOT affect stock or payables.
+   * A draft under a `review:` key MUST be refused unless its invoice id is a non-empty string and the key is exactly
+   * `review:` and that id, so a review record never appears among unfinished intakes.
    */
   async intake(actor:WorkflowActor,input?:Record<string,any>) {
     await this.require(actor,input?'inventory:po:create':'inventory:po:read');
-    if(!input)return this.prisma.inventoryIntakeDraft.findMany({where:{branchId:actor.branchId,invoiceId:null},orderBy:{updatedAt:'desc'}});
+    if(!input)return this.withVerifierNames(await this.prisma.inventoryIntakeDraft.findMany({where:{branchId:actor.branchId,invoiceId:null},orderBy:{updatedAt:'desc'}}));
     if(!input.requestKey||JSON.stringify(input.payload).length>1000000)throw new BadRequestException('A draft key and payload under 1 MB are required');
+    if(String(input.requestKey).startsWith('review:')&&(typeof input.invoiceId!=='string'||!input.invoiceId||input.requestKey!==`review:${input.invoiceId}`))throw new BadRequestException('A review record must be saved for its own invoice');
     const ids=[...new Set<string>(input.documentIds||[])];
     if((await this.prisma.pharmacyPurchaseInvoiceDocument.count({where:{branchId:actor.branchId,id:{in:ids}}}))!==ids.length)throw new BadRequestException('Original file does not belong to this branch');
     if(input.invoiceId&&!await this.prisma.pharmacyPurchaseInvoice.findFirst({where:{id:input.invoiceId,branchId:actor.branchId}}))throw new BadRequestException('Invoice does not belong to this branch');
-    return this.workflow.transaction(async tx=>{
+    const saved=await this.workflow.transaction(async tx=>{
       const old=await tx.inventoryIntakeDraft.findUnique({where:{branchId_requestKey:{branchId:actor.branchId,requestKey:input.requestKey}}});
       if(old&&old.version!==input.version)throw new ConflictException('The recovered intake draft changed in another tab. Reload before saving.');
-      const data={payload:input.payload,documentIds:ids,channel:['MANUAL','OCR','CSV','GMAIL'].includes(input.channel)?input.channel:'MANUAL',invoiceId:input.invoiceId||null};
+      const linked=input.invoiceId?await tx.inventoryIntakeDraft.findMany({where:{branchId:actor.branchId,invoiceId:input.invoiceId}}):[];
+      const payload=stampVerifiers(String(input.requestKey),input.payload,[...(old?[old]:[]),...linked],actor.id);
+      const data={payload,documentIds:ids,channel:['MANUAL','OCR','CSV','GMAIL'].includes(input.channel)?input.channel:'MANUAL',invoiceId:input.invoiceId||null};
       return old?tx.inventoryIntakeDraft.update({where:{id:old.id,version:old.version},data:{...data,version:{increment:1}}}):tx.inventoryIntakeDraft.create({data:{...data,branchId:actor.branchId,requestKey:input.requestKey,createdBy:actor.id}});
     });
+    return (await this.withVerifierNames([saved]))[0];
+  }
+  private async withVerifierNames<T extends {requestKey:string;payload:any}>(drafts:T[]):Promise<T[]> {
+    const names=await peopleById(this.prisma,verifierIds(drafts));
+    return drafts.map(draft=>nameVerifiers(draft,names));
+  }
+  /**
+   * @cc [owner:nareshshah139,label:product] intake-review-evidence-read
+   * Reading review evidence MUST require a permission that can read the purchase bill itself
+   * (pharmacy:purchase-invoice:read or inventory:po:read), MUST return only this branch's
+   * evidence for that invoice (null when none was saved), with each stamped verifier named, and MUST NOT
+   * change the invoice, stock or payables.
+   */
+  async reviewEvidence(actor:WorkflowActor,invoiceId:string) {
+    const permissions=await this.workflow.permissions(actor);
+    if(!['pharmacy:purchase-invoice:read','inventory:po:read'].some(p=>permissions.has(p)))throw new ForbiddenException('Reading review checks requires purchase bill read access');
+    if(!await this.prisma.pharmacyPurchaseInvoice.findFirst({where:{id:invoiceId,branchId:actor.branchId},select:{id:true}}))throw new NotFoundException('Invoice does not belong to this branch');
+    const draft=await this.prisma.inventoryIntakeDraft.findUnique({where:{branchId_requestKey:{branchId:actor.branchId,requestKey:`review:${invoiceId}`}}});
+    return draft&&draft.invoiceId===invoiceId?(await this.withVerifierNames([draft]))[0]:null;
   }
   /**
    * @cc [owner:nareshshah139,label:product] supplier-credit-current-payment-balance

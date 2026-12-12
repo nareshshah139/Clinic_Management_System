@@ -1,15 +1,18 @@
 import { purchaseInvoiceReviewTone } from '@/lib/purchase-invoice-review';
-import { focusPurchaseField, purchaseCheckStops, purchaseInvoiceStatusLabel, purchaseIssueText, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
+import { purchaseRecoveryTarget } from '@/lib/purchase-invoice-recovery';
+import { focusPurchaseField, plainIssueText, purchaseInvoiceStatusLabel, purchaseIssueText, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
 
 const confidence = 'AUTO: Line 1: OCR confidence must be at least 98% for automatic stock intake; review this line manually.';
 
-describe('invoice check navigation', () => {
-  it('deduplicates product validation wording against the current required product field', () => {
-    const stops = purchaseCheckStops([], [{ localId: 'first', flags: [] }], [
-      purchaseReviewIssue('Line 1: productName is required before review'),
-      purchaseReviewIssue('Line 1: product is required'),
-    ]);
-    expect(stops.map(stop => [stop.id, stop.issue.target])).toEqual([['first:productName', 'product']]);
+describe('invoice check routing', () => {
+  it.each([
+    ['gst_rate_not_standard_slab', 'Line 2: The GST rate read from this product is not a standard GST rate, so it was left at 0%.'],
+    ['gst_amount_disagrees_with_rate', 'Line 2: The GST amount printed for this product does not match its GST rate.'],
+    ['gst_rate_missing', 'Line 2: This product shows a GST amount but no GST rate was read.'],
+  ])('explains %s in plain words and points to the row\'s GST cell', (flag, message) => {
+    const issue = purchaseReviewIssue(`Line 2: ${flag}`);
+    expect(issue).toMatchObject({ message, target: 'cgst', rowTarget: true, category: 'manual', lineIndex: 1 });
+    expect(purchaseRecoveryTarget(issue, ['line-a', 'line-b'])).toBe('line-b-cgst');
   });
 
   it('routes an expired batch to expiry while retaining the restriction on review and stock', () => {
@@ -27,39 +30,18 @@ describe('invoice check navigation', () => {
     'purchased plus free quantity must be greater than zero',
     'purchase rate and MRP cannot be negative',
     'schemeAmount must be a finite number',
-  ])('keeps combined or unmapped amount validation at the amounts section: %s', body => {
+  ])('sends combined or unmapped amount validation to the row\'s quantity cell, blaming no one field: %s', body => {
     const issue = purchaseReviewIssue(`Line 1: ${body}`);
-    expect(issue).toMatchObject({ target: 'purchase-line-items', category: 'totals', message: `Line 1: ${body}` });
+    expect(issue).toMatchObject({ target: 'qty', rowTarget: true, category: 'totals', message: `Line 1: ${body.replace('schemeAmount', 'scheme amount')}` });
     expect(issue.field).toBeUndefined();
+    expect(purchaseRecoveryTarget(issue, ['row-a'])).toBe('row-a-qty');
+    expect(purchaseRecoveryTarget(issue, [])).toBeUndefined();
   });
 
-  it('orders current header and row checks and merges repeated field flags without approving them', () => {
-    const rows = [
-      { localId: 'first', flags: ['uncertain_batchNumber', 'missing_batchNumber', 'uncertain_hsnCode'] },
-      { localId: 'second', flags: ['uncertain_expiry'] },
-    ];
-    const stops = purchaseCheckStops(['uncertain_distributorGstin'], rows, [purchaseReviewIssue('Line 1: batchNumber is required')]);
-    expect(stops.map(stop => [stop.id, stop.issue.target])).toEqual([
-      ['header:distributorGstin', 'distributor-gstin'], ['first:batchNumber', 'batch'],
-      ['first:hsnCode', 'hsn'], ['second:expiryMonth', 'expiry-month'],
-    ]);
-    expect(rows[0].flags).toEqual(['uncertain_batchNumber', 'missing_batchNumber', 'uncertain_hsnCode']);
-  });
-
-  it('keeps a row identity after removal or reorder, including old ordinal text in a row flag', () => {
-    const first = { localId: 'first', flags: ['uncertain_batchNumber'] };
-    const second = { localId: 'second', flags: ['Line 2: uncertain_batchNumber'] };
-    expect(purchaseCheckStops([], [first, second], []).map(stop => stop.id)).toEqual(['first:batchNumber', 'second:batchNumber']);
-    expect(purchaseCheckStops([], [second], []).map(stop => [stop.id, stop.issue.lineIndex])).toEqual([['second:batchNumber', 0]]);
-    expect(purchaseCheckStops([], [second, first], []).map(stop => [stop.id, stop.issue.lineIndex])).toEqual([['second:batchNumber', 0], ['first:batchNumber', 1]]);
-    expect(purchaseCheckStops([], [], [purchaseReviewIssue('Line 3: missing_batchNumber')])).toEqual([]);
-  });
-
-  it('retains upload and explanation stops while an empty invoice has no navigation', () => {
-    expect(purchaseCheckStops(['missing_pages', 'unexpected_document_note'], [], []).map(stop => [stop.id, stop.issue.target])).toEqual([
-      ['header:pages', 'purchase-invoice-upload'], ['header:unexpected_document_note', undefined],
-    ]);
-    expect(purchaseCheckStops([], [{ localId: 'clear', flags: [] }], [])).toEqual([]);
+  it('sends a bill-level totals issue to the totals row', () => {
+    const issue = purchaseReviewIssue('Line total sum 100.00 does not match taxable+GST total');
+    expect(issue).toMatchObject({ target: 'review-row-totals', category: 'totals' });
+    expect(purchaseRecoveryTarget(issue, ['row-a'])).toBe('review-row-totals');
   });
 
   it('opens nested details to focus a field and leaves current focus when its target is absent', () => {
@@ -73,6 +55,40 @@ describe('invoice check navigation', () => {
     expect(document.activeElement).toBe(container.querySelector('input'));
     expect(container.querySelector('input')?.value).toBe('3004');
     container.remove();
+  });
+});
+
+describe('flag keys a person reads', () => {
+  it.each([
+    ['missing_netPayable', 'Net payable is missing.'],
+    ['missing_taxableAmount', 'Taxable amount is missing.'],
+    ['missing_items', 'Line items are missing.'],
+    ['missing_owner', 'Owner is missing.'],
+    ['independent_read_disagrees_taxableAmount', 'Check taxable amount.'],
+    ['independent_read_disagrees_somethingNew=abc%20def', 'Check something new.'],
+    ['uncertain_lineTotal', 'Check line total.'],
+    ['some_new_flag', 'Some new flag.'],
+  ])('reads %s as "%s"', (flag, message) => {
+    expect(purchaseReviewIssue(flag).message).toBe(message);
+  });
+
+  it('names a line flag in words after its line', () => {
+    expect(purchaseReviewIssue('independent_read_disagrees_lineTotal', 1).message).toBe('Line 2: Check line total.');
+  });
+
+  it('keeps every flag the scanner raises free of snake_case and camelCase words', () => {
+    const flags = ['missing_items', 'uncertain_bill_type', 'missing_distributorName', 'missing_distributorGstin', 'missing_distributorDlNo', 'missing_invoiceNumber',
+      'missing_invoiceDate', 'missing_netPayable', 'missing_taxableAmount', 'invalid_distributorGstin', 'missing_packSize', 'missing_packUnitType', 'missing_manufacturer',
+      'independent_read_disagrees_row_count', 'independent_read_unavailable_review_critical_fields', 'document_completeness_unconfirmed', 'gst_rate_inferred_from_bill_total',
+      ...['distributorGstin', 'invoiceNumber', 'invoiceDate', 'netPayable', 'productName', 'hsnCode', 'packSize', 'batchNumber', 'expiryMonth', 'quantityPurchased', 'freeQuantity',
+        'mrp', 'purchaseRate', 'taxableAmount', 'gstAmount', 'lineTotal', 'cgstPercent'].map(field => `independent_read_disagrees_${field}`),
+      'Line 1: schemeAmount must be a finite number', 'dueDate is required before review'];
+    for (const flag of flags) expect([flag, purchaseReviewIssue(flag, 0).message]).not.toEqual([flag, expect.stringMatching(/\b[A-Za-z]+_\w+\b|\b[a-z]+[A-Z][a-z]+\b/)]);
+  });
+
+  it('passes ordinary sentences through unchanged', () => {
+    expect(plainIssueText('Line total sum 100.00 does not match taxable+GST total')).toBe('Line total sum 100.00 does not match taxable+GST total');
+    expect(plainIssueText('Something new the server says')).toBe('Something new the server says');
   });
 });
 

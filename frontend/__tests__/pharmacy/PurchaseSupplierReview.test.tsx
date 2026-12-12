@@ -1,10 +1,8 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { PurchaseSupplierReview } from '@/components/pharmacy/PurchaseSupplierReview';
-import { PurchaseFieldReviewContext } from '@/components/pharmacy/PurchaseFieldReview';
 import { usePurchaseSuppliers } from '@/components/pharmacy/usePurchaseSuppliers';
 import { apiClient } from '@/lib/api';
-import { focusPurchaseField } from '@/lib/purchase-invoice-review';
 
 jest.mock('@/lib/api', () => ({ apiClient: { get: jest.fn(), post: jest.fn(), patch: jest.fn() } }));
 const api = apiClient as jest.Mocked<typeof apiClient>;
@@ -86,7 +84,7 @@ it('selects an existing supplier instead of creating a duplicate identity', asyn
   expect(api.post).not.toHaveBeenCalled();
 });
 
-it('drops the unmatched-supplier line when the Suggested fixes panel offers the supplier, and keeps the way to select one', async () => {
+it('drops the unmatched-supplier line when the header row offers to save the supplier, and keeps the way to select one', async () => {
   api.get.mockResolvedValue([supplier]);
   render(<Review {...props()} name="OCR spelling" offered />);
   await waitFor(() => expect(screen.getByLabelText('Saved supplier')).toBeEnabled());
@@ -94,7 +92,7 @@ it('drops the unmatched-supplier line when the Suggested fixes panel offers the 
   expect(screen.queryByText(/No saved supplier matches/)).not.toBeInTheDocument();
 });
 
-it('still confirms a matching saved supplier when the panel offers one', async () => {
+it('still confirms a matching saved supplier when the header row offers one', async () => {
   api.get.mockResolvedValue([supplier]);
   render(<Review {...props()} offered />);
   await screen.findByText(/Matching saved supplier found/);
@@ -122,7 +120,7 @@ it('keeps values and verification on a failed save so an idempotent retry is ava
   await waitFor(() => expect(confirmation()).toBeEnabled());
   fireEvent.click(confirmation()); fireEvent.click(screen.getByRole('button', { name: 'Save verified supplier' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Connection interrupted');
-  expect(screen.getByLabelText('GSTIN')).toHaveValue(supplier.gstNumber);
+  expect(confirmation()).toBeChecked();
   fireEvent.click(screen.getByRole('button', { name: 'Save verified supplier' }));
   await screen.findByText(/Supplier saved/);
   expect(api.post).toHaveBeenCalledTimes(2);
@@ -202,7 +200,8 @@ it('preserves invoice details on conflict and requires fresh verification after 
   fireEvent.click(screen.getByRole('button', { name: 'Update saved GSTIN' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('saved supplier changed');
   expect(callbacks.onSaved).not.toHaveBeenCalled();
-  expect(screen.getByLabelText('GSTIN')).toHaveValue(supplier.gstNumber);
+  expect(callbacks.onChange).not.toHaveBeenCalled();
+  expect(screen.getAllByText(supplier.gstNumber)[0]).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Reload saved suppliers' }));
   await startCorrection();
   expect(screen.getByRole('checkbox', { name: /I checked the new GSTIN/ })).not.toBeChecked();
@@ -217,75 +216,4 @@ it('does not accept an unconfirmed correction response', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Update saved GSTIN' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('response could not be confirmed');
   expect(callbacks.onSaved).not.toHaveBeenCalled();
-});
-
-describe('supplier section that collapses when nothing needs the reviewer', () => {
-  const section = () => screen.getByRole('region', { name: 'Supplier' });
-  const details = () => section().querySelector('details') as HTMLDetailsElement;
-
-  it('shows one summary line for a matched saved supplier and expands the full fields on Change', async () => {
-    api.get.mockResolvedValue([supplier]);
-    render(<Review {...props()} />);
-    await screen.findByText('Saved supplier matched');
-    expect(details().open).toBe(false);
-    expect(within(details().querySelector('summary')!).getByText(supplier.name)).toBeVisible();
-    expect(within(details().querySelector('summary')!).getByText(supplier.gstNumber)).toBeVisible();
-    expect(screen.getByLabelText('Distributor')).not.toBeVisible();
-    fireEvent.click(screen.getByText('Change'));
-    expect(details().open).toBe(true);
-    expect(screen.getByLabelText('Distributor')).toBeVisible();
-    expect(screen.getByLabelText('Saved supplier')).toBeVisible();
-    expect(screen.getByText(/Matching saved supplier found/)).toBeVisible();
-  });
-
-  it('opens a collapsed supplier when a check jumps to one of its fields', async () => {
-    api.get.mockResolvedValue([supplier]);
-    render(<Review {...props()} />);
-    await screen.findByText('Saved supplier matched');
-    act(() => focusPurchaseField('distributor-gstin'));
-    expect(details().open).toBe(true);
-    expect(screen.getByLabelText('GSTIN')).toHaveFocus();
-  });
-
-  it.each([
-    ['no saved supplier matches', [] as typeof supplier[], 'Not a saved supplier'],
-    ['a saved supplier has a different GSTIN', [{ ...supplier, gstNumber: '36ABCDE1234F2Z5' }], 'Saved GSTIN differs'],
-  ])('starts open when %s', async (_case, saved, cue) => {
-    api.get.mockResolvedValue(saved);
-    render(<Review {...props()} />);
-    await screen.findByText(cue);
-    expect(details().open).toBe(true);
-    expect(screen.getByLabelText('Distributor')).toBeVisible();
-  });
-
-  it('starts open when the directory cannot be read, and while the section is read-only', async () => {
-    api.get.mockRejectedValue(new Error('offline'));
-    const view = render(<Review {...props()} />);
-    await screen.findByText('Saved suppliers unavailable');
-    expect(details().open).toBe(true);
-    view.unmount();
-    api.get.mockResolvedValue([supplier]);
-    render(<Review {...props()} readOnly />);
-    await screen.findByText('Saved supplier matched');
-    expect(details().open).toBe(true);
-    expect(screen.getByLabelText('Distributor')).toBeDisabled();
-  });
-
-  it('starts open for a matched supplier whose field the scan flagged', async () => {
-    api.get.mockResolvedValue([supplier]);
-    render(<PurchaseFieldReviewContext.Provider value={{ 'distributor-name': 'warning' }}><Review {...props()} /></PurchaseFieldReviewContext.Provider>);
-    await screen.findByText('Check against the bill');
-    expect(details().open).toBe(true);
-  });
-
-  it('stays open once the reviewer has had to act, even when the fields come to match a saved supplier', async () => {
-    api.get.mockResolvedValue([supplier]);
-    const callbacks = props();
-    const view = render(<Review {...callbacks} name="OCR spelling" />);
-    await screen.findByText(/A saved supplier has this name or GSTIN/);
-    expect(details().open).toBe(true);
-    view.rerender(<Review {...callbacks} />);
-    await screen.findByText('Saved supplier matched');
-    expect(details().open).toBe(true);
-  });
 });

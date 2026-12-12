@@ -1,6 +1,7 @@
-// Shared by record-review-video.cjs and drive-suggested-fixes.cjs: four saved medicines, a saved supplier and one bill that
-// raises every kind of suggested fix without OCR. A saved intake draft carries the flags and learned corrections a scan
-// would have added, and the app restores it from its `intake=<id>` link.
+// Shared by the review drivers: four saved medicines, a saved supplier and bills that raise every kind of suggested fix
+// without OCR. A saved intake draft carries the flags, learned corrections and printed amounts a scan would have added,
+// and the app restores it into the verification table from its `intake=<id>` link. Nothing in a draft is verified, so
+// every row opens red.
 const L = require("./lib.cjs");
 
 const MEDS = [
@@ -68,7 +69,12 @@ const withCheckDigit = (first14) => {
   for (let i = 0; i < 14; i++) { const p = GSTIN_CHARS.indexOf(first14[i]) * (i % 2 ? 2 : 1); sum += Math.floor(p / 36) + (p % 36); }
   return first14 + GSTIN_CHARS[(36 - (sum % 36)) % 36];
 };
-const newSupplierGstin = () => withCheckDigit(`29FRESH${String(Date.now() % 10000).padStart(4, "0")}A1Z`);
+// The new supplier's name and the PAN part of its GSTIN are random, so a rerun's supplier is never a close match of one an
+// earlier run saved (a close match would be offered as a saved-supplier fix instead of "Save as new supplier").
+const pick = (chars) => chars[Math.floor(Math.random() * chars.length)];
+const letters = (n) => Array.from({ length: n }, () => pick("ABCDEFGHIJKLMNOPQRSTUVWXYZ")).join("");
+const newSupplierGstin = () => withCheckDigit(`29${letters(5)}${Array.from({ length: 4 }, () => pick("0123456789")).join("")}${letters(1)}1Z`);
+const newSupplierName = () => `${letters(6)} ${letters(7)}`;
 
 // A one-line bill from a supplier that is not saved yet, so the only suggestion is "Save <name> as a new supplier".
 function newSupplierBillOf(tag) {
@@ -76,21 +82,67 @@ function newSupplierBillOf(tag) {
   const [first] = lines;
   const line = { ...first, productName: "Dolo 650 Tablet", manufacturer: "Micro Labs", packSize: "15", ocrFlags: "", batchNumber: `N${tag}`.toUpperCase() };
   const gstin = newSupplierGstin();
+  const supplierName = newSupplierName();
   return {
-    header: { ...header, distributorName: `Fresh Pharma ${tag}`, distributorGstin: gstin, invoiceNumber: `NEW-${tag}`, goodsReceivedDate: header.invoiceDate },
-    lines: [line], originalAmounts: { taxableAmount: 1000, totalGst: 120, netPayable: 1120 }, invoiceNumber: `NEW-${tag}`, gstin,
+    header: { ...header, distributorName: supplierName, distributorGstin: gstin, invoiceNumber: `NEW-${tag}`, goodsReceivedDate: header.invoiceDate },
+    lines: [line], originalAmounts: { taxableAmount: 1000, totalGst: 120, netPayable: 1120 }, invoiceNumber: `NEW-${tag}`, gstin, supplierName,
   };
 }
 
-async function seedBill(page, state, tag, { newSupplier = false } = {}) {
+// Three saved medicines on one bill that prints a single combined GST amount: every line reads 0% and the printed GST total is
+// 18% of the taxable total, so the review offers one bill-wide choice between CGST 9% + SGST 9% and IGST 18%.
+function combinedGstBillOf(tag) {
+  const { header, lines } = billOf(tag);
+  const names = ["Dolo 650 Tablet", "Brufen 400 Tablet", "Pan 40 Tablet"];
+  const quantities = [10, 20, 5];
+  const rows = quantities.map((qty, i) => ({ ...lines[i], localId: `gst-${tag}-${i + 1}`, productName: names[i], manufacturer: "", ocrFlags: "", learnedCorrections: undefined, quantityPurchased: String(qty),
+    cgstPercent: "0", sgstPercent: "0", igstPercent: "0", batchNumber: `G${i + 1}${tag}`.toUpperCase() }));
+  const taxable = quantities.reduce((sum, qty) => sum + qty * 100, 0);
+  const items = quantities.map((qty) => ({ taxableAmount: qty * 100, gstAmount: 0, lineTotal: qty * 118 }));
+  return {
+    header: { ...header, invoiceNumber: `GST-${tag}`, goodsReceivedDate: header.invoiceDate, distributorName: SUPPLIER.name }, lines: rows, invoiceNumber: `GST-${tag}`,
+    originalAmounts: { grossAmount: taxable, taxableAmount: taxable, totalCgst: 0, totalSgst: 0, totalIgst: 0, totalGst: taxable * 0.18, netPayable: taxable * 1.18, items },
+  };
+}
+
+// Three lines built to stress the table's width: long product names, long batches, and amounts of eight and nine digits.
+function fitBillOf(tag) {
+  const { header, lines } = billOf(tag);
+  const names = ["DERMA ULTRA HYDRATING MOISTURISING CREAM FOR DRY SENSITIVE SKIN 200 G TUBE", "Brufen 400 Tablet", "VITAMIN D3 60000 IU CHOLECALCIFEROL SOFT GELATIN CAPSULES STRIP OF 4"];
+  const rows = [[12000, "12345.50", "IGST"], [800, "4321.25", "SPLIT"], [15, "99.99", "SPLIT"]].map(([qty, rate, gst], i) => ({ ...lines[i], localId: `fit-${tag}-${i + 1}`, productName: names[i], manufacturer: "", ocrFlags: "", learnedCorrections: undefined,
+    quantityPurchased: String(qty), freeQuantity: String(qty / 10), purchaseRate: rate, mrp: "99999.99", batchNumber: `BATCH-2026-LONG-${i + 1}${tag}`.toUpperCase(), expiryMonth: "12", expiryYear: "2031", hsnCode: "33049990",
+    cgstPercent: gst === "IGST" ? "0" : "9", sgstPercent: gst === "IGST" ? "0" : "9", igstPercent: gst === "IGST" ? "18" : "0" }));
+  const taxable = 12000 * 12345.5 + 800 * 4321.25 + 15 * 99.99;
+  return {
+    header: { ...header, invoiceNumber: `FIT-${tag}-2026-27-0001234`, goodsReceivedDate: header.invoiceDate, distributorName: SUPPLIER.name }, lines: rows, invoiceNumber: `FIT-${tag}-2026-27-0001234`,
+    originalAmounts: { grossAmount: taxable, taxableAmount: taxable, totalGst: taxable * 0.18, netPayable: taxable * 1.18, items: rows.map((row) => ({ lineTotal: Number(row.quantityPurchased) * Number(row.purchaseRate) * 1.18 })) },
+  };
+}
+
+// A scan as the stand-in scanner reads a bill that prints no totals: an unsaved supplier whose GSTIN fails its check digit,
+// a credit bill with no due date (so Bill Type and Due Date both offer "Due <date>" and "No due date"), two products not in
+// inventory, and the header flags such a scan raises, which the review must name in plain words.
+function scanBillOf(tag) {
+  const { header, lines } = billOf(tag);
+  const names = ["Synthocet 10 Tablet", "Placebrin 5 Capsule"];
+  const rows = [[10, "120"], [5, "80"]].map(([qty, rate], i) => ({ ...lines[i], localId: `scan-${tag}-${i + 1}`, productName: names[i], manufacturer: "Synthetic Labs", packSize: "10", ocrFlags: "",
+    learnedCorrections: undefined, quantityPurchased: String(qty), purchaseRate: rate, mrp: String(Number(rate) * 1.5), batchNumber: `SYN-${"AB"[i]}${tag.slice(-5)}`.toUpperCase() }));
+  return {
+    header: { ...header, distributorName: "Synthetic Wellness Distributors", distributorGstin: "36ABCDE1234F1Z5", invoiceNumber: `SYN-NOTOT-${tag}`, invoiceDate: day(-3), goodsReceivedDate: day(0), billType: "CREDIT", dueDate: "" },
+    lines: rows, invoiceNumber: `SYN-NOTOT-${tag}`, originalAmounts: {},
+    headerFlags: "missing_netPayable, missing_taxableAmount, independent_read_disagrees_netPayable=1792",
+  };
+}
+
+async function seedBill(page, state, tag, { newSupplier = false, combinedGst = false, fit = false, scan = false } = {}) {
   if (!newSupplier) {
     const supplier = await api(page, "POST", "/pharmacy/purchase-invoices/suppliers", { ...SUPPLIER, verified: true });
-    if (supplier.status >= 400) throw Error(`saving the supplier returned ${supplier.status}: ${JSON.stringify(supplier.body)}`);
+    if (supplier.status >= 400 && supplier.status !== 409) throw Error(`saving the supplier returned ${supplier.status}: ${JSON.stringify(supplier.body)}`);
   }
-  const bill = newSupplier ? newSupplierBillOf(tag) : billOf(tag);
+  const bill = newSupplier ? newSupplierBillOf(tag) : combinedGst ? combinedGstBillOf(tag) : fit ? fitBillOf(tag) : scan ? scanBillOf(tag) : billOf(tag);
   const saved = await api(page, "POST", "/inventory/workspace/intake", {
-    requestKey: `seed-${newSupplier ? "new-" : ""}${tag}`, channel: "MANUAL", documentIds: [],
-    payload: { header: bill.header, lines: bill.lines, editingId: null, headerFlags: "", ocrSummary: null, originalAmounts: bill.originalAmounts, sourceDocument: null, additionalSourceIds: [], workflowReceiptId: "" },
+    requestKey: `seed-${newSupplier ? "new-" : combinedGst ? "gst-" : fit ? "fit-" : scan ? "scan-" : ""}${tag}`, channel: "MANUAL", documentIds: [],
+    payload: { header: bill.header, lines: bill.lines, editingId: null, headerFlags: bill.headerFlags ?? "", ocrSummary: null, originalAmounts: bill.originalAmounts, sourceDocument: null, additionalSourceIds: [], workflowReceiptId: "" },
   });
   if (saved.status >= 400 || !saved.body?.id) throw Error(`saving the intake draft returned ${saved.status}: ${JSON.stringify(saved.body)}`);
   return { ...bill, intakeId: saved.body.id, url: `${state.base}/dashboard/inventory?area=purchases&view=intake&intake=${saved.body.id}` };

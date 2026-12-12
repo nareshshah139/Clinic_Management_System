@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // Records one purchase-bill review run as video, for before/after comparisons. It saves four medicines through the
 // "Add drug" dialog and one bill that raises every kind of suggested fix (see review-bill.cjs; neither is recorded), then
-// records: open the review, scroll it, resolve the mismatches the fastest way the screen offers, and add stock. A badge
-// counts real clicks.
+// records: open the bill in the verification table, scroll it, apply each "→ value" fix in its cell, press Verify on every
+// row, and add stock. A badge counts real clicks.
 // Usage: node .claude/skills/verify-clinic/scripts/record-review-video.cjs --instance NAME --out DIR --label TEXT
 const path = require("node:path");
 const fs = require("node:fs");
 const { chromium } = require("playwright");
 const L = require("./lib.cjs");
 const { ensureDrugs, seedBill } = require("./review-bill.cjs");
+const T = require("./review-table.cjs");
 
 const state = L.loadState();
 const out = L.arg("out");
@@ -64,142 +65,55 @@ async function glide(page, handle, to, ms) {
   const mark = (what) => marks.push({ at: (Date.now() - started) / 1000, what });
   await page.goto(bill.url);
   await caption(page, `${label}: open the scanned bill`);
-  await page.locator("#invoice-number").waitFor();
-  await page.getByText(/Products need attention|Suggested fixes/).first().waitFor();
+  await T.header(page).waitFor({ timeout: 120000 });
+  await page.waitForFunction(() => !document.body.innerText.includes("Checking inventory…"), null, { timeout: 90000 });
   await page.waitForTimeout(1500);
   mark("review open");
-  const words = await page.evaluate(() => (document.querySelector("main") || document.body).innerText.split(/\s+/).filter(Boolean).length);
-  await caption(page, `${label}: review screen, ${words.toLocaleString("en-IN")} words`);
+  const words = await page.evaluate(() => (document.querySelector("#purchase-line-items") || document.body).innerText.split(/\s+/).filter(Boolean).length);
+  await caption(page, `${label}: the table, ${words.toLocaleString("en-IN")} words; every row starts red`);
   const scroll = await scroller(page);
   await glide(page, scroll, "end", 9000);
   await page.waitForTimeout(800);
   await glide(page, scroll, 0, 2500);
   mark("scrolled");
 
-  const panel = page.getByRole("region", { name: "Suggested fixes" });
-  let outcome;
-  if (await panel.isVisible().catch(() => false)) {
-    await panel.scrollIntoViewIfNeeded();
-    await caption(page, `${label}: one row for every mismatch, the safe ones already picked`);
-    await page.waitForTimeout(3000);
-    const picks = [
-      [panel.getByRole("radio", { name: /^Second read: B1/ }), "the second read of the batch is right"],
-      [panel.getByRole("radio", { name: "Second read: 160" }), "the second read of the MRP is right"],
-      [panel.getByRole("checkbox", { name: /^Invoice date / }), "the goods arrived on the invoice date"],
-    ];
-    for (const [choice, why] of picks) {
-      await caption(page, `${label}: ${why}`);
-      await page.waitForTimeout(1000);
-      await choice.click();
-    }
-    await caption(page, `${label}: apply every picked fix in one click`);
-    await page.waitForTimeout(1500);
-    await panel.getByRole("button", { name: /^Apply \d+ fixes?$/ }).click();
-    await page.getByText(/\d+ fixes? applied/).waitFor();
-    await page.waitForTimeout(2500);
-    const add = page.getByRole("button", { name: "Confirm reviewed values & add stock" });
-    await add.waitFor();
-    for (let waited = 0; !(await add.isEnabled()); waited += 500) {
-      if (waited > 30000) {
-        await page.screenshot({ path: path.join(out, `${label.toLowerCase()}-blocked.png`), fullPage: false });
-        const why = await page.locator("#purchase-posting-guidance").innerText().catch(() => "");
-        throw new Error(`Add stock stayed disabled after applying the fixes: ${why}`);
-      }
-      await page.waitForTimeout(500);
-    }
-    await caption(page, `${label}: add stock`);
-    await page.waitForTimeout(1200);
-    await add.click();
-    await page.getByText(/^Stock added$/).first().waitFor({ timeout: 60000 });
-    outcome = "Stock added";
-  } else if (await page.getByRole("region", { name: "Suggested products" }).isVisible().catch(() => false)) {
-    const products = page.getByRole("region", { name: "Suggested products" });
-    await products.scrollIntoViewIfNeeded();
-    await caption(page, `${label}: products have a panel; tick each one`);
-    await page.waitForTimeout(2000);
-    const boxes = products.getByRole("checkbox");
-    for (let i = 0; i < await boxes.count(); i++) if (!(await boxes.nth(i).isChecked())) { await page.waitForTimeout(600); await boxes.nth(i).click(); }
-    await products.getByRole("button", { name: /^Use (all )?\d+ suggested products?$/ }).click();
-    await page.getByText(/lines? uses? (its|their) suggested product/).waitFor();
-    let typed = 0;
-    const type = async (locator, value, why) => {
-      await caption(page, `${label}: ${why}`);
-      if (!(await locator.isVisible())) await locator.locator("xpath=ancestor::details[1]/summary").click();
-      await locator.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(800);
-      await locator.click();
-      await locator.fill(value);
-      typed += 1;
-    };
-    await type(page.locator(`[id="${bill.lines[0].localId}-batch"]`), `${bill.lines[0].batchNumber}0`, "type the batch from the bill");
-    await type(page.locator(`[id="${bill.lines[1].localId}-mrp"]`), "160", "type the MRP from the bill");
-    await type(page.locator("#goods-date"), bill.header.invoiceDate, "type the received date");
-    await type(page.locator("#rounding"), "0.4", "work out and type the round-off");
-    await caption(page, `${label}: pick the saved supplier`);
-    const supplier = page.getByLabel("Saved supplier");
-    await supplier.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(800);
-    await supplier.click();
-    const option = await supplier.evaluate((el) => [...el.options].find((o) => /Sri Sai Pharma Distributors/.test(o.text))?.value);
-    await supplier.selectOption(option);
-    const add = page.getByRole("button", { name: "Confirm reviewed values & add stock" });
-    for (let waited = 0; !(await add.isEnabled()); waited += 500) {
-      if (waited > 30000) {
-        await page.screenshot({ path: path.join(out, `${label.toLowerCase()}-blocked.png`) });
-        throw new Error(`Add stock stayed disabled after the manual fixes: ${await page.locator("#purchase-posting-guidance").innerText().catch(() => "")}`);
-      }
-      await page.waitForTimeout(500);
-    }
-    await caption(page, `${label}: add stock`);
-    await page.waitForTimeout(1200);
-    await add.click();
-    await page.getByText(/^Stock added$/).first().waitFor({ timeout: 60000 });
-    outcome = `Stock added after typing ${typed} fields`;
-  } else {
-    let typed = 0;
-    const type = async (locator, value, why) => {
-      await caption(page, `${label}: ${why}`);
-      if (!(await locator.isVisible())) await locator.locator("xpath=ancestor::details[1]/summary").click();
-      await locator.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(800);
-      await locator.click();
-      if (await locator.getAttribute("type") === "date") await locator.fill(value);
-      else { await locator.fill(""); await locator.pressSequentially(value, { delay: 60 }); }
-      typed += 1;
-    };
-    const names = [[0, "Dolo 650 Tablet"], [1, "Augmentin 625 Duo Tablet"], [3, "Pan 40 Tablet"]];
-    for (const [index, name] of names)
-      await type(page.locator(`[id="${bill.lines[index].localId}-product"]`), name, `no match for line ${index + 1}; retype the saved product name`);
-    await page.waitForTimeout(3000);
-    await caption(page, `${label}: confirm the learned match for line 3`);
-    const confirm = page.getByRole("button", { name: "Confirm Match" }).first();
-    if (await confirm.isVisible().catch(() => false)) { await confirm.scrollIntoViewIfNeeded(); await page.waitForTimeout(800); await confirm.click(); await page.waitForTimeout(1500); }
-    await type(page.locator(`[id="${bill.lines[0].localId}-batch"]`), `${bill.lines[0].batchNumber}0`, "type the batch from the bill");
-    await type(page.locator(`[id="${bill.lines[1].localId}-mrp"]`), "160", "type the MRP from the bill");
-    await type(page.locator("#goods-date"), bill.header.invoiceDate, "type the received date");
-    await type(page.locator("#rounding"), "0.4", "work out and type the round-off");
-    await caption(page, `${label}: pick the saved supplier`);
-    const supplier = page.getByLabel("Saved supplier");
-    await supplier.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(800);
-    await supplier.click();
-    await supplier.selectOption(await supplier.evaluate((el) => [...el.options].find((o) => /Sri Sai Pharma Distributors/.test(o.text))?.value));
-    const add = page.getByRole("button", { name: "Confirm reviewed values & add stock" });
-    for (let waited = 0; !(await add.isEnabled()); waited += 500) {
-      if (waited > 30000) {
-        await page.screenshot({ path: path.join(out, `${label.toLowerCase()}-blocked.png`), fullPage: true });
-        const checks = await page.getByRole("region", { name: "Invoice product checks" }).innerText().catch(() => "");
-        throw new Error(`Add stock stayed disabled after the manual fixes: ${await page.locator("#purchase-posting-guidance").innerText().catch(() => "")} | ${checks}`);
-      }
-      await page.waitForTimeout(500);
-    }
-    await caption(page, `${label}: add stock`);
-    await add.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(1200);
-    await add.click();
-    await page.getByText(/^Stock added$/).first().waitFor({ timeout: 60000 });
-    outcome = `Stock added after typing ${typed} fields`;
+  // Each fix is a button inside the cell it changes. Click it at its left end: a long label can run under the next cell.
+  const fix = async (locator, why) => {
+    await caption(page, `${label}: ${why}`);
+    await locator.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(900);
+    await locator.click({ position: { x: 8, y: 8 } });
+    await page.waitForTimeout(700);
+  };
+  const buttons = (row) => row.getByRole("button", { name: /^→ / });
+  await fix(buttons(T.header(page)).filter({ hasText: "Sri Sai Pharma Distributors" }).first(), "the saved supplier's spelling is right");
+  await fix(T.header(page).getByRole("button", { name: /^→ Invoice date / }), "the goods arrived on the invoice date");
+  await fix(T.totals(page).getByRole("button", { name: "→ Rounding 0.40" }), "the bill rounds off by 0.40");
+  await fix(T.line(page, 1).getByRole("button", { name: /^→ B1/ }), "the second read of the batch is right");
+  await T.openDetail(T.line(page, 2), "Line 2 details");
+  await fix(T.line(page, 2).getByRole("button", { name: "→ 160" }), "the second read of the MRP is right");
+  for (const [n, name] of [[1, "Dolo 650 Tablet"], [2, "Augmentin 625 Duo Tablet"], [4, "Pan 40 Tablet"]]) {
+    await fix(buttons(T.line(page, n)).filter({ hasText: `→ ${name}` }).first(), `line ${n} is the saved product ${name}`);
+    await page.waitForFunction(({ id, want }) => document.getElementById(id)?.value === want, { id: `${bill.lines[n - 1].localId}-product`, want: name }, { timeout: 60000 });
   }
+  mark("fixes applied");
+  await caption(page, `${label}: each row matches the bill, so verify it`);
+  await T.verifyRows(page, { wait: 45000 });
+  const add = page.getByRole("button", { name: T.FINAL });
+  await add.waitFor({ timeout: 30000 });
+  for (let waited = 0; !(await add.isEnabled()) || (await add.getAttribute("aria-disabled")) === "true"; waited += 500) {
+    if (waited > 30000) {
+      await page.screenshot({ path: path.join(out, `${label.toLowerCase()}-blocked.png`), fullPage: false });
+      throw new Error(`Add stock stayed disabled after every row was verified: ${await page.locator("#purchase-posting-guidance").innerText().catch(() => "")}`);
+    }
+    await page.waitForTimeout(500);
+  }
+  await caption(page, `${label}: add stock`);
+  await add.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1200);
+  await add.click();
+  await page.getByText(/^Stock added$/).first().waitFor({ timeout: 60000 });
+  const outcome = "Stock added";
   mark(outcome);
   await page.waitForTimeout(3000);
   const clicks = await page.evaluate(() => Number(sessionStorage.getItem("__clicks") || 0));

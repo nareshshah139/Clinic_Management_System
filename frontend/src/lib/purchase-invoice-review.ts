@@ -7,36 +7,13 @@ export type PurchaseReviewIssue = {
   help: string;
   field?: string;
   target?: string;
+  /** The target is a cell of the issue's row (an id suffix after the row's local id), though no single field is to blame. */
+  rowTarget?: boolean;
   lineIndex?: number;
   requiresUpload?: boolean;
   uploadLabel?: { text: string; accessibleName: string };
   category?: 'manual' | 'supplier' | 'product' | 'totals' | 'historical';
 };
-
-export type PurchaseCheckStop = { id: string; issue: PurchaseReviewIssue };
-
-/**
- * @cc [owner:nareshshah139,label:state] purchase-check-navigation-index
- * Checks MUST be derived from current issues in header/row order, deduplicated by field and
- * identified by stable row ID. Missing rows MUST be omitted; navigation grants no review evidence.
- */
-export function purchaseCheckStops(headerFlags: string[], rows: readonly { localId: string; flags: string[] }[], corrections: readonly PurchaseReviewIssue[]): PurchaseCheckStop[] {
-  const issues = [
-    ...headerFlags.map(flag => purchaseReviewIssue(flag)),
-    ...rows.flatMap((row, index) => row.flags.map(flag => ({ ...purchaseReviewIssue(flag, index), lineIndex: index }))),
-    ...corrections,
-  ].sort((a, b) => (a.lineIndex ?? -1) - (b.lineIndex ?? -1));
-  const stops = new Map<string, PurchaseCheckStop>();
-  for (const issue of issues) {
-    const scope = issue.lineIndex === undefined ? 'header' : rows[issue.lineIndex]?.localId;
-    if (!scope) continue;
-    const id = `${scope}:${issue.field || issue.key.slice(issue.key.indexOf(':') + 1)}`;
-    if (!stops.has(id)) stops.set(id, { id, issue });
-  }
-  return [...stops.values()];
-}
-
-export const TYPING_TARGET = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"], [role="listbox"], [role="menu"]';
 
 function reachPurchaseElement(target: HTMLElement) {
   for (let parent: HTMLElement | null = target; parent; parent = parent.parentElement) {
@@ -56,29 +33,6 @@ function reachPurchaseElement(target: HTMLElement) {
 export function focusPurchaseField(id: string) {
   const target = document.getElementById(id);
   if (target) reachPurchaseElement(target);
-}
-
-/**
- * @cc [owner:nareshshah139,label:accessibility] purchase-check-stop-ring
- * Every field a check can reach from the keyboard MUST sit inside an element with this class, so the
- * label stop that `focusPurchaseCheckStop` focuses shows a visible ring around the label and its field.
- */
-export const CHECK_STOP_RING = "rounded-md [&_label:focus]:outline-none has-[label:focus]:outline-2 has-[label:focus]:outline-offset-4 has-[label:focus]:outline-info";
-
-/**
- * @cc [owner:nareshshah139,label:accessibility] purchase-check-stop-never-editable
- * Reaching a check from the keyboard MUST open enclosing disclosures and focus a non-editable stop:
- * the field's own label when the target is an editable control, the target itself otherwise. It MUST
- * NOT put the caret in a field, so a key pressed straight after cannot type into it. Enter or Tab on
- * that label MUST move focus to its field, even when a source link sits between them; when the field
- * is disabled, Tab MUST move on as usual instead of keeping focus on the label. Missing targets
- * MUST remain a no-op and MUST NOT change invoice data.
- */
-export function focusPurchaseCheckStop(id: string) {
-  const target = document.getElementById(id);
-  if (!target) return;
-  if (!target.matches(TYPING_TARGET)) return reachPurchaseElement(target);
-  reachPurchaseElement((target as HTMLInputElement).labels?.[0] ?? target.parentElement ?? target);
 }
 
 const SECOND_READ_VALUE = /(independent_read_disagrees_\w+)=[\w.!~*'()%-]*/gi;
@@ -131,17 +85,57 @@ export function purchaseReviewField(field: string, lineIndex?: number) {
   return entry ? { field: entry[0], label: entry[1], target: entry[2], lineIndex } : undefined;
 }
 
+/** Words for keys the field registry does not target: printed totals, rates and the other amounts a flag or check may name. */
+const KEY_WORDS: Record<string, string> = {
+  taxableAmount: 'taxable amount', grossAmount: 'gross amount', totalGst: 'GST total', totalCgst: 'CGST total', totalSgst: 'SGST total',
+  totalIgst: 'IGST total', lineTotal: 'line total', gstAmount: 'GST amount', items: 'line items', oldMrp: 'old MRP', expiryYear: 'expiry',
+  discountPercent: 'discount %', specialDiscountPercent: 'special discount %', schemeAmount: 'scheme amount', cgstPercent: 'CGST %',
+  sgstPercent: 'SGST %', igstPercent: 'IGST %', ocrConfidence: 'OCR confidence',
+};
+
+/**
+ * @cc [owner:nareshshah139,label:accessibility] purchase-field-words
+ * A field key MUST read as the words a person uses: the registry's label, else the known amount's words, else the key
+ * split at its capitals and underscores in lower case ("dueDate" → "due date", "netPayable" → "net payable").
+ */
+export function fieldWords(key: string) {
+  return purchaseReviewField(key)?.label ?? KEY_WORDS[key] ?? key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase();
+}
+
+const MACHINE_KEY = /^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+$/;
+const KEY_WORD = /\b(?:[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+|[a-z]+(?:[A-Z][a-z0-9]*)+)\b/g;
+const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+
+/**
+ * @cc [owner:nareshshah139,label:accessibility] purchase-issue-plain-words
+ * Issue text shown to a person MUST be plain words. A flag key MUST become a sentence: `missing_<field>` reads
+ * "<Field> is missing.", a second-read, uncertain or invalid flag reads "Check <field>.", any other key its words. A key
+ * inside a sentence MUST read as its words ("schemeAmount must be…" → "scheme amount must be…"). Other text MUST pass
+ * through unchanged.
+ */
+export function plainIssueText(body: string) {
+  if (!MACHINE_KEY.test(body)) return body.replace(KEY_WORD, fieldWords);
+  const missing = /^missing_(.+)$/i.exec(body)?.[1];
+  if (missing) { const words = fieldWords(missing); return `${sentence(words)} ${words.endsWith('s') ? 'are' : 'is'} missing.`; }
+  const check = /^(?:independent_read_disagrees|uncertain|invalid)_(.+)$/i.exec(body)?.[1];
+  if (check) return `Check ${fieldWords(check)}.`;
+  return `${sentence(fieldWords(body))}.`;
+}
+
 const POSITIVE_GST_SLABS = [5, 12, 18, 28, 40];
 const RATE_REQUIRED_CHECK = /:gst-rate-(?:not-slab|missing)$/;
 
+/** Whether an issue is a missing or non-standard GST rate on a line, which only a rate or a 0% confirmation settles. */
+export const purchaseRateRequired = (issue: { key: string }) => RATE_REQUIRED_CHECK.test(issue.key);
+
 /**
  * @cc [owner:nareshshah139,label:product;validation] purchase-line-gst-rate-settled
- * A line flagged for a non-standard or missing GST rate MUST NOT be confirmable by the general
- * invoice confirmation alone. It is settled only when CGST+SGST+IGST is a positive standard slab,
- * or when staff explicitly confirmed the line as 0% GST; editing a rate MUST undo that confirmation.
+ * A line flagged for a non-standard or missing GST rate MUST NOT be settled by verifying the row
+ * alone. It is settled only when CGST+SGST+IGST is a positive standard slab, or when staff
+ * explicitly confirmed the line as 0% GST.
  */
 export function purchaseRateCheckUnsettled(issue: { key: string }, values: Record<string, unknown>) {
-  if (!RATE_REQUIRED_CHECK.test(issue.key)) return false;
+  if (!purchaseRateRequired(issue)) return false;
   const rate = Math.round(['cgstPercent', 'sgstPercent', 'igstPercent'].reduce((sum, key) => sum + (Number(values[key]) || 0), 0) * 100) / 100;
   return !(POSITIVE_GST_SLABS.includes(rate) || (rate === 0 && values.gstZeroConfirmed === 'yes'));
 }
@@ -159,7 +153,7 @@ export function purchaseRateCheckUnsettled(issue: { key: string }, values: Recor
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-joint-amount-correction
- * Combined quantity or rate/MRP errors MUST retain their message and target the amounts section,
+ * Combined quantity or rate/MRP errors MUST retain their message and target the row's quantity and rate cells,
  * rather than attributing a combined validation failure to one field.
  */
 export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseReviewIssue {
@@ -183,20 +177,21 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
       message: `${prefix}The GST rate was taken from the bill total, not read from each product.`,
       help: 'Compare every product\'s GST rate with the original bill. If the bill mixes rates, correct each product. Then confirm the invoice.' };
   }
+  const rateCell = { target: index === undefined ? 'purchase-line-items' : 'cgst', rowTarget: index !== undefined };
   if (/gst_rate_missing/i.test(body)) {
-    return { ...base, category: 'manual', key: `${index ?? 'header'}:gst-rate-missing`, label: 'GST rate', target: 'purchase-line-items',
+    return { ...base, ...rateCell, category: 'manual', key: `${index ?? 'header'}:gst-rate-missing`, label: 'GST rate',
       message: `${prefix}This product shows a GST amount but no GST rate was read.`,
-      help: 'Enter the product\'s GST % from the original bill. If the product really is 0% GST, tick "This product is 0% GST" on the line. Then confirm the invoice.' };
+      help: 'Enter the product\'s GST % from the original bill. If the product really is 0% GST, tick "This product is 0% GST" under the row. Then verify the row.' };
   }
   if (/gst_rate_not_standard_slab/i.test(body)) {
-    return { ...base, category: 'manual', key: `${index ?? 'header'}:gst-rate-not-slab`, label: 'GST rate', target: 'purchase-line-items',
+    return { ...base, ...rateCell, category: 'manual', key: `${index ?? 'header'}:gst-rate-not-slab`, label: 'GST rate',
       message: `${prefix}The GST rate read from this product is not a standard GST rate, so it was left at 0%.`,
-      help: 'Compare the product\'s GST % with the original bill and enter the correct rate. If the product really is 0% GST, tick "This product is 0% GST" on the line. Then confirm the invoice.' };
+      help: 'Compare the product\'s GST % with the original bill and enter the correct rate. If the product really is 0% GST, tick "This product is 0% GST" under the row. Then verify the row.' };
   }
   if (/gst_amount_disagrees_with_rate/i.test(body)) {
-    return { ...base, category: 'manual', key: `${index ?? 'header'}:gst-amount-vs-rate`, label: 'GST amount', target: 'purchase-line-items',
+    return { ...base, ...rateCell, category: 'manual', key: `${index ?? 'header'}:gst-amount-vs-rate`, label: 'GST amount',
       message: `${prefix}The GST amount printed for this product does not match its GST rate.`,
-      help: 'Compare the product\'s taxable amount, GST % and GST amount with the original bill. Correct whichever was misread, then confirm the invoice.' };
+      help: 'Compare the product\'s taxable amount, GST % and GST amount with the original bill. Correct whichever was misread, then verify the row.' };
   }
   if (/\bexpired batch(?:es)?\b/i.test(body)) {
     return { ...base, key: `${index ?? 'header'}:expiryMonth:expired`, field: 'expiryMonth', label: 'expiry', target: 'expiry-month',
@@ -268,11 +263,11 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
   }
   if (/total|taxable|gst|discount|rounding|rate|quantit(?:y|ies)|scheme.?amount/i.test(body)) {
     return { ...base, category: 'totals', label: index === undefined ? 'invoice totals' : 'product amounts',
-      target: index === undefined ? 'purchase-totals' : 'purchase-line-items',
-      message: prefix + body,
+      target: index === undefined ? 'review-row-totals' : 'qty', rowTarget: index !== undefined,
+      message: prefix + plainIssueText(body),
       help: 'Compare the quantities, rates, discounts, taxes and printed amounts with the original. Correct the affected values, then Save & Process to check them again.' };
   }
-  return { ...base, label: 'invoice details', message: prefix + body.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2'),
+  return { ...base, label: 'invoice details', message: prefix + plainIssueText(body),
     help: 'Check the original invoice, correct the affected details, then save corrections to refresh the checks.' };
 }
 
@@ -302,15 +297,6 @@ export function uniquePurchaseReviewIssues(issues: string[]) {
   })).values()];
 }
 
-export function groupPurchaseOcrFlags(flags:string[],lineIndex?:number) {
-  const groups=new Map<string,string[]>();
-  for(const flag of purchaseBlockingIssues(flags)) {
-    const issue=purchaseReviewIssue(flag,lineIndex);
-    const key=`${issue.lineIndex ?? 'header'}:${issue.field || issue.key}`;
-    groups.set(key,[...(groups.get(key)||[]),flag]);
-  }
-  return [...groups.values()];
-}
 
 /**
  * @cc [owner:nareshshah139,label:product] invoice-status-color-evidence

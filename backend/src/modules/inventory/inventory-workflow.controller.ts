@@ -276,6 +276,14 @@ export class InventoryWorkflowController {
   @Get('intake') intakeList(@Request() r: any) {
     return this.workspace.intake(r.user);
   }
+  /**
+   * @cc [owner:nareshshah139,label:product] intake-review-evidence-json
+   * The review evidence route MUST answer JSON `{ record }`, with `record: null` when none was saved,
+   * because a bare null reaches the client as an empty body it cannot tell from a failed read.
+   */
+  @Get('intake/review/:invoiceId') async intakeReview(@Request() r: any, @Param('invoiceId') invoiceId: string) {
+    return { record: await this.workspace.reviewEvidence(r.user, invoiceId) };
+  }
   @Post('intake') intake(@Request() r: any, @Body() b: Record<string, any>) {
     return this.workspace.intake(r.user, b);
   }
