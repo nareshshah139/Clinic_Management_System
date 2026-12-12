@@ -660,6 +660,46 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(result.matches[0].candidates[0].score).toBeLessThan(65);
   });
 
+  const sunscreen = () => completeDrug({ name: 'AKOSMA ECO-SCREEN SUNSCREEN', manufacturerName: 'Akosma', packSizeLabel: '50 ml', dosageForm: 'Gel', strength: null, price: 1099, type: 'cosmetic' });
+  const freeLine = (productName: string) => ({ ...validDto().items[0], productName, manufacturer: '', packSize: 'NOS', packUnitType: 'Piece', quantityPurchased: 0, freeQuantity: 20, mrp: 0, purchaseRate: 1 });
+  const learnedPick = { invoiceId: 'inv-1', slot: 's1', field: 'product', supplierGstin: '36ABCDE1234F1Z5', rawKey: 'akosma product bag|nos', rawValue: 'AKOSMA PRODUCT BAG',
+    finalValue: 'AKOSMA ECO-SCREEN SUNSCREEN', drugId: 'drug-1', provenance: 'HUMAN_CORRECTED', origin: 'HUMAN_REVIEW', identitySnapshot: null, revokedAt: null, committedAt: new Date('2026-12-01T00:00:00Z') };
+
+  it.each([
+    ['partial', 'AKOSMA PROMO TOTE BAG', 'partial', 'promo, tote, bag'],
+    ['partial, brand repeated', 'AKOSMA AKOSMA PRODUCT BAG', 'partial', 'product, bag'],
+    ['partial, one word left once generic words go', 'AKOSMA SOAP', 'partial', 'soap'],
+    ['partial, a word that is only an abbreviation of a form', 'AKOSMA CASE', 'partial', 'case'],
+    ['partial, a presentation the saved name does not give', 'AKOSMA SACHET', 'partial', 'sachet'],
+  ])('says which bill words the saved product lacks (%s), so the suggestion is more than a spelling difference', async (_tier, productName, kind, missing) => {
+    prisma.drug.findMany.mockResolvedValue([sunscreen()]);
+    const result = await service.suggestMasterMatches([freeLine(productName)], branchId);
+    expect(result.matches[0]).toMatchObject({ recommendedAction: 'REVIEW_MATCHES' });
+    expect(result.matches[0].candidates[0]).toMatchObject({
+      drug: expect.objectContaining({ name: 'AKOSMA ECO-SCREEN SUNSCREEN' }), confidence: 'LOW', sameName: false, searchMatch: expect.objectContaining({ kind }),
+      mismatches: ['Product names differ', `Not on the saved product: ${missing}`], differences: [],
+    });
+  });
+
+  it.each([
+    ['reviewed name', () => prisma.inventoryItem.findMany.mockResolvedValue([{ name: 'AKOSMA PRODUCT BAG', metadata: JSON.stringify({ nameNormalization: { version: 1, aliases: [] } }), drugs: [{ id: 'drug-1', branchId }] }])],
+    ['learned from one earlier pick', () => { prisma.pharmacyPurchaseLearningExample = { findMany: jest.fn().mockResolvedValue([learnedPick]) }; }],
+  ])('says which bill words the saved product lacks when the bill name is its %s', async (_source, arrange) => {
+    arrange();
+    prisma.drug.findMany.mockResolvedValue([sunscreen()]);
+    const result = await service.suggestMasterMatches([freeLine('AKOSMA PRODUCT BAG')], branchId, '36ABCDE1234F1Z5');
+    expect(result.matches[0].candidates[0]).toMatchObject({
+      drug: expect.objectContaining({ name: 'AKOSMA ECO-SCREEN SUNSCREEN' }), sameName: false, searchMatch: expect.objectContaining({ kind: 'alias' }),
+      mismatches: ['Product names differ', 'Not on the saved product: product, bag'], differences: [],
+    });
+  });
+
+  it('adds no difference to a suggestion that matches more than the brand name', async () => {
+    prisma.drug.findMany.mockResolvedValue([completeDrug({ name: 'Cetaphil Gentle Skin Cleanser', manufacturerName: 'Galderma', packSizeLabel: '125 ml', dosageForm: 'Lotion', strength: null, price: 699, type: 'cosmetic' })]);
+    const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName: 'CETAPHIL GNTL SKN CLNSR 125ML 1S', manufacturer: 'Galderma', packSize: '125 ml', mrp: 699 }], branchId);
+    expect(result.matches[0].candidates[0]).toMatchObject({ confidence: 'LOW', differences: [] });
+  });
+
   it('CR-15: rejects Moisturex to Abzorb confirmation before any catalogue or stock writes', async () => {
     prisma.drug.findFirst.mockResolvedValue(completeDrug({ name: 'Abzorb 1% Cream', packSizeLabel: 'tube of 15 gm Cream', type: 'allopathy', dosageForm: 'Cream', strength: '1%' }));
     prisma.drug.update.mockResolvedValue(completeDrug({ name: 'Abzorb 1% Cream' }));
@@ -688,7 +728,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     const audit = prisma.auditLog.create.mock.calls[0][0].data;
     expect(audit).toMatchObject({ entity: 'PurchaseProductMatch', userId, action: 'MATCH_CONFIRMED' });
     expect(JSON.parse(audit.oldValues)).toEqual({ branchId, item });
-    expect(JSON.parse(audit.newValues)).toMatchObject({ mismatchAcknowledged: true, nameEvidence: false, mismatches: ['Product names differ', 'Product kinds differ', 'Pack sizes or types differ'] });
+    expect(JSON.parse(audit.newValues)).toMatchObject({ mismatchAcknowledged: true, nameEvidence: false, mismatches: ['Product names differ', 'Product kinds differ', 'Not on the saved product: moisturex, hydra', 'Pack sizes or types differ'] });
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
     expect(prisma.inventoryItem.update).not.toHaveBeenCalled();
   });

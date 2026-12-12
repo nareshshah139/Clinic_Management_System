@@ -228,14 +228,16 @@ const isSubsequence = (short: string, long: string) => {
   for (const c of long) if (c === short[i]) i++;
   return i === short.length;
 };
-// An OCR word stands for a product word when it is the same word, a prefix ("susp"), an abbreviation that keeps the
-// first and last letters and the letters in order ("clnsr" for "cleanser"), or a small misread. Numbers match only themselves.
-function ocrWordMatches(token: string, target: string): boolean {
+// An OCR word stands for a product word when it is the same word, a prefix ("susp"), an abbreviation that drops vowels
+// ("skn" for "skin", "clnsr" for "cleanser": the first letter, then only consonants in order, either half of the letters
+// or the last letter too), or a small misread. "case" is not an abbreviation of "capsule", it keeps vowels and drops "p".
+// Numbers match only themselves.
+export function ocrWordMatches(token: string, target: string): boolean {
   if (token === target) return true;
   if (numeric(token) || numeric(target)) return false;
   if (token.length < 3 || target.length < 3) return false;
   if (target.startsWith(token) || (token.length >= 4 && token.startsWith(target) && target.length >= 4)) return true;
-  if (token.length >= 4 && token.length < target.length && token[0] === target[0] && token.at(-1) === target.at(-1) && isSubsequence(token, target)) return true;
+  if (token.length < target.length && token[0] === target[0] && !/[aeiou]/.test(token.slice(1)) && isSubsequence(token, target) && (token.length * 2 >= target.length || (token.length >= 4 && token.at(-1) === target.at(-1)))) return true;
   const maxEdits = token.length >= 7 ? 2 : 1;
   return token.length >= 4 && Math.abs(token.length - target.length) <= maxEdits && productEditDistance(token, target) <= maxEdits;
 }
