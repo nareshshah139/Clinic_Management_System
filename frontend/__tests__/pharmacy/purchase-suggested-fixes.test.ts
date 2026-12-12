@@ -1119,7 +1119,7 @@ describe('suggested fixes: a tax split that the supplier and clinic GSTINs contr
   it('reopens the GST rate as an open check when the lines carry CGST and SGST but the GSTINs name two states', () => {
     const fix = found();
     expect(fix).toMatchObject({ where: 'Lines 1–2', what: 'GST rate', blocking: true, target: 'line-a-cgst' });
-    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'CGST 6% + SGST 6%'], ['other state', 'IGST 12%']]);
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'CGST 6% + SGST 6%'], ['other state', 'IGST 12%'], ['keep', 'Keep as printed on the bill']]);
     expect(fix.notes).toContain('Supplier GSTIN state 36, clinic GSTIN state 29');
     expect(values(fix)).toEqual({ 'line-a': { cgstPercent: '0', sgstPercent: '0', igstPercent: '12' }, 'line-b': { cgstPercent: '0', sgstPercent: '0', igstPercent: '12' } });
   });
@@ -1134,6 +1134,54 @@ describe('suggested fixes: a tax split that the supplier and clinic GSTINs contr
     expect(applied.lines.map(row => [row.cgstPercent, row.sgstPercent, row.igstPercent])).toEqual([['0', '0', '12'], ['0', '0', '12']]);
   });
 
+  describe('keeping the split as printed on the bill', () => {
+    const KEEP = 2;
+    const bothLines = () => entries(rated('line-a', '6', '6', '0'), rated('line-b', '6', '6', '0'));
+    const keep = (fix: SuggestedFix) => planFixes(appliedFixes([fix], pickFix({}, fix, KEEP)));
+
+    it('is a second choice that starts unpicked, beside the tax the GSTINs name, which stays the default', () => {
+      const fix = found();
+      expect(fix.choices[KEEP].source).toBe('keep');
+      expect(fix.preselect).toBe(1);
+      expect(pickedIndex(fix, {})).toBe(1);
+    });
+
+    it('is never taken by Accept suggested, which applies the tax the GSTINs name', () => {
+      const plan = planFixes(appliedFixes([found()], {}));
+      expect(plan.keeps).toEqual([]);
+      expect(plan.lines['line-a']).toEqual({ cgstPercent: '0', sgstPercent: '0', igstPercent: '12' });
+    });
+
+    it('settles the check without changing a rate', () => {
+      const fix = found();
+      const plan = keep(fix);
+      expect(plan.count).toBe(1);
+      expect(plan.lines).toEqual({});
+      expect(plan.keeps).toHaveLength(1);
+      expect(stateFix({ keptGstSplits: plan.keeps })).toBeUndefined();
+    });
+
+    it('is remembered only for the same GSTINs and the same rates on the lines that disagree', () => {
+      const { keeps } = keep(found());
+      expect(stateFix({ keptGstSplits: keeps })).toBeUndefined();
+      expect(stateFix({ keptGstSplits: keeps, header: header({ distributorGstin: OTHER_GSTIN }) })).toBeDefined();
+      expect(stateFix({ keptGstSplits: keeps, clinicGstin: '27ABCDE1234F1Z0' })).toBeDefined();
+      expect(stateFix({ keptGstSplits: keeps, clinicGstin: '29ABCDE1234F2ZV' })).toBeDefined();
+      expect(stateFix({ keptGstSplits: keeps, lines: entries(rated('line-a', '6', '6', '0'), rated('line-b', '5', '5', '0')) })).toBeDefined();
+      expect(stateFix({ keptGstSplits: keeps, lines: [...bothLines(), ...entries(rated('line-c', '9', '9', '0'))] })).toBeDefined();
+    });
+
+    it('is not remembered for another draft whose lines are different rows', () => {
+      const { keeps } = keep(found());
+      expect(stateFix({ keptGstSplits: keeps, lines: entries(rated('other-a', '6', '6', '0'), rated('other-b', '6', '6', '0')) })).toBeDefined();
+    });
+
+    it('lets a changed GSTIN reopen it', () => {
+      const { keeps } = keep(found());
+      expect(stateFix({ keptGstSplits: keeps, clinicGstin: '27ABCDE1234F1Z0' })).toMatchObject({ preselect: 1, blocking: true });
+    });
+  });
+
   it('is gone once the lines carry the tax the GSTINs name', () => {
     expect(stateFix({ lines: entries(rated('line-a', '0', '0', '12'), rated('line-b', '0', '0', '12')) })).toBeUndefined();
   });
@@ -1141,14 +1189,14 @@ describe('suggested fixes: a tax split that the supplier and clinic GSTINs contr
   it('offers CGST and SGST when the lines carry IGST but both GSTINs name one state', () => {
     const fix = found({ clinicGstin: GSTIN, lines: entries(rated('line-a', '0', '0', '18')) });
     expect(fix).toMatchObject({ where: 'Line 1', blocking: true, preselect: 1 });
-    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'IGST 18%'], ['same state', 'CGST 9% + SGST 9%']]);
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'IGST 18%'], ['same state', 'CGST 9% + SGST 9%'], ['keep', 'Keep as printed on the bill']]);
     expect(values(fix)).toEqual({ 'line-a': { cgstPercent: '9', sgstPercent: '9', igstPercent: '0' } });
   });
 
   it('keeps each line\'s own total rate, and changes only the lines that disagree with the GSTINs', () => {
     const fix = found({ lines: entries(rated('line-a', '2.5', '2.5', '0'), rated('line-b', '0', '0', '18'), rated('line-c', '9', '9', '0'), rated('line-d', '0', '0', '0')) });
     expect(fix.where).toBe('Lines 1, 3');
-    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'CGST and SGST'], ['other state', 'IGST at each line\'s GST rate']]);
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'CGST and SGST'], ['other state', 'IGST at each line\'s GST rate'], ['keep', 'Keep as printed on the bill']]);
     expect(values(fix)).toEqual({ 'line-a': { cgstPercent: '0', sgstPercent: '0', igstPercent: '5' }, 'line-c': { cgstPercent: '0', sgstPercent: '0', igstPercent: '18' } });
   });
 

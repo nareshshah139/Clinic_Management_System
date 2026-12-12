@@ -3732,12 +3732,41 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(stateRow).toHaveTextContent('Other state: IGST 12%');
     expect(screen.getByLabelText('CGST %')).toHaveValue(6);
     expectPostingBlocked();
-    fireEvent.click(within(stateRow).getByRole('button', { name: /^Accept/ }));
+    fireEvent.click(within(stateRow).getByRole('button', { name: 'Other state: IGST 12%' }));
     await waitFor(() => leftToFix(0));
     expect(screen.getByLabelText('CGST %')).toHaveValue(0);
     expect(screen.getByLabelText('IGST %')).toHaveValue(12);
     await reviewConfirmation();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+  });
+
+  it('lets Confirm go ahead on the tax as printed once staff keep it, and reopens the check when a rate or a GSTIN changes afterwards', async () => {
+    api.getClinicDetails.mockResolvedValue({ gstNumber: '36ABCDE1234F1Z1' } as any);
+    api.updatePharmacyPurchaseInvoiceDraft.mockResolvedValue({ ...draftInvoice, distributorGstin: '29ABCDE1234F1ZW' });
+    renderSavedInvoice({ ...draftInvoice, distributorGstin: '36ABCDE1234F1Z1', status: 'OCR_REVIEW_REQUIRED' }); await editSelectedInvoice();
+    await waitFor(() => leftToFix(0));
+    fireEvent.change(document.getElementById('distributor-gstin') as HTMLInputElement, { target: { value: '29ABCDE1234F1ZW' } });
+    await waitFor(() => leftToFix(1));
+    const stateRow = () => table().querySelector<HTMLElement>('li[data-row-key="lines:gst-state"]');
+    expect(within(stateRow()!).getAllByRole('button').map(button => button.textContent)).toEqual(['Other state: IGST 12%', 'Keep as printed on the bill']);
+    expect(within(stateRow()!).getByRole('button', { name: 'Other state: IGST 12%' })).toHaveAttribute('data-suggested', 'true');
+    expect(within(stateRow()!).getByRole('button', { name: 'Keep as printed on the bill' })).not.toHaveAttribute('data-suggested');
+    fireEvent.click(within(stateRow()!).getByRole('button', { name: 'Keep as printed on the bill' }));
+    await waitFor(() => expect(stateRow()).toBeNull());
+    await waitFor(() => leftToFix(0));
+    expect(screen.getByLabelText('CGST %')).toHaveValue(6);
+    expect(screen.getByLabelText('SGST %')).toHaveValue(6);
+    expect(screen.getByLabelText('IGST %')).toHaveValue(0);
+    expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+    await reviewConfirmation();
+    fireEvent.change(document.getElementById('distributor-gstin') as HTMLInputElement, { target: { value: '27ABCDE1234F1Z0' } });
+    await waitFor(() => expect(stateRow()).not.toBeNull());
+    fireEvent.click(within(stateRow()!).getByRole('button', { name: 'Keep as printed on the bill' }));
+    await waitFor(() => expect(stateRow()).toBeNull());
+    fireEvent.change(screen.getByLabelText('CGST %'), { target: { value: '2.5' } });
+    await waitFor(() => expect(stateRow()).not.toBeNull());
+    expect(screen.getByLabelText('CGST %')).toHaveValue(2.5);
+    expectPostingBlocked();
   });
 
   describe('the action bar names the next step', () => {
@@ -4283,11 +4312,46 @@ describe('PurchaseInvoiceWorkbench', () => {
           expect([...new Set(rates('igst'))]).toEqual(['0']);
           expectPostingBlocked();
           expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
-          fireEvent.click(within(stateRow()).getByRole('button', { name: /^Accept/ }));
+          fireEvent.click(within(stateRow()).getByRole('button', { name: OTHER_STATE }));
           await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-state'));
           expect([...new Set(rates('cgst'))]).toEqual(['0']);
           expect([...new Set(rates('sgst'))]).toEqual(['0']);
           expect([...new Set(rates('igst'))]).toEqual(['18']);
+        });
+
+        it('takes the tax the GSTINs name in Accept N suggested for the reopened check, and never the keep choice beside it', async () => {
+          const row = await openWith('36ABCDE1234F1Z1');
+          await waitFor(() => expect(suggested(row)).toEqual([SAME_STATE]));
+          fireEvent.click(acceptSuggested());
+          await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-rate'));
+          fireEvent.change(document.getElementById('distributor-gstin') as HTMLInputElement, { target: { value: '29ABCDE1234F1ZW' } });
+          const stateRow = () => table().querySelector<HTMLElement>('li[data-row-key="lines:gst-state"]')!;
+          await waitFor(() => expect(stateRow()).not.toBeNull());
+          expect(suggested(stateRow())).toEqual([OTHER_STATE]);
+          expect(within(stateRow()).getByRole('button', { name: 'Keep as printed on the bill' })).not.toHaveAttribute('data-suggested');
+          fireEvent.click(acceptSuggested());
+          await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-state'));
+          expect([...new Set(rates('cgst'))]).toEqual(['0']);
+          expect([...new Set(rates('igst'))]).toEqual(['18']);
+        });
+
+        it('settles the reopened check without a rate change when staff keep the bill as printed, and asks again for a GSTIN it has not seen', async () => {
+          const row = await openWith('36ABCDE1234F1Z1');
+          await waitFor(() => expect(suggested(row)).toEqual([SAME_STATE]));
+          fireEvent.click(acceptSuggested());
+          await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-rate'));
+          const gstin = () => document.getElementById('distributor-gstin') as HTMLInputElement;
+          const stateRow = () => table().querySelector<HTMLElement>('li[data-row-key="lines:gst-state"]');
+          fireEvent.change(gstin(), { target: { value: '29ABCDE1234F1ZW' } });
+          await waitFor(() => expect(stateRow()).not.toBeNull());
+          fireEvent.click(within(stateRow()!).getByRole('button', { name: 'Keep as printed on the bill' }));
+          await waitFor(() => expect(stateRow()).toBeNull());
+          expect([...new Set(rates('cgst'))]).toEqual(['9']);
+          expect([...new Set(rates('igst'))]).toEqual(['0']);
+          expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+          fireEvent.change(gstin(), { target: { value: '27ABCDE1234F1Z0' } });
+          await waitFor(() => expect(stateRow()).not.toBeNull());
+          expect([...new Set(rates('cgst'))]).toEqual(['9']);
         });
 
         it('pre-picks nothing when the clinic details cannot be read', async () => {

@@ -871,7 +871,7 @@ describe('a tax split that the supplier and clinic GSTINs contradict', () => {
     const row = stateRow(contradicted)!;
     expect(row).toMatchObject({ kind: 'fix', where: 'Lines 1–10', what: 'GST rate', blocking: true, billValue: 'CGST 9% + SGST 9%' });
     expect(contradicted.blockingCount).toBe(agreed.blockingCount + 1);
-    expect(row.choices.map(choice => choice.label)).toEqual(['CGST 9% + SGST 9%', 'Other state: IGST 18%']);
+    expect(row.choices.map(choice => choice.label)).toEqual(['CGST 9% + SGST 9%', 'Other state: IGST 18%', 'Keep as printed on the bill']);
   });
 
   it('starts with the tax the GSTINs name picked, counts it in Accept suggested, and writes no rate itself', () => {
@@ -892,6 +892,34 @@ describe('a tax split that the supplier and clinic GSTINs contradict', () => {
     expect(stateRow(after)).toBeUndefined();
     expect(after.blockingCount).toBe(result.blockingCount - 1);
     expect(lines.every(({ line }) => line.cgstPercent === '0' && line.sgstPercent === '0' && line.igstPercent === '18')).toBe(true);
+  });
+
+  it('closes without a rate change when staff keep the bill as printed, and the bill is then no more blocked than it was before the GSTINs disagreed', () => {
+    const input = bill(OTHER_STATE_CLINIC);
+    const result = purchaseReviewRows(input);
+    const fix = stateRow(result)!.fix!;
+    const plan = planFixes(appliedFixes([fix], pickFix({}, fix, 2)));
+    const after = purchaseReviewRows({ ...input, keptGstSplits: plan.keeps });
+    expect(stateRow(after)).toBeUndefined();
+    expect(after.blockingCount).toBe(result.blockingCount - 1);
+    expect(plan.lines).toEqual({});
+    expect(input.lines.map(({ line }) => [line.cgstPercent, line.sgstPercent, line.igstPercent])).toEqual(Array(10).fill(['9', '9', '0']));
+  });
+
+  it('opens again once a rate on the lines that disagree changes after staff kept the bill as printed', () => {
+    const input = bill(OTHER_STATE_CLINIC);
+    const fix = stateRow(purchaseReviewRows(input))!.fix!;
+    const { keeps } = planFixes(appliedFixes([fix], pickFix({}, fix, 2)));
+    const edited = input.lines.map((entry, index) => index === 0 ? { ...entry, line: { ...entry.line, cgstPercent: '6', sgstPercent: '6' } } : entry);
+    expect(stateRow(purchaseReviewRows({ ...input, keptGstSplits: keeps, lines: edited }))).toMatchObject({ blocking: true, where: 'Lines 1–10' });
+  });
+
+  it('leaves the keep choice out of Accept suggested, which counts the row for the tax the GSTINs name', () => {
+    const result = purchaseReviewRows(bill(OTHER_STATE_CLINIC));
+    const row = stateRow(result)!;
+    expect(result.acceptable).toContain(row.fixKey);
+    expect(planFixes(appliedFixes([row.fix!], {})).keeps).toEqual([]);
+    expect(row.choices[row.preselect!].label).toBe('Other state: IGST 18%');
   });
 
   it('is not raised without a clinic GSTIN', () => {

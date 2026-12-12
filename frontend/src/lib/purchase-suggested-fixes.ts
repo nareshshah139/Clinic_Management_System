@@ -8,7 +8,7 @@ import { gstinFormatOk, gstinLookAlike, gstinOf, gstinValid } from './gstin';
 import { STOCK_UNITS, stockUnitFor } from './stock-unit';
 import { isLearnedFlag, learnedFormKey, readLearnedCorrections, type LearnedCorrection } from './purchase-learning';
 
-export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'scan' | 'credit' | 'cash' | 'same state' | 'other state' | 'zero gst';
+export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'scan' | 'credit' | 'cash' | 'same state' | 'other state' | 'zero gst' | 'keep';
 
 type ReportedLineKey = keyof typeof reportedLineAmounts;
 export type NotPrinted = {
@@ -23,7 +23,8 @@ export type FixPatch =
   | { target: 'amounts'; values: Partial<Record<ReportedAmountKey, string>> }
   | { target: 'product'; lineIndex: number; match: MasterMatch; candidate: MasterCandidate }
   | { target: 'new-supplier'; name: string; gstNumber: string }
-  | { target: 'undo-learning'; scope: string; correction: LearnedCorrection };
+  | { target: 'undo-learning'; scope: string; correction: LearnedCorrection }
+  | { target: 'keep'; signature: string };
 
 export type FixChoice = { source: FixSource; text: string; patch: FixPatch | null };
 
@@ -56,6 +57,7 @@ export type SuggestedFixInput = {
   canSaveSupplier: boolean;
   today: string;
   clinicGstin?: string;
+  keptGstSplits?: readonly string[];
 };
 
 type ValueKind = 'text' | 'gstin' | 'date' | 'count' | 'amount' | 'month' | 'year';
@@ -308,8 +310,13 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
  * characters, or CGST or SGST while they differ, MUST raise the GST rate row again as an open check that blocks Confirm
  * until staff apply its choice or correct a GSTIN. The row MUST start with the tax the GSTINs name picked, MUST change
  * only the lines that disagree and keep each line's own total rate, and MUST NOT change any rate by itself: a rate
- * changes only when staff apply the choice or Accept suggested takes it. It MUST NOT be raised for lines that read 0%
- * GST, where the combined GST rate row asks, or while a rate on a disagreeing line has an open second read.
+ * changes only when staff apply the choice or Accept suggested takes it. The tax type follows the place of supply, and
+ * real bills differ from the two GSTIN states (an SEZ supply is IGST inside one state), so the owner added a second
+ * choice, "Keep as printed on the bill", that settles the check and changes no rate. It MUST start unpicked and MUST NOT
+ * be taken by Accept suggested, which takes the tax the GSTINs name. A keep MUST be remembered only for the current
+ * draft, for the same two GSTINs and the same rates on the same disagreeing lines, so a new GSTIN or a rate edit MUST
+ * reopen the check. It MUST NOT be raised for lines that read 0% GST, where the combined GST rate row asks, or while a
+ * rate on a disagreeing line has an open second read.
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-product-value-line-total-fix
@@ -596,7 +603,8 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
       const carriedText = sameRates
         ? [carried[0].cgst > 0 && `CGST ${carried[0].cgst}%`, carried[0].sgst > 0 && `SGST ${carried[0].sgst}%`, carried[0].igst > 0 && `IGST ${carried[0].igst}%`].filter(Boolean).join(' + ')
         : stateNamed === 'same state' ? 'IGST' : 'CGST and SGST';
-      perLine[wrong[0]].push({
+      const signature = JSON.stringify([readGstin, clinicGstin, wrong.map(index => [lines[index].line.localId, ...Object.values(ratesOf(lines[index]))])]);
+      if (!input.keptGstSplits?.includes(signature)) perLine[wrong[0]].push({
         id: 'lines:gst-state', where: lineSpan(wrong), what: 'GST rate', preselect: 1, blocking: true, target: `${wrongIds[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
         notes: [
           `Supplier GSTIN state ${readGstin.slice(0, 2)}, clinic GSTIN state ${clinicGstin.slice(0, 2)}`,
@@ -608,6 +616,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
         ],
       });
     }
+          { source: 'keep', text: 'Keep as printed on the bill', patch: { target: 'keep', signature } },
   }
 
   const { invoiceDate, goodsReceivedDate, billType, dueDate } = input.header;
@@ -739,11 +748,12 @@ export type FixPlan = {
 };
 
 export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
-  const plan: FixPlan = { count: applied.length, products: [], newSupplier: null, header: {}, lines: {}, amounts: {}, reportedLines: {}, undos: [], confirms: [] };
+  const plan: FixPlan = { count: applied.length, products: [], newSupplier: null, header: {}, lines: {}, amounts: {}, reportedLines: {}, undos: [], confirms: [], keeps: [] };
   for (const { fix, choice } of applied) {
     const patch = choice.patch;
     if (fix.check && patch?.target !== 'undo-learning') plan.confirms.push(fix.check);
     if (!patch) continue;
+  keeps: string[];
     switch (patch.target) {
       case 'header': Object.assign(plan.header, patch.values); break;
       case 'line': plan.lines[patch.localId] = { ...plan.lines[patch.localId], ...patch.values }; break;
@@ -760,3 +770,4 @@ export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
   }
   return plan;
 }
+      case 'keep': plan.keeps.push(patch.signature); break;

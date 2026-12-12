@@ -858,6 +858,7 @@ function PurchaseInvoiceEditor({
   } = usePurchasePermissions(user?.id);
   const supplierDirectory = usePurchaseSuppliers(access.create || access.read);
   const clinicGstin = useClinicGstin(user?.branchId);
+  const [keptGstSplits, setKeptGstSplits] = useState<string[]>([]);
   const [savingSupplier, setSavingSupplier] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [batchOpen, setBatchOpen] = useState(false);
@@ -1666,6 +1667,7 @@ function PurchaseInvoiceEditor({
     if (!access.create) return;
     const plan = planFixes(appliedFixes(fixes, picks));
     if (!plan.count) return;
+    if (plan.keeps.length) setKeptGstSplits(current => [...new Set([...current, ...plan.keeps])]);
     const undos: typeof plan.undos = [];
     for (const undo of plan.undos) {
       const values = undo.scope === "header" ? header : lines.find(line => line.localId === undo.scope);
@@ -3139,7 +3141,7 @@ function PurchaseInvoiceEditor({
       header, headerFlags: currentHeaderFlags, headerLearned, lines: lines.map((line, index) => ({ line, flags: currentLineFlags[index] })),
       printedAmounts: originalAmounts, totals, catalogue: catalogueRows, masterMatches, matchedLines: new Set(Object.keys(masterStatuses).map(Number)),
       suppliers: supplierDirectory.loaded && !supplierDirectory.loading && !supplierDirectory.loadError ? supplierDirectory.suppliers : null,
-      canSaveSupplier: !!access.saveSupplier, today: todayInput(), clinicGstin,
+      canSaveSupplier: !!access.saveSupplier, today: todayInput(), clinicGstin, keptGstSplits,
       missingStockFields, serverIssues: loadedSnapshot === billSnapshot ? currentIssues : [], staleLineIssues: currentIssues.includes(STALE_LINE_ISSUES), catalogueStatus, catalogueProductSaved: catalogue.state === "failed" && catalogue.productSaved,
       canCreateProducts: !!(access.create && access.catalogDetails), canEditProduct: !!access.editProduct,
     })
