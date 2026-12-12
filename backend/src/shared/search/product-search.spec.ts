@@ -221,6 +221,12 @@ describe('shared product matching', () => {
     expect(partial(`dolo ${long} zzzz`, [`Dolo ${long}`])!.score).toBeLessThan(4000);
     expect(match('650 tablet', catalogue[1], 'name', { partial: true })).not.toBeNull();
   });
+  it('reads an abbreviation that keeps the first letter and half of the letters as its word', () => {
+    const partial = (q: string, name: string) => match(q, { names: [name] }, 'name', { partial: true })!;
+    expect(partial('CETAPHIL GNTL SKN CLNSR', 'Cetaphil Gentle Skin Cleanser').corrections).toEqual([]);
+    expect(partial('CALPOL SYP', 'Calpol Syrup').corrections).toEqual([]);
+    expect(partial('AKOSMA BAG', 'Akosma Bandage Gel').corrections).toEqual(['not on product: bag']);
+  });
   it('flags a partial match whose only matching name word is the brand', () => {
     const partial = (q: string, name: string) => match(q, { names: [name] }, 'name', { partial: true })!;
     expect(partial('AKOSMA PROMO TOTE BAG', 'Akosma Sample Sunscreen Gel')).toMatchObject({ kind: 'partial', brandOnly: true });

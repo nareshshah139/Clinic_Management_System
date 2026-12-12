@@ -660,13 +660,35 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(result.matches[0].candidates[0].score).toBeLessThan(65);
   });
 
-  it('says when only the brand name of a saved product matches, so the suggestion is more than a spelling difference', async () => {
-    prisma.drug.findMany.mockResolvedValue([completeDrug({ name: 'Akosma Sample Sunscreen Gel', manufacturerName: 'Akosma', packSizeLabel: '50 ml', dosageForm: 'Gel', strength: null, price: 1099, type: 'cosmetic' })]);
-    const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName: 'AKOSMA PROMO TOTE BAG', manufacturer: '', packSize: 'NOS', packUnitType: 'Piece', quantityPurchased: 0, freeQuantity: 20, mrp: 0, purchaseRate: 1 }], branchId);
+  const sunscreen = () => completeDrug({ name: 'AKOSMA ECO-SCREEN SUNSCREEN', manufacturerName: 'Akosma', packSizeLabel: '50 ml', dosageForm: 'Gel', strength: null, price: 1099, type: 'cosmetic' });
+  const freeLine = (productName: string) => ({ ...validDto().items[0], productName, manufacturer: '', packSize: 'NOS', packUnitType: 'Piece', quantityPurchased: 0, freeQuantity: 20, mrp: 0, purchaseRate: 1 });
+  const learnedPick = { invoiceId: 'inv-1', slot: 's1', field: 'product', supplierGstin: '36ABCDE1234F1Z5', rawKey: 'akosma product bag|nos', rawValue: 'AKOSMA PRODUCT BAG',
+    finalValue: 'AKOSMA ECO-SCREEN SUNSCREEN', drugId: 'drug-1', provenance: 'HUMAN_CORRECTED', origin: 'HUMAN_REVIEW', identitySnapshot: null, revokedAt: null, committedAt: new Date('2026-12-01T00:00:00Z') };
+
+  it.each([
+    ['partial', 'AKOSMA PROMO TOTE BAG', 'partial', 'promo, tote, bag'],
+    ['partial, brand repeated', 'AKOSMA AKOSMA PRODUCT BAG', 'partial', 'product, bag'],
+    ['partial, one word left once generic words go', 'AKOSMA SOAP', 'partial', 'soap'],
+  ])('says which bill words the saved product lacks (%s), so the suggestion is more than a spelling difference', async (_tier, productName, kind, missing) => {
+    prisma.drug.findMany.mockResolvedValue([sunscreen()]);
+    const result = await service.suggestMasterMatches([freeLine(productName)], branchId);
     expect(result.matches[0]).toMatchObject({ recommendedAction: 'REVIEW_MATCHES' });
     expect(result.matches[0].candidates[0]).toMatchObject({
-      drug: expect.objectContaining({ name: 'Akosma Sample Sunscreen Gel' }), confidence: 'LOW', sameName: false,
-      mismatches: ['Product names differ'], differences: ['Only the brand name matches'],
+      drug: expect.objectContaining({ name: 'AKOSMA ECO-SCREEN SUNSCREEN' }), confidence: 'LOW', sameName: false, searchMatch: expect.objectContaining({ kind }),
+      mismatches: ['Product names differ', `Not on the saved product: ${missing}`], differences: [],
+    });
+  });
+
+  it.each([
+    ['reviewed name', () => prisma.inventoryItem.findMany.mockResolvedValue([{ name: 'AKOSMA PRODUCT BAG', metadata: JSON.stringify({ nameNormalization: { version: 1, aliases: [] } }), drugs: [{ id: 'drug-1', branchId }] }])],
+    ['learned from one earlier pick', () => { prisma.pharmacyPurchaseLearningExample = { findMany: jest.fn().mockResolvedValue([learnedPick]) }; }],
+  ])('says which bill words the saved product lacks when the bill name is its %s', async (_source, arrange) => {
+    arrange();
+    prisma.drug.findMany.mockResolvedValue([sunscreen()]);
+    const result = await service.suggestMasterMatches([freeLine('AKOSMA PRODUCT BAG')], branchId, '36ABCDE1234F1Z5');
+    expect(result.matches[0].candidates[0]).toMatchObject({
+      drug: expect.objectContaining({ name: 'AKOSMA ECO-SCREEN SUNSCREEN' }), sameName: false, searchMatch: expect.objectContaining({ kind: 'alias' }),
+      mismatches: ['Product names differ', 'Not on the saved product: product, bag'], differences: [],
     });
   });
 

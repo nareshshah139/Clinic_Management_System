@@ -36,6 +36,41 @@ describe('purchase match name rule', () => {
     expect(purchaseMatchMismatches({ productName: invoiceName }, { name: savedName })).toEqual([]);
   });
 
+  describe('bill words the saved name does not carry', () => {
+    const reasons = (invoiceName: string, savedName: string, aliases?: string[]) => purchaseMatchMismatches({ productName: invoiceName }, { name: savedName, aliases });
+
+    it.each([
+      ['AKOSMA PRODUCT BAG', 'AKOSMA ECO-SCREEN SUNSCREEN', 'product, bag'],
+      ['AKOSMA AKOSMA PRODUCT BAG', 'AKOSMA ECO-SCREEN SUNSCREEN', 'product, bag'],
+      ['AKOSMA SOAP', 'AKOSMA ECO-SCREEN SUNSCREEN', 'soap'],
+      ['THE DERMA CO PRODUCT BAG', 'The Derma Co Hyaluronic Sunscreen', 'product, bag'],
+      ['DOLO 650 TAB SAMPLE', 'Dolo 650 Tablet', 'sample'],
+    ])('names what %p has that the saved %p does not', (invoiceName, savedName, missing) => {
+      expect(reasons(invoiceName, savedName)).toEqual(['Product names differ', `Not on the saved product: ${missing}`]);
+    });
+
+    it('does not let an alias that is the bill name stand for the saved name', () => {
+      expect(reasons('AKOSMA PRODUCT BAG', 'AKOSMA ECO-SCREEN SUNSCREEN', ['AKOSMA PRODUCT BAG'])).toEqual(['Product names differ', 'Not on the saved product: product, bag']);
+    });
+
+    it.each([
+      ['DOLO-650 TAB 15S', 'Dolo 650 Tablet'],
+      ['DOLO DOLO 650 TABS 10\'S', 'Dolo 650 Tablet'],
+      ['AUGMNTIN DUO 625MG TABS 10S', 'Augmentin 625 Duo Tablet'],
+      ['CETAPHIL GNTL SKN CLNSR 125ML 1S', 'Cetaphil Gentle Skin Cleanser 125 ml'],
+      ['CALPOL 250 SYP 60ML', 'Calpol 250 Syrup'],
+      ['BETNOVATE OINT 15G', 'Betnovate Ointment 15 g'],
+      ['AKOSMA SUNSCREEN 50ML TUBE', 'Akosma Eco-Screen Sunscreen 50 ml'],
+      ['MOISTUREX SERUM 30 ML (DPC)', 'Moisturex Hydra Serum'],
+    ])('adds nothing to %p against %p, which differ only in spelling or pack notation', (invoiceName, savedName) => {
+      expect(reasons(invoiceName, savedName).filter(reason => reason !== 'Product names differ')).toEqual([]);
+    });
+
+    it('adds nothing when the names are the same', () => {
+      expect(reasons('AKOSMA PRODUCT BAG', 'Akosma Product Bag')).toEqual([]);
+    });
+  });
+
   it('lets Confirm Match through for MAXRICH YU CREAM 100 G against the saved Max Rich Yu Cream, Tube of 100 g', () => {
     expect(purchaseMatchMismatches(line, { name: 'Max Rich Yu Cream', packSizeLabel: 'Tube of 100 g' })).toEqual([]);
   });
