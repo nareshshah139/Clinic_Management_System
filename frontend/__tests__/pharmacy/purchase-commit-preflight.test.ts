@@ -62,6 +62,21 @@ describe('validating a draft', () => {
     ]);
   });
 
+  it.each([
+    ['invoice date', { invoiceDate: '2026-04-31' }, 'Invoice date must be valid'],
+    ['goods received date', { goodsReceivedDate: '2026-02-30' }, 'Goods received date must be valid'],
+    ['due date', { billType: 'CREDIT', dueDate: '2026-06-31' }, 'Due date must be valid'],
+  ] as const)('rejects a %s that names a day its month does not have, and not as a date that merely sorts wrong', (_, overrides, message) => {
+    const errors = validateDraft(header({ ...overrides }), [line()]);
+    expect(errors).toContain(message);
+    expect(errors.filter(error => /cannot be before/.test(error))).toEqual([]);
+  });
+
+  it('accepts a leap day in a leap year and rejects it in any other year', () => {
+    expect(validateDraft(header({ invoiceDate: '2028-02-29', goodsReceivedDate: '2028-03-01' }), [line()])).toEqual([]);
+    expect(validateDraft(header({ invoiceDate: '2027-02-29', goodsReceivedDate: '2027-03-01' }), [line()])).toEqual(['Invoice date must be valid']);
+  });
+
   it('rejects a line with a fractional quantity, a negative rate or an impossible expiry', () => {
     const errors = validateDraft(header(), [line({ quantityPurchased: '1.5', purchaseRate: '-4', expiryMonth: '13' })]);
     expect(errors).toEqual(expect.arrayContaining([

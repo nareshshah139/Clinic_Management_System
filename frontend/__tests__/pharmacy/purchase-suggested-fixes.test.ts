@@ -724,6 +724,12 @@ describe('suggested fixes: payment terms', () => {
         expect(planFixes(appliedFixes(fixes, pickFix({}, payment, 0))).header).toEqual({ billType: 'CREDIT', dueDate: '2026-12-05' });
       });
 
+      it('keeps a real leap day', () => {
+        const payment = only(suggestedFixes(printed('2028-02-29', '2028-02-01')));
+        expect(payment.choices[0].text).toBe('Credit, due 29 Feb 2028');
+        expect(planFixes(appliedFixes([payment], pickFix({}, payment, 0))).header).toEqual({ billType: 'CREDIT', dueDate: '2028-02-29' });
+      });
+
       it('keeps a printed due date that falls on the invoice date', () => {
         expect(only(suggestedFixes(printed('2026-11-21'))).choices[0].text).toBe('Credit, due 21 Nov 2026');
       });
@@ -734,7 +740,10 @@ describe('suggested fixes: payment terms', () => {
         expect(payment.notes).toEqual(['Due date as printed on the bill']);
       });
 
-      it.each([['before the invoice date', '2026-11-01'], ['not a date', '2026-13-45'], ['not in year-month-day order', '05/12/2026']])(
+      it.each([
+        ['before the invoice date', '2026-11-01'], ['not a date', '2026-13-45'], ['not in year-month-day order', '05/12/2026'],
+        ['a day its month does not have', '2026-11-31'], ['a leap day in a year that has none', '2027-02-29'],
+      ])(
         'works the due date out from the credit days when the printed one is %s', (_, dueDate) => {
           const payment = only(suggestedFixes(printed(dueDate)));
           expect(payment.choices[0].text).toBe('Credit, due 21 Dec 2026');

@@ -4112,6 +4112,17 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
     });
 
+    it('never offers a printed due date that names a day its month does not have, and works the date out from the invoice date', async () => {
+      render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-04-15', goodsReceivedDate: '2026-04-16', billType: 'CREDIT', dueDate: '2026-04-31', ocrFlags: ['uncertain_bill_type'] } }} />);
+      const row = await findRow('Bill · Payment');
+      expect(row).not.toHaveTextContent('Due date as printed on the bill');
+      expect(row).not.toHaveTextContent('31 Apr 2026');
+      fireEvent.click(within(row).getByRole('button', { name: 'Credit, due 15 May 2026' }));
+      await waitFor(() => expect(rowKeys()).not.toContain('header:payment'));
+      expect(screen.getByLabelText('Due Date')).toHaveValue('2026-05-15');
+      expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+    });
+
     it('saves the typed drug licence on Enter and settles the row', async () => {
       await renderScan(oneLineExtract);
       const input = within(rowOf('Bill · Drug licence no.')).getByRole('textbox');

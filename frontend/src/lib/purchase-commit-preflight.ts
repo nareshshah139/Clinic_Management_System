@@ -1,3 +1,4 @@
+import { isCalendarDate } from '@/lib/calendar-date';
 import { purchaseExpiryInvalid } from '@/lib/purchase-field-review';
 import { gstinFormatOk } from '@/lib/gstin';
 import type { HeaderForm, LineForm } from '@/lib/purchase-invoice-types';
@@ -51,10 +52,7 @@ export function calculateTotals(header: HeaderForm, lines: LineForm[]) {
   return { grossAmount, taxableAmount, totalCgst, totalSgst, totalIgst, totalGst, tcsAmount, rounding, netPayable };
 }
 
-const parseDateInput = (value: string) => {
-  const parsed = new Date(`${value}T00:00:00`);
-  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
-};
+const parseDateInput = (value: string) => isCalendarDate(value) ? new Date(`${value}T00:00:00`) : undefined;
 
 function isExpiredLine(line: LineForm) {
   const month = numeric(line.expiryMonth);

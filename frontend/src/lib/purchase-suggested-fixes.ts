@@ -1,3 +1,4 @@
+import { isCalendarDate } from './calendar-date';
 import type { CatalogueRow } from './purchase-invoice-catalogue';
 import { purchaseReviewIssue } from './purchase-invoice-review';
 import type { HeaderField, HeaderForm, LineField, LineForm, MasterCandidate, MasterMatch } from './purchase-invoice-types';
@@ -188,7 +189,7 @@ function usable(kind: ValueKind, value: string): string | undefined {
   const number = Number(value);
   switch (kind) {
     case 'gstin': return gstinFormatOk(gstinOf(value)) ? gstinOf(value) : undefined;
-    case 'date': return ISO_DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) ? value : undefined;
+    case 'date': return isCalendarDate(value) ? value : undefined;
     case 'count': return /^\d+$/.test(value) ? String(number) : undefined;
     case 'amount': return value !== '' && Number.isFinite(number) && number >= 0 ? String(number) : undefined;
     case 'month': return Number.isInteger(number) && number >= 1 && number <= 12 ? String(number) : undefined;
