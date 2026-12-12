@@ -79,6 +79,7 @@ function oneLineBill() {
     const guidance = document.querySelector("#purchase-posting-guidance");
     return {
       scrollHeight: main.scrollHeight,
+      actionBarHeight: height('section[aria-label="Invoice actions"]'),
       pageOverflowsX: document.documentElement.scrollWidth > window.innerWidth,
       buttons: main.querySelectorAll("button").length,
       inputs: main.querySelectorAll("input, select, textarea").length,
