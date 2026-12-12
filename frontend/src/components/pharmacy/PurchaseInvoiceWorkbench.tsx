@@ -39,7 +39,7 @@ import {
   type PurchaseProductCatalog,
 } from "./PurchaseProductDetails";
 import { PurchaseManualMatchSearch } from "./PurchaseManualMatchSearch";
-import { PurchaseReviewTable } from "./PurchaseReviewTable";
+import { ACCEPT_SUGGESTED_ID, PurchaseReviewTable } from "./PurchaseReviewTable";
 import { PurchaseNewProductsRow } from "./PurchaseNewProductsRow";
 import { PurchaseSupplierReview } from "./PurchaseSupplierReview";
 import { usePurchaseSuppliers } from "./usePurchaseSuppliers";
@@ -49,6 +49,10 @@ import { applyFixPlan, withoutLearnedCheck, withoutStaleScanUnit } from "./purch
 import { PurchaseScanProgress } from "./PurchaseScanProgress";
 import { appliedFixes, fixCoverage, pickFix, planFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import { purchaseReviewRows, readOnlyReviewRows, type ReviewRow, type ReviewRows } from "@/lib/purchase-review-rows";
+import { nextStep } from "@/lib/purchase-next-step";
+import { resolvedServerIssues } from "@/lib/purchase-current-issues";
+
+const STALE_LINE_ISSUES = "Saved line checks are out of date because a row was removed. Save the bill to check it again.";
 import { describeBulkResult, type BulkResult, type BulkRunContext } from "@/lib/purchase-bulk-products";
 import { AgreedTermHint, AgreedTermsPanel, useAgreedTerms } from "./AgreedTerms";
 import { PurchaseReviewSummary, billTotalLine, invoiceTotalState } from "./PurchaseReviewSummary";
@@ -80,7 +84,6 @@ import {
 import { usePurchasePermissions } from "@/hooks/usePurchasePermissions";
 import { previewPurchaseTerms, applyPurchaseTerms, undoPurchaseTerms, type SharedTerms, type SharedTermPreview } from "@/lib/purchase-invoice-batch";
 import { apiClient } from "@/lib/api";
-import { gstinOf } from "@/lib/gstin";
 import { handleUnauthorizedRedirect } from "@/lib/authRedirect";
 import { getErrorMessage } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -852,16 +855,6 @@ function PurchaseInvoiceEditor({
     error: permissionsError,
   } = usePurchasePermissions(user?.id);
   const supplierDirectory = usePurchaseSuppliers(access.create || access.read);
-  const branchId = user?.branchId;
-  const [clinicGstin, setClinicGstin] = useState("");
-  useEffect(() => {
-    if (!branchId) { setClinicGstin(""); return; }
-    let live = true;
-    Promise.resolve().then(() => apiClient.getClinicDetails(branchId))
-      .then(details => { if (live) setClinicGstin(gstinOf(details?.gstNumber)); })
-      .catch(() => { if (live) setClinicGstin(""); });
-    return () => { live = false; };
-  }, [branchId]);
   const [savingSupplier, setSavingSupplier] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [batchOpen, setBatchOpen] = useState(false);
@@ -3124,13 +3117,25 @@ function PurchaseInvoiceEditor({
   const rowsActive = (editingChecks || reviewOnlyView) && !draftWriteBlocked && !stockStatusUnknown;
   const catalogueStatus = catalogue.state === 'assessed' && !catalogueCurrent(catalogue.request) ? 'pending'
     : catalogue.state === 'unchecked' && canCheckCatalogue ? 'pending' : catalogue.state;
+  const linesMoved = !!originalAmounts?.itemsChanged;
+  const savedTotalsResolved = editingChecks && activeIssues.length > 0
+    ? resolvedServerIssues(activeIssues, preserveInvoiceTotals(buildDraftPayload(header, lines), originalAmounts), { linesMoved })
+    : new Set<string>();
+  /**
+   * @cc [owner:nareshshah139,label:product] purchase-saved-line-issues-after-removal
+   * Once a row was removed since the save, saved line issues MUST NOT be shown against a row or offer a row
+   * correction, because their numbers may name another row. They MUST show as one table notice, not an open row,
+   * that saved line checks are out of date until the next save checks the bill again.
+   */
+  const currentIssues = [...new Set(activeIssues.filter(issue => !savedTotalsResolved.has(issue)).map(issue =>
+    editingChecks && linesMoved && /^(?:(?:AUTO|OCR):\s*)*Line \d+:/i.test(issue.trim()) ? STALE_LINE_ISSUES : issue))];
   const reviewRows: ReviewRows = rowsActive
     ? purchaseReviewRows({
       header, headerFlags: currentHeaderFlags, headerLearned, lines: lines.map((line, index) => ({ line, flags: currentLineFlags[index] })),
       printedAmounts: originalAmounts, totals, catalogue: catalogueRows, masterMatches, matchedLines: new Set(Object.keys(masterStatuses).map(Number)),
       suppliers: supplierDirectory.loaded && !supplierDirectory.loading && !supplierDirectory.loadError ? supplierDirectory.suppliers : null,
-      canSaveSupplier: !!access.saveSupplier, today: todayInput(), clinicGstin,
-      missingStockFields, serverIssues: loadedSnapshot === billSnapshot ? activeIssues : [], catalogueStatus, catalogueProductSaved: catalogue.state === "failed" && catalogue.productSaved,
+      canSaveSupplier: !!access.saveSupplier, today: todayInput(),
+      missingStockFields, serverIssues: loadedSnapshot === billSnapshot ? currentIssues : [], staleLineIssues: currentIssues.includes(STALE_LINE_ISSUES), catalogueStatus, catalogueProductSaved: catalogue.state === "failed" && catalogue.productSaved,
       canCreateProducts: !!(access.create && access.catalogDetails), canEditProduct: !!access.editProduct,
     })
     : { rows: [], blockingCount: 0, acceptable: [] };
@@ -3163,17 +3168,17 @@ function PurchaseInvoiceEditor({
   const flaggedFields = new Set([
     ...currentHeaderFlags.map(flag => purchaseReviewIssue(flag)),
     ...currentLineFlags.flatMap((flags, index) => flags.map(flag => purchaseReviewIssue(flag, index))),
-    ...activeIssues.map(raw => purchaseReviewIssue(raw)),
+    ...currentIssues.map(raw => purchaseReviewIssue(raw)),
   ].filter(issue => issue.field).map(issue => `${issue.lineIndex ?? "header"}:${issue.field}`));
   const otherReviewIssues = uniquePurchaseReviewIssues([
-    ...activeIssues,
+    ...currentIssues,
     ...missingStockFields.filter(raw => {
       const issue = purchaseReviewIssue(raw);
       return !flaggedFields.has(`${issue.lineIndex ?? "header"}:${issue.field}`);
     }),
   ]).filter((issue) => !coveredOcrKeys.has(issue.key) && !covered.fields.has(`${issue.lineIndex === undefined ? "header" : lines[issue.lineIndex]?.localId}:${issue.field}`));
   const manualIssueKeys = new Set(
-    activeIssues
+    currentIssues
       .filter(manualReviewOnlyIssue)
       .map((issue) => purchaseReviewIssue(issue).key),
   );
@@ -3507,8 +3512,8 @@ function PurchaseInvoiceEditor({
   const rowBacked = !!postingBlocker && !stockStatusUnknown && !draftWriteBlocked && !historicalStockHold && access.review && access.create;
   const guidance = editingChecks && postingBlocker
     ? rowBacked && reviewRows.blockingCount > 0
-      ? <a className="underline underline-offset-4" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusFirstOpenRow(); }}>{reviewRows.blockingCount} left to fix above.</a>
-      : postingBlocker
+      ? <a className="underline underline-offset-4 max-sm:shrink-0" href="#purchase-review-checklist" onClick={event => { event.preventDefault(); focusFirstOpenRow(); }}>{reviewRows.blockingCount} left to fix above.</a>
+      : <span className="max-sm:min-w-0 max-sm:truncate">{postingBlocker}</span>
     : null;
   const actionsShown = (!showIntakeHome || !activeInvoice) && (hasDraftContent || manualEntry);
   const importInterrupted = !!(importAttemptId || recoveryAttemptId || unknownStockInvoiceId || rejectedImportId);
@@ -3522,54 +3527,91 @@ function PurchaseInvoiceEditor({
   }}>Recover interrupted import</Button>;
   const processOption = access.automate && !stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice);
   const moreOptionsHeld = [...heldFallbackActions, ...(!recoverButtonInline && !showDelegatedRecovery ? [recoverImportButton] : [])];
+  const step = nextStep({ picked: reviewRows.acceptable.length, open: reviewRows.blockingCount, finalLabel: confirmLabel });
+  const [settled, setSettled] = useState({ kind: step.kind, locked: false });
+  if (settled.kind !== step.kind) setSettled({ kind: step.kind, locked: true });
+  useEffect(() => {
+    if (!settled.locked) return;
+    const timer = setTimeout(() => setSettled(current => ({ ...current, locked: false })), STEP_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [settled]);
+  const stepSettling = settled.locked;
+  const runStep = () => {
+    if (stepSettling) return;
+    if (step.kind === 'apply-fixes') document.getElementById(ACCEPT_SUGGESTED_ID)?.click();
+    else if (step.kind === 'next-check') focusFirstOpenRow();
+    else void saveAndPostInvoice(access.commit);
+  };
+  /**
+   * @cc [owner:nareshshah139,label:product] purchase-primary-names-next-step
+   * While a bill is edited the actions bar MUST stay in reach. Its main button MUST name and perform the
+   * step the review table is on: apply the picked rows while checks are open, go to the first open row, then
+   * the existing final action. It MUST NOT add a press the table's own focus flow does not need, and only the
+   * final action may save for review or post. One activation MUST NOT run two steps, and a press on the bar
+   * straight after a step changes MUST NOT take focus from where that step put it.
+   * Under 640 px wide it MUST stay near 120 px tall: guidance on one line whose blocker text may truncate but whose
+   * open-rows link never does, beside a full-width main button, the last field still scrollable clear of it.
+   */
   const invoiceActions = (
-    <section aria-label="Invoice actions" className="sticky bottom-0 z-20 space-y-2 border-t bg-background py-3">
-      {duplicateRefusal ? <div role="alert" className="flex flex-wrap items-center gap-2">
+    <section aria-label="Invoice actions" className="sticky bottom-0 z-20 space-y-2 border-t bg-background py-1 sm:py-3" onMouseDown={event => { if (stepSettling) event.preventDefault(); }}>
+      {duplicateRefusal && <div role="alert" className="flex flex-wrap items-center gap-2">
         <ReviewStatus tone="error">Nothing added</ReviewStatus>
         <span className="text-sm">{duplicateRefusal.existingInvoice ? `Already on ${duplicateRefusal.existingInvoice.invoiceNumber} · ${purchaseInvoiceStatusLabel(duplicateRefusal.existingInvoice)}` : 'Already on a saved invoice'}</span>
-      </div> : !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden">{guidance ?? (!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : '')}</p>}
-      <div className="flex flex-wrap items-center gap-2">
-        {stockStatusUnknown ? (
-          <Button variant="outline" onClick={() => unknownStockInvoiceId && refreshStockStatus(unknownStockInvoiceId)} disabled={busy}>Refresh stock status</Button>
-        ) : duplicateRefusal ? (
-          duplicateRefusal.existingInvoiceId && access.read && !comparison && <Button disabled={busy} onClick={() => compareSavedInvoice(duplicateRefusal.existingInvoiceId!, 'duplicate')}>Open existing invoice</Button>
-        ) : stockAdded || activeInvoice?.status === "CANCELLED" ? null : activeInvoice?.status === "REVIEWED" ? (
-          <>
-            <Button onClick={() => saveAndPostInvoice()} disabled={!canCommit || busy}>
-              {committing && <Spinner className="h-4 w-4 " />}
-              {activeInvoice.workflowReceiptId ? "Post bill" : "Add stock"}
-            </Button>
-            {canReopenReview && <><label className="text-sm">Reason to reopen review<Input data-purchase-local-controls aria-label="Reason to reopen review" value={reopenReason} onChange={event => setReopenReason(event.target.value)} disabled={busy} /></label><Button variant="outline" onClick={reopenReviewedInvoice} disabled={busy || !reopenReason.trim()}>{reopeningReview ? "Reopening review…" : "Reopen review and fix products"}</Button></>}
-          </>
-        ) : canReview && !access.commit && !access.create ? (
-          <Button onClick={reviewInvoice} disabled={busy}>Mark Reviewed</Button>
-        ) : !activeInvoice || editingSelectedInvoice ? (
-          <Button id="purchase-confirm-action" className="h-auto min-h-10 max-w-full whitespace-normal text-left" onClick={() => saveAndPostInvoice(access.commit)} disabled={busy || !!postingBlocker} aria-busy={busy} aria-label={confirmLabel} aria-describedby="purchase-posting-guidance">
-            {busy && <Spinner className="h-4 w-4 " />}
-            {confirmLabel}
-          </Button>
-        ) : (
-          <Button disabled={!access.create || busy} onClick={() => editSavedDraft(activeInvoice)}>Review issues</Button>
-        )}
-        {!stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice) && (
-          <>
-            <Button variant="outline" disabled={editsLocked || draftWriteBlocked} onClick={() => {
+      </div>}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 max-sm:gap-x-2 max-sm:gap-y-0.5">
+        <div className="min-w-0 flex-1 basis-24 space-y-1 empty:hidden max-sm:contents sm:basis-48">
+          {!duplicateRefusal && !stockAdded && !stockStatusUnknown && activeInvoice?.status !== 'CANCELLED' && <p id="purchase-posting-guidance" className="text-sm empty:hidden max-sm:order-1 max-sm:flex max-sm:min-w-0 max-sm:basis-full max-sm:gap-1 max-sm:text-xs max-sm:leading-tight">{guidance ?? (!access.commit ? 'Saves review; stock stays unchanged.' : linkedReceipt ? 'Posts bill; no stock added again.' : '')}</p>}
+        </div>
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 empty:hidden max-sm:order-3 max-sm:flex-1">
+          {stockStatusUnknown ? (
+            <Button variant="outline" onClick={() => unknownStockInvoiceId && refreshStockStatus(unknownStockInvoiceId)} disabled={busy}>Refresh stock status</Button>
+          ) : duplicateRefusal ? (
+            duplicateRefusal.existingInvoiceId && access.read && !comparison && <Button disabled={busy} onClick={() => compareSavedInvoice(duplicateRefusal.existingInvoiceId!, 'duplicate')}>Open existing invoice</Button>
+          ) : stockAdded || activeInvoice?.status === "CANCELLED" ? null : activeInvoice?.status === "REVIEWED" ? (
+            <>
+              <Button onClick={() => saveAndPostInvoice()} disabled={!canCommit || busy}>
+                {committing && <Spinner className="h-4 w-4 " />}
+                {activeInvoice.workflowReceiptId ? "Post bill" : "Add stock"}
+              </Button>
+              {canReopenReview && <><label className="text-sm">Reason to reopen review<Input data-purchase-local-controls aria-label="Reason to reopen review" value={reopenReason} onChange={event => setReopenReason(event.target.value)} disabled={busy} /></label><Button variant="outline" onClick={reopenReviewedInvoice} disabled={busy || !reopenReason.trim()}>{reopeningReview ? "Reopening review…" : "Reopen review and fix products"}</Button></>}
+            </>
+          ) : canReview && !access.commit && !access.create ? (
+            <Button onClick={reviewInvoice} disabled={busy}>Mark Reviewed</Button>
+          ) : !activeInvoice || editingSelectedInvoice ? (
+            <>
+              <span className="sr-only" role="status">{step.label}</span>
+              <Button key={step.kind} id={step.kind === 'final' ? 'purchase-confirm-action' : undefined} data-purchase-next-step={step.kind}
+                className="h-auto min-h-10 max-w-full whitespace-normal text-left aria-disabled:opacity-50 max-sm:flex-1 max-sm:py-1"
+                onClick={runStep} disabled={busy || (step.kind === 'final' && !!postingBlocker)} aria-disabled={stepSettling || undefined}
+                aria-busy={step.kind === 'final' ? busy : undefined} aria-label={step.kind === 'final' ? confirmLabel : undefined}
+                aria-describedby={step.kind === 'final' ? 'purchase-posting-guidance' : undefined}>
+                {busy && step.kind === 'final' && <Spinner className="h-4 w-4 " />}
+                {step.label}
+              </Button>
+            </>
+          ) : (
+            <Button disabled={!access.create || busy} onClick={() => editSavedDraft(activeInvoice)}>Review issues</Button>
+          )}
+        </div>
+        <div className="flex basis-full flex-wrap items-center gap-2 empty:hidden max-sm:order-4 max-sm:gap-x-3 sm:contents">
+          {!stockAdded && !savedFormLocked && !duplicateRefusal && (!activeInvoice || editingSelectedInvoice) && (
+            <Button variant="outline" className="max-sm:py-1" disabled={editsLocked || draftWriteBlocked} onClick={() => {
               const errors = [...validateDraft(header, lines), ...reportedAmountErrors(originalAmounts)];
               setValidationErrors(errors);
               return errors.length ? saveIncompleteDraft() : saveDraft();
             }}>Save draft</Button>
-          </>
-        )}
-        {(processOption || moreOptionsHeld.length > 0) && <details className="relative text-sm">
-          <summary className="cursor-pointer py-2">More options</summary>
-          <div className="absolute bottom-full left-0 z-10 w-72 space-y-2 rounded-md border bg-background p-3">
-            {processOption && <>
-              <p className="text-muted-foreground">Automatic processing saves corrections and adds stock if every check passes.</p>
-              <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={processSavedInvoice}>{saving ? "Saving…" : processing ? "Checking invoice…" : "Save & Process"}</Button>
-            </>}
-            {moreOptionsHeld.length > 0 && <div className="flex flex-col items-start gap-2">{moreOptionsHeld}</div>}
-          </div>
-        </details>}
+          )}
+          {(processOption || moreOptionsHeld.length > 0) && <details className="relative text-sm">
+            <summary className="cursor-pointer py-2 max-sm:py-1">More options</summary>
+            <div className="absolute bottom-full left-0 z-10 w-72 space-y-2 rounded-md border bg-background p-3">
+              {processOption && <>
+                <p className="text-muted-foreground">Automatic processing saves corrections and adds stock if every check passes.</p>
+                <Button variant="outline" disabled={busy || draftWriteBlocked} onClick={processSavedInvoice}>{saving ? "Saving…" : processing ? "Checking invoice…" : "Save & Process"}</Button>
+              </>}
+              {moreOptionsHeld.length > 0 && <div className="flex flex-col items-start gap-2">{moreOptionsHeld}</div>}
+            </div>
+          </details>}
+        </div>
       </div>
     </section>
   );
@@ -5233,6 +5275,8 @@ function PurchaseInvoiceEditor({
     </PurchaseFieldReviewContext.Provider>
   );
 }
+
+const STEP_SETTLE_MS = 700;
 
 const TOTALS_FIELD_ID = /^(?:invoice-reported-|(?:purchase-totals|trade-discount|special-discount|cash-discount|damage-adjustment|visibility-amount|credit-debit-adjustment|tcs-amount|rounding)$)/;
 

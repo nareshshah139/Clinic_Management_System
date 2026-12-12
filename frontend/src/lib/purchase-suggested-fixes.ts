@@ -1,18 +1,24 @@
 import type { CatalogueRow } from './purchase-invoice-catalogue';
 import { purchaseReviewIssue } from './purchase-invoice-review';
 import type { HeaderField, HeaderForm, LineField, LineForm, MasterCandidate, MasterMatch } from './purchase-invoice-types';
-import type { ReportedAmountKey } from './purchase-invoice-totals';
+import type { ReportedAmountKey, reportedLineAmounts } from './purchase-invoice-totals';
 import { HEADER_SOURCE_IDS, LINE_SOURCE_IDS } from './purchase-invoice-source';
 import { gstinFormatOk, gstinLookAlike, gstinOf, gstinValid } from './gstin';
 import { STOCK_UNITS, stockUnitFor } from './stock-unit';
 import { isLearnedFlag, learnedFormKey, readLearnedCorrections, type LearnedCorrection } from './purchase-learning';
 
-export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'scan' | 'credit' | 'cash' | 'cgst + sgst' | 'igst' | 'zero gst';
+export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'scan' | 'credit' | 'cash' | 'same state' | 'other state' | 'zero gst';
+
+type ReportedLineKey = keyof typeof reportedLineAmounts;
+export type NotPrinted = {
+  header?: Partial<Record<ReportedAmountKey, null>>;
+  lines?: Record<string, Partial<Record<ReportedLineKey, null>>>;
+};
 
 export type FixPatch =
   | { target: 'header'; values: Partial<Record<HeaderField, string>> }
   | { target: 'line'; localId: string; values: Partial<Record<LineField | 'gstZeroConfirmed', string>> }
-  | { target: 'lines'; values: Record<string, Partial<Record<LineField, string>>> }
+  | { target: 'lines'; values: Record<string, Partial<Record<LineField, string>>>; reported?: NotPrinted }
   | { target: 'amounts'; values: Partial<Record<ReportedAmountKey, string>> }
   | { target: 'product'; lineIndex: number; match: MasterMatch; candidate: MasterCandidate }
   | { target: 'new-supplier'; name: string; gstNumber: string }
@@ -47,7 +53,6 @@ export type SuggestedFixInput = {
   suppliers: readonly SavedSupplier[] | null;
   canSaveSupplier: boolean;
   today: string;
-  clinicGstin?: string;
 };
 
 type ValueKind = 'text' | 'gstin' | 'date' | 'count' | 'amount' | 'month' | 'year';
@@ -70,11 +75,10 @@ const OUTER_UNITS = new Set(['Box', 'Pack', 'Piece']);
 const EXPIRY_READS = ['expiryMonth', 'expiryYear'];
 const AMOUNT_READS = new Set(['quantityPurchased', 'purchaseRate']);
 const DEFAULT_CREDIT_DAYS = 30;
-const GST_SLABS = [5, 12, 18, 28, 40] as const;
-const GST_RATE_TOLERANCE = 1;
+const GST_SLABS = [5, 12, 18, 28, 40];
+const GST_RATES = ['cgstPercent', 'sgstPercent', 'igstPercent'] as const;
+const GST_SPLITS = ['totalCgst', 'totalSgst', 'totalIgst'] as const;
 const PAYMENT_FIX = 'header:payment';
-const GST_RATE_FIX = 'header:gst-rate';
-const BILL_TOTAL_KEY = 'header:bill-total';
 const inr = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const formatRupees = (value: number) => inr.format(value);
@@ -84,9 +88,6 @@ export const FIX_COPY = {
   cash: 'Cash',
   defaultCredit: (days: number) => `${days} days credit by default`,
   supplierCredit: (supplier: string, days: number) => `${supplier}: ${days} days credit`,
-  cgstSgst: (half: number, lines: number) => `CGST ${half}% + SGST ${half}% on all ${lines} lines`,
-  igst: (slab: number, lines: number) => `IGST ${slab}% on all ${lines} lines`,
-  gstOfTaxable: (gst: number, slab: number, taxable: number) => `The bill's GST of ₹${formatRupees(gst)} is ${slab}% of ₹${formatRupees(taxable)}.`,
 } as const;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -144,11 +145,22 @@ function lineSpan(indexes: readonly number[]) {
 
 const identity = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
 const round2 = (value: number) => Math.round(value * 100) / 100;
+const withinRupee = (a: number, b: number) => Math.abs(Math.round(a * 100) - Math.round(b * 100)) <= 100;
 const finite = (value: unknown) => {
   if (value === null || value === undefined || value === '') return undefined;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
 };
+
+const numeric = (value: unknown) => finite(value) ?? 0;
+
+function calculatedLine(line: LineForm) {
+  const discount = Math.max(0, 1 - (Math.min(100, Math.max(0, numeric(line.discountPercent))) + Math.min(100, Math.max(0, numeric(line.specialDiscountPercent)))) / 100);
+  const gross = round2(numeric(line.quantityPurchased) * numeric(line.purchaseRate));
+  const taxable = round2(gross * discount - numeric(line.schemeAmount));
+  const gst = round2(GST_RATES.reduce((sum, field) => sum + round2(taxable * numeric(line[field]) / 100), 0));
+  return { gross, taxable, gst, total: round2(taxable + gst) };
+}
 
 function decoded(value: string | undefined) {
   if (value === undefined) return undefined;
@@ -248,18 +260,33 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
  * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
  * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed) when the bill already
  * states Credit, or the stock unit the scan judged most likely for a line whose bill prints no unit and whose pack size
- * names no package or only that one, while its product and pack have no open second read, or the tax type of a bill whose
- * lines all read 0% GST while it prints a positive GST total: that row MUST be offered only when exactly one standard
- * slab puts the taxable amount within Rs 1 of the printed GST, and MUST start picked only when the supplier GSTIN and the
- * clinic GSTIN both pass the GSTIN format check and no second read of the supplier GSTIN is open, as CGST and SGST when their
- * state codes are equal and as IGST when they differ; otherwise neither is picked. A bill type that is not clear on the bill
- * MUST NOT start picked, whatever the supplier. A pick on a row that groups lines MUST NOT reach a line that joined it later.
+ * names no package or only that one, while its product and pack have no open second read. A bill type that is not clear on
+ * the bill MUST NOT start picked, whatever the supplier. A pick on a row that groups lines MUST NOT reach a line that joined it later.
  * A supplier saved from the bill MUST carry the GSTIN its row shows, and that GSTIN MUST pass its check digit: a bill GSTIN
  * that fails it with no single look-alike repair MUST be shown as failing the GSTIN check, with nothing to pick, instead of
  * offered as a new supplier. When a look-alike repair exists, the repair MUST stay its own picked row beside an unpicked
- * new-supplier row. A second read, any amount, identity or other stock change, and any other date MUST start unpicked. A
- * round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be offered.
- * Applying fixes MUST NOT save the invoice for review or add stock.
+ * new-supplier row. A second read, any amount (the combined GST rate and the product value line total included), identity
+ * or other stock change, and any other date MUST start unpicked. A round-off or date computed from a field whose
+ * second-read check is still open, readable or not, MUST NOT be offered. Applying fixes MUST NOT save the invoice for
+ * review or add stock.
+ */
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-combined-gst-rate-fix
+ * When every line reads 0% GST, the reported header splits read 0 or nothing and the printed total GST is above 0, a GST
+ * rate fix MUST be offered only when exactly one standard slab times the taxable total matches that total within Rs 1
+ * (compared in whole paise, so exactly Rs 1.00 matches) and no quantity, rate or net payable second read is open. It
+ * MUST offer CGST+SGST halves and IGST as separate unpicked
+ * choices for every line, each only when its GST rounded per line and per component, as confirmation adds it, is within
+ * Rs 1 of the printed total. While the rate is open, no line total or rounding fix worked out from 0% GST MUST be
+ * offered. It MUST leave non-zero reported amounts as read, and MUST mark only exact-zero reported line GST and header
+ * split amounts as not printed.
+ */
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-product-value-line-total-fix
+ * A reported line total within Rs 0.01 of quantity × rate, on a line whose discount or GST makes taxable + GST differ from
+ * it by more than Rs 1 (both compared in whole paise), MUST get one unpicked fix whose calculated choice marks that line total not printed. The bill value
+ * MUST stay the first choice. No such fix MUST be offered while that line's quantity or rate has an open second read,
+ * or while the bill-wide GST rate is open (lines read 0% against a printed GST total one slab explains).
  */
 export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const claimed = new Set<string>();
@@ -406,6 +433,60 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     });
   }
 
+  const amountsSettled = !headerReads.has('netPayable') && !lines.some(({ flags }) => [...secondReads(flags).keys()].some(field => AMOUNT_READS.has(field)));
+  const reportedItems: readonly Record<string, unknown>[] = Array.isArray(input.printedAmounts?.items) ? input.printedAmounts.items : [];
+  const printedGst = finite(input.printedAmounts?.totalGst);
+  const taxable = input.totals.taxableAmount;
+  const slabs = GST_SLABS.filter(slab => withinRupee(taxable * slab / 100, printedGst ?? 0));
+  const ids = lines.map(({ line }) => line.localId);
+  let gstRateOpen = false;
+  if (amountsSettled && ids.length && printedGst !== undefined && printedGst > 0 && slabs.length === 1
+    && lines.every(({ line }) => GST_RATES.every(field => !numeric(line[field]))) && GST_SPLITS.every(key => !numeric(input.printedAmounts?.[key]))
+    && claim(...ids.flatMap(id => GST_RATES.map(field => `${id}:${field}`)))) {
+    const [slab] = slabs;
+    const reported: NotPrinted = {
+      header: Object.fromEntries(GST_SPLITS.filter(key => finite(input.printedAmounts?.[key]) === 0).map(key => [key, null])),
+      lines: Object.fromEntries(ids.flatMap((id, index) => finite(reportedItems[index]?.gstAmount) === 0 ? [[id, { gstAmount: null }]] : [])),
+    };
+    const rates = (cgst: number, igst: number): FixPatch => ({
+      target: 'lines', reported,
+      values: Object.fromEntries(ids.map(id => [id, { cgstPercent: String(cgst), sgstPercent: String(cgst), igstPercent: String(igst) }])),
+    });
+    const supplierGstin = gstinOf(input.header.distributorGstin);
+    const lineRoundedGst = (cgst: number, igst: number) => round2(lines.reduce((sum, { line }) =>
+      sum + calculatedLine({ ...line, cgstPercent: String(cgst), sgstPercent: String(cgst), igstPercent: String(igst) }).gst, 0));
+    const choices = [
+      { source: 'same state' as const, text: `CGST ${slab / 2}% + SGST ${slab / 2}%`, patch: rates(slab / 2, 0), gst: lineRoundedGst(slab / 2, 0) },
+      { source: 'other state' as const, text: `IGST ${slab}%`, patch: rates(0, slab), gst: lineRoundedGst(0, slab) },
+    ].filter(choice => withinRupee(choice.gst, printedGst)).map(({ gst: _gst, ...choice }) => choice);
+    gstRateOpen = true;
+    if (choices.length) perLine[0].push({
+      id: 'lines:gst-rate', where: lineSpan(ids.map((_, index) => index)), what: 'GST rate', preselect: null, target: `${ids[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
+      notes: [
+        `Bill reads 0% on every line; printed GST total Rs ${printedGst.toFixed(2)} is ${slab}% of taxable Rs ${taxable.toFixed(2)}`,
+        ...(gstinFormatOk(supplierGstin) ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}`] : []),
+        'Line GST and CGST/SGST amounts the bill does not print are left blank',
+      ],
+      choices,
+    });
+  }
+
+  lines.forEach(({ line, flags }, index) => {
+    const reportedTotal = finite(reportedItems[index]?.lineTotal);
+    if (gstRateOpen || reportedTotal === undefined || [...secondReads(flags).keys()].some(field => AMOUNT_READS.has(field))) return;
+    const { gross, taxable: lineTaxable, gst, total } = calculatedLine(line);
+    if (Math.abs(Math.round(reportedTotal * 100) - Math.round(gross * 100)) > 1 || (gross === lineTaxable && !gst) || withinRupee(total, reportedTotal)) return;
+    if (!claim(`${line.localId}:lineTotal`)) return;
+    perLine[index].push({
+      id: `${line.localId}:lineTotal`, where: `Line ${index + 1}`, what: 'Line total', preselect: null, target: `${line.localId}-reported-lineTotal`,
+      notes: [`${reportedTotal.toFixed(2)} = ${numeric(line.quantityPurchased)} × ${numeric(line.purchaseRate)}, the value before discount and GST`],
+      choices: [
+        { source: 'bill', text: reportedTotal.toFixed(2), patch: null },
+        { source: 'calculated', text: `not printed, ${total.toFixed(2)}`, patch: { target: 'lines', values: { [line.localId]: {} }, reported: { lines: { [line.localId]: { lineTotal: null } } } } },
+      ],
+    });
+  });
+
   const name = input.header.distributorName.trim();
   const readGstin = gstinOf(input.header.distributorGstin);
   const lookAlike = claimed.has('header:distributorGstin') ? undefined : gstinLookAlike(readGstin);
@@ -481,8 +562,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   }
 
   const printed = finite(input.printedAmounts?.netPayable);
-  const amountsSettled = !headerReads.has('netPayable') && !lines.some(({ flags }) => [...secondReads(flags).keys()].some(field => AMOUNT_READS.has(field)));
-  if (printed !== undefined && amountsSettled) {
+  if (printed !== undefined && amountsSettled && !gstRateOpen) {
     const { taxableAmount, totalGst, tcsAmount, rounding } = input.totals;
     const before = round2(taxableAmount + totalGst + tcsAmount);
     const gap = round2(printed - before);
@@ -491,29 +571,6 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
         id: 'header:rounding', where: 'Bill', what: 'Rounding', preselect: 0, target: HEADER_SOURCE_IDS.rounding,
         notes: [`Printed total Rs ${printed.toFixed(2)}, lines add up to Rs ${round2(before + rounding).toFixed(2)}`],
         choices: [{ source: 'calculated', text: `Rounding ${gap.toFixed(2)}`, patch: { target: 'header', values: { rounding: String(gap) } } }],
-      });
-    }
-  }
-
-  const printedGst = finite(input.printedAmounts?.totalGst);
-  const unrated = lines.length > 0 && lines.every(({ line }) => [line.cgstPercent, line.sgstPercent, line.igstPercent].every(rate => rate.trim() === '' || Number(rate) === 0));
-  if (printedGst !== undefined && printedGst > 0 && amountsSettled && unrated && input.totals.taxableAmount > 0) {
-    const { taxableAmount } = input.totals;
-    const fitting = GST_SLABS.filter(candidate => round2(Math.abs((taxableAmount * candidate) / 100 - printedGst)) <= GST_RATE_TOLERANCE);
-    if (fitting.length === 1) {
-      const [slab] = fitting;
-      const half = slab / 2;
-      const clinic = gstinOf(input.clinicGstin);
-      const sameState = gstinFormatOk(gstin) && gstinFormatOk(clinic) && !headerReads.has('distributorGstin') ? gstin.slice(0, 2) === clinic.slice(0, 2) : undefined;
-      const rates = (cgst: number, sgst: number, igst: number) => Object.fromEntries(lines.map(({ line }) => [line.localId, { cgstPercent: String(cgst), sgstPercent: String(sgst), igstPercent: String(igst) }]));
-      header.push({
-        id: GST_RATE_FIX, where: 'Bill', what: 'Bill total', covers: [BILL_TOTAL_KEY], target: 'purchase-totals',
-        preselect: sameState === undefined ? null : sameState ? 0 : 1,
-        notes: [FIX_COPY.gstOfTaxable(printedGst, slab, taxableAmount)],
-        choices: [
-          { source: 'cgst + sgst', text: FIX_COPY.cgstSgst(half, lines.length), patch: { target: 'lines', values: rates(half, half, 0) } },
-          { source: 'igst', text: FIX_COPY.igst(slab, lines.length), patch: { target: 'lines', values: rates(0, 0, slab) } },
-        ],
       });
     }
   }
@@ -548,7 +605,11 @@ function patchSignature(patch: FixPatch | null): unknown {
     case 'product': return [patch.lineIndex, patch.candidate.drug.id];
     case 'undo-learning': return [patch.scope, patch.correction.field, patch.correction.from, patch.correction.to];
     case 'new-supplier': return [patch.name, patch.gstNumber];
-    case 'lines': return [...new Set(Object.values(patch.values).map(values => JSON.stringify(values)))].sort();
+    case 'lines': {
+      const distinct = (values: Record<string, object>) => [...new Set(Object.values(values).map(value => JSON.stringify(value)))].sort();
+      const changes = distinct(patch.values);
+      return patch.reported ? [changes, patch.reported.header ?? {}, distinct(patch.reported.lines ?? {})] : changes;
+    }
     default: return patch;
   }
 }
@@ -590,13 +651,14 @@ export type FixPlan = {
   newSupplier: { name: string; gstNumber: string } | null;
   header: Partial<Record<HeaderField, string>>;
   lines: Record<string, Partial<Record<LineField | 'gstZeroConfirmed', string>>>;
-  amounts: Partial<Record<ReportedAmountKey, string>>;
+  amounts: Partial<Record<ReportedAmountKey, string | null>>;
+  reportedLines: Record<string, Partial<Record<ReportedLineKey, null>>>;
   undos: { scope: string; correction: LearnedCorrection }[];
   confirms: { scope: string; field: string }[];
 };
 
 export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
-  const plan: FixPlan = { count: applied.length, products: [], newSupplier: null, header: {}, lines: {}, amounts: {}, undos: [], confirms: [] };
+  const plan: FixPlan = { count: applied.length, products: [], newSupplier: null, header: {}, lines: {}, amounts: {}, reportedLines: {}, undos: [], confirms: [] };
   for (const { fix, choice } of applied) {
     const patch = choice.patch;
     if (fix.check && patch?.target !== 'undo-learning') plan.confirms.push(fix.check);
@@ -604,7 +666,11 @@ export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
     switch (patch.target) {
       case 'header': Object.assign(plan.header, patch.values); break;
       case 'line': plan.lines[patch.localId] = { ...plan.lines[patch.localId], ...patch.values }; break;
-      case 'lines': for (const [localId, values] of Object.entries(patch.values)) plan.lines[localId] = { ...plan.lines[localId], ...values }; break;
+      case 'lines':
+        for (const [localId, values] of Object.entries(patch.values)) plan.lines[localId] = { ...plan.lines[localId], ...values };
+        Object.assign(plan.amounts, patch.reported?.header);
+        for (const [localId, values] of Object.entries(patch.reported?.lines ?? {})) plan.reportedLines[localId] = { ...plan.reportedLines[localId], ...values };
+        break;
       case 'amounts': Object.assign(plan.amounts, patch.values); break;
       case 'product': plan.products.push({ lineIndex: patch.lineIndex, match: patch.match, candidate: patch.candidate }); break;
       case 'new-supplier': plan.newSupplier = { name: patch.name, gstNumber: patch.gstNumber }; break;

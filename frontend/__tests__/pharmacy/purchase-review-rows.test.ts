@@ -2,15 +2,13 @@ import { calculateTotals, missingStockFieldErrors } from '@/lib/purchase-commit-
 import { assessCatalogue, type CatalogueRow } from '@/lib/purchase-invoice-catalogue';
 import type { HeaderForm, LineForm, MasterMatch } from '@/lib/purchase-invoice-types';
 import { purchaseReviewRows, readOnlyReviewRows, reviewInputError, ROW_COPY, type ReviewRow, type ReviewRowsInput, type RowInput } from '@/lib/purchase-review-rows';
-import { appliedFixes, planFixes, type SavedSupplier } from '@/lib/purchase-suggested-fixes';
+import { appliedFixes, pickFix, planFixes, type SavedSupplier } from '@/lib/purchase-suggested-fixes';
 import tenLineExtract from '../fixtures/purchase-ten-line-extract.json';
 import oneLineExtract from '../fixtures/purchase-one-line-extract.json';
 
 type Draft = Record<string, any>;
 type Extract = { draft: Draft; masterMatches: { matches: unknown[] }; extraction: { flags: string[] } };
 
-const SAME_STATE_CLINIC = '36ABCDE1234F1Z1';
-const OTHER_STATE_CLINIC = '29ABCDE1234F1Z5';
 const text = (value: unknown, fallback = '') => (value === null || value === undefined ? fallback : String(value));
 
 function headerFromDraft(draft: Draft): HeaderForm {
@@ -43,7 +41,7 @@ function buildInput(header: HeaderForm, lines: LineForm[], flags: { header: stri
   return {
     header, headerFlags: flags.header, headerLearned: [], lines: lines.map((line, index) => ({ line, flags: flags.lines[index] ?? [] })), printedAmounts: printed,
     totals: calculateTotals(header, lines), catalogue, masterMatches: ((matches as { matches?: MasterMatch[] })?.matches ?? []), matchedLines: new Set(), suppliers: [], canSaveSupplier: true,
-    today: '2026-12-11', clinicGstin: SAME_STATE_CLINIC, missingStockFields: missingStockFieldErrors(header, lines), serverIssues: [],
+    today: '2026-12-11', missingStockFields: missingStockFieldErrors(header, lines), serverIssues: [],
     catalogueStatus: 'assessed', canCreateProducts: true, canEditProduct: true, ...overrides,
   };
 }
@@ -200,17 +198,19 @@ describe('the review rows of a fresh ten-line scan (O read for Q in the GSTIN, c
 });
 
 describe('the ten-line bill as the old scan read it (every GST rate at 0%, split printed as 0)', () => {
-  it('adds one Bill total row, between the payment and the line rows, that offers both tax types and says what the bill prints', () => {
+  it('adds one GST rate row, between the payment and the line rows, that offers both tax types unpicked and says what the bill reads', () => {
     const result = purchaseReviewRows(tenLineOld());
     expect(shape(result.rows).map(entry => entry.slice(0, 3))).toEqual([
-      ['supplier-gstin', 'Bill', 'Supplier GSTIN'], ['supplier', 'Bill', 'Supplier'], ['payment', 'Bill', 'Payment'], ['bill-total', 'Bill', 'Bill total'],
+      ['supplier-gstin', 'Bill', 'Supplier GSTIN'], ['supplier', 'Bill', 'Supplier'], ['payment', 'Bill', 'Payment'], ['bill-total', 'Lines 1–10', 'GST rate'],
       ['second-read', 'Line 9', 'HSN'], ['stock-unit', 'Lines 1, 2, 3, 5, 6, 7, 8, 10', 'Stock unit'], ['stock-unit', 'Lines 4, 9', 'Stock unit'], ['new-products', '', 'New products'],
     ]);
     const row = rowOf(result.rows, 'bill-total');
-    expect(row).toMatchObject({ blocking: true, target: 'purchase-totals', billValue: '₹81,549.00 printed' });
-    expect(row.choices.map(choice => choice.label)).toEqual(['CGST 9% + SGST 9% on all 10 lines', 'IGST 18% on all 10 lines']);
+    expect(row).toMatchObject({ blocking: true, billValue: '0% GST on every line', preselect: null });
+    expect(row.choices.map(choice => choice.label)).toEqual(['Same state: CGST 9% + SGST 9%', 'Other state: IGST 18%']);
     expect(row.notes).toEqual([
-      "The bill's GST of ₹12,439.74 is 18% of ₹69,109.66.", 'Lines add up to ₹69,109.26, ₹12,439.74 short of the bill.',
+      'Bill reads 0% on every line; printed GST total Rs 12439.74 is 18% of taxable Rs 69109.66',
+      'Supplier GSTIN state 36',
+      'Line GST and CGST/SGST amounts the bill does not print are left blank',
     ]);
     expect(result.blockingCount).toBe(5);
   });
@@ -221,24 +221,24 @@ describe('the ten-line bill as the old scan read it (every GST rate at 0%, split
     expect(rows.some(row => row.kind === 'check')).toBe(false);
   });
 
-  it('picks CGST+SGST when the supplier and clinic are in the same state, and includes the row in Accept suggested', () => {
+  it('never takes the GST rate in Accept suggested, whichever state the supplier is in', () => {
     const result = purchaseReviewRows(tenLineOld());
-    const row = rowOf(result.rows, 'bill-total');
-    expect(row.preselect).toBe(0);
-    expect(result.acceptable).toContain(row.fixKey);
-  });
-
-  it('picks IGST when they are in different states', () => {
-    const row = rowOf(purchaseReviewRows(tenLineOld({ clinicGstin: OTHER_STATE_CLINIC })).rows, 'bill-total');
-    expect(row.preselect).toBe(1);
-  });
-
-  it.each([['missing', undefined], ['invalid', 'NOT-A-GSTIN']])('picks neither, and leaves the row out of Accept suggested, when the clinic GSTIN is %s', (_label, clinicGstin) => {
-    const result = purchaseReviewRows(tenLineOld({ clinicGstin }));
     const row = rowOf(result.rows, 'bill-total');
     expect(row.preselect).toBeNull();
     expect(result.acceptable).not.toContain(row.fixKey);
     expect(result.blockingCount).toBe(5);
+  });
+
+  it('plans the rate for every line and marks only the unprinted splits and line GST as not printed, when a chip is chosen', () => {
+    const row = rowOf(purchaseReviewRows(tenLineOld()).rows, 'bill-total');
+    const plan = planFixes(appliedFixes([row.fix!], pickFix({}, row.fix!, 1)));
+    expect(Object.keys(plan.lines)).toHaveLength(10);
+    expect(Object.values(plan.lines).every(values => values.cgstPercent === '0' && values.sgstPercent === '0' && values.igstPercent === '18')).toBe(true);
+    expect(plan.amounts).toEqual({ totalCgst: null, totalSgst: null, totalIgst: null });
+    expect(plan.reportedLines).toEqual({ 'line-8': { gstAmount: null } });
+    expect(plan.header).toEqual({});
+    expect(plan.products).toEqual([]);
+    expect(plan.newSupplier).toBeNull();
   });
 
   it('shows the Bill total row without choices, and points at the amounts, when no slab fits the printed GST', () => {
@@ -269,8 +269,8 @@ describe('the ten-line bill as the old scan read it (every GST rate at 0%, split
 describe('what Accept suggested may take', () => {
   const savedTenLine: SavedSupplier = { id: 's1', name: 'SAMPLE PHARMA DISTRIBUTORS', gstNumber: '36AAQFS4821K1ZP', creditDays: 45 };
 
-  it('never takes a new supplier, a payment for an unsaved supplier, a second read, a product create or a tax change without a clinic GSTIN', () => {
-    const result = purchaseReviewRows(tenLineOld({ clinicGstin: undefined }));
+  it('never takes a new supplier, a payment for an unsaved supplier, a second read, a product create or a tax change', () => {
+    const result = purchaseReviewRows(tenLineOld());
     const taken = result.rows.filter(row => result.acceptable.includes(row.fixKey!));
     expect(taken.map(row => row.kind).sort()).toEqual(['stock-unit', 'stock-unit', 'supplier-gstin']);
     expect(result.rows.filter(row => ['supplier', 'payment', 'second-read', 'new-products', 'bill-total'].includes(row.kind)).every(row => !result.acceptable.includes(row.fixKey!))).toBe(true);

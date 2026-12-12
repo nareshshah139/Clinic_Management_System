@@ -57,7 +57,6 @@ const productRow = (lineIndex: number) => {
   return purchaseReviewRows({ ...base, catalogue, masterMatches: [match] }).rows.find(row => row.kind === 'saved-product')!;
 };
 
-const SAME_STATE_CLINIC = '36ABCDE1234F1Z1';
 function headerFromDraft(draft: Draft): HeaderForm {
   const unclear = (draft.ocrFlags || []).some((flag: string) => /uncertain.*bill.?type/i.test(flag));
   return header({
@@ -85,7 +84,7 @@ function oneLineInput(over: Partial<ReviewRowsInput> = {}): ReviewRowsInput {
   return {
     header: head, headerFlags: draft.ocrFlags || extract.extraction.flags || [], headerLearned: [],
     lines: lines.map((line, index) => ({ line, flags: draft.items[index].ocrFlags || [] })), printedAmounts: draft, totals: calculateTotals(head, lines), catalogue,
-    masterMatches: extract.masterMatches?.matches ?? [], matchedLines: new Set(), suppliers: [], canSaveSupplier: true, today: '2026-12-11', clinicGstin: SAME_STATE_CLINIC,
+    masterMatches: extract.masterMatches?.matches ?? [], matchedLines: new Set(), suppliers: [], canSaveSupplier: true, today: '2026-12-11',
     missingStockFields: missingStockFieldErrors(head, lines), serverIssues: [], catalogueStatus: 'assessed', canCreateProducts: true, canEditProduct: true, ...over,
   };
 }

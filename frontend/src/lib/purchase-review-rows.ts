@@ -15,6 +15,7 @@ export type ReviewRowsInput = SuggestedFixInput & {
   serverIssues: readonly string[];
   catalogueStatus: CatalogueStatus;
   catalogueProductSaved?: boolean;
+  staleLineIssues?: boolean;
   canCreateProducts: boolean;
   canEditProduct: boolean;
 };
@@ -71,6 +72,8 @@ export const ROW_COPY = {
   readAgainAs: (value: string) => `Read again as ${value}`,
   learnedAs: (value: string) => `Learned: ${value}`,
   firstRead: (value: string) => `First read: ${value}`,
+  sameState: (value: string) => `Same state: ${value}`,
+  otherState: (value: string) => `Other state: ${value}`,
   printed: (amount: number) => `₹${formatRupees(amount)} printed`,
   linesShort: (calculated: number, gap: number) => `Lines add up to ₹${formatRupees(calculated)}, ₹${formatRupees(gap)} short of the bill.`,
   linesOver: (calculated: number, gap: number) => `Lines add up to ₹${formatRupees(calculated)}, ₹${formatRupees(gap)} over the bill.`,
@@ -81,10 +84,13 @@ export const ROW_COPY = {
     ? 'The scan was unsure of 1 value. It is kept as read when you add stock.'
     : `The scan was unsure of ${count} values. They are kept as read when you add stock.`,
   zeroGst: 'This product is 0% GST',
+  zeroGstEveryLine: '0% GST on every line',
+  staleLineIssues: 'Saved line checks are out of date because a row was removed. Save the bill to check it again.',
   confidence: (line: number, percent?: number) => `Line ${line} read ${percent === undefined ? 'below 98%' : `at ${percent}%`} confidence; automatic import needs 98%`,
 } as const;
 
 const BILL_TOTAL_KEY = 'header:bill-total';
+const GST_RATE_FIX = 'lines:gst-rate';
 const CATALOGUE_URL = 'purchase-master-matching';
 const TOTALS_URL = 'purchase-totals';
 const BILL_TOTAL_MESSAGE = /differs from the calculated amount|\breported\b[^:]*: enter a non-negative amount/i;
@@ -92,6 +98,7 @@ const TOTALS_UNCERTAIN = /^(?:(?:AUTO|OCR):\s*)*(?:uncertain|independent_read_di
 const RATE_NEEDS_ANSWER = /:gst-rate-(?:not-slab|missing)$/;
 const SERVER_CONFIDENCE = /OCR confidence must be at least 98%/i;
 const SUPPLIER_MATCH_KEY = 'header:supplier-match';
+const STALE_LINE_ISSUES_KEY = 'header:stale-line-issues';
 const SUPPLIER_FIXES = new Set(['header:supplier', 'header:new-supplier', 'header:gstin-check']);
 const HEADER_RANK: Partial<Record<ReviewRowKind, number>> = { 'header-field': 0, 'second-read': 1, learned: 2, fix: 3, upload: 4, check: 5 };
 const LINE_RANK: Partial<Record<ReviewRowKind, number>> = { 'second-read': 0, 'stock-unit': 1, 'line-fields': 2, learned: 3, 'saved-product': 4, catalogue: 5, upload: 6, check: 7, fix: 8 };
@@ -125,13 +132,15 @@ function choiceLabel(choice: FixChoice) {
     case 'second read': return ROW_COPY.readAgainAs(choice.text);
     case 'learned': return ROW_COPY.learnedAs(choice.text);
     case 'first read': return ROW_COPY.firstRead(choice.text);
+    case 'same state': return ROW_COPY.sameState(choice.text);
+    case 'other state': return ROW_COPY.otherState(choice.text);
     default: return choice.text;
   }
 }
 
 function fixKind(fix: SuggestedFix): ReviewRowKind {
   if (fix.id === 'header:payment') return 'payment';
-  if (fix.id === 'header:gst-rate') return 'bill-total';
+  if (fix.id === GST_RATE_FIX) return 'bill-total';
   if (fix.id === 'header:supplier' || fix.id === 'header:new-supplier') return 'supplier';
   if (fix.id === 'header:gstin-check' || fix.choices.some(choice => choice.source === 'check digit')) return 'supplier-gstin';
   if (fix.id.startsWith('lines:packUnitType:')) return 'stock-unit';
@@ -156,6 +165,10 @@ function fixCovers(fix: SuggestedFix, localIds: readonly string[]) {
         break;
       case 'lines':
         for (const [localId, values] of Object.entries(patch.values)) Object.keys(values).forEach(field => keys.add(`${localId}:${field}`));
+        if (patch.reported) {
+          keys.add(BILL_TOTAL_KEY);
+          Object.keys(patch.reported.lines ?? {}).forEach(localId => keys.add(`${localId}:reported`));
+        }
         break;
       case 'product': {
         const localId = localIds[patch.lineIndex];
@@ -168,6 +181,11 @@ function fixCovers(fix: SuggestedFix, localIds: readonly string[]) {
   }
   return [...keys];
 }
+
+export const isAcceptable = (row: ReviewRow) => {
+  const choice = row.preselect === null ? undefined : row.fix?.choices[row.preselect];
+  return !!row.fixKey && !!choice && (!!choice.patch || !!row.fix?.check);
+};
 
 export function purchaseReviewRows(input: ReviewRowsInput): ReviewRows {
   const { header, lines } = input;
@@ -301,8 +319,7 @@ export function purchaseReviewRows(input: ReviewRowsInput): ReviewRows {
         break;
       }
       case 'bill-total':
-        billValue = printedNet === undefined ? '' : ROW_COPY.printed(printedNet);
-        if (needs.has(BILL_TOTAL_KEY)) notes = [...fix.notes, ...addsUpNote()];
+        billValue = ROW_COPY.zeroGstEveryLine;
         break;
       case 'saved-product': billValue = lineForms[rowLines[0]]?.productName ?? ''; break;
       default:
@@ -423,6 +440,13 @@ export function purchaseReviewRows(input: ReviewRowsInput): ReviewRows {
     });
   }
 
+  if (input.staleLineIssues) {
+    place({
+      key: STALE_LINE_ISSUES_KEY, kind: 'check', where: 'Bill', what: 'Saved checks', billValue: ROW_COPY.staleLineIssues, notes: [], choices: [], preselect: null,
+      blocking: false, covers: [],
+    });
+  }
+
   if (assessed) {
     const newProducts: number[] = [];
     for (const row of input.catalogue as readonly CatalogueRow[]) {
@@ -471,7 +495,7 @@ export function purchaseReviewRows(input: ReviewRowsInput): ReviewRows {
   return {
     rows,
     blockingCount: rows.filter(row => row.blocking).length,
-    acceptable: rows.flatMap(row => row.fix && row.preselect !== null && row.fixKey ? [row.fixKey] : []),
+    acceptable: rows.filter(isAcceptable).map(row => row.fixKey as string),
   };
 }
 

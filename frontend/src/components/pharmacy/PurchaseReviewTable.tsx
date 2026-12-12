@@ -4,9 +4,11 @@ import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, t
 import { AlertTriangle, Check, Loader2, ScanLine } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { LINE_SOURCE_IDS } from '@/lib/purchase-invoice-source';
-import { ROW_COPY, reviewInputError, type ReviewRow } from '@/lib/purchase-review-rows';
+import { ROW_COPY, isAcceptable, reviewInputError, type ReviewRow } from '@/lib/purchase-review-rows';
 import { PurchaseSourceCrop } from './PurchaseSourceCrop';
 import { PurchaseSourceContext } from './PurchaseSourcePreview';
+
+export const ACCEPT_SUGGESTED_ID = 'purchase-accept-suggested';
 
 const WIDE = '(min-width: 1280px)';
 const wideQuery = () => (typeof window === 'undefined' || typeof window.matchMedia !== 'function' ? undefined : window.matchMedia(WIDE) ?? undefined);
@@ -115,7 +117,7 @@ export function PurchaseReviewTable({
   const section = useRef<HTMLElement>(null);
 
   const blocking = rows.filter(row => row.blocking);
-  const acceptable = rows.filter(row => row.fix && row.preselect !== null && appliedChoices(row).some(({ index }) => index === row.preselect));
+  const acceptable = rows.filter(isAcceptable);
   const frozen = busy || !!viewOnly;
   const disabled = frozen || readOnly;
 
@@ -330,7 +332,7 @@ export function PurchaseReviewTable({
         {totalLine && <p className="text-sm text-muted-foreground">{totalLine}</p>}
       </div>
       {busy && <span className="inline-flex items-center gap-2 text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />{working || 'Working…'}</span>}
-      {!readOnly && acceptable.length > 0 && <Button type="button" variant="outline" size="sm" className="min-h-11 @md:min-h-8" disabled={frozen} onClick={accept}>Accept {acceptable.length} suggested</Button>}
+      {!readOnly && acceptable.length > 0 && <Button id={ACCEPT_SUGGESTED_ID} type="button" variant="outline" size="sm" className="min-h-11 @md:min-h-8" disabled={frozen} onClick={accept}>Accept {acceptable.length} suggested</Button>}
     </div>
     {empty && <p className="text-sm">{ROW_COPY.nothingToFix}</p>}
     {readOnly && onFixThese && <p className="text-sm text-muted-foreground">These stay as they are until you choose Fix these.</p>}

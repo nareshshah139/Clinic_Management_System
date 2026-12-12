@@ -135,7 +135,7 @@ export const draftWarnings = (lines: LineForm[]) => lines
 function printedAmountErrors(printed: Fields, values: Record<string, unknown>, fields: Record<string, string>, prefix: string) {
   const errors: string[] = [];
   for (const [key, label] of Object.entries(fields)) {
-    if (printed?.[key] != null && printed[key] !== '' && Math.abs(Number(printed[key]) - Number(values[key])) > 1) {
+    if (printed?.[key] != null && printed[key] !== '' && Math.abs(Math.round(Number(printed[key]) * 100) - Math.round(Number(values[key]) * 100)) > 100) {
       errors.push(`${prefix}${label} differs from the calculated amount. Correct the printed value or line entries against the original.`);
     }
   }

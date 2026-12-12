@@ -36,7 +36,6 @@ jest.mock('@/lib/api', () => ({
     reopenPharmacyPurchaseInvoiceReview: jest.fn(),
     commitPharmacyPurchaseInvoiceStock: jest.fn(),
     processPharmacyPurchaseInvoice: jest.fn(),
-    getClinicDetails: jest.fn(),
   },
 }));
 
@@ -134,17 +133,23 @@ const compareRow = () => within(table()).queryByText('Compare with the bill')?.c
 const expectUnsure = (count: number) => { if (count === 0) expect(compareRow()).toBeNull(); else expect(compareRow()).toHaveTextContent(unsureNote(count)); };
 const leftToFix = (count: number) => expect(table()).toHaveTextContent(`${count} left to fix`);
 
-async function reviewConfirmation() {
-  const button = await screen.findByRole('button', { name: /Confirm reviewed values & add stock|Confirm & post bill/ });
-  await waitFor(() => expect(button).toBeEnabled());
-  return button;
+const nextStepButton = () => document.querySelector<HTMLElement>('[data-purchase-next-step]');
+
+function expectPostingBlocked() {
+  const posting = screen.queryByRole('button', { name: /^(Confirm reviewed values & add stock|Confirm & post bill)$/ });
+  if (posting) expect(posting).toBeDisabled();
+  else expect(nextStepButton()).toHaveAttribute('data-purchase-next-step', expect.stringMatching(/^(apply-fixes|next-check)$/));
 }
 
-async function reviewOnlyConfirmation() {
-  const button = await screen.findByRole('button', { name: /^(Mark Reviewed|Confirm reviewed values & mark reviewed)$/ });
-  await waitFor(() => expect(button).toBeEnabled());
-  return button;
-}
+const ready = async (name: RegExp) => {
+  await waitFor(() => expect(screen.getByRole('button', { name })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole('button', { name })).not.toHaveAttribute('aria-disabled'));
+  return screen.getByRole('button', { name });
+};
+
+const reviewConfirmation = () => ready(/Confirm reviewed values & add stock|Confirm & post bill/);
+
+const reviewOnlyConfirmation = () => ready(/^(Mark Reviewed|Confirm reviewed values & mark reviewed)$/);
 
 describe('PurchaseInvoiceWorkbench', () => {
   beforeEach(() => {
@@ -215,7 +220,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' }));
     await screen.findByText('Invoice changed while editing');
     expect(screen.getByLabelText('Batch')).toHaveValue('LOCAL-CORRECTION');
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
     expect(screen.queryByRole('navigation', { name: 'Invoice checks' })).not.toBeInTheDocument();
     expect(api.reviewPharmacyPurchaseInvoice).not.toHaveBeenCalled();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
@@ -420,7 +425,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     await user.click(product);
     await user.keyboard('A');
     await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenCalledTimes(checksBefore + 1));
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
     expect(product).toBeEnabled();
     expect(product).toHaveFocus();
     await user.keyboard('bc');
@@ -455,7 +460,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     const kind = within(screen.getByRole('region', { name: 'New product details' })).getByLabelText('Product kind');
     await user.selectOptions(kind, 'MEDICINE');
     await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenCalledTimes(checksBefore + 1));
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
     expect(kind).toBeEnabled();
     await user.selectOptions(kind, 'COSMETIC');
     expect(kind).toHaveValue('COSMETIC');
@@ -487,7 +492,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenCalledTimes(2));
     for (const label of typed) expect(screen.getByLabelText(label)).toBeEnabled();
     expect(screen.getByLabelText('Stock unit')).toHaveValue('Tube');
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
   });
 
   it('lets staff pick the stock unit from a list and marks it Verified only once a real unit is chosen', async () => {
@@ -641,7 +646,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' }));
     await waitFor(() => expect(api.reviewPharmacyPurchaseInvoice).toHaveBeenCalledTimes(2));
     await act(async () => { rejectOld(Object.assign(new Error('Old catalogue failure'), { body: { code: 'PURCHASE_CATALOG_REVIEW_REQUIRED' } })); });
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
     expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toHaveAttribute('aria-busy', 'true');
     await act(async () => { finishCurrent({ ...draftInvoice, status: 'REVIEWED' }); });
     await waitFor(() => expect(screen.getByRole('status', { name: 'Stock status' })).toHaveTextContent('CURRENT-REVIEW'));
@@ -775,7 +780,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     const checksBefore = api.suggestPharmacyPurchaseMasterMatches.mock.calls.length;
     fireEvent.click(screen.getByRole('button',{name:'Apply my corrections to this invoice'}));
     await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches.mock.calls.length).toBeGreaterThan(checksBefore));
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
     expect(screen.getByRole('button',{name:'Save draft'})).toBeEnabled();
     api.updatePharmacyPurchaseInvoiceDraft.mockResolvedValueOnce({ ...existing, handwrittenNotes: 'My correction', updatedAt: '2026-10-19T00:00:01Z' });
     saveCurrentInvoice();
@@ -962,15 +967,14 @@ describe('PurchaseInvoiceWorkbench', () => {
     await editSelectedInvoice();
     expect(screen.getByLabelText('Batch')).not.toHaveClass('border-success');
     fireEvent.change(screen.getByLabelText('Reported Net payable'), { target: { value: '130' } });
-    const confirm = screen.getByRole('button', { name: 'Confirm reviewed values & add stock' });
-    await waitFor(() => expect(confirm).toBeDisabled());
+    await waitFor(() => expectPostingBlocked());
     await waitFor(() => expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent('1 left to fix above.'));
     const total = rowOf('Bill · Bill total');
     expect(total).toHaveTextContent('₹130.00 printed');
     expect(total).toHaveTextContent('Lines add up to ₹112.00, ₹18.00 short of the bill.');
     expect(within(total).getByRole('button', { name: 'Edit amounts Bill Bill total' })).toBeEnabled();
     expect(screen.getByLabelText('Reported Net payable')).toHaveValue(130);
-    fireEvent.click(confirm);
+    fireEvent.click(nextStepButton()!);
     expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
@@ -1016,10 +1020,9 @@ describe('PurchaseInvoiceWorkbench', () => {
       it('does not clear a non-standard rate on a free-only row by confirming without a rate', async () => {
         renderSavedInvoice(withFreeRow('gst_rate_not_standard_slab'));
         await editSelectedInvoice();
-        const confirm = await screen.findByRole('button', { name: 'Confirm reviewed values & add stock' });
-        expect(confirm).toBeDisabled();
+        await waitFor(() => expectPostingBlocked());
         expect(rowOf('Line 2 · GST rate')).toHaveTextContent('The GST rate read from this product is not a standard GST rate, so it was left at 0%.');
-        fireEvent.click(confirm);
+        fireEvent.click(nextStepButton()!);
         expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
       });
 
@@ -1051,15 +1054,14 @@ describe('PurchaseInvoiceWorkbench', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Undo shared terms' }));
         expect(screen.getAllByLabelText('CGST %')[1]).toHaveValue(0);
         expect(zero).not.toBeChecked();
-        expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+        expectPostingBlocked();
         expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
       });
 
       it('clears a non-standard rate at 0% from the table row, without opening the line editor', async () => {
         renderSavedInvoice(withFreeRow('gst_rate_not_standard_slab'));
         await editSelectedInvoice();
-        const confirm = await screen.findByRole('button', { name: 'Confirm reviewed values & add stock' });
-        await waitFor(() => expect(confirm).toBeDisabled());
+        await waitFor(() => expectPostingBlocked());
         expect(rowOf('Line 2 · GST rate')).toHaveTextContent('This product is 0% GST');
         fireEvent.click(within(rowOf('Line 2 · GST rate')).getByRole('button', { name: 'Confirm 0% GST Line 2 GST rate' }));
         await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Line 2: this product is 0% GST' })).toBeChecked());
@@ -1090,22 +1092,20 @@ describe('PurchaseInvoiceWorkbench', () => {
       renderSavedInvoice({ ...combinedGstBill, unresolvedOcrFlags: 1,
         items: [{ ...combinedGstBill.items[0], cgstPercent: 6, sgstPercent: 6, ocrFlags: ['gst_amount_disagrees_with_rate'] }] });
       await editSelectedInvoice();
-      const confirm = screen.getByRole('button', { name: 'Confirm reviewed values & add stock' });
-      await waitFor(() => expect(confirm).toBeDisabled());
+      await waitFor(() => expectPostingBlocked());
       await waitFor(() => expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent('1 left to fix above.'));
       expect(rowOf('Bill · Bill total')).toHaveTextContent('Lines add up to ₹112.00, ₹6.00 short of the bill.');
-      fireEvent.click(confirm);
+      fireEvent.click(nextStepButton()!);
       expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
     });
 
     it('still blocks a printed CGST and SGST that differ from the calculated amounts', async () => {
       renderSavedInvoice({ ...combinedGstBill, totalCgst: 4, totalSgst: 14 });
       await editSelectedInvoice();
-      const confirm = screen.getByRole('button', { name: 'Confirm reviewed values & add stock' });
-      await waitFor(() => expect(confirm).toBeDisabled());
+      await waitFor(() => expectPostingBlocked());
       await waitFor(() => expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent('1 left to fix above.'));
       expect(rowOf('Bill · Bill total')).toHaveTextContent('₹118.00 printed');
-      fireEvent.click(confirm);
+      fireEvent.click(nextStepButton()!);
       expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
     });
   });
@@ -1133,7 +1133,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(rowOf('Bill · Supplier GSTIN')).toHaveTextContent('Invoice GSTIN differs from the saved supplier.');
     expect(rowOf('Line 1 · Product details')).toHaveTextContent('Saved product is missing composition, strength.');
     expect(table()).toHaveTextContent('Line 1 read at 97% confidence; automatic import needs 98%');
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
     expect(screen.queryByRole('checkbox', { name: /I verified the invoice against the original/ })).not.toBeInTheDocument();
     expect(api.processPharmacyPurchaseInvoice).not.toHaveBeenCalled();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
@@ -1170,7 +1170,7 @@ describe('PurchaseInvoiceWorkbench', () => {
   });
 
   it('opens the bill total under a saved GST subtotal error even when the net payable matches', async () => {
-    renderSavedInvoice({ ...draftInvoice, status: 'RECONCILIATION_FAILED', reconciliationIssues: [
+    renderSavedInvoice({ ...draftInvoice, totalGst: 15, status: 'RECONCILIATION_FAILED', reconciliationIssues: [
       'Header GST mismatch: CGST+SGST+IGST is 12, supplied total GST is 15',
     ] });
     await editSelectedInvoice();
@@ -1622,7 +1622,7 @@ describe('PurchaseInvoiceWorkbench', () => {
         renderSavedInvoice({ ...draftInvoice, distributorDlNo: '' }); await editSelectedInvoice();
         const row = await findRow('Bill · Drug licence no.');
         await waitFor(() => leftToFix(1));
-        expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+        expectPostingBlocked();
         expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent('1 left to fix above.');
         fireEvent.change(within(row).getByLabelText('Drug licence no.'), { target: { value: '20B-TS/HYD/2023-1' } });
         fireEvent.keyDown(within(row).getByLabelText('Drug licence no.'), { key: 'Enter' });
@@ -1669,7 +1669,7 @@ describe('PurchaseInvoiceWorkbench', () => {
         expect(detailsOf().open).toBe(false);
         expect(section().getAllByRole('button', { name: 'Confirm Match' })).toHaveLength(1);
         expect(section().getAllByLabelText('Search saved products')).toHaveLength(3);
-        expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+        expectPostingBlocked();
       });
     });
 
@@ -1847,7 +1847,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     await waitFor(() => expect(api.processPharmacyPurchaseInvoice).toHaveBeenCalled());
     expect(await screen.findByText(/saved for correction/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save & Process' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
   });
 
   it('saves a verified supplier in the checklist without changing stock and restores Save & Process', async () => {
@@ -2424,7 +2424,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.getPharmacyPurchaseInvoiceById.mockImplementation(async () => persisted);
     renderSavedInvoice(flagged);
     expect(await screen.findByRole('heading', { name: 'Finish invoice review' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
     expect(screen.queryByRole('button', { name: 'Add stock' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Manufacturer (optional)')).toHaveValue('');
     fireEvent.change(screen.getByLabelText('Stock unit'), { target: { value: 'Strip' } });
@@ -2604,7 +2604,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledWith('pinv-1', expect.objectContaining({
       netPayable: 120, items: [expect.objectContaining({ ocrConfidence: 0.979 })],
     }));
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
   });
 
   it('keeps a single save-only action for staff without automatic stock permissions', async () => {
@@ -3126,15 +3126,16 @@ describe('PurchaseInvoiceWorkbench', () => {
   });
 
   it('keeps unknown automatic exceptions blocked instead of treating them as manual-review-only checks', async () => {
-    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [{ ...draftInvoice, status: 'RECONCILIATION_FAILED',
-      reconciliationIssues: ['AUTO: Line GST sum does not match header GST'] }] });
-    renderSavedInvoice({ ...draftInvoice, status: 'RECONCILIATION_FAILED', reconciliationIssues: ['AUTO: Line GST sum does not match header GST'] });
+    const unreconciled = { ...draftInvoice, status: 'RECONCILIATION_FAILED', items: [{ ...draftInvoice.items[0], gstAmount: 20 }],
+      reconciliationIssues: ['AUTO: Line GST sum does not match header GST'] };
+    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [unreconciled] });
+    renderSavedInvoice(unreconciled);
     await editSelectedInvoice();
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
     const row = await findRow('Bill · Invoice totals');
     expect(row).toHaveTextContent('Line GST sum does not match header GST');
     expect(within(row).getByRole('button', { name: 'Edit Bill Invoice totals' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' }));
+    fireEvent.click(nextStepButton()!);
     expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
@@ -3220,21 +3221,15 @@ describe('PurchaseInvoiceWorkbench', () => {
   });
 
   it('shows backend reconciliation problems and keeps review disabled', async () => {
-    api.getPharmacyPurchaseInvoices.mockResolvedValue({
-      data: [
-        {
-          ...draftInvoice,
-          status: 'RECONCILIATION_FAILED',
-          reconciliationIssues: ['Line GST sum does not match header GST'],
-        },
-      ],
-    });
+    const unreconciled = { ...draftInvoice, status: 'RECONCILIATION_FAILED', items: [{ ...draftInvoice.items[0], gstAmount: 20 }],
+      reconciliationIssues: ['Line GST sum does not match header GST'] };
+    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [unreconciled] });
 
-    renderSavedInvoice({ ...draftInvoice, status: 'RECONCILIATION_FAILED', reconciliationIssues: ['Line GST sum does not match header GST'] });
+    renderSavedInvoice(unreconciled);
 
     expect(await screen.findByRole('region', { name: 'Check before adding stock' })).toBeInTheDocument();
     expect(await screen.findByText('Line GST sum does not match header GST')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
     expect(screen.getByRole('button', { name: 'Save & Process' })).toBeEnabled();
     expect(screen.queryByRole('checkbox', { name: /I verified the invoice/ })).not.toBeInTheDocument();
   });
@@ -3418,7 +3413,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     await screen.findByDisplayValue('CORRECTED-BATCH');
     fireEvent.change(screen.getByLabelText('Batch'), { target: { value: '' } });
     expect(screen.getByLabelText('Batch')).toHaveClass('border-destructive');
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
   });
 
   it('restores a checked supplier GSTIN when its dependent supplier name changes', async () => {
@@ -3479,7 +3474,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     await screen.findByDisplayValue('APX-001');
     await waitFor(() => expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent(/^1 left to fix above\.$/));
     leftToFix(1);
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
   });
 
   describe('repeated valid corrections of one flagged field', () => {
@@ -3549,7 +3544,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     await editSelectedInvoice();
     expect(screen.getByLabelText('Exp. Month')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('Exp. Year')).toHaveClass('border-destructive');
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
     saveCurrentInvoice();
     const validationFeedback = screen.getByText('Fix Required').closest('[role="alert"]') as HTMLElement;
     expect(within(validationFeedback).getByText('Line 1: expiry month/year is invalid')).toBeVisible();
@@ -3561,7 +3556,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(screen.getByLabelText('Exp. Month')).toHaveClass('border-success');
     fireEvent.change(screen.getByLabelText('Exp. Year'), { target: { value: '' } });
     expect(screen.getByLabelText('Exp. Month')).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
     expect(await findRow('Line 1 · Expiry')).toHaveTextContent('Check expiry.');
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
@@ -3572,8 +3567,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     api.reviewPharmacyPurchaseInvoice.mockResolvedValue(reviewed);
     api.getPharmacyPurchaseInvoiceById.mockResolvedValue(reviewed);
     renderSavedInvoice({ ...draftInvoice, unresolvedOcrFlags: 1, items: [{ ...draftInvoice.items[0], ocrFlags: ['uncertain_batchNumber'] }] });
-    const confirm = await screen.findByRole('button', { name: 'Confirm reviewed values & mark reviewed' });
-    await waitFor(() => expect(confirm).toBeEnabled());
+    const confirm = await reviewOnlyConfirmation();
     expect(screen.queryByRole('button', { name: 'Mark checked' })).not.toBeInTheDocument();
     fireEvent.click(confirm);
     expect(await screen.findByText('Review saved. Stock not added. An authorized colleague can add stock from this reviewed invoice.')).toBeVisible();
@@ -3693,6 +3687,170 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
+  describe('the action bar names the next step', () => {
+    const scannedWithOneFix = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
+      items: [{ ...draftInvoice.items[0], productName: 'Lacto Calamine Lotion', packSize: '120 ML', packUnitType: '', likelyPackUnitType: 'Bottle', ocrFlags: ['missing_packUnitType'] }] };
+    const scannedWithChecks = (flags: string[]) => ({ ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: flags.length, items: [{ ...draftInvoice.items[0], ocrFlags: flags }] });
+    const bar = () => screen.getByRole('region', { name: 'Invoice actions' });
+    const mainButton = () => bar().querySelector('[data-purchase-next-step]') as HTMLButtonElement;
+    const settled = () => waitFor(() => expect(mainButton()).not.toHaveAttribute('aria-disabled'), { timeout: 3_000 });
+    const openRows = () => Array.from(table().querySelectorAll<HTMLElement>('li[data-row-key][data-review-state="warning"]'));
+    const noWrites = () => {
+      expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+      expect(api.reviewPharmacyPurchaseInvoice).not.toHaveBeenCalled();
+      expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+    };
+
+    it('stays pinned while a row waits, applies it from its main button, and a double click posts nothing', async () => {
+      renderSavedInvoice(scannedWithOneFix); await editSelectedInvoice();
+      await findRow('Line 1 · Stock unit');
+      expect(bar()).toHaveClass('sticky', 'bottom-0');
+      await settled();
+      expect(mainButton()).toHaveAccessibleName('Apply 1 fix');
+      fireEvent.click(mainButton());
+      expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
+      expect(screen.getByLabelText('Stock unit')).toHaveValue('Bottle');
+      await waitFor(() => expect(mainButton()).toHaveAccessibleName('Confirm reviewed values & add stock'));
+      expect(mainButton()).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(mainButton());
+      fireEvent.keyDown(mainButton(), { key: 'Enter' });
+      expect(screen.getByRole('status', { name: 'Stock status' })).toHaveTextContent('Stock not added');
+      noWrites();
+      expect(bar()).toHaveClass('sticky');
+    });
+
+    it('presses the table\'s own Accept, so the table moves focus on from there', async () => {
+      renderSavedInvoice(scannedWithOneFix); await editSelectedInvoice();
+      await findRow('Line 1 · Stock unit');
+      await settled();
+      fireEvent.click(mainButton());
+      await waitFor(() => expect(mainButton()).toHaveAccessibleName('Confirm reviewed values & add stock'));
+      expect(mainButton()).toHaveAttribute('id', 'purchase-confirm-action');
+      expect(document.activeElement).toBe(mainButton());
+      expect(table()).toHaveTextContent('0 left to fix');
+      noWrites();
+    });
+
+    it('keeps focus where the table put it when the bar is pressed again straight after applying', async () => {
+      const user = userEvent.setup();
+      renderSavedInvoice(scannedWithOneFix); await editSelectedInvoice();
+      await findRow('Line 1 · Stock unit');
+      await settled();
+      await user.click(mainButton());
+      await waitFor(() => expect(mainButton()).toHaveAccessibleName('Confirm reviewed values & add stock'));
+      const held = document.activeElement;
+      await user.click(bar());
+      await user.click(mainButton());
+      expect(document.activeElement).toBe(held);
+      expect(screen.getByRole('status', { name: 'Stock status' })).toHaveTextContent('Stock not added');
+      noWrites();
+    });
+
+    describe('saved totals issues the current values already satisfy', () => {
+      const staleTotals = (extra: string[] = []) => ({ ...draftInvoice, status: 'RECONCILIATION_FAILED',
+        reconciliationIssues: ['Header GST mismatch: CGST+SGST+IGST is 12, supplied total GST is 0', 'Line GST sum 12 does not match header GST 0', 'Line 1: line total mismatch, taxable plus GST is 112', ...extra] });
+      const correctButtons = () => screen.queryAllByRole('button', { name: /^Correct (invoice totals|line \d+ product amounts)$/ });
+
+      it('offers the final action, not a next check, and lists no stale correction button', async () => {
+        renderSavedInvoice(staleTotals()); await editSelectedInvoice();
+        await settled();
+        expect(mainButton()).toHaveAccessibleName('Confirm reviewed values & add stock');
+        expect(correctButtons()).toHaveLength(0);
+        expect(openRows()).toHaveLength(0);
+        noWrites();
+      });
+
+      it('still lists an issue the values do not satisfy, and any other issue text', async () => {
+        renderSavedInvoice({ ...staleTotals(['Something the server added']), items: [{ ...draftInvoice.items[0], lineTotal: 150 }] });
+        await editSelectedInvoice();
+        await settled();
+        expect(mainButton()).toHaveAccessibleName(/^Next check · \d+ left$/);
+        expect(openRows().length).toBeGreaterThan(0);
+        noWrites();
+      });
+
+      it('after the faulty row is removed, shows its saved line issue as out of date instead of blaming the row that moved up', async () => {
+        const second = { ...draftInvoice.items[0], id: 'item-2', productName: 'Pan 40 Tablet', batchNumber: 'PN402' };
+        renderSavedInvoice({ ...staleTotals(), items: [{ ...draftInvoice.items[0], lineTotal: 150 }, second] });
+        await editSelectedInvoice();
+        await settled();
+        showAllProducts();
+        fireEvent.click(screen.getByRole('button', { name: 'Remove line 1' }));
+        await settled();
+        const page = document.body.textContent || '';
+        expect(page).not.toMatch(/Line 1: line total mismatch/);
+        expect(screen.queryByRole('button', { name: /^Correct line \d+ product amounts$/ })).not.toBeInTheDocument();
+        expect(page).toMatch(/Saved line checks are out of date because a row was removed\. Save the bill to check it again\./);
+        await waitFor(() => expect(openRows()).toHaveLength(0));
+        await waitFor(() => expect(mainButton()).toHaveAccessibleName('Confirm reviewed values & add stock'));
+        noWrites();
+      });
+
+      it('leaves the saved issues unchanged and shows no green evidence for a hidden issue', async () => {
+        const invoice = staleTotals();
+        renderSavedInvoice(invoice); await editSelectedInvoice();
+        await settled();
+        expect(invoice.reconciliationIssues).toHaveLength(3);
+        expect(document.getElementById('purchase-totals')!.querySelector('summary')).not.toHaveTextContent('Amounts need checking');
+        expect(document.querySelector('#purchase-totals input.border-success')).toBeNull();
+      });
+    });
+
+    it('lets the final action run once the main button has settled', async () => {
+      api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...scannedWithOneFix, status: 'REVIEWED' });
+      renderSavedInvoice(scannedWithOneFix); await editSelectedInvoice();
+      await findRow('Line 1 · Stock unit');
+      await settled();
+      fireEvent.click(mainButton());
+      await screen.findByText('1 fix applied. Stock has not changed.');
+      await waitFor(() => expect(mainButton()).toHaveAccessibleName('Confirm reviewed values & add stock'));
+      await settled();
+      expect(mainButton()).toBeEnabled();
+      fireEvent.click(mainButton());
+      await waitFor(() => expect(api.reviewPharmacyPurchaseInvoice).toHaveBeenCalledTimes(1));
+    });
+
+    it('names the open rows when none has a suggestion, and goes to the first one without changing the bill', async () => {
+      renderSavedInvoice({ ...draftInvoice, distributorDlNo: '' }); await editSelectedInvoice();
+      await findRow('Bill · Drug licence no.');
+      await settled();
+      expect(mainButton()).toHaveAccessibleName('Next check · 1 left');
+      fireEvent.click(mainButton());
+      expect(openRows()[0]).toContainElement(document.activeElement as HTMLElement);
+      expect(screen.getByLabelText('DL No.')).toHaveValue('');
+      expect(mainButton()).toHaveAccessibleName('Next check · 1 left');
+      noWrites();
+    });
+
+    it('offers the final action under its own label while only optional picks and non-blocking values remain', async () => {
+      renderSavedInvoice(scannedWithChecks(['uncertain_batchNumber', 'uncertain_hsnCode'])); await editSelectedInvoice();
+      await findRow('Compare with the bill');
+      await settled();
+      expect(openRows()).toHaveLength(0);
+      expect(mainButton()).toHaveAccessibleName('Confirm reviewed values & add stock');
+      expect(screen.getByLabelText('Batch')).toHaveClass('border-warning');
+      expect(screen.getByLabelText('HSN')).toHaveClass('border-warning');
+      noWrites();
+    });
+
+    it.each(['STOCK_COMMITTED', 'CANCELLED', 'REVIEWED'])('offers no step button on a %s invoice', async status => {
+      renderSavedInvoice({ ...draftInvoice, status, unresolvedOcrFlags: 1, ocrFlags: ['uncertain_distributorGstin'], ...(status === 'STOCK_COMMITTED' ? { stockCommittedAt: '2026-11-03T00:00:00Z' } : {}) });
+      await screen.findByRole('status', { name: 'Stock status' });
+      expect(document.querySelector('[data-purchase-next-step]')).toBeNull();
+    });
+
+    it('offers no step button while the stock status is unknown', async () => {
+      api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...draftInvoice, status: 'REVIEWED' });
+      api.commitPharmacyPurchaseInvoiceStock.mockRejectedValueOnce(new Error('Commit response lost'));
+      renderSavedInvoice(); await editSelectedInvoice();
+      api.getPharmacyPurchaseInvoiceById.mockRejectedValueOnce(new Error('Offline'));
+      fireEvent.click(await reviewConfirmation());
+      await waitFor(() => expect(screen.getByRole('status', { name: 'Stock status' })).toHaveTextContent('Stock status unknown'));
+      expect(document.querySelector('[data-purchase-next-step]')).toBeNull();
+      expect(within(bar()).getByRole('button', { name: 'Refresh stock status' })).toBeInTheDocument();
+    });
+  });
+
   it.each(['DRAFT', 'REVIEWED', 'STOCK_COMMITTED', 'CANCELLED'])('does not show empty check navigation for %s', async status => {
     renderSavedInvoice({ ...draftInvoice, status, ...(status === 'DRAFT' ? {} : { unresolvedOcrFlags: 1, ocrFlags: ['uncertain_distributorGstin'] }), ...(status === 'STOCK_COMMITTED' ? { stockCommittedAt: '2026-11-03T00:00:00Z' } : {}) });
     await screen.findByRole('status', { name: 'Stock status' });
@@ -3737,7 +3895,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     await editSelectedInvoice();
     fireEvent.click(within(await findRow('Line 1 · Expiry')).getByRole('button', { name: 'Edit Line 1 Expiry' }));
     expect(screen.getByLabelText('Exp. Month')).toHaveFocus();
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
   });
 
   it('focuses expiry for a genuinely expired batch without changing its saved values', async () => {
@@ -3748,7 +3906,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(screen.getByLabelText('Exp. Month')).toHaveValue(1);
     expect(screen.getByLabelText('Exp. Year')).toHaveValue(2020);
     expect(screen.getByLabelText('Batch')).toHaveValue('AZT2401');
-    expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+    expectPostingBlocked();
     expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
     expect(api.reviewPharmacyPurchaseInvoice).not.toHaveBeenCalled();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
@@ -3860,7 +4018,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(screen.getAllByRole('region', { name: 'Check before adding stock' })).toHaveLength(1);
       expect(screen.queryByRole('region', { name: 'Suggested fixes' })).not.toBeInTheDocument();
       expect(screen.queryByRole('region', { name: 'Invoice product checks' })).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+      expectPostingBlocked();
       expect((document.getElementById('purchase-all-details') as HTMLDetailsElement).open).toBe(false);
       expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
       expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
@@ -3906,60 +4064,50 @@ describe('PurchaseInvoiceWorkbench', () => {
     });
 
     describe('an older replay of the ten-line bill that reads every line at 0% GST', () => {
-      const SPLIT = 'CGST 9% + SGST 9% on all 10 lines';
-      const IGST = 'IGST 18% on all 10 lines';
-      const OTHER_STATE = '29ABCDE1234F1Z5';
-      const SAME_STATE = '36ABCDE1234F1Z1';
-      const openFor = async (clinic: string | undefined) => {
-        api.getClinicDetails.mockResolvedValue((clinic === undefined ? {} : { gstNumber: clinic }) as any);
+      const SAME_STATE = 'Same state: CGST 9% + SGST 9%';
+      const OTHER_STATE = 'Other state: IGST 18%';
+      const gstRow = () => table().querySelector<HTMLElement>('li[data-row-key="lines:gst-rate"]')!;
+      const openIt = async () => {
         await renderScan(tenLineExtract);
-        return rowOf('Bill · Bill total');
+        await waitFor(() => expect(gstRow()).not.toBeNull());
+        return gstRow();
       };
       const suggested = (row: HTMLElement) => within(row).getAllByRole('button').filter(button => button.getAttribute('data-suggested') === 'true').map(button => button.textContent);
       const rates = (kind: 'cgst' | 'sgst' | 'igst') => Array.from(document.querySelectorAll<HTMLInputElement>(`input[id$="-${kind}"]`)).map(field => field.value);
       const accepts = () => screen.getByRole('button', { name: /^Accept \d+ suggested$/ }).textContent;
 
-      it('offers the two ways to read the bill\'s GST and says where the 18% comes from', async () => {
-        const row = await openFor(SAME_STATE);
-        expect(row).toHaveTextContent("The bill's GST of ₹12,439.74 is 18% of ₹69,109.66.");
-        expect(within(row).getAllByRole('button').map(button => button.textContent)).toEqual([SPLIT, IGST]);
-        expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+      it('offers the two ways to read the bill\'s GST, both unpicked, and says where the 18% comes from', async () => {
+        const row = await openIt();
+        expect(row).toHaveTextContent('Lines 1–10 · GST rate');
+        expect(row).toHaveTextContent('12439.74');
+        expect(row).toHaveTextContent('69109.66');
+        expect(row).toHaveTextContent('Supplier GSTIN state 36');
+        expect(within(row).getAllByRole('button').map(button => button.textContent)).toEqual(expect.arrayContaining([SAME_STATE, OTHER_STATE]));
+        expect(suggested(row)).toEqual([]);
+        expectPostingBlocked();
         expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent(/^\d+ left to fix above\.$/);
       });
 
-      it('states the difference once, in the Bill total row, and not in a strip above the table', async () => {
-        const row = await openFor(SAME_STATE);
-        expect(row).toHaveTextContent('Lines add up to');
+      it('states the difference once, in the GST rate row, and not in a second Bill total row', async () => {
+        await openIt();
+        expect(rowKeys().filter(key => /bill-total|gst-rate/.test(key || ''))).toEqual(['lines:gst-rate']);
         expect(document.querySelector('[aria-label="Compare bill total"]')).toBeNull();
       });
 
-      it('preselects CGST and SGST when the supplier and the clinic are in the same state', async () => {
-        const row = await openFor(SAME_STATE);
-        expect(suggested(row)).toEqual([SPLIT]);
-        expect(accepts()).toBe('Accept 4 suggested');
-      });
-
-      it('preselects IGST when the supplier and the clinic are in different states', async () => {
-        const row = await openFor(OTHER_STATE);
-        expect(suggested(row)).toEqual([IGST]);
-        expect(accepts()).toBe('Accept 4 suggested');
-      });
-
-      it('preselects nothing when the clinic has no GSTIN, and Accept leaves the row open', async () => {
-        const row = await openFor(undefined);
-        expect(suggested(row)).toEqual([]);
-        expect(accepts()).toBe('Accept 3 suggested');
-        fireEvent.click(screen.getByRole('button', { name: 'Accept 3 suggested' }));
+      it('never takes a GST rate in Accept N suggested, and leaves the row open', async () => {
+        await openIt();
+        const before = accepts();
+        fireEvent.click(screen.getByRole('button', { name: before! }));
         await waitFor(() => expect(rowKeys()).not.toContain('lines:packUnitType:scan:Tube'));
-        expect(rowKeys()).toContain('header:gst-rate');
+        expect(rowKeys()).toContain('lines:gst-rate');
         expect([...new Set(rates('cgst'))]).toEqual(['0']);
+        expect([...new Set(rates('igst'))]).toEqual(['0']);
       });
 
-      it('applies the split only to line rates, then raises no printed-split row and never refuses Confirm', async () => {
-        await openFor(SAME_STATE);
-        fireEvent.click(screen.getByRole('button', { name: 'Accept 4 suggested' }));
-        await waitFor(() => expect(rowKeys()).not.toContain('header:gst-rate'));
-        await waitFor(() => expect(rowKeys()).not.toContain('catalogue:pending'));
+      it('applies the split to line rates only when the chip is clicked, raises no printed-split row and never refuses Confirm', async () => {
+        const row = await openIt();
+        fireEvent.click(within(row).getByRole('button', { name: SAME_STATE }));
+        await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-rate'));
         expect([...new Set(rates('cgst'))]).toEqual(['9']);
         expect([...new Set(rates('sgst'))]).toEqual(['9']);
         expect([...new Set(rates('igst'))]).toEqual(['0']);
@@ -3969,10 +4117,10 @@ describe('PurchaseInvoiceWorkbench', () => {
         expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
       });
 
-      it('applies IGST when the row is clicked by hand, whatever was preselected', async () => {
-        const row = await openFor(SAME_STATE);
-        fireEvent.click(within(row).getByRole('button', { name: IGST }));
-        await waitFor(() => expect(rowKeys()).not.toContain('header:gst-rate'));
+      it('applies IGST when that chip is clicked', async () => {
+        const row = await openIt();
+        fireEvent.click(within(row).getByRole('button', { name: OTHER_STATE }));
+        await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-rate'));
         expect([...new Set(rates('igst'))]).toEqual(['18']);
         expect([...new Set(rates('cgst'))]).toEqual(['0']);
       });
@@ -4042,7 +4190,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(lineRows()[1]).toMatch(/^Line 2 · \d+ fields empty: /);
       expect(within(table()).getByRole('button', { name: /^Go to line 1 / })).toBeEnabled();
       expect(within(table()).getByRole('button', { name: /^Go to line 2 / })).toBeEnabled();
-      expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
+      expectPostingBlocked();
       expect(api.createPharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
     });
   });
