@@ -63,6 +63,7 @@ import { PurchaseHelp } from "./PurchaseHelp";
 import {
   focusPurchaseField,
   groupPurchaseOcrFlags,
+  rowControl,
   scrollUnlessVisible,
   purchaseBlockingIssues,
   purchaseInvoiceStatusLabel,
@@ -1782,10 +1783,12 @@ function PurchaseInvoiceEditor({
     }
   };
   const focusFirstOpenRow = () => {
-    const open = document.querySelector<HTMLElement>('#purchase-review-checklist [data-row-key][data-review-state="warning"]');
-    const control = open?.querySelector<HTMLElement>('input:not([disabled]), button:not([disabled]), a[href]');
-    if (control) control.focus({ preventScroll: true });
-    else focusPurchaseField('purchase-review-checklist');
+    const open = document.querySelectorAll('#purchase-review-checklist [data-row-key][data-review-state="warning"]');
+    const control = Array.from(open, rowControl).find(Boolean);
+    if (control) {
+      control.focus({ preventScroll: true });
+      scrollUnlessVisible(control, { block: 'center', behavior: 'instant' });
+    } else focusPurchaseField('purchase-review-checklist');
   };
 
   /**

@@ -49,6 +49,13 @@ export function scrollUnlessVisible(target: HTMLElement, options: ScrollIntoView
   if (!visible) target.scrollIntoView?.(options);
 }
 
+export function rowControl(row: Element | null | undefined) {
+  return row?.querySelector<HTMLElement>('input:not([disabled])')
+    ?? row?.querySelector<HTMLElement>('button:not([disabled]):not([aria-expanded]), a[href]')
+    ?? row?.querySelector<HTMLElement>('button:not([disabled])')
+    ?? undefined;
+}
+
 const SECOND_READ_VALUE = /(independent_read_disagrees_\w+)=[\w.!~*'()%-]*/gi;
 
 export function purchaseIssueText(raw: string) {

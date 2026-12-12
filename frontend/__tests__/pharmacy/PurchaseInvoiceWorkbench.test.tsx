@@ -3853,6 +3853,23 @@ describe('PurchaseInvoiceWorkbench', () => {
       noWrites();
     });
 
+    it('scrolls the control it focuses into view, so the main button never leaves the reviewer looking at another part of the bill', async () => {
+      const scrolled: Element[] = [];
+      const original = HTMLElement.prototype.scrollIntoView;
+      HTMLElement.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
+      try {
+        renderSavedInvoice({ ...draftInvoice, distributorDlNo: '' }); await editSelectedInvoice();
+        await findRow('Bill · Drug licence no.');
+        await settled();
+        scrolled.length = 0;
+        fireEvent.click(mainButton());
+        expect(openRows()[0]).toContainElement(document.activeElement as HTMLElement);
+        expect(scrolled).toContain(document.activeElement);
+      } finally {
+        HTMLElement.prototype.scrollIntoView = original;
+      }
+    });
+
     it('offers the final action under its own label while only optional picks and non-blocking values remain', async () => {
       renderSavedInvoice(scannedWithChecks(['uncertain_batchNumber', 'uncertain_hsnCode'])); await editSelectedInvoice();
       await findRow('Compare with the bill');
@@ -4202,6 +4219,28 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(api.reviewPharmacyPurchaseInvoice).toHaveBeenCalledTimes(1);
       expect(api.commitPharmacyPurchaseInvoiceStock).toHaveBeenCalledTimes(1);
       expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+    });
+
+    it('goes to the new products row from the main button when only new products remain', async () => {
+      await renderScan(oneLineExtract);
+      fireEvent.click(screen.getByRole('button', { name: 'Accept 1 suggested' }));
+      await waitFor(() => expect(rowKeys()).not.toContain('lines:packUnitType:scan:Bottle'));
+      fireEvent.click(within(rowOf('Bill · Payment')).getByRole('button', { name: /^Credit, due/ }));
+      await waitFor(() => expect(rowKeys()).not.toContain('header:payment'));
+      const input = await waitFor(() => within(rowOf('Bill · Drug licence no.')).getByRole('textbox'));
+      fireEvent.change(input, { target: { value: '20B&21B:TS/MDL/2023-100648' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(rowKeys()).not.toContain('header:distributorDlNo'));
+      await waitFor(() => expect(rowKeys()).not.toContain('catalogue:pending'));
+      const main = document.querySelector<HTMLElement>('[data-purchase-next-step]')!;
+      await waitFor(() => expect(main).toHaveAccessibleName('Next check · 1 left'));
+      await waitFor(() => expect(main).not.toHaveAttribute('aria-disabled'), { timeout: 3_000 });
+      (document.activeElement as HTMLElement | null)?.blur();
+      fireEvent.click(main);
+      const row = rowOf('New products');
+      expect(row).toContainElement(document.activeElement as HTMLElement);
+      expect(document.activeElement).not.toBe(document.getElementById('purchase-review-checklist'));
+      expect(within(row).getByRole('button', { name: 'Cosmetic / skin care' })).toBeInTheDocument();
     });
 
     it('creates the new product from the row with the chosen kind and writes no stock', async () => {

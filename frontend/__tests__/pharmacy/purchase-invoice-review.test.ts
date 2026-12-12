@@ -1,5 +1,5 @@
 import { purchaseInvoiceReviewTone } from '@/lib/purchase-invoice-review';
-import { focusPurchaseField, purchaseInvoiceStatusLabel, purchaseIssueText, purchaseReviewIssue, scrollUnlessVisible } from '@/lib/purchase-invoice-review';
+import { focusPurchaseField, purchaseInvoiceStatusLabel, purchaseIssueText, purchaseReviewIssue, rowControl, scrollUnlessVisible } from '@/lib/purchase-invoice-review';
 
 const confidence = 'AUTO: Line 1: OCR confidence must be at least 98% for automatic stock intake; review this line manually.';
 
@@ -88,6 +88,35 @@ describe('scrolling to a field', () => {
     place(input, { top: 200, bottom: 230 });
     scrollUnlessVisible(input, { block: 'center' });
     expect(input.scrollIntoView).not.toHaveBeenCalled();
+  });
+});
+
+describe('the control a review row hands focus to', () => {
+  const row = (html: string) => {
+    const item = document.createElement('li');
+    item.innerHTML = html;
+    return item;
+  };
+
+  it('is the input of the row when it has one', () => {
+    const item = row('<button aria-expanded="false">See on the bill</button><button>Accept</button><input aria-label="Licence" />');
+    expect(rowControl(item)).toBe(item.querySelector('input'));
+  });
+
+  it('is the action, not the See on the bill toggle, when the row has no input', () => {
+    const item = row('<button aria-expanded="false">See on the bill</button><button>Edit</button>');
+    expect(rowControl(item)?.textContent).toBe('Edit');
+  });
+
+  it('is a link when the row has one and no input', () => {
+    const item = row('<button aria-expanded="false">See on the bill</button><a href="#x">Open</a>');
+    expect(rowControl(item)?.textContent).toBe('Open');
+  });
+
+  it('falls back to the toggle when nothing else can be used, and skips disabled controls', () => {
+    expect(rowControl(row('<button aria-expanded="false">See on the bill</button><button disabled>Edit</button><input disabled />'))?.textContent).toBe('See on the bill');
+    expect(rowControl(row('<p>Nothing to press</p>'))).toBeUndefined();
+    expect(rowControl(null)).toBeUndefined();
   });
 });
 

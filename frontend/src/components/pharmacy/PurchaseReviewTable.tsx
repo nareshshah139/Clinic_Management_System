@@ -3,6 +3,7 @@
 import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AlertTriangle, Check, Loader2, ScanLine } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { rowControl } from '@/lib/purchase-invoice-review';
 import { LINE_SOURCE_IDS } from '@/lib/purchase-invoice-source';
 import { ROW_COPY, isAcceptable, reviewInputError, type ReviewRow } from '@/lib/purchase-review-rows';
 import { PurchaseSourceCrop } from './PurchaseSourceCrop';
@@ -160,11 +161,8 @@ export function PurchaseReviewTable({
     const place = (order: string[]) => {
       const open = rows.filter(row => row.blocking);
       const items = Array.from(section.current?.querySelectorAll('[data-row-key]') ?? []);
-      const control = (item?: Element) => item?.querySelector<HTMLElement>('input:not([disabled])')
-        ?? item?.querySelector<HTMLElement>('button:not([disabled]):not([aria-expanded]), a[href]')
-        ?? item?.querySelector<HTMLElement>('button:not([disabled])');
       const target = order
-        .map(key => open.some(row => row.key === key) ? control(items.find(element => element.getAttribute('data-row-key') === key)) : null)
+        .map(key => open.some(row => row.key === key) ? rowControl(items.find(element => element.getAttribute('data-row-key') === key)) : null)
         .find(Boolean);
       const confirm = document.getElementById(confirmId) as HTMLButtonElement | null;
       const next = target || (!open.length && confirm && !confirm.disabled ? confirm : null);
@@ -249,6 +247,7 @@ export function PurchaseReviewTable({
     return found < 0 ? rows.length : found;
   })();
   const listed = rows.filter(row => row.kind !== 'new-products');
+  const newProductsOpen = rows.some(row => row.kind === 'new-products' && row.blocking);
 
   const evidence = (row: ReviewRow) => {
     const target = evidenceTarget(row);
@@ -342,7 +341,7 @@ export function PurchaseReviewTable({
       </div>
       <ol aria-label="Things to check" className="space-y-1.5">
         {[...listed.slice(0, hostAt).map(row => ({ row })), { host: true as const }, ...listed.slice(hostAt).map(row => ({ row }))].map(entry => {
-          if ('host' in entry) return <li key="new-products-host" data-row-key="new-products" className="empty:hidden">{newProducts}</li>;
+          if ('host' in entry) return <li key="new-products-host" data-row-key="new-products" data-review-state={newProductsOpen ? 'warning' : undefined} className="empty:hidden">{newProducts}</li>;
           const { row } = entry;
           const id = `${base}-${row.key.replace(/[^\w-]/g, '_')}`;
           const { change, action } = cells(row, id);
