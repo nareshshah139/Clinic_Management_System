@@ -33,6 +33,7 @@ export type SuggestedFix = {
   what: string;
   choices: readonly FixChoice[];
   preselect: number | null;
+  blocking?: boolean;
   notes: readonly string[];
   check?: { scope: 'header' | string; field: string };
   covers?: readonly string[];
@@ -230,6 +231,11 @@ function nameSimilarity(a: string, b: string) {
 
 const SUPPLIER_NAME_THRESHOLD = 0.75;
 
+function taxNamedByStates(supplierGstin: string, clinicGstin: string) {
+  if (!gstinValid(supplierGstin) || !gstinValid(clinicGstin)) return undefined;
+  return supplierGstin.slice(0, 2) === clinicGstin.slice(0, 2) ? 'same state' as const : 'other state' as const;
+}
+
 function supplierText(name: string, gstin: string) {
   return `${name.trim() || '(no name)'} · ${gstin || 'no GSTIN'}`;
 }
@@ -270,7 +276,8 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
  * supplier GSTIN (a saved supplier with a different GSTIN included), and the row offers that choice. A missing GSTIN, a
  * GSTIN that fails its check digit (a look-alike repair still waiting to be applied included) or a clinic record that
  * cannot be read MUST leave both unpicked. A pick is a selection in the row only: nothing MUST be written to the draft
- * until staff choose Accept suggested or a choice, and staff MUST be able to switch it. A bill type that is not clear on
+ * until staff choose Accept suggested or a choice, and staff MUST be able to switch it, a split that then disagrees with
+ * the GSTINs coming back as the open check of purchase-gst-split-matches-gstins. A bill type that is not clear on
  * the bill MUST NOT start picked, whatever the supplier, and picking Credit for it MUST keep a due date the bill prints
  * when that date is valid and not before the invoice date. A pick on a row that groups lines MUST NOT reach a line that
  * joined it later.
@@ -293,6 +300,16 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
  * name. While the rate is open, no line total or rounding fix worked out from 0% GST MUST be offered. It MUST leave
  * non-zero reported amounts as read, and MUST mark only exact-zero reported line GST and header split amounts as not
  * printed.
+ */
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-gst-split-matches-gstins
+ * While the supplier GSTIN and the clinic GSTIN both pass their check digit, no second read of the supplier GSTIN is open
+ * and no open row offers another supplier GSTIN, a line that carries IGST while the two GSTINs share their first two
+ * characters, or CGST or SGST while they differ, MUST raise the GST rate row again as an open check that blocks Confirm
+ * until staff apply its choice or correct a GSTIN. The row MUST start with the tax the GSTINs name picked, MUST change
+ * only the lines that disagree and keep each line's own total rate, and MUST NOT change any rate by itself: a rate
+ * changes only when staff apply the choice or Accept suggested takes it. It MUST NOT be raised for lines that read 0%
+ * GST, where the combined GST rate row asks, or while a rate on a disagreeing line has an open second read.
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-product-value-line-total-fix
@@ -474,8 +491,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
       { source: 'other state' as const, text: `IGST ${slab}%`, patch: rates(0, slab), gst: lineRoundedGst(0, slab) },
     ].filter(choice => withinRupee(choice.gst, printedGst)).map(({ gst: _gst, ...choice }) => choice);
     const clinicGstin = gstinOf(input.clinicGstin);
-    const statesKnown = gstinValid(supplierGstin) && gstinValid(clinicGstin) && !headerReads.has('distributorGstin');
-    const taxFromStates = statesKnown ? (supplierGstin.slice(0, 2) === clinicGstin.slice(0, 2) ? 'same state' : 'other state') : undefined;
+    const taxFromStates = headerReads.has('distributorGstin') ? undefined : taxNamedByStates(supplierGstin, clinicGstin);
     const picked = choices.findIndex(choice => choice.source === taxFromStates);
     gstRateOpen = true;
     const rateFix = (pick: number): SuggestedFix => ({
@@ -557,6 +573,42 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const supplierGstinMayChange = header.some(fix => fix.choices.some(({ patch }) =>
     patch?.target === 'header' && patch.values.distributorGstin !== undefined && gstinOf(patch.values.distributorGstin) !== readGstin));
   if (statePickedRate && supplierGstinMayChange) perLine[0][perLine[0].indexOf(statePickedRate.fix)] = statePickedRate.unpicked;
+
+  const clinicGstin = gstinOf(input.clinicGstin);
+  const stateNamed = headerReads.has('distributorGstin') || supplierGstinMayChange ? undefined : taxNamedByStates(readGstin, clinicGstin);
+  if (stateNamed && !gstRateOpen) {
+    const ratesOf = ({ line }: { line: LineForm }) => ({ cgst: numeric(line.cgstPercent), sgst: numeric(line.sgstPercent), igst: numeric(line.igstPercent) });
+    const wrong = lines.flatMap((entry, index) => {
+      const { cgst, sgst, igst } = ratesOf(entry);
+      return (stateNamed === 'same state' ? igst > 0 : cgst > 0 || sgst > 0) ? [index] : [];
+    });
+    const wrongIds = wrong.map(index => lines[index].line.localId);
+    const rateReadOpen = wrong.some(index => [...secondReads(lines[index].flags).keys()].some(field => (GST_RATES as readonly string[]).includes(field)));
+    if (wrong.length && !rateReadOpen && claim(...wrongIds.flatMap(id => GST_RATES.map(field => `${id}:${field}`)))) {
+      const tidy = (value: number) => Math.round(value * 10000) / 10000;
+      const totals = wrong.map(index => { const { cgst, sgst, igst } = ratesOf(lines[index]); return tidy(cgst + sgst + igst); });
+      const sameTotal = totals.every(total => total === totals[0]);
+      const named = stateNamed === 'same state'
+        ? { text: sameTotal ? `CGST ${tidy(totals[0] / 2)}% + SGST ${tidy(totals[0] / 2)}%` : 'CGST and SGST at half of each line\'s GST rate', rates: (total: number) => ({ cgstPercent: String(tidy(total / 2)), sgstPercent: String(tidy(total / 2)), igstPercent: '0' }) }
+        : { text: sameTotal ? `IGST ${totals[0]}%` : 'IGST at each line\'s GST rate', rates: (total: number) => ({ cgstPercent: '0', sgstPercent: '0', igstPercent: String(total) }) };
+      const carried = wrong.map(index => ratesOf(lines[index]));
+      const sameRates = carried.every(({ cgst, sgst, igst }) => cgst === carried[0].cgst && sgst === carried[0].sgst && igst === carried[0].igst);
+      const carriedText = sameRates
+        ? [carried[0].cgst > 0 && `CGST ${carried[0].cgst}%`, carried[0].sgst > 0 && `SGST ${carried[0].sgst}%`, carried[0].igst > 0 && `IGST ${carried[0].igst}%`].filter(Boolean).join(' + ')
+        : stateNamed === 'same state' ? 'IGST' : 'CGST and SGST';
+      perLine[wrong[0]].push({
+        id: 'lines:gst-state', where: lineSpan(wrong), what: 'GST rate', preselect: 1, blocking: true, target: `${wrongIds[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
+        notes: [
+          `Supplier GSTIN state ${readGstin.slice(0, 2)}, clinic GSTIN state ${clinicGstin.slice(0, 2)}`,
+          stateNamed === 'same state' ? 'Both GSTINs are in one state, so CGST and SGST apply' : 'The GSTINs are in two states, so IGST applies',
+        ],
+        choices: [
+          { source: 'bill', text: carriedText, patch: null },
+          { source: stateNamed, text: named.text, patch: { target: 'lines', values: Object.fromEntries(wrongIds.map((id, position) => [id, named.rates(totals[position])])) } },
+        ],
+      });
+    }
+  }
 
   const { invoiceDate, goodsReceivedDate, billType, dueDate } = input.header;
   const invoiceDateSettled = ISO_DATE.test(invoiceDate) && !headerReads.has('invoiceDate');

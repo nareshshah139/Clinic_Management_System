@@ -3719,6 +3719,27 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.reviewPharmacyPurchaseInvoice).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps Confirm blocked while the tax contradicts the GSTINs of a bill that was ready, and allows it once the tax is picked', async () => {
+    api.getClinicDetails.mockResolvedValue({ gstNumber: '36ABCDE1234F1Z1' } as any);
+    api.updatePharmacyPurchaseInvoiceDraft.mockResolvedValue({ ...draftInvoice, distributorGstin: '29ABCDE1234F1ZW' });
+    renderSavedInvoice({ ...draftInvoice, distributorGstin: '36ABCDE1234F1Z1', status: 'OCR_REVIEW_REQUIRED' }); await editSelectedInvoice();
+    await waitFor(() => leftToFix(0));
+    await reviewConfirmation();
+    fireEvent.change(document.getElementById('distributor-gstin') as HTMLInputElement, { target: { value: '29ABCDE1234F1ZW' } });
+    await waitFor(() => leftToFix(1));
+    const stateRow = table().querySelector<HTMLElement>('li[data-row-key="lines:gst-state"]')!;
+    expect(stateRow).toHaveTextContent('CGST 6% + SGST 6%');
+    expect(stateRow).toHaveTextContent('Other state: IGST 12%');
+    expect(screen.getByLabelText('CGST %')).toHaveValue(6);
+    expectPostingBlocked();
+    fireEvent.click(within(stateRow).getByRole('button', { name: /^Accept/ }));
+    await waitFor(() => leftToFix(0));
+    expect(screen.getByLabelText('CGST %')).toHaveValue(0);
+    expect(screen.getByLabelText('IGST %')).toHaveValue(12);
+    await reviewConfirmation();
+    expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
+  });
+
   describe('the action bar names the next step', () => {
     const scannedWithOneFix = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
       items: [{ ...draftInvoice.items[0], productName: 'Lacto Calamine Lotion', packSize: '120 ML', packUnitType: '', likelyPackUnitType: 'Bottle', ocrFlags: ['missing_packUnitType'] }] };
@@ -4209,13 +4230,16 @@ describe('PurchaseInvoiceWorkbench', () => {
           expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
         });
 
-        it('pre-picks Other state when the clinic is in another state, and staff can still switch it', async () => {
+        it('pre-picks Other state when the clinic is in another state, and staff can still switch it, which the GSTINs then contradict in an open row', async () => {
           const row = await openWith('29ABCDE1234F1ZW');
           await waitFor(() => expect(suggested(row)).toEqual([OTHER_STATE]));
           fireEvent.click(within(row).getByRole('button', { name: SAME_STATE }));
           await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-rate'));
           expect([...new Set(rates('cgst'))]).toEqual(['9']);
           expect([...new Set(rates('igst'))]).toEqual(['0']);
+          await waitFor(() => expect(rowKeys()).toContain('lines:gst-state'));
+          expect(table().querySelector('li[data-row-key="lines:gst-state"]')).toHaveTextContent('Other state: IGST 18%');
+          expect([...new Set(rates('cgst'))]).toEqual(['9']);
         });
 
         it.each([
@@ -4239,6 +4263,30 @@ describe('PurchaseInvoiceWorkbench', () => {
           fireEvent.click(acceptSuggested());
           await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-rate'));
           expect([...new Set(rates('cgst'))]).toEqual(['0']);
+          expect([...new Set(rates('igst'))]).toEqual(['18']);
+        });
+
+        it('reopens the GST rate as an open check when staff type a GSTIN in another state after the tax was applied, and changes no rate by itself', async () => {
+          const row = await openWith('36ABCDE1234F1Z1');
+          await waitFor(() => expect(suggested(row)).toEqual([SAME_STATE]));
+          fireEvent.click(acceptSuggested());
+          await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-rate'));
+          expect([...new Set(rates('cgst'))]).toEqual(['9']);
+          expect(rowKeys()).not.toContain('lines:gst-state');
+          fireEvent.change(document.getElementById('distributor-gstin') as HTMLInputElement, { target: { value: '29ABCDE1234F1ZW' } });
+          const stateRow = () => table().querySelector<HTMLElement>('li[data-row-key="lines:gst-state"]')!;
+          await waitFor(() => expect(stateRow()).not.toBeNull());
+          expect(stateRow()).toHaveAttribute('data-review-state', 'warning');
+          expect(stateRow()).toHaveTextContent('CGST 9% + SGST 9%');
+          expect(stateRow()).toHaveTextContent('Other state: IGST 18%');
+          expect([...new Set(rates('cgst'))]).toEqual(['9']);
+          expect([...new Set(rates('igst'))]).toEqual(['0']);
+          expectPostingBlocked();
+          expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+          fireEvent.click(within(stateRow()).getByRole('button', { name: /^Accept/ }));
+          await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-state'));
+          expect([...new Set(rates('cgst'))]).toEqual(['0']);
+          expect([...new Set(rates('sgst'))]).toEqual(['0']);
           expect([...new Set(rates('igst'))]).toEqual(['18']);
         });
 

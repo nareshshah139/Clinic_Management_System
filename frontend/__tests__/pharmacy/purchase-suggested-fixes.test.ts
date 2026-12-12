@@ -1106,3 +1106,81 @@ describe('suggested fixes: a line total read from the product value column', () 
     expect(productValue(entry, lineTotal)).toEqual([]);
   });
 });
+
+describe('suggested fixes: a tax split that the supplier and clinic GSTINs contradict', () => {
+  const OTHER_STATE_CLINIC = '29ABCDE1234F1ZW';
+  const rated = (localId: string, cgst: string, sgst: string, igst: string) => line({ localId, cgstPercent: cgst, sgstPercent: sgst, igstPercent: igst });
+  const entries = (...rows: LineForm[]) => rows.map(row => ({ line: row, flags: [] as string[] }));
+  const stateFix = (overrides: Partial<SuggestedFixInput> = {}) =>
+    suggestedFixes(input({ clinicGstin: OTHER_STATE_CLINIC, lines: entries(rated('line-a', '6', '6', '0'), rated('line-b', '6', '6', '0')), ...overrides })).find(fix => fix.id === 'lines:gst-state');
+  const found = (overrides: Partial<SuggestedFixInput> = {}) => { const fix = stateFix(overrides); expect(fix).toBeDefined(); return fix!; };
+  const values = (fix: SuggestedFix) => (patchOf(fix, 1) as { values: Record<string, unknown> }).values;
+
+  it('reopens the GST rate as an open check when the lines carry CGST and SGST but the GSTINs name two states', () => {
+    const fix = found();
+    expect(fix).toMatchObject({ where: 'Lines 1–2', what: 'GST rate', blocking: true, target: 'line-a-cgst' });
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'CGST 6% + SGST 6%'], ['other state', 'IGST 12%']]);
+    expect(fix.notes).toContain('Supplier GSTIN state 36, clinic GSTIN state 29');
+    expect(values(fix)).toEqual({ 'line-a': { cgstPercent: '0', sgstPercent: '0', igstPercent: '12' }, 'line-b': { cgstPercent: '0', sgstPercent: '0', igstPercent: '12' } });
+  });
+
+  it('starts with the tax the GSTINs name picked, and changes no rate until staff apply it', () => {
+    const fix = found();
+    expect(fix.preselect).toBe(1);
+    expect(pickedIndex(fix, {})).toBe(1);
+    const lines = entries(rated('line-a', '6', '6', '0'), rated('line-b', '6', '6', '0'));
+    expect(lines.map(({ line: row }) => [row.cgstPercent, row.sgstPercent, row.igstPercent])).toEqual([['6', '6', '0'], ['6', '6', '0']]);
+    const applied = applyFixPlan({ header: header(), headerFlags: '', headerLearned: [], lines: lines.map(entry => entry.line), amounts: {}, checked: {} }, planFixes(appliedFixes([fix], {})), [], entry => entry);
+    expect(applied.lines.map(row => [row.cgstPercent, row.sgstPercent, row.igstPercent])).toEqual([['0', '0', '12'], ['0', '0', '12']]);
+  });
+
+  it('is gone once the lines carry the tax the GSTINs name', () => {
+    expect(stateFix({ lines: entries(rated('line-a', '0', '0', '12'), rated('line-b', '0', '0', '12')) })).toBeUndefined();
+  });
+
+  it('offers CGST and SGST when the lines carry IGST but both GSTINs name one state', () => {
+    const fix = found({ clinicGstin: GSTIN, lines: entries(rated('line-a', '0', '0', '18')) });
+    expect(fix).toMatchObject({ where: 'Line 1', blocking: true, preselect: 1 });
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'IGST 18%'], ['same state', 'CGST 9% + SGST 9%']]);
+    expect(values(fix)).toEqual({ 'line-a': { cgstPercent: '9', sgstPercent: '9', igstPercent: '0' } });
+  });
+
+  it('keeps each line\'s own total rate, and changes only the lines that disagree with the GSTINs', () => {
+    const fix = found({ lines: entries(rated('line-a', '2.5', '2.5', '0'), rated('line-b', '0', '0', '18'), rated('line-c', '9', '9', '0'), rated('line-d', '0', '0', '0')) });
+    expect(fix.where).toBe('Lines 1, 3');
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'CGST and SGST'], ['other state', 'IGST at each line\'s GST rate']]);
+    expect(values(fix)).toEqual({ 'line-a': { cgstPercent: '0', sgstPercent: '0', igstPercent: '5' }, 'line-c': { cgstPercent: '0', sgstPercent: '0', igstPercent: '18' } });
+  });
+
+  it('treats a line that carries IGST beside CGST and SGST as disagreeing with a same-state pair, and keeps the sum of its rates', () => {
+    const fix = found({ clinicGstin: GSTIN, lines: entries(rated('line-a', '6', '6', '12')) });
+    expect(values(fix)).toEqual({ 'line-a': { cgstPercent: '12', sgstPercent: '12', igstPercent: '0' } });
+  });
+
+  it('raises nothing for lines that read 0% GST, and leaves the 0% bill\'s own GST rate row alone', () => {
+    expect(stateFix({ lines: entries(rated('line-a', '0', '0', '0')) })).toBeUndefined();
+  });
+
+  it.each([
+    ['the clinic has no GSTIN', { clinicGstin: undefined }],
+    ['the clinic GSTIN is blank', { clinicGstin: ' ' }],
+    ['the clinic GSTIN fails its check digit', { clinicGstin: FAILS_CHECK }],
+    ['the supplier GSTIN is missing', { header: header({ distributorGstin: '' }) }],
+    ['the supplier GSTIN fails its check digit', { header: header({ distributorGstin: FAILS_CHECK }) }],
+    ['a second read of the supplier GSTIN is still open', { headerFlags: [`independent_read_disagrees_distributorGstin=${OTHER_GSTIN}`] }],
+    ['a saved supplier with another GSTIN is still offered', { suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN.replace('36', '29').replace(/.$/, 'W') }] }],
+    ['a second read of a rate on a line that disagrees is still open', { lines: [{ line: rated('line-a', '6', '6', '0'), flags: ['independent_read_disagrees_cgstPercent=9'] }] }],
+  ])('raises nothing when %s', (_label, overrides) => {
+    expect(stateFix(overrides)).toBeUndefined();
+  });
+
+  it('raises nothing while the bill reads 0% GST on every line, where the GST rate row asks instead', () => {
+    const zero = suggestedFixes(input({
+      clinicGstin: GSTIN, header: header(), lines: entries(rated('line-a', '0', '0', '0')),
+      printedAmounts: { taxableAmount: 1000, totalGst: 180, totalCgst: 0, totalSgst: 0, totalIgst: 0, items: [{ taxableAmount: 1000, gstAmount: 0, lineTotal: 1180 }] },
+      totals: { taxableAmount: 1000, totalGst: 0, tcsAmount: 0, rounding: 0 },
+    }));
+    expect(zero.map(fix => fix.id)).toContain('lines:gst-rate');
+    expect(zero.map(fix => fix.id)).not.toContain('lines:gst-state');
+  });
+});

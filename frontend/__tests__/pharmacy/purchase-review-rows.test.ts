@@ -854,3 +854,47 @@ describe('a line whose GST rate the scan could not settle', () => {
     expect(compare.items?.some(item => item.where === 'Line 2' && item.what === 'GST amount')).toBe(true);
   });
 });
+
+describe('a tax split that the supplier and clinic GSTINs contradict', () => {
+  const OTHER_STATE_CLINIC = '29ABCDE1234F1ZW';
+  const VALID_SUPPLIER = '36AAQFS4821K1ZP';
+  const bill = (clinicGstin: string | undefined) => {
+    const base = tenLineFresh();
+    return { ...base, header: { ...base.header, distributorGstin: VALID_SUPPLIER }, clinicGstin };
+  };
+  const stateRow = (result: ReturnType<typeof purchaseReviewRows>) => result.rows.find(row => row.key === 'lines:gst-state');
+
+  it('is an open row that keeps the bill from being confirmed, beside the rows the bill already had', () => {
+    const agreed = purchaseReviewRows(bill('36ABCDE1234F1Z1'));
+    const contradicted = purchaseReviewRows(bill(OTHER_STATE_CLINIC));
+    expect(stateRow(agreed)).toBeUndefined();
+    const row = stateRow(contradicted)!;
+    expect(row).toMatchObject({ kind: 'fix', where: 'Lines 1–10', what: 'GST rate', blocking: true, billValue: 'CGST 9% + SGST 9%' });
+    expect(contradicted.blockingCount).toBe(agreed.blockingCount + 1);
+    expect(row.choices.map(choice => choice.label)).toEqual(['CGST 9% + SGST 9%', 'Other state: IGST 18%']);
+  });
+
+  it('starts with the tax the GSTINs name picked, counts it in Accept suggested, and writes no rate itself', () => {
+    const input = bill(OTHER_STATE_CLINIC);
+    const result = purchaseReviewRows(input);
+    const row = stateRow(result)!;
+    expect(row.preselect).toBe(1);
+    expect(result.acceptable).toContain(row.fixKey);
+    expect(input.lines.map(({ line }) => [line.cgstPercent, line.sgstPercent, line.igstPercent])).toEqual(Array(10).fill(['9', '9', '0']));
+  });
+
+  it('closes once staff apply the tax, and the bill is then no more blocked than it was before the GSTINs disagreed', () => {
+    const input = bill(OTHER_STATE_CLINIC);
+    const result = purchaseReviewRows(input);
+    const plan = planFixes(appliedFixes([stateRow(result)!.fix!], {}));
+    const lines = input.lines.map(({ line, flags }) => ({ line: { ...line, ...plan.lines[line.localId] }, flags }));
+    const after = purchaseReviewRows({ ...input, lines });
+    expect(stateRow(after)).toBeUndefined();
+    expect(after.blockingCount).toBe(result.blockingCount - 1);
+    expect(lines.every(({ line }) => line.cgstPercent === '0' && line.sgstPercent === '0' && line.igstPercent === '18')).toBe(true);
+  });
+
+  it('is not raised without a clinic GSTIN', () => {
+    expect(stateRow(purchaseReviewRows(bill(undefined)))).toBeUndefined();
+  });
+});

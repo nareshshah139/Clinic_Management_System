@@ -349,7 +349,7 @@ export function purchaseReviewRows(input: ReviewRowsInput): ReviewRows {
     }
     place({
       key: fix.id, kind, where: fix.where, what: fix.what, billValue, notes, choices: fix.choices.map(choice => ({ ...choice, label: choiceLabel(choice) })),
-      preselect: fix.preselect, blocking: owned.some(key => blockingNeedKeys.has(key)), covers, target: fix.target,
+      preselect: fix.preselect, blocking: !!fix.blocking || owned.some(key => blockingNeedKeys.has(key)), covers, target: fix.target,
       cropField: sourceTarget(fix.target, rowLines.length === 1 ? rowLines[0] : undefined),
       ...(lineScoped ? { lines: rowLines } : {}), fix, fixKey: fixKey(fix),
     }, lineScoped ? rowLines[0] : undefined);
