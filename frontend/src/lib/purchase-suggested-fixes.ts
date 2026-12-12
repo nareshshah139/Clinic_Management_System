@@ -140,7 +140,7 @@ function addDays(iso: string, days: number) {
   return date.toISOString().slice(0, 10);
 }
 
-function lineSpan(indexes: readonly number[]) {
+export function lineSpan(indexes: readonly number[]) {
   if (indexes.length === 1) return `Line ${indexes[0] + 1}`;
   const contiguous = indexes.every((value, position) => !position || value === indexes[position - 1] + 1);
   return contiguous ? `Lines ${indexes[0] + 1}–${indexes[indexes.length - 1] + 1}` : `Lines ${indexes.map(index => index + 1).join(', ')}`;

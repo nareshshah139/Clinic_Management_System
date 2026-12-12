@@ -50,6 +50,12 @@ const misreadLineGstBill = {
   items: [{ ...productValueBill.items[0], gstAmount: 118, lineTotal: 1008 }],
 };
 
+const misreadFourLineBill = {
+  ...productValueBill, id: 'pinv-line-gst-4', invoiceNumber: 'SYN-021', grossAmount: 3600, taxableAmount: 3600, totalGst: 432, totalCgst: 216, totalSgst: 216, netPayable: 4032,
+  items: [1, 2, 3, 4].map(index => ({ ...productValueBill.items[0], id: `line-${index}`, lineNumber: index, batchNumber: `TB${index}`, productName: `Testcream ${index} 50G`,
+    gstAmount: [1, 3, 4].includes(index) ? 118 : 108, lineTotal: 1008 })),
+};
+
 beforeEach(() => {
   jest.resetAllMocks();
   global.structuredClone = value => JSON.parse(JSON.stringify(value));
@@ -110,6 +116,44 @@ describe('a printed line amount that does not match its line', () => {
     await confirm();
     const payload = await savedPayload();
     expect(payload.items[0].gstAmount).toBe(108);
+  });
+});
+
+describe('printed line amounts that do not match on several lines', () => {
+  const group = () => { const found = rowOfKey('reported'); expect(found).not.toBeNull(); return found; };
+  const reportedGst = () => screen.getAllByLabelText('Reported GST') as HTMLInputElement[];
+
+  it('is one row that names the lines, and a chip lands on that line\'s reported amount without changing anything', async () => {
+    const view = await openSaved(misreadFourLineBill);
+    const row = await waitFor(group);
+    expect(row).toHaveTextContent('Lines 1, 3, 4 · Printed amounts');
+    expect(row).toHaveTextContent('3 printed amounts differ from the calculated amounts');
+    expect(document.querySelectorAll('li[data-row-key$=":reported"]')).toHaveLength(1);
+    expect(within(row).getAllByRole('button').map(button => button.textContent)).toEqual(['Line 1', 'Line 3', 'Line 4']);
+    expect(within(view).queryByRole('button', { name: /^Accept \d+ suggested$/ })).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByRole('button', { name: 'Line 3' }));
+    expect(reportedGst()[2]).toHaveFocus();
+    expect(reportedGst().map(input => input.value)).toEqual(['118', '108', '118', '118']);
+    expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+    expect(group()).toHaveTextContent('Lines 1, 3, 4 · Printed amounts');
+  });
+
+  it('drops each line from the row as its amount is corrected, then shows the last line as a row of its own', async () => {
+    await openSaved(misreadFourLineBill);
+    await waitFor(group);
+    fireEvent.change(reportedGst()[2], { target: { value: '108' } });
+    await waitFor(() => expect(group()).toHaveTextContent('Lines 1, 4 · Printed amounts'));
+    fireEvent.change(reportedGst()[0], { target: { value: '108' } });
+    await waitFor(() => expect(group()).toHaveTextContent('Line 4 · Printed amounts'));
+    expect(within(group()).queryByRole('button', { name: 'Line 4' })).not.toBeInTheDocument();
+    expect(group()).toHaveTextContent('Printed GST differs from the calculated amount');
+    fireEvent.click(within(group()).getByRole('button', { name: /^Edit/ }));
+    expect(reportedGst()[3]).toHaveFocus();
+    fireEvent.change(reportedGst()[3], { target: { value: '108' } });
+    await waitFor(() => expect(rowOfKey('reported')).toBeNull());
+    await confirm();
+    const payload = await savedPayload();
+    expect(payload.items.map((line: any) => line.gstAmount)).toEqual([108, 108, 108, 108]);
   });
 });
 

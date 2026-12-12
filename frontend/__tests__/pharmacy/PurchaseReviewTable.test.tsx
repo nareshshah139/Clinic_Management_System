@@ -271,6 +271,74 @@ describe('a row that only advises', () => {
   });
 });
 
+describe('a printed amounts row that groups several lines', () => {
+  const misreadRows = (wrong: number[]) => purchaseReviewRows(inputFor({}, 6, {
+    printedAmounts: { items: Array.from({ length: 6 }, (_, index) => ({ taxableAmount: 1000, gstAmount: wrong.includes(index) ? 500 : 120, lineTotal: 1120 })) },
+  })).rows.filter(row => row.what === ROW_COPY.printedAmounts);
+  const groupRow = () => only(misreadRows([1, 3, 4]));
+  const only = <T,>(list: readonly T[]) => { expect(list).toHaveLength(1); return list[0]; };
+
+  it('reads as the lines it covers, says how many amounts differ, and has one chip per line', () => {
+    renderTable([groupRow()]);
+    const row = items()[0];
+    expect(within(row).getByText('Lines 2, 4, 5 · Printed amounts')).toBeVisible();
+    expect(row).toHaveTextContent('3 printed amounts differ from the calculated amounts');
+    expect(within(row).getAllByRole('button').map(button => button.textContent)).toEqual(['Line 2', 'Line 4', 'Line 5']);
+  });
+
+  it('jumps to the reported amount of the line that was clicked and applies nothing', async () => {
+    const row = groupRow();
+    const { on } = renderTable([row]);
+    await userEvent.click(screen.getByRole('button', { name: 'Line 4' }));
+    expect(on.onGo).toHaveBeenCalledTimes(1);
+    expect(on.onGo).toHaveBeenCalledWith(row, 'line-4-reported-gstAmount');
+    expect(on.onChoose).not.toHaveBeenCalled();
+    expect(on.onAccept).not.toHaveBeenCalled();
+    expect(on.onSaveInput).not.toHaveBeenCalled();
+  });
+
+  it('is not counted in Accept suggested, and counts as one thing left to fix', () => {
+    renderTable([groupRow()]);
+    expect(screen.queryByRole('button', { name: /^Accept/ })).toBeNull();
+    expect(within(table()).getByText('1 left to fix')).toBeInTheDocument();
+  });
+
+  it('has native buttons that Tab reaches in line order, each described by the row', async () => {
+    renderTable([groupRow()]);
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Line 2' })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Line 4' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Line 4' })).toHaveAccessibleDescription('Lines 2, 4, 5 · Printed amounts');
+  });
+
+  it('turns off the chips while the bill is busy', () => {
+    renderTable([groupRow()], { busy: true });
+    screen.getAllByRole('button', { name: /^Line \d$/ }).forEach(button => expect(button).toBeDisabled());
+  });
+
+  it('shows a single line with its own message and Edit, and no chips', async () => {
+    const row = only(misreadRows([3]));
+    const { on } = renderTable([row]);
+    expect(within(items()[0]).getByText('Line 4 · Printed amounts')).toBeVisible();
+    expect(items()[0]).toHaveTextContent('Printed GST differs from the calculated amount');
+    expect(screen.queryByRole('button', { name: 'Line 4' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Line 4 Printed amounts' }));
+    expect(on.onGo).toHaveBeenCalledWith(row);
+  });
+
+  it('shrinks to the lines still open, then to the single row, when the table is given fewer lines', () => {
+    const { update } = renderTable([groupRow()]);
+    update([only(misreadRows([1, 4]))]);
+    expect(within(items()[0]).getByText('Lines 2, 5 · Printed amounts')).toBeVisible();
+    expect(within(table()).getAllByRole('button').map(button => button.textContent)).toEqual(['Line 2', 'Line 5']);
+    update([only(misreadRows([4]))]);
+    expect(within(items()[0]).getByText('Line 5 · Printed amounts')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Line 5' })).toBeNull();
+    expect(screen.queryByText(/Done \(/)).toBeNull();
+  });
+});
+
 describe('an inline input row', () => {
   const dl = () => purchaseReviewRows(oneLineInput()).rows.find(row => row.kind === 'header-field')!;
 

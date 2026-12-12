@@ -1,4 +1,4 @@
-import { calculateTotals, missingStockFieldErrors } from '@/lib/purchase-commit-preflight';
+import { calculateLine, calculateTotals, missingStockFieldErrors } from '@/lib/purchase-commit-preflight';
 import { assessCatalogue, type CatalogueRow } from '@/lib/purchase-invoice-catalogue';
 import type { HeaderForm, LineForm, MasterMatch } from '@/lib/purchase-invoice-types';
 import { purchaseReviewRows, readOnlyReviewRows, reviewInputError, ROW_COPY, type ReviewRow, type ReviewRowsInput, type RowInput } from '@/lib/purchase-review-rows';
@@ -387,6 +387,103 @@ describe('a printed line amount that does not match its line', () => {
   it('is counted as one thing left to fix on its own', () => {
     const clean = purchaseReviewRows(oneLine());
     expect(misread({ gstAmount: 4622.98 }).blockingCount).toBe(clean.blockingCount + 1);
+  });
+});
+
+describe('printed line amounts that do not match on several lines', () => {
+  type Amount = 'taxableAmount' | 'gstAmount' | 'lineTotal';
+  type Changes = Record<number, Partial<Record<Amount, number>>>;
+  const misread = (changes: Changes, base: ReviewRowsInput = tenLineFresh()) => {
+    const printed = base.printedAmounts as Draft;
+    const items = (printed.items as Draft[]).map((item, index) => ({ ...item, ...changes[index] }));
+    return purchaseReviewRows({ ...base, printedAmounts: { ...printed, items } });
+  };
+  const amountRows = (result: ReturnType<typeof purchaseReviewRows>) => result.rows.filter(row => row.what === ROW_COPY.printedAmounts);
+  const clean = () => purchaseReviewRows(tenLineFresh());
+  const wrongGst: Changes = { 1: { gstAmount: 9000 }, 4: { gstAmount: 9000 }, 6: { gstAmount: 9000 } };
+
+  it('shows nothing for a bill whose printed line amounts all match', () => {
+    expect(amountRows(clean())).toEqual([]);
+  });
+
+  it('groups two or more lines into one row that names the lines', () => {
+    const row = only(amountRows(misread(wrongGst)));
+    expect(row).toMatchObject({ kind: 'check', where: 'Lines 2, 5, 7', what: 'Printed amounts', blocking: true, lines: [1, 4, 6] });
+    expect(row.covers).toEqual(['line-2:reported:gstAmount', 'line-5:reported:gstAmount', 'line-7:reported:gstAmount']);
+  });
+
+  it('counts the group as one thing left to fix', () => {
+    expect(misread(wrongGst).blockingCount).toBe(clean().blockingCount + 1);
+  });
+
+  it('names how many printed amounts differ from the calculated ones', () => {
+    expect(only(amountRows(misread(wrongGst))).billValue).toBe('3 printed amounts differ from the calculated amounts');
+  });
+
+  it('counts every printed amount of a line, not one per line', () => {
+    const base = tenLineFresh();
+    const calculated = (index: number) => calculateLine(base.lines[index].line);
+    const changes: Changes = { 1: { gstAmount: calculated(1).gst + 10, lineTotal: calculated(1).total + 10 }, 4: { taxableAmount: calculated(4).taxable + 5 } };
+    expect(only(amountRows(misread(changes, base))).billValue).toBe('3 printed amounts differ from the calculated amounts');
+  });
+
+  it('gives each line its own jump to that line\'s reported amount, and no choice that changes anything', () => {
+    const row = only(amountRows(misread({ ...wrongGst, 4: { taxableAmount: 99999, gstAmount: 9000 } })));
+    expect(row.jumps).toEqual([
+      { lineIndex: 1, label: 'Line 2', target: 'line-2-reported-gstAmount' },
+      { lineIndex: 4, label: 'Line 5', target: 'line-5-reported-taxableAmount' },
+      { lineIndex: 6, label: 'Line 7', target: 'line-7-reported-gstAmount' },
+    ]);
+    expect(row.choices).toEqual([]);
+    expect(row.fix).toBeUndefined();
+    expect(row.preselect).toBeNull();
+    expect(row.target).toBe('line-2-reported-gstAmount');
+    expect(misread(wrongGst).acceptable).toEqual(clean().acceptable);
+  });
+
+  it('drops a line from the group once its printed amount is right, and goes back to one row for the last line', () => {
+    const two = only(amountRows(misread({ 1: wrongGst[1], 6: wrongGst[6] })));
+    expect(two).toMatchObject({ where: 'Lines 2, 7', lines: [1, 6], key: only(amountRows(misread(wrongGst))).key });
+    expect(two.jumps?.map(jump => jump.label)).toEqual(['Line 2', 'Line 7']);
+    const one = only(amountRows(misread({ 6: wrongGst[6] })));
+    expect(one).toMatchObject({ where: 'Line 7', lines: [6], key: two.key, covers: ['line-7:reported:gstAmount'], target: 'line-7-reported-gstAmount' });
+    expect(one.billValue).toBe('Printed GST differs from the calculated amount. Correct the printed value or line entries against the original.');
+    expect(one.jumps).toBeUndefined();
+  });
+
+  it('writes contiguous lines as a span and keeps every line in the group', () => {
+    const row = only(amountRows(misread({ 2: wrongGst[1], 3: wrongGst[1], 4: wrongGst[1] })));
+    expect(row.where).toBe('Lines 3–5');
+    expect(row.jumps?.map(jump => jump.label)).toEqual(['Line 3', 'Line 4', 'Line 5']);
+  });
+
+  it('keeps one line as its own row', () => {
+    const result = misread({ 1: wrongGst[1] });
+    expect(only(amountRows(result))).toMatchObject({ where: 'Line 2', lines: [1] });
+  });
+
+  describe('beside the rows that already carry some printed amounts', () => {
+    it('keeps the lines whose GST and line total the GST rate row carries out of the group', () => {
+      const base = tenLineOld();
+      const result = misread({ 2: { taxableAmount: 70000 }, 5: { taxableAmount: 70000 } }, base);
+      expect(rowOf(result.rows, 'bill-total').what).toBe('GST rate');
+      const row = only(amountRows(result));
+      expect(row.where).toBe('Lines 3, 6');
+      expect(row.covers).toEqual(['line-3:reported:taxableAmount', 'line-6:reported:taxableAmount']);
+    });
+
+    it('raises no printed-amounts row for lines the GST rate row alone explains', () => {
+      expect(amountRows(purchaseReviewRows(tenLineOld()))).toEqual([]);
+    });
+
+    it('keeps the lines whose printed total is the product value in their own Line total rows, outside the group', () => {
+      const base = tenLineFresh();
+      const gross = (index: number) => calculateLine(base.lines[index].line).gross;
+      const changes: Changes = { 1: { lineTotal: gross(1) }, 4: { lineTotal: gross(4) }, 2: wrongGst[1], 6: wrongGst[1] };
+      const result = misread(changes, base);
+      expect(result.rows.filter(row => row.what === 'Line total').map(row => row.where)).toEqual(['Line 2', 'Line 5']);
+      expect(only(amountRows(result)).where).toBe('Lines 3, 7');
+    });
   });
 });
 

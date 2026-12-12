@@ -1782,8 +1782,8 @@ function PurchaseInvoiceEditor({
   const saveRowInput = (row: ReviewRow, value: string) => {
     if (row.input) updateHeaderFields({ [row.input.field]: value });
   };
-  const goToRow = (row: ReviewRow) => {
-    const target = row.target;
+  const goToRow = (row: ReviewRow, jump?: string) => {
+    const target = jump ?? row.target;
     if (!target) return;
     focusPurchaseField(target);
     if (target === 'purchase-totals') document.getElementById(target)?.querySelectorAll('details').forEach(details => { details.open = true; });

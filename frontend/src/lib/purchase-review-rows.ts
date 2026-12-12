@@ -6,7 +6,7 @@ import { purchaseBlockingIssues, purchaseReviewField, purchaseReviewIssue, type 
 import { HEADER_SOURCE_IDS, LINE_SOURCE_IDS } from './purchase-invoice-source';
 import { headerReviewValues, reportedLineAmounts } from './purchase-invoice-totals';
 import type { HeaderField, HeaderForm, LineForm } from './purchase-invoice-types';
-import { fixKey, formatFixDate, formatRupees, suggestedFixes, type FixChoice, type SuggestedFix, type SuggestedFixInput } from './purchase-suggested-fixes';
+import { fixKey, formatFixDate, formatRupees, lineSpan, suggestedFixes, type FixChoice, type SuggestedFix, type SuggestedFixInput } from './purchase-suggested-fixes';
 
 export type CatalogueStatus = 'unchecked' | 'pending' | 'failed' | 'assessed';
 
@@ -27,6 +27,7 @@ export type ReviewRowKind =
 export type RowChoice = FixChoice & { label: string };
 export type CompareItem = { where: string; what: string; billValue: string; note?: string };
 export type RowInput = { field: HeaderField; label: string; value: string; type: 'text' | 'date' };
+export type RowJump = { lineIndex: number; label: string; target: string };
 
 export type ReviewRow = {
   key: string;
@@ -42,6 +43,7 @@ export type ReviewRow = {
   target?: string;
   cropField?: string;
   lines?: readonly number[];
+  jumps?: readonly RowJump[];
   fix?: SuggestedFix;
   fixKey?: string;
   input?: RowInput;
@@ -64,6 +66,7 @@ export const ROW_COPY = {
   compareWhat: 'Compare with the bill',
   readingConfidence: 'Reading confidence',
   printedAmounts: 'Printed amounts',
+  printedAmountsDiffer: (count: number) => `${count} printed amounts differ from the calculated amounts`,
   needsProductEditor: 'A colleague with product-edit permission must complete this saved product.',
   needsProductCreator: 'A colleague with product-create permission must add the new products.',
   ambiguousProduct: 'More than one saved product matches. Ask a catalogue editor.',
@@ -91,6 +94,7 @@ export const ROW_COPY = {
 } as const;
 
 const BILL_TOTAL_KEY = 'header:bill-total';
+const PRINTED_AMOUNTS_KEY = 'lines:reported';
 const GST_RATE_FIX = 'lines:gst-rate';
 const CATALOGUE_URL = 'purchase-master-matching';
 const TOTALS_URL = 'purchase-totals';
@@ -410,12 +414,18 @@ export function purchaseReviewRows(input: ReviewRowsInput): ReviewRows {
     }, lineIndex);
   }
 
-  for (const [lineIndex, group] of lineAmounts) {
-    const messages = [...new Set(group.flatMap(need => need.messages))];
+  const reportedLines = [...lineAmounts].sort(([a], [b]) => a - b);
+  if (reportedLines.length) {
+    const grouped = reportedLines.length > 1;
+    const lineIndexes = reportedLines.map(([lineIndex]) => lineIndex);
+    const needsOf = reportedLines.flatMap(([, group]) => group);
+    const messages = [...new Set(needsOf.flatMap(need => need.messages))];
+    const targetOf = ([lineIndex, group]: [number, Need[]]) => `${localIds[lineIndex]}-reported-${group[0].field}`;
     place({
-      key: `${localIds[lineIndex]}:reported`, kind: 'check', where: lineLabel(lineIndex), what: ROW_COPY.printedAmounts, billValue: messages[0], notes: messages.slice(1),
-      choices: [], preselect: null, blocking: true, covers: group.map(need => need.key), target: `${localIds[lineIndex]}-reported-${group[0].field}`, lines: [lineIndex],
-    }, lineIndex);
+      key: PRINTED_AMOUNTS_KEY, kind: 'check', where: lineSpan(lineIndexes), what: ROW_COPY.printedAmounts, billValue: grouped ? ROW_COPY.printedAmountsDiffer(needsOf.length) : messages[0],
+      notes: grouped ? [] : messages.slice(1), choices: [], preselect: null, blocking: true, covers: needsOf.map(need => need.key), target: targetOf(reportedLines[0]), lines: lineIndexes,
+      ...(grouped ? { jumps: reportedLines.map(entry => ({ lineIndex: entry[0], label: lineLabel(entry[0]), target: targetOf(entry) })) } : {}),
+    }, lineIndexes[0]);
   }
 
   for (const [scope, group] of generic) {

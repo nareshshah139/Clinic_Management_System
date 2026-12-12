@@ -63,6 +63,8 @@ const appliedChoices = (row: ReviewRow) => row.choices.map((choice, index) => ({
  * value beside its suggested value and its known differences in the table before anything is applied. A saved product
  * that differs in anything but the spelling of its name MUST start unpicked. Applying rows MUST NOT save, review or
  * post the invoice or change stock. A row with no choice only advises: it shows its note and Edit, and no apply control.
+ * A row that groups several lines' printed amounts offers one jump per line in place of Edit, and each jump MUST only
+ * move to that line's reported amount.
  */
 /**
  * @cc [owner:nareshshah139,label:product] ocr-check-color-evidence
@@ -93,7 +95,7 @@ export function PurchaseReviewTable({
   onChoose: (row: ReviewRow, choiceIndex: number) => void | Promise<unknown>;
   onAccept: (rows: readonly ReviewRow[]) => void | Promise<unknown>;
   onSaveInput: (row: ReviewRow, value: string) => string | null | void | Promise<string | null | void>;
-  onGo: (row: ReviewRow) => void;
+  onGo: (row: ReviewRow, target?: string) => void;
   onRetryCatalogue: () => void;
   onAddDetails: (row: ReviewRow) => void;
   onFixThese?: () => void;
@@ -290,6 +292,11 @@ export function PurchaseReviewTable({
         {problem && <p id={problemId} className="mt-1 text-xs text-destructive-text">{problem}</p>}
       </>;
       action = <Button type="button" variant="outline" size="sm" className={ACTION} disabled={frozen} aria-label={`Save ${row.input.label}`} onClick={() => void save(row)}>Save</Button>;
+    } else if (row.jumps) {
+      change = <span className="flex flex-wrap gap-2">
+        {row.jumps.map(jump => <Button key={jump.lineIndex} type="button" variant="outline" size="sm" disabled={frozen} aria-describedby={describedBy}
+          className={`${ACTION} @md:w-auto`} onClick={() => onGo(row, jump.target)}>{jump.label}</Button>)}
+      </span>;
     } else if (single) {
       change = <span className="break-words font-medium">{chipText(row, chips[0].index)}</span>;
       const accept = <Button type="button" variant="outline" size="sm" className={ACTION} disabled={frozen} aria-describedby={describedBy}
@@ -385,7 +392,7 @@ export function PurchaseReviewTable({
             {change !== null
               ? <div className={`col-start-1 row-start-3 min-w-0 ${action ? '' : 'col-span-2'} @md:col-start-2 @md:row-start-2 ${action ? '@md:col-span-1' : '@md:col-span-2'} @xl:col-span-1 @xl:col-start-3 @xl:row-start-1`}>
                 <div className="flex items-center gap-2 @md:block @md:space-y-1">
-                  <span className={CELL_LABEL}>Change to</span>
+                  <span className={CELL_LABEL}>{row.jumps ? 'Go to' : 'Change to'}</span>
                   <div className="min-w-0 flex-1 @md:flex-none">{change}</div>
                 </div>
               </div>
