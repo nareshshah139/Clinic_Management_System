@@ -3792,14 +3792,16 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(rowKeys()).not.toContain('header:rounding');
     });
 
-    it('offers the round-off worked out from the new tax once it is applied, and takes it with the next Accept', async () => {
+    it('offers the round-off worked out from the new tax, and one Accept saves both before Confirm', async () => {
       await open(26.5);
-      fireEvent.click(screen.getByRole('button', { name: /^Accept \d+ suggested$/ }));
       const row = await findRow('Bill · Rounding');
-      expect(row).toHaveTextContent('Rounding 0.25');
+      expect(row).toHaveTextContent('Rounding 0.25 with the GST change');
       expect(Number(rounding())).toBe(0);
       fireEvent.click(screen.getByRole('button', { name: /^Accept \d+ suggested$/ }));
       await waitFor(() => expect(Number(rounding())).toBe(0.25));
+      expect(screen.getByLabelText('IGST %')).toHaveValue(5);
+      expect(rowKeys()).not.toContain('header:rounding');
+      expect(rowKeys()).not.toContain('lines:gst-state');
     });
   });
 

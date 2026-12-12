@@ -4,6 +4,7 @@ import { purchaseReviewIssue } from './purchase-invoice-review';
 import type { HeaderField, HeaderForm, LineField, LineForm, MasterCandidate, MasterMatch } from './purchase-invoice-types';
 import type { ReportedAmountKey, reportedLineAmounts } from './purchase-invoice-totals';
 import { HEADER_SOURCE_IDS, LINE_SOURCE_IDS } from './purchase-invoice-source';
+import { calculateTotals } from './purchase-commit-preflight';
 import { gstinFormatOk, gstinLookAlike, gstinOf, gstinValid } from './gstin';
 import { STOCK_UNITS, stockUnitFor } from './stock-unit';
 import { isLearnedFlag, learnedFormKey, readLearnedCorrections, type LearnedCorrection } from './purchase-learning';
@@ -39,6 +40,7 @@ export type SuggestedFix = {
   check?: { scope: 'header' | string; field: string };
   covers?: readonly string[];
   target?: string;
+  assumes?: readonly SuggestedFix[];
 };
 
 export type SavedSupplier = { id: string; name: string; gstNumber: string | null; creditDays?: number | null };
@@ -289,9 +291,11 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
  * new-supplier row. A second read, any amount (the product value line total, and the combined GST rate wherever the
  * GSTINs above do not name the tax, included), identity or other stock change, and any other date MUST start unpicked.
  * A round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be offered.
- * A round-off MUST NOT be offered while a picked fix is about to change a line's GST rate, because Accept suggested
- * would apply it from totals those rates replace (a Rs 25 line at 2.5% + 2.5% rounds differently from 5% IGST): it
- * MUST come back, worked out from the new lines, once the rates apply or the check is kept as printed.
+ * While a picked fix is about to change a line's GST rate, a round-off MUST be worked out from the lines those rates
+ * produce, not from the totals they replace (a Rs 25 line at 2.5% + 2.5% rounds differently from 5% IGST), so one
+ * Accept suggested saves both and Confirm never follows with a round-off left behind. It MUST apply only together with
+ * that rate fix's picked choice: applied on its own it brings that choice with it, and beside another choice for that
+ * row, keep as printed included, it MUST NOT apply.
  * Applying fixes MUST NOT save the invoice for review or add stock.
  */
 /**
@@ -655,20 +659,26 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   }
 
   const printed = finite(input.printedAmounts?.netPayable);
-  const ratesPending = [...header, ...perLine.flat()].some(fix => {
+  const rateChanges = new Map<string, Partial<Record<LineField, string>>>();
+  const assumes = [...header, ...perLine.flat()].filter(fix => {
     const patch = fix.preselect === null ? undefined : fix.choices[fix.preselect]?.patch;
-    const changed = patch?.target === 'lines' ? Object.values(patch.values) : patch?.target === 'line' ? [patch.values] : [];
-    return changed.some(values => GST_RATES.some(field => field in values));
+    const changed: [string, Partial<Record<LineField, string>>][] = patch?.target === 'lines' ? Object.entries(patch.values) : patch?.target === 'line' ? [[patch.localId, patch.values]] : [];
+    const rates = changed.filter(([, values]) => GST_RATES.some(field => field in values));
+    rates.forEach(([localId, values]) => rateChanges.set(localId, { ...rateChanges.get(localId), ...values }));
+    return rates.length > 0;
   });
-  if (printed !== undefined && amountsSettled && !gstRateOpen && !ratesPending) {
-    const { taxableAmount, totalGst, tcsAmount, rounding } = input.totals;
+  if (printed !== undefined && amountsSettled && !gstRateOpen) {
+    const { taxableAmount, totalGst, tcsAmount, rounding } = assumes.length
+      ? calculateTotals(input.header, input.lines.map(({ line }) => ({ ...line, ...rateChanges.get(line.localId) })))
+      : input.totals;
     const before = round2(taxableAmount + totalGst + tcsAmount);
     const gap = round2(printed - before);
     if (Math.abs(gap) <= 1 && gap !== round2(rounding) && claim('header:rounding', 'header:netPayable')) {
       header.push({
         id: 'header:rounding', where: 'Bill', what: 'Rounding', preselect: 0, target: HEADER_SOURCE_IDS.rounding,
         notes: [`Printed total Rs ${printed.toFixed(2)}, lines add up to Rs ${round2(before + rounding).toFixed(2)}`],
-        choices: [{ source: 'calculated', text: `Rounding ${gap.toFixed(2)}`, patch: { target: 'header', values: { rounding: String(gap) } } }],
+        choices: [{ source: 'calculated', text: `Rounding ${gap.toFixed(2)}${assumes.length ? ' with the GST change' : ''}`, patch: { target: 'header', values: { rounding: String(gap) } } }],
+        ...(assumes.length ? { assumes } : {}),
       });
     }
   }
@@ -736,11 +746,24 @@ export function pickedIndex(fix: SuggestedFix, picks: FixPicks) {
 }
 
 export function appliedFixes(fixes: readonly SuggestedFix[], picks: FixPicks) {
-  return fixes.flatMap(fix => {
+  const chosen = fixes.flatMap(fix => {
     const index = pickedIndex(fix, picks);
     const choice = index === null ? undefined : fix.choices[index];
-    return choice && (choice.patch || fix.check) ? [{ fix, choice }] : [];
+    return choice && (choice.patch || fix.check) ? [{ fix, choice, index: index! }] : [];
   });
+  const byId = new Map(chosen.map(entry => [entry.fix.id, entry]));
+  const applied: { fix: SuggestedFix; choice: FixChoice }[] = [];
+  for (const { fix, choice } of chosen) {
+    const assumed = fix.assumes ?? [];
+    if (assumed.some(other => byId.has(other.id) && byId.get(other.id)!.index !== other.preselect)) continue;
+    for (const other of assumed) {
+      if (byId.has(other.id) || other.preselect === null) continue;
+      byId.set(other.id, { fix: other, choice: other.choices[other.preselect], index: other.preselect });
+      applied.push({ fix: other, choice: other.choices[other.preselect] });
+    }
+    applied.push({ fix, choice });
+  }
+  return applied;
 }
 
 export type FixPlan = {
