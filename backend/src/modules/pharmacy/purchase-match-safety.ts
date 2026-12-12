@@ -10,8 +10,9 @@ export const identityWords = (value: string) => normalizeProductSearch(value).sp
 const productTypeWords = new Set('soap wash oil spray foam shampoo serum moisturizer moisturiser powder kit'.split(' '));
 const noiseWords = [...genericNameWords].filter(word => !productTypeWords.has(word));
 // How bills write a form, a unit or a count when they do not spell it out ("SYP", "OINT", "15 PCS"). Listed, not guessed:
-// "CASE" looks like "capsule" to a fuzzy match, and it is not.
-const noiseAbbreviations = new Set('syp syr susp oint ointm crm soln drp drps lot lotn inj injn tabl tbl btl pc pcs nos pkt sach sachet strp gm gms ltr amp ampl'.split(' '));
+// "CASE" looks like "capsule" to a fuzzy match, and it is not. A presentation the form check cannot compare ("SACHET" against
+// "Liquid") is not listed: the saved name has to carry it.
+const noiseAbbreviations = new Set('syp syr susp oint ointm crm soln drp drps lot lotn inj injn tabl tbl btl pc pcs nos pkt strp gm gms ltr amp ampl'.split(' '));
 const isNoiseWord = (word: string) => [word, word.replace(/s$/, '')].some(form =>
   noiseAbbreviations.has(form) || (form.length >= 3 && noiseWords.some(noise => noise.startsWith(form))));
 
