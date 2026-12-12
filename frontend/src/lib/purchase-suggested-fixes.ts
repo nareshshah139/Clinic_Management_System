@@ -289,6 +289,9 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
  * new-supplier row. A second read, any amount (the product value line total, and the combined GST rate wherever the
  * GSTINs above do not name the tax, included), identity or other stock change, and any other date MUST start unpicked.
  * A round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be offered.
+ * A round-off MUST NOT be offered while a picked fix is about to change a line's GST rate, because Accept suggested
+ * would apply it from totals those rates replace (a Rs 25 line at 2.5% + 2.5% rounds differently from 5% IGST): it
+ * MUST come back, worked out from the new lines, once the rates apply or the check is kept as printed.
  * Applying fixes MUST NOT save the invoice for review or add stock.
  */
 /**
@@ -613,10 +616,10 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
         choices: [
           { source: 'bill', text: carriedText, patch: null },
           { source: stateNamed, text: named.text, patch: { target: 'lines', values: Object.fromEntries(wrongIds.map((id, position) => [id, named.rates(totals[position])])) } },
+          { source: 'keep', text: 'Keep as printed on the bill', patch: { target: 'keep', signature } },
         ],
       });
     }
-          { source: 'keep', text: 'Keep as printed on the bill', patch: { target: 'keep', signature } },
   }
 
   const { invoiceDate, goodsReceivedDate, billType, dueDate } = input.header;
@@ -652,7 +655,12 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   }
 
   const printed = finite(input.printedAmounts?.netPayable);
-  if (printed !== undefined && amountsSettled && !gstRateOpen) {
+  const ratesPending = [...header, ...perLine.flat()].some(fix => {
+    const patch = fix.preselect === null ? undefined : fix.choices[fix.preselect]?.patch;
+    const changed = patch?.target === 'lines' ? Object.values(patch.values) : patch?.target === 'line' ? [patch.values] : [];
+    return changed.some(values => GST_RATES.some(field => field in values));
+  });
+  if (printed !== undefined && amountsSettled && !gstRateOpen && !ratesPending) {
     const { taxableAmount, totalGst, tcsAmount, rounding } = input.totals;
     const before = round2(taxableAmount + totalGst + tcsAmount);
     const gap = round2(printed - before);
@@ -745,6 +753,7 @@ export type FixPlan = {
   reportedLines: Record<string, Partial<Record<ReportedLineKey, null>>>;
   undos: { scope: string; correction: LearnedCorrection }[];
   confirms: { scope: string; field: string }[];
+  keeps: string[];
 };
 
 export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
@@ -753,7 +762,6 @@ export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
     const patch = choice.patch;
     if (fix.check && patch?.target !== 'undo-learning') plan.confirms.push(fix.check);
     if (!patch) continue;
-  keeps: string[];
     switch (patch.target) {
       case 'header': Object.assign(plan.header, patch.values); break;
       case 'line': plan.lines[patch.localId] = { ...plan.lines[patch.localId], ...patch.values }; break;
@@ -766,8 +774,8 @@ export function planFixes(applied: ReturnType<typeof appliedFixes>): FixPlan {
       case 'product': plan.products.push({ lineIndex: patch.lineIndex, match: patch.match, candidate: patch.candidate }); break;
       case 'new-supplier': plan.newSupplier = { name: patch.name, gstNumber: patch.gstNumber }; break;
       case 'undo-learning': plan.undos.push({ scope: patch.scope, correction: patch.correction }); break;
+      case 'keep': plan.keeps.push(patch.signature); break;
     }
   }
   return plan;
 }
-      case 'keep': plan.keeps.push(patch.signature); break;

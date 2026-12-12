@@ -1231,4 +1231,43 @@ describe('suggested fixes: a tax split that the supplier and clinic GSTINs contr
     expect(zero.map(fix => fix.id)).toContain('lines:gst-rate');
     expect(zero.map(fix => fix.id)).not.toContain('lines:gst-state');
   });
+
+  describe('the round-off beside it', () => {
+    const smallBill = (printedNet: number, overrides: Partial<SuggestedFixInput> = {}) => input({
+      clinicGstin: OTHER_STATE_CLINIC, lines: entries(rated('line-a', '2.5', '2.5', '0')).map(entry => ({ ...entry, line: { ...entry.line, quantityPurchased: '1', purchaseRate: '25' } })),
+      printedAmounts: { netPayable: printedNet }, totals: { taxableAmount: 25, totalGst: 1.26, tcsAmount: 0, rounding: 0 }, ...overrides,
+    });
+    const ids = (fixes: SuggestedFix[]) => fixes.map(fix => fix.id);
+
+    it('is not offered, or picked, while the tax it would be worked out from is still to change', () => {
+      const fixes = suggestedFixes(smallBill(26.25));
+      expect(ids(fixes)).toContain('lines:gst-state');
+      expect(ids(fixes)).not.toContain('header:rounding');
+    });
+
+    it('is worked out from the lines the tax produced once it is applied', () => {
+      const first = suggestedFixes(smallBill(26.5));
+      const plan = planFixes(appliedFixes(first, {}));
+      expect(plan.lines['line-a']).toEqual({ cgstPercent: '0', sgstPercent: '0', igstPercent: '5' });
+      expect(plan.header).toEqual({});
+      const after = suggestedFixes(smallBill(26.5, {
+        lines: entries(rated('line-a', '0', '0', '5')).map(entry => ({ ...entry, line: { ...entry.line, quantityPurchased: '1', purchaseRate: '25' } })),
+        totals: { taxableAmount: 25, totalGst: 1.25, tcsAmount: 0, rounding: 0 },
+      }));
+      const rounding = after.find(fix => fix.id === 'header:rounding')!;
+      expect(rounding).toMatchObject({ preselect: 0 });
+      expect(patchOf(rounding, 0)).toEqual({ target: 'header', values: { rounding: '0.25' } });
+    });
+
+    it('is offered again when staff keep the bill as printed, from the totals that stay', () => {
+      const fix = suggestedFixes(smallBill(26.25)).find(entry => entry.id === 'lines:gst-state')!;
+      const { keeps } = planFixes(appliedFixes([fix], pickFix({}, fix, 2)));
+      const rounding = suggestedFixes(smallBill(26.25, { keptGstSplits: keeps })).find(entry => entry.id === 'header:rounding')!;
+      expect(patchOf(rounding, 0)).toEqual({ target: 'header', values: { rounding: '-0.01' } });
+    });
+
+    it('is still offered beside a tax that the GSTINs leave as printed', () => {
+      expect(ids(suggestedFixes(smallBill(26.25, { clinicGstin: GSTIN })))).toContain('header:rounding');
+    });
+  });
 });

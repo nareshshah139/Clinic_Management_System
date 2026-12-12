@@ -3769,6 +3769,40 @@ describe('PurchaseInvoiceWorkbench', () => {
     expectPostingBlocked();
   });
 
+  describe('a round-off beside a tax that the GSTINs contradict', () => {
+    const smallBill = (netPayable: number) => ({
+      ...draftInvoice, distributorGstin: '36ABCDE1234F1Z1', status: 'OCR_REVIEW_REQUIRED', netPayable, taxableAmount: 25, totalGst: 1.26,
+      items: [{ ...draftInvoice.items[0], purchaseRate: 25, cgstPercent: 2.5, sgstPercent: 2.5, taxableAmount: 25, gstAmount: 1.26, lineTotal: 26.26 }],
+    });
+    const open = async (netPayable: number) => {
+      api.getClinicDetails.mockResolvedValue({ gstNumber: '29ABCDE1234F1ZW' } as any);
+      renderSavedInvoice(smallBill(netPayable)); await editSelectedInvoice();
+      await waitFor(() => expect(table().querySelector('li[data-row-key="lines:gst-state"]')).not.toBeNull());
+    };
+    const rowKeys = () => Array.from(table().querySelectorAll('li[data-row-key]')).map(item => item.getAttribute('data-row-key'));
+    const rounding = () => (document.getElementById('rounding') as HTMLInputElement).value;
+
+    it('does not save a round-off worked out from the old split when Accept N suggested changes the tax', async () => {
+      await open(26.25);
+      expect(rowKeys()).not.toContain('header:rounding');
+      fireEvent.click(screen.getByRole('button', { name: /^Accept \d+ suggested$/ }));
+      await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-state'));
+      expect(screen.getByLabelText('IGST %')).toHaveValue(5);
+      expect(Number(rounding())).toBe(0);
+      expect(rowKeys()).not.toContain('header:rounding');
+    });
+
+    it('offers the round-off worked out from the new tax once it is applied, and takes it with the next Accept', async () => {
+      await open(26.5);
+      fireEvent.click(screen.getByRole('button', { name: /^Accept \d+ suggested$/ }));
+      const row = await findRow('Bill · Rounding');
+      expect(row).toHaveTextContent('Rounding 0.25');
+      expect(Number(rounding())).toBe(0);
+      fireEvent.click(screen.getByRole('button', { name: /^Accept \d+ suggested$/ }));
+      await waitFor(() => expect(Number(rounding())).toBe(0.25));
+    });
+  });
+
   describe('the action bar names the next step', () => {
     const scannedWithOneFix = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
       items: [{ ...draftInvoice.items[0], productName: 'Lacto Calamine Lotion', packSize: '120 ML', packUnitType: '', likelyPackUnitType: 'Bottle', ocrFlags: ['missing_packUnitType'] }] };
