@@ -58,7 +58,7 @@ As the pharmacist, it receives three bills through Inventory → Purchases → "
 
 It then re-posts bill 1 to prove duplicate refusal, and reads the bills and stock back from the register and the stock list. Each run asserts:
 
-- The checks badge reaches "Ready for your final check".
+- The review table reaches "0 left to fix" and the Confirm button is enabled.
 - The UI shows "Stock added".
 - There is exactly one `POST drafts`, one `PATCH :id/review` and one `POST :id/commit-stock`.
 - The invoice is `STOCK_COMMITTED` in the database.
@@ -119,11 +119,11 @@ All are in `.claude/skills/verify-clinic/scripts/` and run from the repo root.
 | `launch.cjs [--name N]` | Boots an isolated stack, writes `output/verify-clinic/instances/N.json`, prints `READY`, and runs until stopped. Run it in the background. |
 | `doctor.cjs [--instance N]` | Read-only health check; exits 0 or 1. |
 | `drive-manual-bill.cjs [--instance N] [--only …]` | Scripted end-to-end proof of manual bill intake; exits 0 only if all checks pass. |
-| `drive-suggested-fixes.cjs [--instance N]` | Scripted proof of the "Suggested fixes" panel on the bill review: a row of every kind, pick, Apply, Add stock, database read-back, click count and a 390px fit check. Exits 0 only if all checks pass. |
-| `review-bill.cjs` | Library, not a CLI: saves four medicines, a supplier and a four-line intake draft that raises every kind of suggested fix without OCR. Used by `drive-suggested-fixes.cjs` and `record-review-video.cjs`. |
-| `record-review-video.cjs [--instance N] --out D --label L` | Records the review-to-"Stock added" flow as a video, picking the suggested fixes, and prints the click count. |
+| `drive-suggested-fixes.cjs [--instance N]` | Scripted proof of the review table on the bill review: a row of every kind, a click on each unsuggested chip, "Accept N suggested", Confirm, database read-back, click count and a 390px fit check. Exits 0 only if all checks pass. |
+| `review-bill.cjs` | Library, not a CLI: saves four medicines, a supplier and a four-line intake draft that raises every kind of review-table row without OCR. Used by `drive-suggested-fixes.cjs` and `record-review-video.cjs`. |
+| `record-review-video.cjs [--instance N] --out D --label L` | Records the review-to-"Stock added" flow as a video, choosing the unsuggested chips and then "Accept N suggested", and prints the click count. |
 | `stop.cjs [--instance N]` | Tears down only what `launch.cjs` started. |
-| `dump-review-blocks.cjs [--instance N] --out FILE.txt` | Seeds the `review-bill.cjs` bill, opens its review at 1280px and lists every visible text block before and after the "Suggested fixes" panel, with block and word counts for each side. Writes the list to `FILE.txt` and a full-page screenshot to `FILE.png`. Run it before and after a change that adds or removes text around the panel. |
-| `measure-review-height.cjs [--instance N] [--fix] [--no-scan] [--viewport WxH] [--out F.json]` | Seeds a one-product scanned bill with a saved supplier and matching totals, opens its review (1485x812 by default) and prints `main.scrollHeight`, DOM and visible button and input counts, and the height of each section. Run it against an instance launched from each revision to compare a change that adds or removes review chrome. `--fix` adds a second read so the bill shows "1 fix to apply". |
+| `dump-review-blocks.cjs [--instance N] --out FILE.txt` | Seeds the `review-bill.cjs` bill, opens its review at 1280px and lists every visible text block before and after the review table, with block and word counts for each side. Writes the list to `FILE.txt` and a full-page screenshot to `FILE.png`. Run it before and after a change that adds or removes text around the table. |
+| `measure-review-height.cjs [--instance N] [--fix] [--no-scan] [--viewport WxH] [--out F.json]` | Seeds a one-product scanned bill with a saved supplier and matching totals, opens its review (1485x812 by default) and prints `main.scrollHeight`, DOM and visible button and input counts, and the height of each section. Run it against an instance launched from each revision to compare a change that adds or removes review chrome. `--fix` adds a second read so the table shows a "Show the 2 values" compare row. |
 | `audit-review-text.cjs [--instance N] [--label L]` | Imports a 4-line CSV bill with unsaved products and measures the review screen: visible words, buttons, form fields, repeated button labels, repeated lines and sentences of 12+ words. Writes `audit.json`, the page text and a screenshot. Run it before and after a UI text change. |
 | `lib.cjs` | Library, not a CLI: `loadState`, `openPage` (one login per role, cookie reuse), `recorder`, `sql` (read-only JSON rows from the instance schema), `evidenceDir`, `checker`. |

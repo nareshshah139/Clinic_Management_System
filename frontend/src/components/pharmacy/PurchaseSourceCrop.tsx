@@ -5,6 +5,7 @@ import { PurchaseSourceContext } from "./PurchaseSourcePreview";
 import { usePurchaseSource } from "./usePurchaseSource";
 
 const FRAME = "block w-full min-w-[280px] max-w-xl rounded-md bg-muted ring-1 ring-border";
+const THUMB = "block w-40 max-w-full rounded-md bg-muted ring-1 ring-border";
 const NOTE = "text-xs text-muted-foreground";
 
 /**
@@ -21,9 +22,11 @@ const NOTE = "text-xs text-muted-foreground";
 export function PurchaseSourceCrop({
   targetId,
   label,
+  compact = false,
 }: {
   targetId: string | undefined;
   label: string;
+  compact?: boolean;
 }) {
   const context = useContext(PurchaseSourceContext);
   const documentId = context.enabled ? context.documentId : undefined;
@@ -51,7 +54,7 @@ export function PurchaseSourceCrop({
       </p>
     );
   return (
-    <figure className="space-y-1">
+    <figure className={compact ? "flex flex-wrap items-center gap-x-2 gap-y-1" : "space-y-1"}>
       <figcaption className={NOTE}>
         Where the scan read this · approximate
       </figcaption>
@@ -63,15 +66,15 @@ export function PurchaseSourceCrop({
             context.select(target.id);
             requestFocus();
           }}
-          style={{ width: `min(100%, calc(var(--crop-max) * ${crop.view.width / crop.view.height}))` }}
-          className={`${FRAME} overflow-hidden [--crop-max:120px] focus-visible:outline-2 focus-visible:outline-offset-2 sm:[--crop-max:160px]`}
+          style={{ width: compact ? `min(160px, ${40 * crop.view.width / crop.view.height}px)` : `min(100%, calc(var(--crop-max) * ${crop.view.width / crop.view.height}))` }}
+          className={`${compact ? THUMB : `${FRAME} [--crop-max:120px] sm:[--crop-max:160px]`} overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2`}
         >
           <svg
             role="img"
             aria-label={`Where the scan read ${label}`}
             viewBox={`${crop.view.x} ${crop.view.y} ${crop.view.width} ${crop.view.height}`}
             preserveAspectRatio="xMidYMid meet"
-            className="block h-auto max-h-[var(--crop-max)] min-h-24 w-full"
+            className={compact ? "block h-auto max-h-10 w-full" : "block h-auto max-h-[var(--crop-max)] min-h-24 w-full"}
           >
             <clipPath id={clip}>
               <rect {...crop.view} />
@@ -91,7 +94,7 @@ export function PurchaseSourceCrop({
           </svg>
         </button>
       ) : (
-        <div className={`${FRAME} flex min-h-24 items-center justify-center ${NOTE}`}>
+        <div className={`${compact ? THUMB : FRAME} flex ${compact ? "h-10" : "min-h-24"} items-center justify-center ${NOTE}`}>
           Loading the scan…
         </div>
       )}

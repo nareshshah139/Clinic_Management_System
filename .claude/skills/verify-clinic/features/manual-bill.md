@@ -4,7 +4,7 @@ A pharmacist types a distributor's bill: supplier, bill number and one or more p
 
 ## Sub-features
 
-- `bill-new-product`: a line whose product isn't in the catalogue needs a product kind and "Create new item" before posting.
+- `bill-new-product`: a line whose product isn't in the catalogue needs a product kind and "Create N products" in the "New products" row of the review table before posting.
 - `bill-known-product`: a line that exactly matches a saved product and pack needs no product step; a new batch adds stock to that product.
 - `bill-multi-line`: "Add Line" adds lines; each line posts its own `PURCHASE` ledger row.
 - `bill-post-once`: the final action saves, reviews and commits exactly once, even when double-clicked.
@@ -28,9 +28,9 @@ Preconditions:
 - The bill number is unused for GSTIN `27AABCS1234F1ZR` in this schema (the driver tags it per run).
 
 - **Run the whole proof.** Run `node .claude/skills/verify-clinic/scripts/drive-manual-bill.cjs`. It prints a PASS or FAIL line per check, then `PASS n/n checks · evidence <dir>`, and exits 0 only if all checks pass. Use `--only new,duplicate` to rerun a subset; `duplicate` needs `new` in the same run.
-- **Open the form.** Go to the intake route and click `getByRole('link', { name: 'Type instead' })`. `#distributor-name` takes focus, and the badge under "Check before adding stock" counts the open checks.
+- **Open the form.** Go to the intake route and click `getByRole('link', { name: 'Type instead' })`. `#distributor-name` takes focus, and the review table "Check before adding stock" counts the open checks ("N left to fix"). On a typed bill "All bill details" starts open and the table lists one row per line with empty fields.
 - **Enter the bill.** Fill `#distributor-name`, `#distributor-gstin`, `#distributor-dl` and `#invoice-number`. For line N, scope to `[aria-label="Product line N"]` choose the stock unit from `select[id$="-unit"]` (`selectOption({ label: 'Tube' })`; it is a list, not a text box), and fill `input[id$="-product"]`, `-pack-size`, `-batch`, `-expiry-month`, `-expiry-year`, `-qty`, `-free-qty`, `-rate`, `-mrp` and `-hsn`. Totals update live (Net Payable, Received stock units).
-- **Resolve products.** After typing, the app POSTs `/master-matches`. For an unknown product, a `select[id="product-<i>-new-kind"]` appears. Choose `Medicine`, `Cosmetic / skin care` or `Other consumable`, then click `Create new item`, which POSTs `/master-confirmations`. Repeat until the text "Ready for your final check" is visible.
+- **Resolve products.** After typing, the app POSTs `/master-matches`. For unknown products the table gets a `[data-row-key="new-products"]` row. Click one kind chip (`Medicine`, `Cosmetic / skin care` or `Other consumable`) in that row, then `Create N products`, which POSTs `/master-confirmations` once per distinct product. Wait until the table region reads "0 left to fix" (or "Nothing to fix") and `Confirm reviewed values & add stock` is enabled.
 - **Post.** Click `getByRole('button', { name: 'Confirm reviewed values & add stock' })`. Within about 1s, `[aria-label="Stock status"]` reads "Stock added" with `Reference: PINV-<bill>-<suffix>`, the fields lock with "Verified" chips, and "Back to list" and "New invoice" appear.
 - **Prove side effects.** `L.sql(state, ...)`: `pharmacy_purchase_invoices.status = 'STOCK_COMMITTED'`; `inventory_items.currentStock` per product name rose by paid + free; `stock_transactions` has one `PURCHASE` row per line with `reference LIKE 'PINV-<bill>-%'`.
 - **Duplicate.** After a refused post, read the outcome from `getByRole('region', { name: 'Invoice actions' }).getByRole('alert')`. It contains one `[data-review-state="error"]` pill, and the bar has no `Confirm reviewed values & add stock` or `Save draft` button. `Open existing invoice` in the bar opens `[aria-label="Compare with saved invoice"]`.

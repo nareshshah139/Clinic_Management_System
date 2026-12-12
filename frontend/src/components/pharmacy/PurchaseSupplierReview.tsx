@@ -12,7 +12,6 @@ import { Label } from '@/components/ui/label';
 import { NativeSelect } from '@/components/ui/native-select';
 import { gstinFormatOk, gstinValid } from '@/lib/gstin';
 import { supplierGstin as gstin, supplierIdentity as identity, type PurchaseSupplier as Supplier, type PurchaseSupplierDirectory } from './usePurchaseSuppliers';
-import { CHECK_STOP_RING } from '@/lib/purchase-invoice-review';
 
 /**
  * @cc [owner:nareshshah139,label:product;target] purchase-supplier-inline-resolution
@@ -133,8 +132,8 @@ export function PurchaseSupplierReview({ name, gstNumber, directory, canLoad, ca
   return <section aria-labelledby="purchase-supplier-title" className="border-b pb-3">
     <PurchaseReviewSection summary={summary} needsReview={needsReview}><div className="space-y-3 pt-3">
     <div className="grid gap-3 md:grid-cols-2">
-      <div className={CHECK_STOP_RING}><div className="flex items-center"><Label htmlFor="distributor-name">Distributor</Label><SourceFieldLink id="distributor-name" label="Distributor"/><PurchaseFieldStatus id="distributor-name"/></div><Input id="distributor-name" className={nameTone ? reviewColors[nameTone] : undefined} aria-invalid={nameTone === 'error' || undefined} aria-describedby={nameTone ? 'distributor-name-review-state' : undefined} value={name} disabled={locked} onChange={event => onChange(event.target.value, gstNumber)} /></div>
-      <div className={CHECK_STOP_RING}><div className="flex items-center"><Label htmlFor="distributor-gstin">GSTIN</Label><SourceFieldLink id="distributor-gstin" label="GSTIN"/><PurchaseFieldStatus id="distributor-gstin"/></div><Input id="distributor-gstin" className={gstinTone ? reviewColors[gstinTone] : undefined} aria-invalid={gstinTone === 'error' || undefined} aria-describedby={gstinTone ? 'distributor-gstin-review-state' : undefined} value={gstNumber} disabled={locked} onChange={event => onChange(name, event.target.value.toUpperCase())} placeholder="36ABCDE1234F1Z5" /></div>
+      <div><div className="flex items-center"><Label htmlFor="distributor-name">Distributor</Label><SourceFieldLink id="distributor-name" label="Distributor"/><PurchaseFieldStatus id="distributor-name"/></div><Input id="distributor-name" className={nameTone ? reviewColors[nameTone] : undefined} aria-invalid={nameTone === 'error' || undefined} aria-describedby={nameTone ? 'distributor-name-review-state' : undefined} value={name} disabled={locked} onChange={event => onChange(event.target.value, gstNumber)} /></div>
+      <div><div className="flex items-center"><Label htmlFor="distributor-gstin">GSTIN</Label><SourceFieldLink id="distributor-gstin" label="GSTIN"/><PurchaseFieldStatus id="distributor-gstin"/></div><Input id="distributor-gstin" className={gstinTone ? reviewColors[gstinTone] : undefined} aria-invalid={gstinTone === 'error' || undefined} aria-describedby={gstinTone ? 'distributor-gstin-review-state' : undefined} value={gstNumber} disabled={locked} onChange={event => onChange(name, event.target.value.toUpperCase())} placeholder="36ABCDE1234F1Z5" /></div>
     </div>
     {canLoad && <>
       <div>

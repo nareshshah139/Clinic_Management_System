@@ -321,6 +321,35 @@ describe('Clinic section', () => {
     expect(screen.getByRole('button', { name: 'Save clinic details' })).toBeDisabled();
   });
 
+  it('tells the rest of the page which branch saved its clinic details, so a GSTIN in use elsewhere is read again', async () => {
+    const saved = jest.fn();
+    window.addEventListener('clinic-details-changed', saved);
+    try {
+      const { user } = await openClinic();
+      await user.type(screen.getByLabelText('GSTIN'), '29ABCDE1234F1ZW');
+      await user.click(screen.getByRole('button', { name: 'Save clinic details' }));
+      await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+      expect((saved.mock.calls[0][0] as CustomEvent).detail).toEqual({ branchId: 'branch-1' });
+    } finally {
+      window.removeEventListener('clinic-details-changed', saved);
+    }
+  });
+
+  it('does not announce a clinic save that failed', async () => {
+    api.updateClinicDetails.mockRejectedValueOnce(new Error('Branch with this name already exists'));
+    const saved = jest.fn();
+    window.addEventListener('clinic-details-changed', saved);
+    try {
+      const { user, name } = await openClinic();
+      await user.type(name, ' 2');
+      await user.click(screen.getByRole('button', { name: 'Save clinic details' }));
+      await screen.findByRole('alert');
+      expect(saved).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('clinic-details-changed', saved);
+    }
+  });
+
   it('saves the opening hours printed at the foot of every bill', async () => {
     const { user } = await openClinic();
     await user.type(screen.getByLabelText('Opening hours'), 'Mon – Sat: 10:00 AM – 7:00 PM · Sunday: Closed');

@@ -1,0 +1,111 @@
+{
+  "draft": {
+    "distributorName": "SAMPLE MEDICAL SUPPLIES PRIVATE LIMITED",
+    "distributorAddress": "Plot 7, Example Industrial Area, Hyderabad",
+    "distributorGstin": "36AABCT7314K1Z7",
+    "distributorDlNo": "",
+    "distributorFoodLicense": "10000000000002",
+    "invoiceNumber": "SB-26-100001",
+    "invoiceDate": "2026-11-21",
+    "billType": "CREDIT",
+    "eWayBillNo": "",
+    "casesTransport": "",
+    "lrNo": "",
+    "salesmanName": "",
+    "salesmanContact": "",
+    "buyerCode": "B10002",
+    "doctorNameOrRegNo": "",
+    "urcCode": "",
+    "handwrittenNotes": "",
+    "source": "OCR",
+    "grossAmount": 26908.5,
+    "tradeDiscount": 1280.84,
+    "specialDiscount": 0,
+    "cashDiscount": 0,
+    "damageAdjustment": 0,
+    "visibilityAmount": 0,
+    "creditDebitAdjustment": 0,
+    "taxableAmount": 25627.66,
+    "totalCgst": 2306.49,
+    "totalSgst": 2306.49,
+    "totalIgst": 0,
+    "totalGst": 4612.98,
+    "tcsAmount": 0,
+    "rounding": 0.36,
+    "netPayable": 30241,
+    "ocrFlags": [
+      "uncertain_bill_type",
+      "missing_distributorDlNo"
+    ],
+    "items": [
+      {
+        "serialNumber": 1,
+        "productName": "EUCERIN ANTI-PIGMENT DUAL SERUM 30",
+        "manufacturer": "",
+        "packSize": "30ML",
+        "packUnitType": "",
+        "likelyPackUnitType": "Bottle",
+        "hsnCode": "33041000",
+        "batchNumber": "B62442276",
+        "expiryMonth": 5,
+        "expiryYear": 2029,
+        "quantityPurchased": 10,
+        "freeQuantity": 4,
+        "mrp": 3780,
+        "oldMrp": 3780,
+        "discountPercent": 4.76,
+        "specialDiscountPercent": 0,
+        "schemeAmount": 0,
+        "purchaseRate": 2690.85,
+        "taxableAmount": 25627.66,
+        "cgstPercent": 9,
+        "sgstPercent": 9,
+        "igstPercent": 0,
+        "gstAmount": 4612.98,
+        "lineTotal": 30240.64,
+        "ocrConfidence": 0.95,
+        "ocrFlags": [
+          "missing_packUnitType"
+        ],
+        "ocrSourceRef": "cmxiq9wh700097dgdzasqe6d4:0",
+        "ocrLineKey": "cmxiq9wh700097dgdzasqe6d4:316835ccdf28:0"
+      }
+    ],
+    "sourceDocumentId": "cmxiq9wh700097dgdzasqe6d4"
+  },
+  "masterMatches": {
+    "matches": [
+      {
+        "lineIndex": 0,
+        "ocr": {
+          "productName": "EUCERIN ANTI-PIGMENT DUAL SERUM 30",
+          "manufacturer": "",
+          "packSize": "30ML",
+          "packUnitType": "",
+          "hsnCode": "33041000",
+          "batchNumber": "B62442276",
+          "mrp": 3780,
+          "purchaseRate": 2690.85,
+          "expiryMonth": 5,
+          "expiryYear": 2029,
+          "ocrConfidence": 0.95,
+          "ocrFlags": [
+            "missing_packUnitType"
+          ]
+        },
+        "candidates": [],
+        "catalogueResolution": {
+          "state": "missing"
+        },
+        "matchLabel": "Not in inventory",
+        "recommendedAction": "CREATE_NEW"
+      }
+    ]
+  },
+  "extraction": {
+    "flags": [
+      "uncertain_bill_type",
+      "missing_distributorDlNo"
+    ]
+  }
+}

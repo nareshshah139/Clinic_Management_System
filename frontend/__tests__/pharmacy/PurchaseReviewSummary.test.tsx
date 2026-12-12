@@ -1,20 +1,17 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { PurchaseReviewSummary, invoiceTotalState, reviewLeftLabel } from "@/components/pharmacy/PurchaseReviewSummary";
+import { render, screen } from "@testing-library/react";
+import { PurchaseReviewSummary, billTotalLine, invoiceTotalState } from "@/components/pharmacy/PurchaseReviewSummary";
 const props = {
   hasContent: true,
   saved: false,
   committed: false,
   cancelled: false,
   unknown: false,
-  checks: 0,
-  lines: 2,
   calculated: 112,
   printed: null,
 };
 it("distinguishes missing totals, mismatches and matched totals without claiming human verification", () => {
   const view = render(<PurchaseReviewSummary {...props} />);
   expect(screen.getByText("Enter bill total to compare").closest("[data-review-state]")).toHaveAttribute("data-review-state", "warning");
-  expect(screen.getByText("Compare every item with the bill")).toBeVisible();
   expect(screen.queryByText(/Add stock complete/)).not.toBeInTheDocument();
   view.rerender(<PurchaseReviewSummary {...props} printed={110} />);
   expect(screen.getByText(/₹2.00 — check amounts/).closest("[data-review-state]")).toHaveAttribute("data-review-state", "error");
@@ -22,24 +19,44 @@ it("distinguishes missing totals, mismatches and matched totals without claiming
   expect(screen.getByText("Totals match").closest("[data-review-state]")).toHaveAttribute("data-review-state", "success");
 });
 it.each([0.01, -0.01, 0.04, -0.04, 1, -1])(
-  "shows a %s rupee difference within tolerance without implying approval",
+  "states a %s rupee difference within tolerance on the review table line, not as approval",
   (difference) => {
-    render(<PurchaseReviewSummary {...props} calculated={5520 + difference} printed={5520} checks={2} />);
-    const status = screen.getByText(/within ₹1.00 tolerance/);
-    expect(status.closest("[data-review-state]")).toHaveAttribute("data-review-state", "neutral");
-    expect(status).toHaveTextContent(new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(difference));
+    const calculated = 5520 + difference;
+    render(<PurchaseReviewSummary {...props} calculated={calculated} printed={5520} tableShown />);
+    expect(screen.queryByText(/within ₹1.00 tolerance/)).not.toBeInTheDocument();
+    expect(billTotalLine(calculated, 5520)).toBe(`Bill total ₹5,520.00 · matches within ₹1 (₹${Math.abs(difference).toFixed(2)} apart)`);
+    expect(invoiceTotalState(calculated, 5520)).toMatchObject({ withinTolerance: true, tone: "neutral" });
     expect(screen.queryByText(/You can proceed/)).not.toBeInTheDocument();
-    expect(screen.getByText("2 checks left")).toBeVisible();
     expect(screen.queryByText("Totals match")).not.toBeInTheDocument();
     expect(screen.queryByText(/Verified|Add stock complete/)).not.toBeInTheDocument();
   },
 );
-it.each([
-  [0, 0, ""], [1, 0, "1 fix to apply"], [3, 0, "3 fixes to apply"], [0, 1, "1 check left"], [0, 4, "4 checks left"], [2, 1, "2 fixes to apply · 1 check left"],
-])("says %s fixes and %s checks as one line: %j", (fixes, checks, label) => {
-  expect(reviewLeftLabel(fixes, checks)).toBe(label);
-  render(<PurchaseReviewSummary {...props} fixes={fixes} checks={checks} />);
-  expect(screen.getByRole("link", { name: label || "Compare every item with the bill" })).toBeVisible();
+it("leaves the review table the one place that states a matching or near-matching bill total", () => {
+  render(<PurchaseReviewSummary {...props} calculated={5520.04} printed={5520} tableShown />);
+  expect(screen.queryByLabelText("Compare bill total")).not.toBeInTheDocument();
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+});
+it("words the bill total line for an exact match, a near match, a larger gap and no printed total", () => {
+  expect(billTotalLine(5520, 5520)).toBe("Bill total ₹5,520.00 · matches within ₹1");
+  expect(billTotalLine(5520.4, 5520)).toBe("Bill total ₹5,520.00 · matches within ₹1 (₹0.40 apart)");
+  expect(billTotalLine(5521.5, 5520)).toBeNull();
+  expect(billTotalLine(5520, null)).toBeNull();
+  expect(billTotalLine(5520, "")).toBeNull();
+});
+it("shows the comparison when the table has no Bill total row to carry a gap beyond the tolerance", () => {
+  const view = render(<PurchaseReviewSummary {...props} calculated={5530} printed={5520} tableShown />);
+  expect(screen.getByText(/check amounts/)).toBeVisible();
+  view.rerender(<PurchaseReviewSummary {...props} calculated={5530} printed={5520} tableShown hasTotalRow />);
+  expect(screen.queryByText(/check amounts/)).not.toBeInTheDocument();
+});
+it("states a matching total itself while the review table is not on screen", () => {
+  render(<PurchaseReviewSummary {...props} calculated={5520.04} printed={5520} />);
+  expect(screen.getByText(/within ₹1.00 tolerance/)).toBeVisible();
+});
+it("carries no count or link of its own, so the review table holds the one count", () => {
+  render(<PurchaseReviewSummary {...props} calculated={112} printed={null} />);
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  expect(screen.queryByText(/left to fix|checks? left|fixes? to apply/)).not.toBeInTheDocument();
 });
 it.each([1.01, -1.01])("requires correction above the tolerance in either direction (%s)", (difference) => {
   render(<PurchaseReviewSummary {...props} calculated={5520 + difference} printed={5520} />);
@@ -59,21 +76,6 @@ it.each([{ unknown: true }, { cancelled: true }, { committed: true }])(
     expect(screen.queryByText(/You can proceed/)).not.toBeInTheDocument();
   },
 );
-it("opens a collapsed correction target and moves keyboard focus to it", () => {
-  render(
-    <>
-      <PurchaseReviewSummary {...props} />
-      <details>
-        <summary>Hidden totals</summary>
-        <h3 id="purchase-totals">Totals</h3>
-      </details>
-    </>,
-  );
-  fireEvent.click(screen.getByRole("link", { name: "Check total" }));
-  expect(screen.getByText("Totals")).toBeVisible();
-  expect(screen.getByText("Totals")).toHaveFocus();
-});
-
 it("gives every view of the bill total one comparison: none, match, within the tolerance, beyond it", () => {
   expect(invoiceTotalState(112, null)).toMatchObject({ hasPrinted: false, difference: null, withinTolerance: false, tone: "warning", label: "Enter bill total to compare" });
   expect(invoiceTotalState(112, "")).toMatchObject({ hasPrinted: false, withinTolerance: false });
@@ -83,4 +85,19 @@ it("gives every view of the bill total one comparison: none, match, within the t
   expect(invoiceTotalState(113, 112)).toMatchObject({ difference: 1, withinTolerance: true, tone: "neutral" });
   expect(invoiceTotalState(113.01, 112)).toMatchObject({ difference: 1.01, withinTolerance: false, tone: "error" });
   expect(invoiceTotalState(113.01, 112).label).toMatch(/check amounts/);
+});
+it("keeps the step order and the current step when compact, and carries the legend beside the steps", () => {
+  render(
+    <PurchaseReviewSummary {...props} compact legend={<details><summary>Status guide</summary></details>} />,
+  );
+  const steps = screen.getAllByRole("listitem");
+  expect(steps.map((step) => step.textContent)).toEqual(["1. Scan or type complete", "2. Check details", "3. Add stock"]);
+  expect(steps[1]).toHaveAttribute("aria-current", "step");
+  expect(steps[0]).not.toHaveAttribute("aria-current");
+  expect(screen.getByText("Status guide")).toBeInTheDocument();
+  steps.forEach((step) => expect(step).not.toHaveClass("border"));
+});
+it("does not draw the legend when not compact", () => {
+  render(<PurchaseReviewSummary {...props} legend={<details><summary>Status guide</summary></details>} />);
+  expect(screen.queryByText("Status guide")).not.toBeInTheDocument();
 });

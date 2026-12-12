@@ -1,8 +1,11 @@
-import React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { PurchaseOcrChecklist } from '@/components/pharmacy/PurchaseOcrChecklist';
-import { confirmPurchaseChecks, pendingPurchaseOcrFlags } from '@/components/pharmacy/PurchaseFieldReview';
-import { uniquePurchaseReviewIssues, groupPurchaseOcrFlags, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
+import { confirmPurchaseChecks, pendingPurchaseOcrFlags, purchaseCheckInvalid } from '@/lib/purchase-field-review';
+import { uniquePurchaseReviewIssues, groupPurchaseOcrFlags, purchaseBlockingIssues, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
+
+const listed = (flags: string[], values: Record<string, string>, lineIndex?: number, lineId?: string) =>
+  groupPurchaseOcrFlags(purchaseBlockingIssues(flags), lineIndex).map(group => {
+    const issue = purchaseReviewIssue(group[0], lineIndex);
+    return { issue, state: purchaseCheckInvalid(issue, values) ? 'error' : 'warning', target: issue.target && (lineId && issue.field ? `${lineId}-${issue.target}` : issue.target) };
+  });
 
 describe('Purchase OCR review controls', () => {
   it('combines old AUTO/OCR duplicates and missing-field variants into one issue per line', () => {
@@ -20,17 +23,16 @@ describe('Purchase OCR review controls', () => {
   });
 
   it('groups duplicate uncertainties without a separate acknowledgement button', () => {
-    render(<PurchaseOcrChecklist flags={['missing_packUnitType', 'uncertain_packUnitType']} lineIndex={0} values={{ packUnitType: 'Tube' }} />);
-    expect(screen.getAllByRole('listitem')).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: /^Confirm / })).not.toBeInTheDocument();
+    expect(listed(['missing_packUnitType', 'uncertain_packUnitType'], { packUnitType: 'Tube' }, 0)).toHaveLength(1);
     expect(confirmPurchaseChecks(['missing_packUnitType', 'uncertain_packUnitType'], { packUnitType: 'Tube' }).flags).toEqual([]);
   });
 
   it('keeps missing values unresolved and provides a keyboard correction target', () => {
     const values = { packUnitType: '' };
-    render(<PurchaseOcrChecklist flags={['missing_packUnitType']} lineIndex={1} lineId="line-2" values={values} />);
-    expect(screen.getByRole('listitem')).toHaveAttribute('data-review-state', 'error');
-    expect(screen.getByRole('link', { name: 'Edit line 2 stock unit' })).toHaveAttribute('href', '#line-2-unit');
+    const [check] = listed(['missing_packUnitType'], values, 1, 'line-2');
+    expect(check.state).toBe('error');
+    expect(check.target).toBe('line-2-unit');
+    expect(check.issue.label).toBe('stock unit');
     expect(confirmPurchaseChecks(['missing_packUnitType'], values).flags).toEqual(['missing_packUnitType']);
   });
 
@@ -42,18 +44,18 @@ describe('Purchase OCR review controls', () => {
   });
 
   it('retires missing manufacturer checks while preserving a disagreement for final review', () => {
-    render(<PurchaseOcrChecklist flags={['missing_manufacturer', 'manufacturer is required before review', 'independent_read_disagrees_manufacturer']} values={{ manufacturer: '' }} />);
-    expect(screen.queryByText('Manufacturer is missing.')).not.toBeInTheDocument();
-    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    const checks = listed(['missing_manufacturer', 'manufacturer is required before review', 'independent_read_disagrees_manufacturer'], { manufacturer: '' });
+    expect(checks.map(check => check.issue.message)).not.toContain('Manufacturer is missing.');
+    expect(checks).toHaveLength(1);
     expect(confirmPurchaseChecks(['independent_read_disagrees_manufacturer'], { manufacturer: '' }).flags).toEqual([]);
   });
 
   it('treats a second-read flag with a value as the same check for listing, grouping and confirming', () => {
     const flags = ['independent_read_disagrees_batchNumber=B12A46', 'uncertain_batchNumber'];
-    render(<PurchaseOcrChecklist flags={flags} lineIndex={0} lineId="line-1" values={{ batchNumber: 'B12A45' }} />);
-    expect(screen.getAllByRole('listitem')).toHaveLength(1);
-    expect(screen.getByText('Line 1: Check batch.')).toBeVisible();
-    expect(screen.queryByText(/B12A46/)).not.toBeInTheDocument();
+    const checks = listed(flags, { batchNumber: 'B12A45' }, 0, 'line-1');
+    expect(checks).toHaveLength(1);
+    expect(checks[0].issue.message).toBe('Line 1: Check batch.');
+    expect(checks[0].issue.message).not.toMatch(/B12A46/);
     const confirmed = confirmPurchaseChecks(flags, { batchNumber: 'B12A45' }, {}, 0, 'batchNumber');
     expect(confirmed.flags).toEqual([]);
     expect(pendingPurchaseOcrFlags([], { batchNumber: 'B12A99' }, confirmed.checked, 0)).toEqual(flags);
@@ -70,14 +72,14 @@ describe('Purchase OCR review controls', () => {
   it('retains invalid GSTIN and credit terms without a due date', () => {
     const flags = ['independent_read_disagrees_distributorGstin', 'uncertain_bill_type'];
     const values = { distributorGstin: 'UNREADABLE', billType: 'CREDIT', dueDate: '' };
-    render(<PurchaseOcrChecklist flags={flags} values={values} />);
-    expect(screen.getAllByRole('listitem').map(item => item.dataset.reviewState)).toEqual(['error', 'error']);
+    expect(listed(flags, values).map(check => check.state)).toEqual(['error', 'error']);
     expect(confirmPurchaseChecks(flags, values).flags).toEqual(flags);
   });
 
   it.each(['missing_pages', 'pdf_truncated_to_5_pages'])('retains upload-only %s checks', flag => {
-    render(<PurchaseOcrChecklist flags={[flag]} values={{}} />);
-    expect(screen.getByRole('link', { name: 'Upload pages for complete invoice' })).toHaveAttribute('href', '#purchase-invoice-upload');
+    const [check] = listed([flag], {});
+    expect(check.issue.requiresUpload).toBe(true);
+    expect(check.target).toBe('purchase-invoice-upload');
     expect(confirmPurchaseChecks([flag], {}).flags).toEqual([flag]);
   });
 
@@ -100,8 +102,7 @@ it.each([
   ['12', ''], ['12', '2019'], ['12', '2101'], ['12', '2028.5'], ['NaN', '2028'],
 ])('rejects invalid expiry %s/%s before confirmation', (expiryMonth, expiryYear) => {
   const values = { expiryMonth, expiryYear };
-  render(<PurchaseOcrChecklist flags={['uncertain_expiry']} values={values} />);
-  expect(screen.getByRole('listitem')).toHaveAttribute('data-review-state', 'error');
+  expect(listed(['uncertain_expiry'], values).map(check => check.state)).toEqual(['error']);
   expect(confirmPurchaseChecks(['uncertain_expiry'], values).flags).toEqual(['uncertain_expiry']);
 });
 
@@ -110,19 +111,17 @@ it.each([['1', '2020'], ['12', '2100']])('allows valid expiry boundary %s/%s to 
 });
 
 it('marks a valid uncertain value as a warning and an invalid one as an error, each with its correction route', () => {
-  render(<PurchaseOcrChecklist flags={['independent_read_disagrees_invoiceNumber', 'independent_read_disagrees_distributorGstin']} values={{ invoiceNumber: 'LSS7809', distributorGstin: 'UNREADABLE' }} />);
-  const [invoice, gstin] = screen.getAllByRole('listitem');
-  expect(invoice).toHaveAttribute('data-review-state', 'warning');
-  expect(gstin).toHaveAttribute('data-review-state', 'error');
-  expect(within(invoice).getByRole('link', { name: /^Edit/ })).toBeInTheDocument();
-  expect(within(gstin).getByRole('link', { name: /^Edit/ })).toBeInTheDocument();
+  const [invoice, gstin] = listed(['independent_read_disagrees_invoiceNumber', 'independent_read_disagrees_distributorGstin'], { invoiceNumber: 'LSS7809', distributorGstin: 'UNREADABLE' });
+  expect(invoice.state).toBe('warning');
+  expect(gstin.state).toBe('error');
+  expect(invoice.target).toBeTruthy();
+  expect(gstin.target).toBeTruthy();
 });
 
 it('directs the wrong document to the correct invoice upload without confirming it', () => {
-  render(<><PurchaseOcrChecklist flags={['not_a_purchase_invoice']} values={{}} /><input id="purchase-invoice-upload" aria-label="Invoice upload" /></>);
-  const upload = screen.getByRole('link', { name: 'Upload correct supplier invoice' });
-  fireEvent.click(upload);
-  expect(screen.getByRole('textbox', { name: 'Invoice upload' })).toHaveFocus();
+  const [check] = listed(['not_a_purchase_invoice'], {});
+  expect(check.issue.uploadLabel?.accessibleName).toBe('Upload correct supplier invoice');
+  expect(check.target).toBe('purchase-invoice-upload');
   expect(confirmPurchaseChecks(['not_a_purchase_invoice'], {}).flags).toEqual(['not_a_purchase_invoice']);
 });
 
@@ -131,11 +130,10 @@ describe('GST rate taken from the bill total', () => {
   const values = { distributorName: 'Apex Pharma', invoiceNumber: 'INV-1' };
 
   it('asks staff to compare the rates with the original and confirm them', () => {
-    render(<PurchaseOcrChecklist flags={[flag]} values={values} />);
-    const check = screen.getByRole('listitem');
-    expect(check).toHaveTextContent('The GST rate was taken from the bill total, not read from each product.');
-    expect(check).toHaveAttribute('data-review-state', 'warning');
-    expect(screen.getByRole('link', { name: 'Edit GST rates' })).toHaveAttribute('href', '#purchase-line-items');
+    const [check] = listed([flag], values);
+    expect(check.issue.message).toContain('The GST rate was taken from the bill total, not read from each product.');
+    expect(check.state).toBe('warning');
+    expect(check.target).toBe('purchase-line-items');
   });
 
   it('stays pending until the invoice is confirmed, and returns if the invoice values change', () => {

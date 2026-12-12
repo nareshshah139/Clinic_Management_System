@@ -5,6 +5,7 @@ import { apiClient } from '@/lib/api';
 import { getErrorMessage } from '@/lib/utils';
 import type { ClinicDetails } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
+import { CLINIC_DETAILS_CHANGED } from '@/hooks/useClinicGstin';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
@@ -82,6 +83,7 @@ export function ClinicDetailsForm({ onDirtyChange }: { onDirtyChange: (dirty: bo
       const next = toDraft(updated);
       setSaved(next);
       setDraft(next);
+      window.dispatchEvent(new CustomEvent(CLINIC_DETAILS_CHANGED, { detail: { branchId } }));
       toast({ variant: 'success', title: 'Clinic details saved', description: 'New receipts, invoices and reports show them straight away.' });
     } catch (e) {
       setError(getErrorMessage(e) || 'Could not save the clinic details. Please try again.');

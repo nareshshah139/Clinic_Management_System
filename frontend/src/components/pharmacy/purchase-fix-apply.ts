@@ -1,4 +1,4 @@
-import { confirmPurchaseChecks, pendingPurchaseOcrFlags, type PurchaseCheckedFields } from './PurchaseFieldReview';
+import { confirmPurchaseChecks, pendingPurchaseOcrFlags, type PurchaseCheckedFields } from '@/lib/purchase-field-review';
 import { splitFlags } from '@/lib/purchase-invoice-review';
 import { headerReviewValues } from '@/lib/purchase-invoice-totals';
 import type { HeaderForm, LineField, LineForm } from '@/lib/purchase-invoice-types';

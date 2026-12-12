@@ -142,7 +142,7 @@ export function PurchaseSourcePreview({
         <div>
           <h4 className="font-semibold">Original invoice</h4>
           <p className="text-xs text-muted-foreground">
-            Select a field to see its source. Highlights are OCR estimates.
+            Highlights are OCR estimates.
           </p>
         </div>
         <a
@@ -253,23 +253,26 @@ export function PurchaseSourcePreview({
           Show all fields
         </label>
       </div>
-      <label className="block text-sm">
-        Captured field
-        <NativeSelect
-          aria-label="Captured field"
-          className="mt-1 block w-full min-w-0"
-          value={selectedId}
-          onChange={(event) => onSelect(event.target.value)}
-        >
-          <option value="">Choose a field or click in the form</option>
-          {targets.map((target) => (
-            <option key={target.id} value={target.id}>
-              {target.label}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
-      <div role="status" aria-live="polite" className="min-h-12 text-sm">
+      <details className="text-sm">
+        <summary className="cursor-pointer py-1">Pick a field to show</summary>
+        <label className="block">
+          Captured field
+          <NativeSelect
+            aria-label="Captured field"
+            className="mt-1 block w-full min-w-0"
+            value={selectedId}
+            onChange={(event) => onSelect(event.target.value)}
+          >
+            <option value="">Choose a field or click in the form</option>
+            {targets.map((target) => (
+              <option key={target.id} value={target.id}>
+                {target.label}
+              </option>
+            ))}
+          </NativeSelect>
+        </label>
+      </details>
+      <div role="status" aria-live="polite" className="min-h-6 text-sm">
         {selected ? (
           region ? (
             <>
@@ -292,8 +295,7 @@ export function PurchaseSourcePreview({
           )
         ) : (
           <p className="text-muted-foreground">
-            Click a source icon beside a field, or enable “Show all fields” to
-            select a highlighted value.
+            Click a crop or a scan icon, or tick Show all fields.
           </p>
         )}
       </div>

@@ -464,11 +464,29 @@ describe('suggested fixes: GSTIN check digit', () => {
   });
 
   it('saves a new supplier under the one look-alike GSTIN that passes, when both reads fail the check', () => {
-    const fix = only(suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [] })));
-    expect(fix).toMatchObject({ id: 'header:new-supplier', preselect: null, notes: ['Not in saved suppliers', `Bill reads ${MISREAD}, which fails the GSTIN check`] });
+    const fixes = suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [] }));
+    const fix = fixes.find(entry => entry.id === 'header:new-supplier')!;
+    expect(fix).toMatchObject({ preselect: null, notes: ['Not in saved suppliers', `Bill reads ${MISREAD}, which fails the GSTIN check`] });
     expect(fix.choices[0].text).toBe(`Save Sidac Pharma · ${VALID} as a new supplier`);
     const plan = planFixes(appliedFixes([fix], { [fixKey(fix)]: 0 }));
     expect(plan.newSupplier).toEqual({ name: 'Sidac Pharma', gstNumber: VALID });
+  });
+
+  it('keeps the look-alike GSTIN repair as its own picked row when the supplier is not saved', () => {
+    const fixes = suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [] }));
+    expect(fixes.map(fix => fix.id).sort()).toEqual(['header:distributorGstin', 'header:new-supplier']);
+    const repair = fixes.find(fix => fix.id === 'header:distributorGstin')!;
+    expect(repair).toMatchObject({ preselect: 0, covers: ['header:distributorGstin'], notes: [`Bill reads ${MISREAD}, which fails the GSTIN check`] });
+    expect(repair.choices).toEqual([{ source: 'check digit', text: VALID, patch: { target: 'header', values: { distributorGstin: VALID } } }]);
+    expect(planFixes(appliedFixes([repair], {})).header).toEqual({ distributorGstin: VALID });
+    expect(fixCoverage(fixes).supplier).toBe(true);
+  });
+
+  it('repairs the GSTIN without saving the supplier, which stays an unpicked choice', () => {
+    const fixes = suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [] }));
+    const plan = planFixes(appliedFixes(fixes, {}));
+    expect(plan.header).toEqual({ distributorGstin: VALID });
+    expect(plan.newSupplier).toBeNull();
   });
 
   it('picks the saved supplier whose GSTIN the look-alike swap matches', () => {
@@ -509,9 +527,12 @@ describe('suggested fixes: GSTIN check digit', () => {
     });
 
     it('offers the printed GSTIN of the bill whose O was scanned for a Q, never the misread one', () => {
-      const fix = only(billed('36ABOAA7391K1Z0'));
-      expect(fix).toMatchObject({ id: 'header:new-supplier', notes: ['Not in saved suppliers', 'Bill reads 36ABOAA7391K1Z0, which fails the GSTIN check'] });
+      const fixes = billed('36ABOAA7391K1Z0');
+      expect(fixes.map(fix => fix.id).sort()).toEqual(['header:distributorGstin', 'header:new-supplier']);
+      const fix = fixes.find(entry => entry.id === 'header:new-supplier')!;
+      expect(fix).toMatchObject({ notes: ['Not in saved suppliers', 'Bill reads 36ABOAA7391K1Z0, which fails the GSTIN check'] });
       expect(fix.choices[0]).toMatchObject({ text: 'Save Apex Medical Agencies · 36ABQAA7391K1Z0 as a new supplier', patch: { target: 'new-supplier', name: 'Apex Medical Agencies', gstNumber: '36ABQAA7391K1Z0' } });
+      expect(fixes.find(entry => entry.id === 'header:distributorGstin')!.choices[0].text).toBe('36ABQAA7391K1Z0');
     });
 
     it('offers nothing to save when two look-alike swaps both pass the check', () => {
@@ -637,31 +658,31 @@ describe('suggested fixes: payment terms', () => {
     header: header({ billType: 'CREDIT', invoiceDate: '2026-12-03', goodsReceivedDate: '2026-12-04', ...overrides }),
     suppliers: supplier ? [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, ...supplier }] : [],
     canSaveSupplier: false,
-  })).find(fix => fix.id === 'header:dueDate');
+  })).find(fix => fix.id === 'header:payment');
 
   it('picks the due date from the credit days of the saved supplier on the bill', () => {
     const fix = credit({ creditDays: 45 })!;
-    expect(fix).toMatchObject({ what: 'Payment', preselect: 0, notes: ['Apex Distributors: 45 days credit'], covers: ['header:dueDate'], target: 'due-date' });
+    expect(fix).toMatchObject({ what: 'Payment', preselect: 0, notes: ['Apex Distributors: 45 days credit'], covers: ['header:billType', 'header:dueDate'], target: 'due-date' });
     expect(fix.choices.map(choice => [choice.source, choice.text, choice.patch])).toEqual([
-      ['credit', 'Due 17 Jan 2027', { target: 'header', values: { dueDate: '2027-01-17' } }],
-      ['cash', 'No due date', { target: 'header', values: { billType: 'CASH', dueDate: '' } }],
+      ['credit', 'Credit, due 17 Jan 2027', { target: 'header', values: { billType: 'CREDIT', dueDate: '2027-01-17' } }],
+      ['cash', 'Cash', { target: 'header', values: { billType: 'CASH', dueDate: '' } }],
     ]);
   });
 
   it('uses the invoice date for a supplier with no credit', () => {
-    expect(credit({ creditDays: 0 })!.choices[0].patch).toEqual({ target: 'header', values: { dueDate: '2026-12-03' } });
+    expect(credit({ creditDays: 0 })!.choices[0].patch).toEqual({ target: 'header', values: { billType: 'CREDIT', dueDate: '2026-12-03' } });
   });
 
   it('suggests the credit days of a saved supplier matched by name alone, unpicked', () => {
     const fix = credit({ creditDays: 30, gstNumber: OTHER_GSTIN })!;
     expect(fix).toMatchObject({ preselect: null, notes: ['Apex Distributors: 30 days credit'] });
-    expect(fix.choices[0].text).toBe('Due 2 Jan 2027');
+    expect(fix.choices[0].text).toBe('Credit, due 2 Jan 2027');
   });
 
   it('suggests 30 days, unpicked, for a supplier not saved yet', () => {
     const fix = credit(null)!;
     expect(fix).toMatchObject({ preselect: null, notes: ['30 days credit by default'] });
-    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['credit', 'Due 2 Jan 2027'], ['cash', 'No due date']]);
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['credit', 'Credit, due 2 Jan 2027'], ['cash', 'Cash']]);
   });
 
   it('uses 30 days for a saved supplier whose list entry has no credit days', () => {
@@ -672,6 +693,84 @@ describe('suggested fixes: payment terms', () => {
     ['a cash bill', { billType: 'CASH' }], ['a credit bill with a due date', { dueDate: '2027-01-02' }], ['a credit bill with no invoice date', { invoiceDate: '' }],
   ])('offers nothing for %s', (_, overrides) => {
     expect(credit({ creditDays: 30 }, overrides)).toBeUndefined();
+  });
+
+  describe('when the bill type is not clear on the bill', () => {
+    const unclear = (overrides: Partial<SuggestedFixInput> = {}) => input({
+      header: header({ billType: '', invoiceDate: '2026-11-21', goodsReceivedDate: '2026-12-11' }), headerFlags: ['uncertain_bill_type'], suppliers: [], canSaveSupplier: false, ...overrides,
+    });
+
+    it('gives one Payment row with Credit and Cash, neither picked, and picking Credit sets bill type and due date together, leaving no Payment row behind', () => {
+      const fixes = suggestedFixes(unclear());
+      const payment = only(fixes);
+      expect(payment).toMatchObject({ id: 'header:payment', where: 'Bill', what: 'Payment', preselect: null, covers: ['header:billType', 'header:dueDate'], check: { scope: 'header', field: 'billType' }, target: 'bill-type' });
+      expect(payment.choices.map(choice => choice.text)).toEqual(['Credit, due 21 Dec 2026', 'Cash']);
+      expect(planFixes(appliedFixes(fixes, {})).header).toEqual({});
+      const plan = planFixes(appliedFixes(fixes, pickFix({}, payment, 0)));
+      expect(plan.header).toEqual({ billType: 'CREDIT', dueDate: '2026-12-21' });
+      expect(plan.confirms).toEqual([{ scope: 'header', field: 'billType' }]);
+      const next = suggestedFixes(unclear({ header: header({ billType: 'CREDIT', dueDate: '2026-12-21', invoiceDate: '2026-11-21', goodsReceivedDate: '2026-12-11' }) }));
+      expect(next).toEqual([]);
+    });
+
+    describe('and the bill prints a due date', () => {
+      const printed = (dueDate: string, invoiceDate = '2026-11-21') => unclear({ header: header({ billType: '', invoiceDate, dueDate, goodsReceivedDate: '2026-12-11' }) });
+
+      it('keeps the printed due date when Credit is picked, instead of one worked out from credit days', () => {
+        const fixes = suggestedFixes(printed('2026-12-05'));
+        const payment = only(fixes);
+        expect(payment.choices.map(choice => choice.text)).toEqual(['Credit, due 5 Dec 2026', 'Cash']);
+        expect(payment.notes).toEqual(['Due date as printed on the bill']);
+        expect(payment).toMatchObject({ preselect: null, covers: ['header:billType', 'header:dueDate'] });
+        expect(planFixes(appliedFixes(fixes, pickFix({}, payment, 0))).header).toEqual({ billType: 'CREDIT', dueDate: '2026-12-05' });
+      });
+
+      it('keeps a real leap day', () => {
+        const payment = only(suggestedFixes(printed('2028-02-29', '2028-02-01')));
+        expect(payment.choices[0].text).toBe('Credit, due 29 Feb 2028');
+        expect(planFixes(appliedFixes([payment], pickFix({}, payment, 0))).header).toEqual({ billType: 'CREDIT', dueDate: '2028-02-29' });
+      });
+
+      it('keeps a printed due date that falls on the invoice date', () => {
+        expect(only(suggestedFixes(printed('2026-11-21'))).choices[0].text).toBe('Credit, due 21 Nov 2026');
+      });
+
+      it('keeps it for a saved supplier too, whatever its credit days', () => {
+        const payment = only(suggestedFixes({ ...printed('2026-12-05'), suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, creditDays: 45 }] }));
+        expect(payment.choices[0].text).toBe('Credit, due 5 Dec 2026');
+        expect(payment.notes).toEqual(['Due date as printed on the bill']);
+      });
+
+      it.each([
+        ['before the invoice date', '2026-11-01'], ['not a date', '2026-13-45'], ['not in year-month-day order', '05/12/2026'],
+        ['a day its month does not have', '2026-11-31'], ['a leap day in a year that has none', '2027-02-29'],
+      ])(
+        'works the due date out from the credit days when the printed one is %s', (_, dueDate) => {
+          const payment = only(suggestedFixes(printed(dueDate)));
+          expect(payment.choices[0].text).toBe('Credit, due 21 Dec 2026');
+          expect(payment.notes).toEqual(['30 days credit by default']);
+        });
+
+      it('clears the printed due date when Cash is picked', () => {
+        const fixes = suggestedFixes(printed('2026-12-05'));
+        expect(planFixes(appliedFixes(fixes, pickFix({}, fixes[0], 1))).header).toEqual({ billType: 'CASH', dueDate: '' });
+      });
+    });
+
+    it('sets Cash with no due date when Cash is picked', () => {
+      const fixes = suggestedFixes(unclear());
+      expect(planFixes(appliedFixes(fixes, pickFix({}, fixes[0], 1))).header).toEqual({ billType: 'CASH', dueDate: '' });
+    });
+
+    it('never picks a bill type, even for a saved supplier whose GSTIN matches the bill', () => {
+      const payment = only(suggestedFixes(unclear({ suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, creditDays: 45 }] })));
+      expect(payment).toMatchObject({ preselect: null, notes: ['Apex Distributors: 45 days credit'] });
+      expect(payment.choices[0].text).toBe('Credit, due 5 Jan 2027');
+    });
+
+    it('offers no Payment row while the invoice date is unknown, since the due date needs it', () => {
+      expect(suggestedFixes(unclear({ header: header({ billType: '', invoiceDate: '' }) }))).toEqual([]);
+    });
   });
 });
 
@@ -707,7 +806,7 @@ describe('suggested fixes that wait for another pick', () => {
         header: header({ billType: 'CREDIT', invoiceDate: '2026-12-03', goodsReceivedDate: '2026-12-01' }), headerFlags: [flag],
         suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, creditDays: 30 }],
       }));
-      expect(fixes.map(fix => fix.id)).not.toEqual(expect.arrayContaining(['header:dueDate']));
+      expect(fixes.map(fix => fix.id)).not.toContain('header:payment');
       expect(fixes.map(fix => fix.id)).not.toContain('header:goodsReceivedDate');
     });
 });
@@ -724,7 +823,7 @@ describe('suggested fixes: evidence that keeps a row unpicked', () => {
   it('leaves a saved supplier found through a look-alike GSTIN unpicked when its name differs from the bill', () => {
     const fixes = suggestedFixes(input({ header: header({ billType: 'CREDIT', distributorName: 'Northside Medical', distributorGstin: '36AERFS5763B1Z0', goodsReceivedDate: '2026-05-01' }), suppliers: [{ id: 's1', name: 'Sidac Pharma', gstNumber: '36AERFS5763B1ZO', creditDays: 21 }] }));
     expect(fixes.find(fix => fix.id === 'header:supplier')).toMatchObject({ preselect: null, notes: ['Bill reads 36AERFS5763B1Z0, which fails the GSTIN check', 'Supplier names differ'] });
-    expect(fixes.find(fix => fix.id === 'header:dueDate')).toMatchObject({ preselect: null });
+    expect(fixes.find(fix => fix.id === 'header:payment')).toMatchObject({ preselect: null });
   });
 
   it.each([
@@ -823,6 +922,112 @@ describe('suggested fixes: a bill that prints one combined GST rate', () => {
     expect(fix.choices.map(choice => choice.source)).toEqual(expected);
   });
 
+  describe('and the supplier and clinic GSTINs say which tax applies', () => {
+    const OTHER_STATE_CLINIC = '29ABCDE1234F1ZW';
+    const gstFix = (overrides: Partial<SuggestedFixInput> = {}) => only(combined(overrides).filter(fix => fix.id === 'lines:gst-rate'));
+    const picked = (fix: SuggestedFix) => { const index = pickedIndex(fix, {}); return index === null ? null : fix.choices[index].source; };
+
+    it('picks CGST and SGST when both GSTINs name the same state, and says which states it compared', () => {
+      const fix = gstFix({ clinicGstin: GSTIN });
+      expect(picked(fix)).toBe('same state');
+      expect(fix.notes).toContain('Supplier GSTIN state 36, clinic GSTIN state 36');
+    });
+
+    it('picks IGST when the states differ', () => {
+      const fix = gstFix({ clinicGstin: OTHER_STATE_CLINIC });
+      expect(picked(fix)).toBe('other state');
+      expect(fix.notes).toContain('Supplier GSTIN state 36, clinic GSTIN state 29');
+    });
+
+    it('reads the clinic GSTIN without regard to case or spaces', () => {
+      expect(picked(gstFix({ clinicGstin: ` ${OTHER_STATE_CLINIC.toLowerCase()} ` }))).toBe('other state');
+    });
+
+    it.each([
+      ['the clinic has no GSTIN', { clinicGstin: undefined }],
+      ['the clinic GSTIN is blank', { clinicGstin: '  ' }],
+      ['the clinic GSTIN is not in the GSTIN format', { clinicGstin: '36ABC' }],
+      ['the clinic GSTIN fails its check digit', { clinicGstin: FAILS_CHECK }],
+      ['the supplier GSTIN is missing', { clinicGstin: GSTIN, header: header({ distributorGstin: '' }) }],
+      ['the supplier GSTIN fails its check digit', { clinicGstin: GSTIN, header: header({ distributorGstin: FAILS_CHECK }) }],
+      ['a second read of the supplier GSTIN is still open', { clinicGstin: GSTIN, headerFlags: [`independent_read_disagrees_distributorGstin=${OTHER_GSTIN}`] }],
+    ])('picks neither tax when %s', (_label, overrides) => {
+      const fix = gstFix(overrides);
+      expect(fix.choices.map(choice => choice.source)).toEqual(['same state', 'other state']);
+      expect(fix.preselect).toBeNull();
+      expect(pickedIndex(fix, {})).toBeNull();
+    });
+
+    const savedSupplier = (gstNumber: string | null, name = 'Apex Distributors') => [{ id: 's1', name, gstNumber }];
+    const supplierRow = (overrides: Partial<SuggestedFixInput>) => combined(overrides).find(fix => fix.id === 'header:supplier');
+
+    it.each([
+      ['a saved supplier of the same name is in another state', savedSupplier(OTHER_STATE_CLINIC)],
+      ['a saved supplier of the same name has another GSTIN in the same state', savedSupplier(OTHER_GSTIN)],
+    ])('picks neither tax while the supplier row can replace the scanned GSTIN: %s', (_label, suppliers) => {
+      const fixes = combined({ clinicGstin: GSTIN, suppliers });
+      expect(fixes.find(fix => fix.id === 'header:supplier')?.choices.map(choice => choice.source)).toEqual(['bill', 'saved supplier']);
+      const fix = fixes.find(entry => entry.id === 'lines:gst-rate')!;
+      expect(fix.choices.map(choice => choice.source)).toEqual(['same state', 'other state']);
+      expect(fix.preselect).toBeNull();
+      expect(pickedIndex(fix, {})).toBeNull();
+      expect(fix.notes).toContain('Supplier GSTIN state 36');
+      expect(fix.notes.join(' ')).not.toMatch(/clinic/i);
+    });
+
+    it('picks the tax from the state of the saved supplier once the bill carries that GSTIN', () => {
+      const suppliers = savedSupplier(OTHER_STATE_CLINIC);
+      const resolved = { clinicGstin: GSTIN, suppliers, header: header({ distributorGstin: OTHER_STATE_CLINIC }) };
+      expect(supplierRow(resolved)).toBeUndefined();
+      expect(picked(gstFix(resolved))).toBe('other state');
+    });
+
+    it.each([
+      ['the saved supplier has the bill\'s GSTIN', { suppliers: savedSupplier(GSTIN) }],
+      ['the bill\'s supplier is not saved yet and can be saved', { suppliers: savedSupplier(OTHER_STATE_CLINIC, 'Zenith Pharma') }],
+      ['the saved suppliers have not loaded', { suppliers: null }],
+    ])('keeps the pick when no supplier row can replace the GSTIN: %s', (_label, overrides) => {
+      expect(picked(gstFix({ clinicGstin: GSTIN, ...overrides }))).toBe('same state');
+    });
+
+    it('does not name the clinic state when it picks nothing', () => {
+      expect(gstFix({ clinicGstin: FAILS_CHECK }).notes).toContain('Supplier GSTIN state 36');
+      expect(gstFix({ clinicGstin: FAILS_CHECK }).notes.join(' ')).not.toMatch(/clinic/i);
+    });
+
+    it('lets staff switch the pick, and switch back', () => {
+      const fix = gstFix({ clinicGstin: GSTIN });
+      expect(pickedIndex(fix, pickFix({}, fix, 1))).toBe(1);
+      expect(pickedIndex(fix, pickFix(pickFix({}, fix, 1), fix, 0))).toBe(0);
+    });
+
+    it('sets the picked tax on every line once applied, and leaves the unprinted amounts blank', () => {
+      const fix = gstFix({ clinicGstin: GSTIN });
+      const applied = applyFixPlan(form(threeLines(), printed()), planFixes(appliedFixes([fix], {})), [], entry => entry);
+      expect(applied.lines.map(({ cgstPercent, sgstPercent, igstPercent }) => [cgstPercent, sgstPercent, igstPercent])).toEqual([['9', '9', '0'], ['9', '9', '0'], ['9', '9', '0']]);
+      expect(applied.amounts).toMatchObject({ totalCgst: null, totalSgst: null, totalIgst: null });
+    });
+
+    const roundedLines = (count: number) => Array.from({ length: count }, (_, index) =>
+      line({ localId: `line-${index}`, quantityPurchased: '1', purchaseRate: '100.5', cgstPercent: '0', sgstPercent: '0', igstPercent: '0' }));
+    const onlyIgstFits = (overrides: Partial<SuggestedFixInput>) => only(suggestedFixes(input({
+      lines: roundedLines(61).map(entry => ({ line: entry, flags: [] })),
+      printedAmounts: { taxableAmount: 6130.5, totalGst: 1103, totalCgst: 0, totalSgst: 0, totalIgst: 0, items: [] },
+      totals: { taxableAmount: 6130.5, totalGst: 0, tcsAmount: 0, rounding: 0 }, ...overrides,
+    })));
+
+    it('picks nothing when the GSTINs name a tax whose total no longer matches the printed GST', () => {
+      const fix = onlyIgstFits({ clinicGstin: GSTIN });
+      expect(fix.choices.map(choice => choice.source)).toEqual(['other state']);
+      expect(fix.preselect).toBeNull();
+    });
+
+    it('picks the one tax that fits when the GSTINs name it', () => {
+      const fix = onlyIgstFits({ clinicGstin: OTHER_STATE_CLINIC });
+      expect(picked(fix)).toBe('other state');
+    });
+  });
+
   it('sets IGST on every line for a supplier in another state', () => {
     const fix = only(combined());
     const applied = applyFixPlan(form(threeLines(), printed()), planFixes(appliedFixes([fix], pickFix({}, fix, 1))), [], entry => entry);
@@ -899,5 +1104,180 @@ describe('suggested fixes: a line total read from the product value column', () 
     ['the bill total matches taxable plus GST', discounted(), 1008],
   ])('offers no line total fix when %s', (_, entry, lineTotal) => {
     expect(productValue(entry, lineTotal)).toEqual([]);
+  });
+});
+
+describe('suggested fixes: a tax split that the supplier and clinic GSTINs contradict', () => {
+  const OTHER_STATE_CLINIC = '29ABCDE1234F1ZW';
+  const rated = (localId: string, cgst: string, sgst: string, igst: string) => line({ localId, cgstPercent: cgst, sgstPercent: sgst, igstPercent: igst });
+  const entries = (...rows: LineForm[]) => rows.map(row => ({ line: row, flags: [] as string[] }));
+  const stateFix = (overrides: Partial<SuggestedFixInput> = {}) =>
+    suggestedFixes(input({ clinicGstin: OTHER_STATE_CLINIC, lines: entries(rated('line-a', '6', '6', '0'), rated('line-b', '6', '6', '0')), ...overrides })).find(fix => fix.id === 'lines:gst-state');
+  const found = (overrides: Partial<SuggestedFixInput> = {}) => { const fix = stateFix(overrides); expect(fix).toBeDefined(); return fix!; };
+  const values = (fix: SuggestedFix) => (patchOf(fix, 1) as { values: Record<string, unknown> }).values;
+
+  it('reopens the GST rate as an open check when the lines carry CGST and SGST but the GSTINs name two states', () => {
+    const fix = found();
+    expect(fix).toMatchObject({ where: 'Lines 1–2', what: 'GST rate', blocking: true, target: 'line-a-cgst' });
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'CGST 6% + SGST 6%'], ['other state', 'IGST 12%'], ['keep', 'Keep as printed on the bill']]);
+    expect(fix.notes).toContain('Supplier GSTIN state 36, clinic GSTIN state 29');
+    expect(values(fix)).toEqual({ 'line-a': { cgstPercent: '0', sgstPercent: '0', igstPercent: '12' }, 'line-b': { cgstPercent: '0', sgstPercent: '0', igstPercent: '12' } });
+  });
+
+  it('starts with the tax the GSTINs name picked, and changes no rate until staff apply it', () => {
+    const fix = found();
+    expect(fix.preselect).toBe(1);
+    expect(pickedIndex(fix, {})).toBe(1);
+    const lines = entries(rated('line-a', '6', '6', '0'), rated('line-b', '6', '6', '0'));
+    expect(lines.map(({ line: row }) => [row.cgstPercent, row.sgstPercent, row.igstPercent])).toEqual([['6', '6', '0'], ['6', '6', '0']]);
+    const applied = applyFixPlan({ header: header(), headerFlags: '', headerLearned: [], lines: lines.map(entry => entry.line), amounts: {}, checked: {} }, planFixes(appliedFixes([fix], {})), [], entry => entry);
+    expect(applied.lines.map(row => [row.cgstPercent, row.sgstPercent, row.igstPercent])).toEqual([['0', '0', '12'], ['0', '0', '12']]);
+  });
+
+  describe('keeping the split as printed on the bill', () => {
+    const KEEP = 2;
+    const bothLines = () => entries(rated('line-a', '6', '6', '0'), rated('line-b', '6', '6', '0'));
+    const keep = (fix: SuggestedFix) => planFixes(appliedFixes([fix], pickFix({}, fix, KEEP)));
+
+    it('is a second choice that starts unpicked, beside the tax the GSTINs name, which stays the default', () => {
+      const fix = found();
+      expect(fix.choices[KEEP].source).toBe('keep');
+      expect(fix.preselect).toBe(1);
+      expect(pickedIndex(fix, {})).toBe(1);
+    });
+
+    it('is never taken by Accept suggested, which applies the tax the GSTINs name', () => {
+      const plan = planFixes(appliedFixes([found()], {}));
+      expect(plan.keeps).toEqual([]);
+      expect(plan.lines['line-a']).toEqual({ cgstPercent: '0', sgstPercent: '0', igstPercent: '12' });
+    });
+
+    it('settles the check without changing a rate', () => {
+      const fix = found();
+      const plan = keep(fix);
+      expect(plan.count).toBe(1);
+      expect(plan.lines).toEqual({});
+      expect(plan.keeps).toHaveLength(1);
+      expect(stateFix({ keptGstSplits: plan.keeps })).toBeUndefined();
+    });
+
+    it('is remembered only for the same GSTINs and the same rates on the lines that disagree', () => {
+      const { keeps } = keep(found());
+      expect(stateFix({ keptGstSplits: keeps })).toBeUndefined();
+      expect(stateFix({ keptGstSplits: keeps, header: header({ distributorGstin: OTHER_GSTIN }) })).toBeDefined();
+      expect(stateFix({ keptGstSplits: keeps, clinicGstin: '27ABCDE1234F1Z0' })).toBeDefined();
+      expect(stateFix({ keptGstSplits: keeps, clinicGstin: '29ABCDE1234F2ZV' })).toBeDefined();
+      expect(stateFix({ keptGstSplits: keeps, lines: entries(rated('line-a', '6', '6', '0'), rated('line-b', '5', '5', '0')) })).toBeDefined();
+      expect(stateFix({ keptGstSplits: keeps, lines: [...bothLines(), ...entries(rated('line-c', '9', '9', '0'))] })).toBeDefined();
+    });
+
+    it('is not remembered for another draft whose lines are different rows', () => {
+      const { keeps } = keep(found());
+      expect(stateFix({ keptGstSplits: keeps, lines: entries(rated('other-a', '6', '6', '0'), rated('other-b', '6', '6', '0')) })).toBeDefined();
+    });
+
+    it('lets a changed GSTIN reopen it', () => {
+      const { keeps } = keep(found());
+      expect(stateFix({ keptGstSplits: keeps, clinicGstin: '27ABCDE1234F1Z0' })).toMatchObject({ preselect: 1, blocking: true });
+    });
+  });
+
+  it('is gone once the lines carry the tax the GSTINs name', () => {
+    expect(stateFix({ lines: entries(rated('line-a', '0', '0', '12'), rated('line-b', '0', '0', '12')) })).toBeUndefined();
+  });
+
+  it('offers CGST and SGST when the lines carry IGST but both GSTINs name one state', () => {
+    const fix = found({ clinicGstin: GSTIN, lines: entries(rated('line-a', '0', '0', '18')) });
+    expect(fix).toMatchObject({ where: 'Line 1', blocking: true, preselect: 1 });
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'IGST 18%'], ['same state', 'CGST 9% + SGST 9%'], ['keep', 'Keep as printed on the bill']]);
+    expect(values(fix)).toEqual({ 'line-a': { cgstPercent: '9', sgstPercent: '9', igstPercent: '0' } });
+  });
+
+  it('keeps each line\'s own total rate, and changes only the lines that disagree with the GSTINs', () => {
+    const fix = found({ lines: entries(rated('line-a', '2.5', '2.5', '0'), rated('line-b', '0', '0', '18'), rated('line-c', '9', '9', '0'), rated('line-d', '0', '0', '0')) });
+    expect(fix.where).toBe('Lines 1, 3');
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['bill', 'CGST and SGST'], ['other state', 'IGST at each line\'s GST rate'], ['keep', 'Keep as printed on the bill']]);
+    expect(values(fix)).toEqual({ 'line-a': { cgstPercent: '0', sgstPercent: '0', igstPercent: '5' }, 'line-c': { cgstPercent: '0', sgstPercent: '0', igstPercent: '18' } });
+  });
+
+  it('treats a line that carries IGST beside CGST and SGST as disagreeing with a same-state pair, and keeps the sum of its rates', () => {
+    const fix = found({ clinicGstin: GSTIN, lines: entries(rated('line-a', '6', '6', '12')) });
+    expect(values(fix)).toEqual({ 'line-a': { cgstPercent: '12', sgstPercent: '12', igstPercent: '0' } });
+  });
+
+  it('raises nothing for lines that read 0% GST, and leaves the 0% bill\'s own GST rate row alone', () => {
+    expect(stateFix({ lines: entries(rated('line-a', '0', '0', '0')) })).toBeUndefined();
+  });
+
+  it.each([
+    ['the clinic has no GSTIN', { clinicGstin: undefined }],
+    ['the clinic GSTIN is blank', { clinicGstin: ' ' }],
+    ['the clinic GSTIN fails its check digit', { clinicGstin: FAILS_CHECK }],
+    ['the supplier GSTIN is missing', { header: header({ distributorGstin: '' }) }],
+    ['the supplier GSTIN fails its check digit', { header: header({ distributorGstin: FAILS_CHECK }) }],
+    ['a second read of the supplier GSTIN is still open', { headerFlags: [`independent_read_disagrees_distributorGstin=${OTHER_GSTIN}`] }],
+    ['a saved supplier with another GSTIN is still offered', { suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN.replace('36', '29').replace(/.$/, 'W') }] }],
+    ['a second read of a rate on a line that disagrees is still open', { lines: [{ line: rated('line-a', '6', '6', '0'), flags: ['independent_read_disagrees_cgstPercent=9'] }] }],
+  ])('raises nothing when %s', (_label, overrides) => {
+    expect(stateFix(overrides)).toBeUndefined();
+  });
+
+  it('raises nothing while the bill reads 0% GST on every line, where the GST rate row asks instead', () => {
+    const zero = suggestedFixes(input({
+      clinicGstin: GSTIN, header: header(), lines: entries(rated('line-a', '0', '0', '0')),
+      printedAmounts: { taxableAmount: 1000, totalGst: 180, totalCgst: 0, totalSgst: 0, totalIgst: 0, items: [{ taxableAmount: 1000, gstAmount: 0, lineTotal: 1180 }] },
+      totals: { taxableAmount: 1000, totalGst: 0, tcsAmount: 0, rounding: 0 },
+    }));
+    expect(zero.map(fix => fix.id)).toContain('lines:gst-rate');
+    expect(zero.map(fix => fix.id)).not.toContain('lines:gst-state');
+  });
+
+  describe('the round-off beside it', () => {
+    const smallBill = (printedNet: number, overrides: Partial<SuggestedFixInput> = {}) => input({
+      clinicGstin: OTHER_STATE_CLINIC, lines: entries(rated('line-a', '2.5', '2.5', '0')).map(entry => ({ ...entry, line: { ...entry.line, quantityPurchased: '1', purchaseRate: '25' } })),
+      printedAmounts: { netPayable: printedNet }, totals: { taxableAmount: 25, totalGst: 1.26, tcsAmount: 0, rounding: 0 }, ...overrides,
+    });
+    const ids = (fixes: SuggestedFix[]) => fixes.map(fix => fix.id);
+
+    it('is worked out from the lines the picked tax produces, and one Accept saves both', () => {
+      const fixes = suggestedFixes(smallBill(26.5));
+      const rounding = fixes.find(fix => fix.id === 'header:rounding')!;
+      expect(rounding).toMatchObject({ preselect: 0 });
+      expect(rounding.choices[0].text).toBe('Rounding 0.25 with the GST change');
+      expect(patchOf(rounding, 0)).toEqual({ target: 'header', values: { rounding: '0.25' } });
+      const plan = planFixes(appliedFixes(fixes, {}));
+      expect(plan.lines['line-a']).toEqual({ cgstPercent: '0', sgstPercent: '0', igstPercent: '5' });
+      expect(plan.header).toEqual({ rounding: '0.25' });
+    });
+
+    it('offers no round-off the picked tax already settles, not one from the split it replaces', () => {
+      expect(ids(suggestedFixes(smallBill(26.25)))).not.toContain('header:rounding');
+    });
+
+    it('brings the picked tax with it when applied on its own', () => {
+      const rounding = suggestedFixes(smallBill(26.5)).find(fix => fix.id === 'header:rounding')!;
+      const plan = planFixes(appliedFixes([rounding], pickFix({}, rounding, 0)));
+      expect(plan.lines['line-a']).toEqual({ cgstPercent: '0', sgstPercent: '0', igstPercent: '5' });
+      expect(plan.header).toEqual({ rounding: '0.25' });
+    });
+
+    it('does not apply beside another choice on the GST rate row', () => {
+      const fixes = suggestedFixes(smallBill(26.5));
+      const state = fixes.find(fix => fix.id === 'lines:gst-state')!;
+      const plan = planFixes(appliedFixes(fixes, pickFix({}, state, 2)));
+      expect(plan.header).toEqual({});
+      expect(plan.keeps).toHaveLength(1);
+    });
+
+    it('is offered again when staff keep the bill as printed, from the totals that stay', () => {
+      const fix = suggestedFixes(smallBill(26.25)).find(entry => entry.id === 'lines:gst-state')!;
+      const { keeps } = planFixes(appliedFixes([fix], pickFix({}, fix, 2)));
+      const rounding = suggestedFixes(smallBill(26.25, { keptGstSplits: keeps })).find(entry => entry.id === 'header:rounding')!;
+      expect(patchOf(rounding, 0)).toEqual({ target: 'header', values: { rounding: '-0.01' } });
+    });
+
+    it('is still offered beside a tax that the GSTINs leave as printed', () => {
+      expect(ids(suggestedFixes(smallBill(26.25, { clinicGstin: GSTIN })))).toContain('header:rounding');
+    });
   });
 });

@@ -1,16 +1,11 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Circle, FileSearch } from "lucide-react";
+import type { ReactNode } from "react";
+import { CheckCircle2, Circle, FileSearch } from "lucide-react";
 import { ReviewStatus, reviewColors } from "@/components/ui/ReviewStatus";
-import { focusPurchaseField } from "@/lib/purchase-invoice-review";
 
 // Keep aligned with PharmacyPurchaseInvoiceService's reconciliation tolerance.
 const reconciliationTolerance = 1;
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-export const checksLeftLabel = (checks: number) => `${plural(checks, "check", "checks")} left`;
-export const reviewLeftLabel = (fixes: number, checks: number) =>
-  [fixes > 0 && `${plural(fixes, "fix", "fixes")} to apply`, checks > 0 && checksLeftLabel(checks)].filter(Boolean).join(" · ");
 
 const money = (value: number) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(
@@ -38,12 +33,19 @@ export function invoiceTotalState(calculated: number, printed: unknown) {
   return { hasPrinted, difference, withinTolerance, tone, label } as const;
 }
 
+export function billTotalLine(calculated: number, printed: unknown) {
+  const { hasPrinted, difference, withinTolerance } = invoiceTotalState(calculated, printed);
+  if (!hasPrinted || difference === null || !withinTolerance) return null;
+  const apart = difference === 0 ? "" : ` (${money(Math.abs(difference))} apart)`;
+  return `Bill total ${money(Number(printed))} · matches within ${money(reconciliationTolerance).replace(/\.00$/, "")}${apart}`;
+}
+
 /**
  * @cc [owner:nareshshah139,label:product] invoice-verification-summary
  * Only a server-confirmed stock commit may show the final step as complete. Zero OCR flags MUST
  * NOT imply human verification. Missing printed totals MUST stay unknown; a difference exceeding
  * one paise MUST be shown with its amount. Linked receipts MUST name the final action Post bill
- * rather than Add stock. Section links MUST reveal their target before focusing.
+ * rather than Add stock. The stepper carries no links; the review table holds the one count.
  */
 /**
  * @cc [owner:nareshshah139,label:product] invoice-total-tolerance
@@ -60,9 +62,10 @@ export function PurchaseReviewSummary({
   cancelled,
   unknown,
   stockReceivedEarlier = false,
-  fixes = 0,
-  checks,
-  lines,
+  tableShown = false,
+  hasTotalRow = false,
+  compact = false,
+  legend,
   calculated,
   printed,
 }: {
@@ -72,18 +75,21 @@ export function PurchaseReviewSummary({
   cancelled: boolean;
   unknown: boolean;
   stockReceivedEarlier?: boolean;
-  fixes?: number;
-  checks: number;
-  lines: number;
+  tableShown?: boolean;
+  hasTotalRow?: boolean;
+  compact?: boolean;
+  legend?: ReactNode;
   calculated: number;
   printed: unknown;
 }) {
-  const { hasPrinted, tone: differenceTone, label: differenceLabel } = invoiceTotalState(calculated, printed);
+  const { hasPrinted, difference, withinTolerance, tone: differenceTone, label: differenceLabel } = invoiceTotalState(calculated, printed);
+  const compare = difference === null || !tableShown || (!withinTolerance && !hasTotalRow);
   const current = committed && !unknown ? 3 : saved ? 2 : hasContent ? 1 : 0;
   const paused = unknown || cancelled;
   return (
-    <section aria-label="Invoice progress" className="space-y-3 border-y py-4">
-      <ol className="grid grid-cols-3 gap-3 text-sm">
+    <section aria-label="Invoice progress" className={compact ? "space-y-2 py-1" : "space-y-3 border-y py-4"}>
+      <div className={compact ? "flex flex-wrap items-center gap-x-6 gap-y-1" : undefined}>
+      <ol className={compact ? "flex flex-wrap items-center gap-x-5 gap-y-1 text-sm" : "grid grid-cols-3 gap-3 text-sm"}>
         {["Scan or type", "Check details", stockReceivedEarlier ? "Post bill" : "Add stock"].map((label, index) => {
           const complete = !paused && current > index;
           const Icon = complete
@@ -91,11 +97,14 @@ export function PurchaseReviewSummary({
             : current === index
               ? FileSearch
               : Circle;
+          const active = !paused && current === index;
           return (
             <li
               key={label}
-              aria-current={!paused && current === index ? "step" : undefined}
-              className={`flex items-center gap-2 rounded-md border p-2 ${complete ? reviewColors.success : current === index && !paused ? reviewColors.warning : reviewColors.neutral}`}
+              aria-current={active ? "step" : undefined}
+              className={compact
+                ? `flex items-center gap-1.5 ${active ? "font-semibold" : "text-muted-foreground"}`
+                : `flex items-center gap-2 rounded-md border p-2 ${complete ? reviewColors.success : active ? reviewColors.warning : reviewColors.neutral}`}
             >
               <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
               <span>
@@ -106,40 +115,9 @@ export function PurchaseReviewSummary({
           );
         })}
       </ol>
-      {hasContent && !committed && !cancelled && (
-        <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-          <a
-            href="#purchase-review-checklist"
-            onClick={() => focusPurchaseField("purchase-review-checklist")}
-            className="flex items-center gap-2 underline underline-offset-4"
-          >
-            {fixes + checks > 0 ? (
-              <AlertTriangle
-                aria-hidden="true"
-                className="h-4 w-4 text-warning-text"
-              />
-            ) : (
-              <FileSearch aria-hidden="true" className="h-4 w-4" />
-            )}
-            {reviewLeftLabel(fixes, checks) || "Compare every item with the bill"}
-          </a>
-          <a
-            href="#purchase-line-items"
-            onClick={() => focusPurchaseField("purchase-line-items")}
-            className="underline underline-offset-4"
-          >
-            {lines} {lines === 1 ? "product" : "products"}
-          </a>
-          <a
-            href="#purchase-totals"
-            onClick={() => focusPurchaseField("purchase-totals")}
-            className="underline underline-offset-4"
-          >
-            Check total
-          </a>
-        </div>
-      )}
-      {hasContent && (
+      {compact && legend}
+      </div>
+      {hasContent && (committed || cancelled || compare) && (
         <dl
           aria-label="Compare bill total"
           className="flex flex-wrap gap-x-8 gap-y-2 text-sm"
