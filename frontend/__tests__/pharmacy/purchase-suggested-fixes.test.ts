@@ -922,6 +922,80 @@ describe('suggested fixes: a bill that prints one combined GST rate', () => {
     expect(fix.choices.map(choice => choice.source)).toEqual(expected);
   });
 
+  describe('and the supplier and clinic GSTINs say which tax applies', () => {
+    const OTHER_STATE_CLINIC = '29ABCDE1234F1ZW';
+    const gstFix = (overrides: Partial<SuggestedFixInput> = {}) => only(combined(overrides).filter(fix => fix.id === 'lines:gst-rate'));
+    const picked = (fix: SuggestedFix) => { const index = pickedIndex(fix, {}); return index === null ? null : fix.choices[index].source; };
+
+    it('picks CGST and SGST when both GSTINs name the same state, and says which states it compared', () => {
+      const fix = gstFix({ clinicGstin: GSTIN });
+      expect(picked(fix)).toBe('same state');
+      expect(fix.notes).toContain('Supplier GSTIN state 36, clinic GSTIN state 36');
+    });
+
+    it('picks IGST when the states differ', () => {
+      const fix = gstFix({ clinicGstin: OTHER_STATE_CLINIC });
+      expect(picked(fix)).toBe('other state');
+      expect(fix.notes).toContain('Supplier GSTIN state 36, clinic GSTIN state 29');
+    });
+
+    it('reads the clinic GSTIN without regard to case or spaces', () => {
+      expect(picked(gstFix({ clinicGstin: ` ${OTHER_STATE_CLINIC.toLowerCase()} ` }))).toBe('other state');
+    });
+
+    it.each([
+      ['the clinic has no GSTIN', { clinicGstin: undefined }],
+      ['the clinic GSTIN is blank', { clinicGstin: '  ' }],
+      ['the clinic GSTIN is not in the GSTIN format', { clinicGstin: '36ABC' }],
+      ['the clinic GSTIN fails its check digit', { clinicGstin: FAILS_CHECK }],
+      ['the supplier GSTIN is missing', { clinicGstin: GSTIN, header: header({ distributorGstin: '' }) }],
+      ['the supplier GSTIN fails its check digit', { clinicGstin: GSTIN, header: header({ distributorGstin: FAILS_CHECK }) }],
+      ['a second read of the supplier GSTIN is still open', { clinicGstin: GSTIN, headerFlags: [`independent_read_disagrees_distributorGstin=${OTHER_GSTIN}`] }],
+    ])('picks neither tax when %s', (_label, overrides) => {
+      const fix = gstFix(overrides);
+      expect(fix.choices.map(choice => choice.source)).toEqual(['same state', 'other state']);
+      expect(fix.preselect).toBeNull();
+      expect(pickedIndex(fix, {})).toBeNull();
+    });
+
+    it('does not name the clinic state when it picks nothing', () => {
+      expect(gstFix({ clinicGstin: FAILS_CHECK }).notes).toContain('Supplier GSTIN state 36');
+      expect(gstFix({ clinicGstin: FAILS_CHECK }).notes.join(' ')).not.toMatch(/clinic/i);
+    });
+
+    it('lets staff switch the pick, and switch back', () => {
+      const fix = gstFix({ clinicGstin: GSTIN });
+      expect(pickedIndex(fix, pickFix({}, fix, 1))).toBe(1);
+      expect(pickedIndex(fix, pickFix(pickFix({}, fix, 1), fix, 0))).toBe(0);
+    });
+
+    it('sets the picked tax on every line once applied, and leaves the unprinted amounts blank', () => {
+      const fix = gstFix({ clinicGstin: GSTIN });
+      const applied = applyFixPlan(form(threeLines(), printed()), planFixes(appliedFixes([fix], {})), [], entry => entry);
+      expect(applied.lines.map(({ cgstPercent, sgstPercent, igstPercent }) => [cgstPercent, sgstPercent, igstPercent])).toEqual([['9', '9', '0'], ['9', '9', '0'], ['9', '9', '0']]);
+      expect(applied.amounts).toMatchObject({ totalCgst: null, totalSgst: null, totalIgst: null });
+    });
+
+    const roundedLines = (count: number) => Array.from({ length: count }, (_, index) =>
+      line({ localId: `line-${index}`, quantityPurchased: '1', purchaseRate: '100.5', cgstPercent: '0', sgstPercent: '0', igstPercent: '0' }));
+    const onlyIgstFits = (overrides: Partial<SuggestedFixInput>) => only(suggestedFixes(input({
+      lines: roundedLines(61).map(entry => ({ line: entry, flags: [] })),
+      printedAmounts: { taxableAmount: 6130.5, totalGst: 1103, totalCgst: 0, totalSgst: 0, totalIgst: 0, items: [] },
+      totals: { taxableAmount: 6130.5, totalGst: 0, tcsAmount: 0, rounding: 0 }, ...overrides,
+    })));
+
+    it('picks nothing when the GSTINs name a tax whose total no longer matches the printed GST', () => {
+      const fix = onlyIgstFits({ clinicGstin: GSTIN });
+      expect(fix.choices.map(choice => choice.source)).toEqual(['other state']);
+      expect(fix.preselect).toBeNull();
+    });
+
+    it('picks the one tax that fits when the GSTINs name it', () => {
+      const fix = onlyIgstFits({ clinicGstin: OTHER_STATE_CLINIC });
+      expect(picked(fix)).toBe('other state');
+    });
+  });
+
   it('sets IGST on every line for a supplier in another state', () => {
     const fix = only(combined());
     const applied = applyFixPlan(form(threeLines(), printed()), planFixes(appliedFixes([fix], pickFix({}, fix, 1))), [], entry => entry);

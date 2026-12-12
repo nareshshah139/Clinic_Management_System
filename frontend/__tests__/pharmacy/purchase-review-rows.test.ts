@@ -221,12 +221,84 @@ describe('the ten-line bill as the old scan read it (every GST rate at 0%, split
     expect(rows.some(row => row.kind === 'check')).toBe(false);
   });
 
-  it('never takes the GST rate in Accept suggested, whichever state the supplier is in', () => {
+  it('leaves the GST rate out of Accept suggested when no clinic GSTIN is known to compare with', () => {
     const result = purchaseReviewRows(tenLineOld());
     const row = rowOf(result.rows, 'bill-total');
     expect(row.preselect).toBeNull();
     expect(result.acceptable).not.toContain(row.fixKey);
     expect(result.blockingCount).toBe(5);
+  });
+
+  describe('once the supplier GSTIN and the clinic GSTIN say which tax applies', () => {
+    const SUPPLIER = '36ABCDE1234F1Z1';
+    const CLINIC_SAME_STATE = '36AAAAA0000A1Z3';
+    const CLINIC_OTHER_STATE = '29AAAAA0000A1ZY';
+    const CLINIC_FAILS_CHECK = '36AAAAA0000A1Z4';
+    const readable = (overrides: Partial<ReviewRowsInput> = {}) => {
+      const base = tenLineOld();
+      return tenLineOld({ header: { ...base.header, distributorGstin: SUPPLIER }, ...overrides });
+    };
+    const gstRate = (result: ReturnType<typeof purchaseReviewRows>) => rowOf(result.rows, 'bill-total');
+
+    it('picks Same state when both GSTINs name one state, and counts it in Accept suggested', () => {
+      const result = purchaseReviewRows(readable({ clinicGstin: CLINIC_SAME_STATE }));
+      const row = gstRate(result);
+      expect(row.preselect).toBe(0);
+      expect(row.choices[0].label).toBe('Same state: CGST 9% + SGST 9%');
+      expect(row.notes).toContain('Supplier GSTIN state 36, clinic GSTIN state 36');
+      expect(result.acceptable).toContain(row.fixKey);
+      expect(result.rows.filter(entry => result.acceptable.includes(entry.fixKey!)).map(entry => entry.kind).sort()).toEqual(['bill-total', 'stock-unit', 'stock-unit']);
+      expect(row.blocking).toBe(true);
+    });
+
+    it('picks Other state when the clinic is in another state', () => {
+      const result = purchaseReviewRows(readable({ clinicGstin: CLINIC_OTHER_STATE }));
+      const row = gstRate(result);
+      expect(row.preselect).toBe(1);
+      expect(row.choices[1].label).toBe('Other state: IGST 18%');
+      expect(result.acceptable).toContain(row.fixKey);
+    });
+
+    it('plans the picked tax for every line when Accept suggested takes it, and changes nothing else on the lines', () => {
+      const result = purchaseReviewRows(readable({ clinicGstin: CLINIC_SAME_STATE }));
+      const row = gstRate(result);
+      const plan = planFixes(appliedFixes([row.fix!], {}));
+      expect(Object.keys(plan.lines)).toHaveLength(10);
+      expect(Object.values(plan.lines).every(values => values.cgstPercent === '9' && values.sgstPercent === '9' && values.igstPercent === '0')).toBe(true);
+      expect(plan.amounts).toEqual({ totalCgst: null, totalSgst: null, totalIgst: null });
+    });
+
+    it('lets staff pick the other tax instead', () => {
+      const row = gstRate(purchaseReviewRows(readable({ clinicGstin: CLINIC_SAME_STATE })));
+      const plan = planFixes(appliedFixes([row.fix!], pickFix({}, row.fix!, 1)));
+      expect(Object.values(plan.lines).every(values => values.cgstPercent === '0' && values.igstPercent === '18')).toBe(true);
+    });
+
+    it.each([
+      ['has none', undefined],
+      ['is blank', '  '],
+      ['is not in the GSTIN format', '36ABC'],
+      ['fails its check digit', CLINIC_FAILS_CHECK],
+    ])('picks neither tax, and keeps the row out of Accept suggested, when the clinic GSTIN %s', (_label, clinicGstin) => {
+      const result = purchaseReviewRows(readable({ clinicGstin }));
+      const row = gstRate(result);
+      expect(row.preselect).toBeNull();
+      expect(result.acceptable).not.toContain(row.fixKey);
+    });
+
+    it('picks neither tax while the supplier GSTIN as read fails its check digit, even when a repair is offered', () => {
+      const result = purchaseReviewRows(tenLineOld({ clinicGstin: CLINIC_SAME_STATE }));
+      const row = gstRate(result);
+      expect(rowOf(result.rows, 'supplier-gstin').preselect).toBe(0);
+      expect(row.preselect).toBeNull();
+      expect(result.acceptable).not.toContain(row.fixKey);
+    });
+
+    it('picks neither tax when the bill has no supplier GSTIN', () => {
+      const base = tenLineOld();
+      const result = purchaseReviewRows(tenLineOld({ header: { ...base.header, distributorGstin: '' }, clinicGstin: CLINIC_SAME_STATE }));
+      expect(gstRate(result).preselect).toBeNull();
+    });
   });
 
   it('plans the rate for every line and marks only the unprinted splits and line GST as not printed, when a chip is chosen', () => {
@@ -321,7 +393,7 @@ describe('a printed line amount that does not match its line', () => {
 describe('what Accept suggested may take', () => {
   const savedTenLine: SavedSupplier = { id: 's1', name: 'SAMPLE PHARMA DISTRIBUTORS', gstNumber: '36AAQFS4821K1ZP', creditDays: 45 };
 
-  it('never takes a new supplier, a payment for an unsaved supplier, a second read, a product create or a tax change', () => {
+  it('never takes a new supplier, a payment for an unsaved supplier, a second read, a product create or a tax change that no GSTIN settles', () => {
     const result = purchaseReviewRows(tenLineOld());
     const taken = result.rows.filter(row => result.acceptable.includes(row.fixKey!));
     expect(taken.map(row => row.kind).sort()).toEqual(['stock-unit', 'stock-unit', 'supplier-gstin']);

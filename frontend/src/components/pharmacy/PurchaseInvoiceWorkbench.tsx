@@ -51,6 +51,7 @@ import { appliedFixes, fixCoverage, pickFix, planFixes, type FixPicks, type Sugg
 import { purchaseReviewRows, readOnlyReviewRows, type ReviewRow, type ReviewRows } from "@/lib/purchase-review-rows";
 import { nextStep } from "@/lib/purchase-next-step";
 import { resolvedServerIssues } from "@/lib/purchase-current-issues";
+import { gstinOf } from "@/lib/gstin";
 
 const STALE_LINE_ISSUES = "Saved line checks are out of date because a row was removed. Save the bill to check it again.";
 import { describeBulkResult, type BulkResult, type BulkRunContext } from "@/lib/purchase-bulk-products";
@@ -856,6 +857,16 @@ function PurchaseInvoiceEditor({
     error: permissionsError,
   } = usePurchasePermissions(user?.id);
   const supplierDirectory = usePurchaseSuppliers(access.create || access.read);
+  const branchId = user?.branchId;
+  const [clinicGstin, setClinicGstin] = useState("");
+  useEffect(() => {
+    if (!branchId) { setClinicGstin(""); return; }
+    let live = true;
+    Promise.resolve().then(() => apiClient.getClinicDetails(branchId))
+      .then(details => { if (live) setClinicGstin(gstinOf(details?.gstNumber)); })
+      .catch(() => { if (live) setClinicGstin(""); });
+    return () => { live = false; };
+  }, [branchId]);
   const [savingSupplier, setSavingSupplier] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [batchOpen, setBatchOpen] = useState(false);
@@ -3137,7 +3148,7 @@ function PurchaseInvoiceEditor({
       header, headerFlags: currentHeaderFlags, headerLearned, lines: lines.map((line, index) => ({ line, flags: currentLineFlags[index] })),
       printedAmounts: originalAmounts, totals, catalogue: catalogueRows, masterMatches, matchedLines: new Set(Object.keys(masterStatuses).map(Number)),
       suppliers: supplierDirectory.loaded && !supplierDirectory.loading && !supplierDirectory.loadError ? supplierDirectory.suppliers : null,
-      canSaveSupplier: !!access.saveSupplier, today: todayInput(),
+      canSaveSupplier: !!access.saveSupplier, today: todayInput(), clinicGstin,
       missingStockFields, serverIssues: loadedSnapshot === billSnapshot ? currentIssues : [], staleLineIssues: currentIssues.includes(STALE_LINE_ISSUES), catalogueStatus, catalogueProductSaved: catalogue.state === "failed" && catalogue.productSaved,
       canCreateProducts: !!(access.create && access.catalogDetails), canEditProduct: !!access.editProduct,
     })

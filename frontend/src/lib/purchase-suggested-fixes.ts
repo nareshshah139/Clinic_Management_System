@@ -54,6 +54,7 @@ export type SuggestedFixInput = {
   suppliers: readonly SavedSupplier[] | null;
   canSaveSupplier: boolean;
   today: string;
+  clinicGstin?: string;
 };
 
 type ValueKind = 'text' | 'gstin' | 'date' | 'count' | 'amount' | 'month' | 'year';
@@ -262,27 +263,35 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
  * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
  * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed) when the bill already
  * states Credit, or the stock unit the scan judged most likely for a line whose bill prints no unit and whose pack size
- * names no package or only that one, while its product and pack have no open second read. A bill type that is not clear on
- * the bill MUST NOT start picked, whatever the supplier, and picking Credit for it MUST keep a due date the bill prints when that
- * date is valid and not before the invoice date. A pick on a row that groups lines MUST NOT reach a line that joined it later.
+ * names no package or only that one, while its product and pack have no open second read, or the tax type of the
+ * combined GST rate row. The owner chose that GSTIN-based pre-pick: the row MUST start with CGST and SGST picked when
+ * the supplier GSTIN and the clinic GSTIN share their first two characters, and with IGST picked when they differ, only
+ * when both pass their GSTIN check digit, no second read of the supplier GSTIN is open, and the row offers that choice.
+ * A missing GSTIN, a GSTIN that fails its check digit (a look-alike repair still waiting to be applied included) or a
+ * clinic record that cannot be read MUST leave both unpicked. A pick is a selection in the row only: nothing MUST be
+ * written to the draft until staff choose Accept suggested or a choice, and staff MUST be able to switch it. A bill type
+ * that is not clear on the bill MUST NOT start picked, whatever the supplier, and picking Credit for it MUST keep a due
+ * date the bill prints when that date is valid and not before the invoice date. A pick on a row that groups lines MUST
+ * NOT reach a line that joined it later.
  * A supplier saved from the bill MUST carry the GSTIN its row shows, and that GSTIN MUST pass its check digit: a bill GSTIN
  * that fails it with no single look-alike repair MUST be shown as failing the GSTIN check, with nothing to pick, instead of
  * offered as a new supplier. When a look-alike repair exists, the repair MUST stay its own picked row beside an unpicked
- * new-supplier row. A second read, any amount (the combined GST rate and the product value line total included), identity
- * or other stock change, and any other date MUST start unpicked. A round-off or date computed from a field whose
- * second-read check is still open, readable or not, MUST NOT be offered. Applying fixes MUST NOT save the invoice for
- * review or add stock.
+ * new-supplier row. A second read, any amount (the product value line total, and the combined GST rate wherever the
+ * GSTINs above do not name the tax, included), identity or other stock change, and any other date MUST start unpicked.
+ * A round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be offered.
+ * Applying fixes MUST NOT save the invoice for review or add stock.
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-combined-gst-rate-fix
  * When every line reads 0% GST, the reported header splits read 0 or nothing and the printed total GST is above 0, a GST
  * rate fix MUST be offered only when exactly one standard slab times the taxable total matches that total within Rs 1
  * (compared in whole paise, so exactly Rs 1.00 matches) and no quantity, rate or net payable second read is open. It
- * MUST offer CGST+SGST halves and IGST as separate unpicked
- * choices for every line, each only when its GST rounded per line and per component, as confirmation adds it, is within
- * Rs 1 of the printed total. While the rate is open, no line total or rounding fix worked out from 0% GST MUST be
- * offered. It MUST leave non-zero reported amounts as read, and MUST mark only exact-zero reported line GST and header
- * split amounts as not printed.
+ * MUST offer CGST+SGST halves and IGST as separate choices for every line, each only when its GST rounded per line and
+ * per component, as confirmation adds it, is within Rs 1 of the printed total. Neither choice MUST start picked, except
+ * that the owner's GSTIN-based pre-pick in purchase-suggested-fix-safety MAY pick the one the supplier and clinic GSTINs
+ * name. While the rate is open, no line total or rounding fix worked out from 0% GST MUST be offered. It MUST leave
+ * non-zero reported amounts as read, and MUST mark only exact-zero reported line GST and header split amounts as not
+ * printed.
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-product-value-line-total-fix
@@ -462,13 +471,17 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
       { source: 'same state' as const, text: `CGST ${slab / 2}% + SGST ${slab / 2}%`, patch: rates(slab / 2, 0), gst: lineRoundedGst(slab / 2, 0) },
       { source: 'other state' as const, text: `IGST ${slab}%`, patch: rates(0, slab), gst: lineRoundedGst(0, slab) },
     ].filter(choice => withinRupee(choice.gst, printedGst)).map(({ gst: _gst, ...choice }) => choice);
+    const clinicGstin = gstinOf(input.clinicGstin);
+    const statesKnown = gstinValid(supplierGstin) && gstinValid(clinicGstin) && !headerReads.has('distributorGstin');
+    const taxFromStates = statesKnown ? (supplierGstin.slice(0, 2) === clinicGstin.slice(0, 2) ? 'same state' : 'other state') : undefined;
+    const picked = choices.findIndex(choice => choice.source === taxFromStates);
     gstRateOpen = true;
     if (choices.length) perLine[0].push({
-      id: 'lines:gst-rate', where: lineSpan(ids.map((_, index) => index)), what: 'GST rate', preselect: null, target: `${ids[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
+      id: 'lines:gst-rate', where: lineSpan(ids.map((_, index) => index)), what: 'GST rate', preselect: picked < 0 ? null : picked, target: `${ids[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
       covers: ids.flatMap(id => [`${id}:reported:gstAmount`, `${id}:reported:lineTotal`]),
       notes: [
         `Bill reads 0% on every line; printed GST total Rs ${printedGst.toFixed(2)} is ${slab}% of taxable Rs ${taxable.toFixed(2)}`,
-        ...(gstinFormatOk(supplierGstin) ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}`] : []),
+        ...(picked >= 0 ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}, clinic GSTIN state ${clinicGstin.slice(0, 2)}`] : gstinFormatOk(supplierGstin) ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}`] : []),
         'Line GST and CGST/SGST amounts the bill does not print are left blank',
       ],
       choices,
