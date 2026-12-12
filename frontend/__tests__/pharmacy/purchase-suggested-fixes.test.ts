@@ -178,6 +178,7 @@ describe('suggested fixes: product', () => {
     [{ mismatches: [], differences: ['Pack: bill 30ML, saved 60 ml'] }],
     [{ mismatches: ['Pack sizes or types differ'], differences: ['Pack: bill 30ML, saved 60 ml'] }],
     [{ mismatches: ['Product names differ', 'Product kinds differ'], differences: [] }],
+    [{ mismatches: ['Product names differ'], differences: ['Only the brand name matches'] }],
   ])('starts a match with any difference beyond the name unpicked: %j', overrides => {
     const fix = only(suggestedFixes(input({ catalogue: [row(0)], masterMatches: [match(0, candidate(overrides))] })));
     expect(fix.preselect).toBeNull();

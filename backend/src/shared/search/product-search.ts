@@ -17,6 +17,7 @@ export type ProductSearchMatch = {
   kind: ProductSearchKind;
   matchedText: string;
   corrections: string[];
+  brandOnly?: boolean;
 };
 export type SearchableProduct = {
   names: string[];
@@ -257,7 +258,8 @@ const numbersIn = (tokens: string[]) => tokens.filter((t) => /^\d+(\.\d+)?$/.tes
  * Partial matching is opt-in for purchase-bill lookup only and MUST rank below every strict match. The first name word
  * (the brand) MUST match. A stated strength, the first number on the line when the product records numbers, and every
  * variant word (Forte, Plus, SR, single letters such as B or N) MUST agree in both directions. Unplaced query words MUST
- * be reported. A partial match is a suggestion: it MUST NOT satisfy purchase name evidence or post stock by itself.
+ * be reported, and a match whose only matching name word is the brand MUST be flagged brandOnly. A partial match is a
+ * suggestion: it MUST NOT satisfy purchase name evidence or post stock by itself.
  */
 export function partialProductMatch(
   rawQuery: string,
@@ -289,6 +291,7 @@ export function partialProductMatch(
     kind: 'partial',
     matchedText: product.names[0] || '',
     corrections: unplaced.length ? [`not on product: ${unplaced.join(' ')}`] : [],
+    ...(nameWords.length > 1 && matchedNames.length === 1 ? { brandOnly: true } : {}),
   };
 }
 
