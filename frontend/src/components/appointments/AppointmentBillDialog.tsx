@@ -36,7 +36,8 @@ type Mode = DeskPaymentMode;
  * due. A user who may take payments records one against a bill with something due; a user who may
  * create bills creates one prefilled with the patient, appointment, visit and bill type, and with
  * the fee list's fee for that bill type, named as its source and still editable; without a fee the
- * field is empty and says so, with a way to the fee list for a user who may edit it. Every change is
+ * field is empty and says so, with a way to the fee list for a user who may edit it. A fee of 0 makes a
+ * bill at no charge, shown as No charge, and a bill at no charge MUST NOT take a payment. Every change is
  * saved on the server and the calendar row is reloaded from it.
  */
 export function AppointmentBillDialog({
@@ -134,7 +135,7 @@ export function AppointmentBillDialog({
   const paidValue = parseRupees(paidText);
   const paymentValue = parseRupees(payment);
   const creating = access.createBill && invoices !== null && (invoices.length === 0 || adding);
-  const feeInvalid = feeValue !== null && (Number.isNaN(feeValue) || feeValue <= 0);
+  const feeInvalid = feeValue !== null && Number.isNaN(feeValue);
   const paidInvalid = paidValue !== null && (Number.isNaN(paidValue) || (feeValue !== null && paidValue > feeValue));
   const paymentInvalid = paymentValue !== null && (Number.isNaN(paymentValue) || paymentValue <= 0 || (payInvoice !== null && paymentValue > payInvoice.balance));
 
@@ -216,7 +217,7 @@ export function AppointmentBillDialog({
           <div className="space-y-3">
             {invoices.length > 1 && (
               <p data-testid="bill-summary" className="text-sm font-semibold">
-                {plural(invoices.length, 'bill')} · {rupee(total)} · {due > 0 ? `Due ${rupee(due)}` : 'Paid'}
+                {plural(invoices.length, 'bill')} · {rupee(total)} · {due > 0 ? `Due ${rupee(due)}` : total === 0 ? 'No charge' : 'Paid'}
               </p>
             )}
             {invoices.map((invoice) => (
@@ -229,7 +230,7 @@ export function AppointmentBillDialog({
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded bg-success-soft px-2 py-0.5 font-semibold text-success-text">
-                      <CheckCircle2 className="size-3.5" aria-hidden="true" /> Paid
+                      <CheckCircle2 className="size-3.5" aria-hidden="true" /> {invoice.total === 0 ? 'No charge' : 'Paid'}
                     </span>
                   )}
                 </div>
@@ -325,8 +326,8 @@ export function AppointmentBillDialog({
                 </>
               )}
             </p>
-            {feeInvalid && <p className="text-sm text-destructive-text">Enter the fee as an amount above 0, for example 500.</p>}
-            {paidInvalid && <p className="text-sm text-destructive-text">Paid now can be from 0 up to the fee.</p>}
+            {feeInvalid && <p className="text-sm text-destructive-text">Enter the fee as an amount, for example 500, or 0 for no charge.</p>}
+            {paidInvalid && <p className="text-sm text-destructive-text">{feeValue === 0 ? 'A bill at no charge takes no payment. Set Paid now to 0.' : 'Paid now can be from 0 up to the fee.'}</p>}
             {(paidValue ?? 0) > 0 && <ModePicker value={mode} onChange={setMode} label="Payment mode" reference={reference} onReference={setReference} />}
             {(paidValue ?? 0) > 0 && <ReceivedOnField key={`create-${formRound}`} value={receivedOn} onChange={setReceivedOn} />}
             <p className="text-xs text-muted-foreground">Consultation and procedure fees are billed without GST.</p>
