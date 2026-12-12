@@ -324,6 +324,49 @@ describe('what the scan was unsure of, once it is valid', () => {
     expect(rowOf(result.rows, 'compare').notes).toEqual(['The scan was unsure of 1 value. It is kept as read when you add stock.']);
   });
 
+  describe('and the copy of it the server saved with the draft', () => {
+    const FLAG = 'independent_read_disagrees_distributorGstin';
+    const saved = (flag: string) => [`OCR: ${flag}`, `AUTO: OCR: ${flag}`];
+
+    it('adds nothing to a flag the table already holds, so a valid value stays in Compare and Confirm stays reachable', () => {
+      const base = oneLine();
+      const headerFlags = [...base.headerFlags, FLAG];
+      const live = purchaseReviewRows({ ...base, headerFlags });
+      const reopened = purchaseReviewRows({ ...base, headerFlags, serverIssues: saved(FLAG) });
+      expect(reopened.blockingCount).toBe(live.blockingCount);
+      expect(reopened.rows.map(row => row.key)).toEqual(live.rows.map(row => row.key));
+      expect(rowOf(reopened.rows, 'compare').items).toEqual(expect.arrayContaining([expect.objectContaining({ where: 'Bill', what: 'Supplier GSTIN' })]));
+      expect(reopened.rows.some(row => row.covers.includes('header:distributorGstin'))).toBe(false);
+    });
+
+    it('settles a saved copy whose flag is no longer pending the way the flag would be, in Compare when the value is valid', () => {
+      const base = oneLine();
+      const reopened = purchaseReviewRows({ ...base, serverIssues: saved('uncertain_invoiceNumber') });
+      expect(reopened.blockingCount).toBe(purchaseReviewRows(base).blockingCount);
+      expect(rowOf(reopened.rows, 'compare').items).toEqual([expect.objectContaining({ where: 'Bill', what: 'Invoice number', billValue: 'SB-26-100001' })]);
+      expect(reopened.rows.filter(row => row.covers.includes('header:invoiceNumber'))).toHaveLength(0);
+    });
+
+    it('keeps a saved copy whose value is invalid as one blocking row for that value', () => {
+      const base = oneLine();
+      const header = { ...base.header, distributorGstin: 'UNREADABLE' };
+      const reopened = purchaseReviewRows({ ...base, header, headerFlags: [...base.headerFlags, FLAG], serverIssues: saved(FLAG) });
+      expect(reopened.rows.filter(row => row.covers.includes('header:distributorGstin'))).toHaveLength(1);
+      expect(reopened.rows.find(row => row.covers.includes('header:distributorGstin'))).toMatchObject({ kind: 'header-field', blocking: true });
+    });
+
+    it('keeps a saved copy no value can settle as its own blocking row', () => {
+      const result = purchaseReviewRows({ ...oneLine(), serverIssues: saved('missing_pages') });
+      expect(rowOf(result.rows, 'upload')).toMatchObject({ where: 'Bill', blocking: true, target: 'purchase-invoice-upload' });
+    });
+
+    it('still keeps a server blocker that is not a copy of a flag', () => {
+      const base = oneLine();
+      const result = purchaseReviewRows({ ...base, headerFlags: [...base.headerFlags, FLAG], serverIssues: [...saved(FLAG), 'AUTO: This is a historical invoice already in the inventory backfill'] });
+      expect(rowOf(result.rows, 'check')).toMatchObject({ blocking: true, billValue: 'This invoice may already be included in opening stock.' });
+    });
+  });
+
   it('keeps an uncertain value that is empty or invalid as its own blocking row', () => {
     const base = oneLine();
     const result = purchaseReviewRows({ ...base, header: { ...base.header, invoiceNumber: '' }, headerFlags: [...base.headerFlags, 'uncertain_invoiceNumber'] });

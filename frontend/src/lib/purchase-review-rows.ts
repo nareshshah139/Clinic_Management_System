@@ -97,6 +97,8 @@ const BILL_TOTAL_MESSAGE = /differs from the calculated amount|\breported\b[^:]*
 const TOTALS_UNCERTAIN = /^(?:(?:AUTO|OCR):\s*)*(?:uncertain|independent_read_disagrees)[_-]/i;
 const RATE_NEEDS_ANSWER = /:gst-rate-(?:not-slab|missing)$/;
 const SERVER_CONFIDENCE = /OCR confidence must be at least 98%/i;
+const SAVED_FLAG_COPY = /^(?:AUTO:\s*)*OCR:\s*\S/i;
+const bareFlag = (raw: string) => raw.replace(/^(?:(?:AUTO|OCR):\s*)+/i, '').trim();
 const SUPPLIER_MATCH_KEY = 'header:supplier-match';
 const STALE_LINE_ISSUES_KEY = 'header:stale-line-issues';
 const SUPPLIER_FIXES = new Set(['header:supplier', 'header:new-supplier', 'header:gstin-check']);
@@ -236,8 +238,11 @@ export function purchaseReviewRows(input: ReviewRowsInput): ReviewRows {
       return { raw, issue, scope: scopeOf(issue.lineIndex) ?? 'header', hard: stuck.has(raw) && !settledAtConfirm };
     });
   };
+  const savedCopies = input.serverIssues.filter(raw => SAVED_FLAG_COPY.test(raw.trim()));
+  const liveFlags = new Set(input.headerFlags.map(bareFlag));
+  const savedOnly = [...new Map(savedCopies.filter(raw => !liveFlags.has(bareFlag(raw))).map(raw => [bareFlag(raw), raw])).values()];
   const flagInfos = [
-    ...classify(input.headerFlags, reviewValues),
+    ...classify([...input.headerFlags, ...savedOnly], reviewValues),
     ...lines.flatMap(({ line, flags }, index) => classify(flags, line as unknown as Record<string, string>, index)),
   ];
   flagInfos.filter(info => info.hard).forEach(info => addNeed(info.raw, info.issue.lineIndex));
@@ -261,6 +266,7 @@ export function purchaseReviewRows(input: ReviewRowsInput): ReviewRows {
   let supplierMatch: PurchaseReviewIssue | undefined;
   let headerConfidence = false;
   for (const raw of input.serverIssues) {
+    if (savedCopies.includes(raw)) continue;
     const issue = purchaseReviewIssue(raw);
     if (SERVER_CONFIDENCE.test(raw) || (issue.category === 'manual' && issue.key.endsWith(':confidence'))) {
       if (issue.lineIndex !== undefined && lineForms[issue.lineIndex]) serverConfidence.push(issue.lineIndex);

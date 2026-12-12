@@ -3687,6 +3687,24 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
+  it('lets a reopened draft whose only unsure value is valid go straight to Confirm, and posts it unchanged', async () => {
+    const flag = 'independent_read_disagrees_distributorGstin';
+    const saved = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1, ocrFlags: [flag], reconciliationIssues: [`OCR: ${flag}`, `AUTO: OCR: ${flag}`] };
+    const clean = { ...draftInvoice, updatedAt: '2026-11-03T00:00:00Z' };
+    api.updatePharmacyPurchaseInvoiceDraft.mockResolvedValue(clean);
+    api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...clean, status: 'REVIEWED' });
+    api.commitPharmacyPurchaseInvoiceStock.mockResolvedValue({ ...clean, status: 'STOCK_COMMITTED', stockCommittedAt: '2026-11-03T00:00:00Z', stockCommitReference: 'REOPENED-1' });
+    api.getPharmacyPurchaseInvoiceById.mockResolvedValue({ ...clean, status: 'STOCK_COMMITTED', stockCommittedAt: '2026-11-03T00:00:00Z' });
+    renderSavedInvoice(saved); await editSelectedInvoice();
+    await waitFor(() => expectUnsure(1));
+    leftToFix(0);
+    expect(within(table()).queryByRole('button', { name: /^(Edit|Save)/ })).not.toBeInTheDocument();
+    fireEvent.click(await reviewConfirmation());
+    await waitFor(() => expect(api.commitPharmacyPurchaseInvoiceStock).toHaveBeenCalledTimes(1));
+    expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledWith('pinv-1', expect.objectContaining({ ocrFlags: [], distributorGstin: saved.distributorGstin }));
+    expect(api.reviewPharmacyPurchaseInvoice).toHaveBeenCalledTimes(1);
+  });
+
   describe('the action bar names the next step', () => {
     const scannedWithOneFix = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
       items: [{ ...draftInvoice.items[0], productName: 'Lacto Calamine Lotion', packSize: '120 ML', packUnitType: '', likelyPackUnitType: 'Bottle', ocrFlags: ['missing_packUnitType'] }] };
