@@ -2,6 +2,7 @@ import { PurchaseImportRecovery, PurchaseImportFence, claimPurchaseImport, bindP
 import { checkedProductQuery, matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, partialProductMatch, searchPackKey } from '../../shared/search/product-search';
 import { autocompleteDrugCatalog, findDrugSearchCandidates, loadReviewedProductAliases, searchableDrug, DrugSearchCandidate } from '../../shared/search/drug-search';
 import { recentViewer } from '../../shared/search/recent-views';
+import { calendarDateMessage, isCalendarDate } from '../../shared/dates/calendar-date';
 import { hasPurchaseNameEvidence, identityWords, purchaseFormsConflict, purchaseFormsShared, purchaseMatchMismatches } from './purchase-match-safety';
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
@@ -620,9 +621,9 @@ export class PharmacyPurchaseInvoiceService {
 
         const dto = plainToInstance(CreatePharmacyPurchaseInvoiceDto, {
           ...this.formatPurchaseInvoice(invoice),
-          invoiceDate: invoice.invoiceDate.toISOString(),
-          goodsReceivedDate: invoice.goodsReceivedDate?.toISOString(),
-          dueDate: invoice.dueDate?.toISOString(),
+          invoiceDate: invoice.invoiceDate.toISOString().slice(0, 10),
+          goodsReceivedDate: invoice.goodsReceivedDate?.toISOString().slice(0, 10),
+          dueDate: invoice.dueDate?.toISOString().slice(0, 10),
         });
         const issues = await this.automaticSaveErrors(dto);
         if (!issues.length) {
@@ -1075,7 +1076,7 @@ export class PharmacyPurchaseInvoiceService {
   }
 
   private draftData(dto: CreatePharmacyPurchaseInvoiceDto, branchId: string, userId?: string) {
-    this.validateHeader(dto);
+    const { invoiceDate, goodsReceivedDate, dueDate } = this.validateHeader(dto);
     const validation = this.validatePurchaseInvoice(dto);
     return {
       branchId,
@@ -1087,12 +1088,10 @@ export class PharmacyPurchaseInvoiceService {
       distributorDlNo: dto.distributorDlNo.trim(),
       distributorFoodLicense: (this.emptyToUndefined(dto.distributorFoodLicense) ?? null),
       invoiceNumber: dto.invoiceNumber.trim(),
-      invoiceDate: new Date(dto.invoiceDate),
-      goodsReceivedDate: dto.goodsReceivedDate
-        ? new Date(dto.goodsReceivedDate)
-        : null,
+      invoiceDate,
+      goodsReceivedDate: goodsReceivedDate ?? null,
       billType: dto.billType,
-      dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
+      dueDate: dueDate ?? null,
       eWayBillNo: (this.emptyToUndefined(dto.eWayBillNo) ?? null),
       casesTransport: (this.emptyToUndefined(dto.casesTransport) ?? null),
       lrNo: (this.emptyToUndefined(dto.lrNo) ?? null),
@@ -1138,7 +1137,7 @@ export class PharmacyPurchaseInvoiceService {
    */
   async updateDraft(id: string, dto: UpdatePharmacyPurchaseInvoiceDraftDto, branchId: string, userId?: string, canReadExisting = false, canEditProduct = false) {
     this.requireProductEditForChosenPacks(dto.items, canEditProduct);
-    const expectedUpdatedAt = this.parseDate(dto.expectedUpdatedAt ?? '', 'expectedUpdatedAt');
+    const expectedUpdatedAt = this.parseTimestamp(dto.expectedUpdatedAt ?? '', 'expectedUpdatedAt');
     const { createdBy, ...data } = this.draftData(dto, branchId);
     try {
       return await this.prisma.$transaction(async (tx: any) => {
@@ -1257,10 +1256,10 @@ export class PharmacyPurchaseInvoiceService {
   ) {
     const prismaAny = this.prisma as any;
     const startDate = query.startDate
-      ? this.parseDate(query.startDate, 'startDate')
+      ? this.parseTimestamp(query.startDate, 'startDate')
       : undefined;
     const endDate = query.endDate
-      ? this.endOfDay(this.parseDate(query.endDate, 'endDate'))
+      ? this.endOfDay(this.parseTimestamp(query.endDate, 'endDate'))
       : undefined;
 
     if (startDate && endDate && startDate > endDate) {
@@ -1374,7 +1373,7 @@ export class PharmacyPurchaseInvoiceService {
     if (typeof userId !== 'string' || !userId.trim()) {
       throw new BadRequestException('A reviewer is required to review a purchase invoice');
     }
-    const expectedUpdatedAt = this.parseDate(dto.expectedUpdatedAt ?? '', 'expectedUpdatedAt');
+    const expectedUpdatedAt = this.parseTimestamp(dto.expectedUpdatedAt ?? '', 'expectedUpdatedAt');
     return this.prisma.$transaction(async (prismaAny: any) => {
     const invoice = await prismaAny.pharmacyPurchaseInvoice.findFirst({
       where: { id, branchId },
@@ -1395,7 +1394,7 @@ export class PharmacyPurchaseInvoiceService {
     }
 
     const goodsReceivedDate = dto.goodsReceivedDate
-      ? this.parseDate(dto.goodsReceivedDate, 'goodsReceivedDate')
+      ? this.parseCalendarDay(dto.goodsReceivedDate, 'goodsReceivedDate')
       : invoice.goodsReceivedDate;
     if (!goodsReceivedDate) {
       throw new BadRequestException({ code: 'PURCHASE_REVIEW_REQUIRED', message: 'Goods received date is required before a purchase invoice can be reviewed for stock intake', issues: [{ message: 'Goods received date is required', field: 'goodsReceivedDate' }] });
@@ -3044,13 +3043,13 @@ export class PharmacyPurchaseInvoiceService {
     return new Date(expiryDate).getTime() < now.getTime();
   }
 
-  private validateHeader(dto: CreatePharmacyPurchaseInvoiceDto): void {
-    const invoiceDate = this.parseDate(dto.invoiceDate, 'invoiceDate');
+  private validateHeader(dto: CreatePharmacyPurchaseInvoiceDto) {
+    const invoiceDate = this.parseCalendarDay(dto.invoiceDate, 'invoiceDate');
     const goodsReceivedDate = dto.goodsReceivedDate
-      ? this.parseDate(dto.goodsReceivedDate, 'goodsReceivedDate')
+      ? this.parseCalendarDay(dto.goodsReceivedDate, 'goodsReceivedDate')
       : undefined;
     const dueDate = dto.dueDate
-      ? this.parseDate(dto.dueDate, 'dueDate')
+      ? this.parseCalendarDay(dto.dueDate, 'dueDate')
       : undefined;
 
     if (goodsReceivedDate && goodsReceivedDate < invoiceDate) {
@@ -3066,6 +3065,7 @@ export class PharmacyPurchaseInvoiceService {
         'Rounding adjustment cannot exceed +/- Rs. 1',
       );
     }
+    return { invoiceDate, goodsReceivedDate, dueDate };
   }
 
   private validatePurchaseInvoice(
@@ -3349,7 +3349,18 @@ export class PharmacyPurchaseInvoiceService {
     return this.money(weightedTotal / totalWeight);
   }
 
-  private parseDate(value: string, fieldName: string): Date {
+  private parseCalendarDay(value: string, fieldName: string): Date {
+    if (!isCalendarDate(value)) {
+      throw new BadRequestException(calendarDateMessage(fieldName));
+    }
+    return new Date(`${value}T00:00:00.000Z`);
+  }
+
+  private parseTimestamp(value: string, fieldName: string): Date {
+    const day = /^\d{4}-\d{2}-\d{2}(?=$|T)/.exec(value)?.[0];
+    if (day && !isCalendarDate(day)) {
+      throw new BadRequestException(calendarDateMessage(fieldName));
+    }
     const parsed = new Date(value);
     if (Number.isNaN(parsed.getTime())) {
       throw new BadRequestException(`${fieldName} must be a valid date`);
