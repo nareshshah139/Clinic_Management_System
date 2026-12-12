@@ -216,6 +216,60 @@ describe('purchase invoice dates are real calendar days', () => {
       },
     );
 
+    describe.each(['invoiceDate', 'goodsReceivedDate', 'dueDate'])(
+      '%s sent by the Pharmacy Assistant',
+      (field) => {
+        it.each([
+          '31 April 2026',
+          'April 31, 2026',
+          '2026-04-31T00:00:00.000Z',
+          '2026-4-31',
+        ])('refuses %s and writes nothing', async (value) => {
+          await expect(
+            service.createDraft(
+              invoiceBody({ invoiceDate: '2026-01-01', [field]: value }),
+              branchId,
+              'user-1',
+            ),
+          ).rejects.toThrow(
+            `${field} must be a real calendar date in YYYY-MM-DD format`,
+          );
+          expect(prisma.pharmacyPurchaseInvoice.create).not.toHaveBeenCalled();
+        });
+      },
+    );
+
+    it.each(['31 April 2026', 'April 31, 2026', '2026-4-31', '2026-05-01T00:00:00.000Z'])(
+      'refuses %s as the received date at review',
+      async (value) => {
+        prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue({
+          id: 'purchase-1',
+          branchId,
+          invoiceDate: new Date('2026-03-01'),
+          goodsReceivedDate: null,
+          updatedAt: new Date('2026-10-01T01:00:00.000Z'),
+          unresolvedOcrFlags: 0,
+          reconciliationIssues: null,
+          status: 'DRAFT',
+          items: [],
+        });
+        await expect(
+          service.markReviewed(
+            'purchase-1',
+            {
+              expectedUpdatedAt: '2026-10-01T01:00:00.000Z',
+              goodsReceivedDate: value,
+            },
+            branchId,
+            'user-1',
+          ),
+        ).rejects.toThrow(
+          'goodsReceivedDate must be a real calendar date in YYYY-MM-DD format',
+        );
+        expect(prisma.pharmacyPurchaseInvoice.update).not.toHaveBeenCalled();
+      },
+    );
+
     it('does not roll 2026-04-31 over to 1 May', async () => {
       await expect(
         service.createDraft(
