@@ -227,6 +227,6 @@ describe('shared product matching', () => {
     expect(partial('CALPOL SYP', 'Calpol Syrup').corrections).toEqual([]);
     expect(partial('AKOSMA BAG', 'Akosma Bandage Gel').corrections).toEqual(['not on product: bag']);
     expect(partial('AKOSMA BAG', 'Akosma Badge Gel').corrections).toEqual(['not on product: bag']);
-    expect(partial('AKOSMA CASE', 'Akosma Capsule Gel').corrections).toEqual([]);
+    expect(partial('AKOSMA CASE', 'Akosma Capsule Gel').corrections).toEqual(['not on product: case']);
   });
 });

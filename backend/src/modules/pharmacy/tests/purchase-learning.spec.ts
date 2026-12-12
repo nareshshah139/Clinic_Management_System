@@ -278,7 +278,10 @@ describe('a learned product whose saved name lacks words of the line', () => {
     expect(learnedProductFits(bag, eco, 'branch-1')).toBe(false);
     expect(learnedProductFits(line({ productName: 'DOLO SOAP' }), eco, 'branch-1')).toBe(false);
     expect(learnedProductFits(line(), dolo, 'branch-1')).toBe(true);
-    expect(learnedProductFits(line({ productName: 'DOLO-650 TAB 15 PCS' }), dolo, 'branch-1')).toBe(true);
+    // A piece count on the line is a count, not a word the saved name lacks (a saved dose still reads the bare 15 as a number, as before).
+    const plain: LearningDrug = { ...dolo, name: 'Dolo 650 Tablet', strength: null };
+    expect(learnedProductFits(line({ productName: 'DOLO 650 TAB 15 PCS' }), plain, 'branch-1')).toBe(true);
+    expect(learnedProductFits(line({ productName: 'DOLO 650 TAB 15 PCS SAMPLE' }), plain, 'branch-1')).toBe(false);
   });
 
   it('leaves the line as read when the lesson was picked on two invoices', () => {

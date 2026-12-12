@@ -9,11 +9,16 @@ export const identityWords = (value: string) => normalizeProductSearch(value).sp
 // What a product is, unlike a form, a unit or a pack: "AKOSMA SOAP" is not "AKOSMA ECO-SCREEN SUNSCREEN".
 const productTypeWords = new Set('soap wash oil spray foam shampoo serum moisturizer moisturiser powder kit'.split(' '));
 const noiseWords = [...genericNameWords].filter(word => !productTypeWords.has(word));
+// How bills write a form, a unit or a count when they do not spell it out ("SYP", "OINT", "15 PCS"). Listed, not guessed:
+// "CASE" looks like "capsule" to a fuzzy match, and it is not.
+const noiseAbbreviations = new Set('syp syr susp oint ointm crm soln drp drps lot lotn inj injn tabl tbl btl pc pcs nos pkt sach sachet strp gm gms ltr amp ampl'.split(' '));
+const isNoiseWord = (word: string) => [word, word.replace(/s$/, '')].some(form =>
+  noiseAbbreviations.has(form) || (form.length >= 3 && noiseWords.some(noise => noise.startsWith(form))));
 
 function unplacedBillWords(billName: string, savedName: string): string[] {
   const saved = normalizeProductSearch(savedName).split(' ');
   return [...new Set(normalizeProductSearch(billName).split(' '))].filter(word => /\p{L}/u.test(word) && word.length >= 3
-    && !noiseWords.some(noise => ocrWordMatches(word, noise)) && !saved.some(target => ocrWordMatches(word, target)));
+    && !isNoiseWord(word) && !saved.some(target => ocrWordMatches(word, target)));
 }
 
 /**
