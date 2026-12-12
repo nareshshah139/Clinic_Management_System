@@ -660,6 +660,22 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(result.matches[0].candidates[0].score).toBeLessThan(65);
   });
 
+  it('says when only the brand name of a saved product matches, so the suggestion is more than a spelling difference', async () => {
+    prisma.drug.findMany.mockResolvedValue([completeDrug({ name: 'Akosma Sample Sunscreen Gel', manufacturerName: 'Akosma', packSizeLabel: '50 ml', dosageForm: 'Gel', strength: null, price: 1099, type: 'cosmetic' })]);
+    const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName: 'AKOSMA PROMO TOTE BAG', manufacturer: '', packSize: 'NOS', packUnitType: 'Piece', quantityPurchased: 0, freeQuantity: 20, mrp: 0, purchaseRate: 1 }], branchId);
+    expect(result.matches[0]).toMatchObject({ recommendedAction: 'REVIEW_MATCHES' });
+    expect(result.matches[0].candidates[0]).toMatchObject({
+      drug: expect.objectContaining({ name: 'Akosma Sample Sunscreen Gel' }), confidence: 'LOW', sameName: false,
+      mismatches: ['Product names differ'], differences: ['Only the brand name matches'],
+    });
+  });
+
+  it('adds no difference to a suggestion that matches more than the brand name', async () => {
+    prisma.drug.findMany.mockResolvedValue([completeDrug({ name: 'Cetaphil Gentle Skin Cleanser', manufacturerName: 'Galderma', packSizeLabel: '125 ml', dosageForm: 'Lotion', strength: null, price: 699, type: 'cosmetic' })]);
+    const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName: 'CETAPHIL GNTL SKN CLNSR 125ML 1S', manufacturer: 'Galderma', packSize: '125 ml', mrp: 699 }], branchId);
+    expect(result.matches[0].candidates[0]).toMatchObject({ confidence: 'LOW', differences: [] });
+  });
+
   it('CR-15: rejects Moisturex to Abzorb confirmation before any catalogue or stock writes', async () => {
     prisma.drug.findFirst.mockResolvedValue(completeDrug({ name: 'Abzorb 1% Cream', packSizeLabel: 'tube of 15 gm Cream', type: 'allopathy', dosageForm: 'Cream', strength: '1%' }));
     prisma.drug.update.mockResolvedValue(completeDrug({ name: 'Abzorb 1% Cream' }));

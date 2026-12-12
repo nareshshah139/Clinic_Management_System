@@ -2465,7 +2465,7 @@ export class PharmacyPurchaseInvoiceService {
     // Below the 65 that recommends a match, so a partial name is always the reviewer's pick.
     const score = this.money(Math.min(60, name.quality * 64 + (item.manufacturer && drug.manufacturerName && matchProductSearch(item.manufacturer, { names: [drug.manufacturerName] }, 'name') ? 10 : 0)));
     return { drug: this.masterDrugSummary(drug), score, confidence: 'LOW' as const, reasons: ['part of the name matches', ...name.corrections],
-      searchMatch: name, mismatches, sameName: false, differences: [] as string[] };
+      searchMatch: name, mismatches, sameName: false, differences: name.brandOnly ? ['Only the brand name matches'] : [] };
   }
 
   private masterLineSummary(item: CreatePharmacyPurchaseInvoiceItemDto) {
