@@ -210,6 +210,16 @@ describe('choices', () => {
     expect(screen.getByRole('button', { name: 'Use saved product Line 1 Product' })).toBeEnabled();
   });
 
+  it('offers a way to search the line\'s saved products beside Use saved product, and applies nothing', async () => {
+    const row = productRow(0);
+    const { on } = renderTable([row]);
+    expect(screen.getByRole('button', { name: 'Use saved product Line 1 Product' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Search saved products Line 1 Product' }));
+    expect(on.onGo).toHaveBeenCalledWith(expect.objectContaining({ key: row.key, target: 'purchase-product-search-1' }));
+    expect(on.onChoose).not.toHaveBeenCalled();
+    expect(on.onAccept).not.toHaveBeenCalled();
+  });
+
   it('keeps a product that differs in pack unpicked, so Accept does not offer it', () => {
     const row = productRow(0);
     expect(row.preselect).toBeNull();

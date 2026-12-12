@@ -37,7 +37,7 @@ const acceptLabel = (row: ReviewRow) => row.kind === 'saved-product' ? 'Use save
     : row.fix?.id === 'header:new-supplier' ? 'Save supplier'
     : row.kind === 'supplier' ? 'Use saved supplier' : 'Accept';
 const goLabel = (row: ReviewRow) => row.kind === 'upload' ? 'Upload pages' : row.kind === 'line-fields' ? `Go to line ${row.lines![0] + 1}`
-  : row.kind === 'bill-total' ? 'Edit amounts' : 'Edit';
+  : row.kind === 'bill-total' ? 'Edit amounts' : row.kind === 'saved-product' ? 'Search saved products' : 'Edit';
 const chipText = (row: ReviewRow, index: number) => {
   const choice = row.choices[index];
   return choice.source === 'bill' && !choice.patch ? `Keep ${choice.label}` : choice.label;
@@ -295,7 +295,7 @@ export function PurchaseReviewTable({
       change = <span className="break-words font-medium">{chipText(row, chips[0].index)}</span>;
       const accept = <Button type="button" variant="outline" size="sm" className={ACTION} disabled={frozen} aria-describedby={describedBy}
         aria-label={`${acceptLabel(row)} ${rowLabel(row)}`} onClick={() => choose(row, chips[0].index)}>{acceptLabel(row)}</Button>;
-      action = row.kind === 'check' && row.target && row.blocking
+      action = (row.kind === 'check' || row.kind === 'saved-product') && row.target && row.blocking
         ? <span className="flex flex-wrap gap-2 @md:justify-end">{accept}
           <Button type="button" variant="outline" size="sm" className={ACTION} disabled={frozen} aria-label={`${goLabel(row)} ${rowLabel(row)}`} onClick={() => onGo(row)}>{goLabel(row)}</Button>
         </span>

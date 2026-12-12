@@ -1304,6 +1304,18 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
     });
 
+    it('lets the reviewer go to the line\'s own product search beside the candidate, without applying the candidate', async () => {
+      api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(missingWith([{ ...sameName(['Pack: bill 30ML, saved 60 ml']), mismatches: ['Pack sizes or types differ'] }]));
+      renderSavedInvoice(regaInvoice); await editSelectedInvoice();
+      const row = await productRow();
+      expect(within(row).getByRole('button', { name: /^Use saved product/ })).toBeEnabled();
+      fireEvent.click(within(row).getByRole('button', { name: /^Search saved products/ }));
+      expect(document.getElementById('purchase-product-search-1')).toHaveFocus();
+      expect(api.confirmPharmacyPurchaseMaster).not.toHaveBeenCalled();
+      expect(screen.getByDisplayValue('REGA-NP SERUM')).toBeInTheDocument();
+      expect(rowOf('Line 1 · Product')).toBe(row);
+    });
+
     it('offers the closest saved product when none has the bill\'s name, and confirms nothing until asked', async () => {
       api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(missingWith([{ drug: rega({ name: 'REGA-NP SERUM PLUS' }), score: 40, confidence: 'LOW', sameName: false, differences: [], mismatches: ['Product names differ'] }]));
       renderSavedInvoice(regaInvoice); await editSelectedInvoice();
