@@ -45,6 +45,11 @@ const productValueBill = {
   items: [{ ...item(1, 4, { purchaseRate: 250, discountPercent: 10, cgstPercent: 6, sgstPercent: 6 }), taxableAmount: 900, gstAmount: 108, lineTotal: 1000 }],
 };
 
+const misreadLineGstBill = {
+  ...productValueBill, id: 'pinv-line-gst', invoiceNumber: 'SYN-020', netPayable: 1008,
+  items: [{ ...productValueBill.items[0], gstAmount: 118, lineTotal: 1008 }],
+};
+
 beforeEach(() => {
   jest.resetAllMocks();
   global.structuredClone = value => JSON.parse(JSON.stringify(value));
@@ -88,6 +93,25 @@ const savedPayload = async () => {
 };
 
 const rowOfKey = (key: string) => document.querySelector<HTMLElement>(`li[data-row-key="${key}"], li[data-row-key$=":${key}"]`)!;
+
+describe('a printed line amount that does not match its line', () => {
+  it('is its own row on that line, Edit lands on that line\'s reported amount, and correcting it clears the row', async () => {
+    await openSaved(misreadLineGstBill);
+    const row = await waitFor(() => { const found = rowOfKey('reported'); expect(found).not.toBeNull(); return found; });
+    expect(row).toHaveTextContent('Line 1');
+    expect(row).toHaveTextContent('Printed GST differs from the calculated amount');
+    expect(document.querySelector('li[data-row-key="header:bill-total"]')).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: /^Edit/ }));
+    const input = screen.getByLabelText('Reported GST');
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue(118);
+    fireEvent.change(input, { target: { value: '108' } });
+    await waitFor(() => expect(rowOfKey('reported')).toBeNull());
+    await confirm();
+    const payload = await savedPayload();
+    expect(payload.items[0].gstAmount).toBe(108);
+  });
+});
 
 describe('amount fixes from the paper', () => {
   it('lets one click set a bill-wide GST rate, and the first Confirm goes through', async () => {

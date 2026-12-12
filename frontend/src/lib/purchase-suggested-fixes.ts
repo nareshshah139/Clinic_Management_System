@@ -464,6 +464,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     gstRateOpen = true;
     if (choices.length) perLine[0].push({
       id: 'lines:gst-rate', where: lineSpan(ids.map((_, index) => index)), what: 'GST rate', preselect: null, target: `${ids[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
+      covers: ids.flatMap(id => [`${id}:reported:gstAmount`, `${id}:reported:lineTotal`]),
       notes: [
         `Bill reads 0% on every line; printed GST total Rs ${printedGst.toFixed(2)} is ${slab}% of taxable Rs ${taxable.toFixed(2)}`,
         ...(gstinFormatOk(supplierGstin) ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}`] : []),

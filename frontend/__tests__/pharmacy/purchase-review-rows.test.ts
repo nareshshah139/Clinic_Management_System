@@ -266,6 +266,58 @@ describe('the ten-line bill as the old scan read it (every GST rate at 0%, split
   });
 });
 
+describe('a printed line amount that does not match its line', () => {
+  type Amount = 'taxableAmount' | 'gstAmount' | 'lineTotal';
+  const misread = (changes: Partial<Record<Amount, number>>, header: Draft = {}) => {
+    const base = oneLine();
+    const printed = base.printedAmounts as Draft;
+    return purchaseReviewRows({ ...base, printedAmounts: { ...printed, ...header, items: [{ ...printed.items[0], ...changes }] } });
+  };
+  const lineRows = (result: ReturnType<typeof purchaseReviewRows>) => result.rows.filter(row => row.covers.some(key => key.startsWith('line-1:reported:')));
+
+  it('is one row on that line, with its own message, and no Bill total row', () => {
+    const result = misread({ gstAmount: 4622.98 });
+    const row = only(lineRows(result));
+    expect(row).toMatchObject({
+      kind: 'check', where: 'Line 1', what: ROW_COPY.printedAmounts, blocking: true, lines: [0],
+      billValue: 'Printed GST differs from the calculated amount. Correct the printed value or line entries against the original.',
+      covers: ['line-1:reported:gstAmount'],
+    });
+    expect(result.rows.some(entry => entry.kind === 'bill-total')).toBe(false);
+  });
+
+  it('points Edit at that line\'s own reported amount, not at the footer', () => {
+    expect(only(lineRows(misread({ gstAmount: 4622.98 }))).target).toBe('line-1-reported-gstAmount');
+    expect(only(lineRows(misread({ lineTotal: 30000 }))).target).toBe('line-1-reported-lineTotal');
+    expect(only(lineRows(misread({ taxableAmount: 25000 }))).target).toBe('line-1-reported-taxableAmount');
+  });
+
+  it('keeps every difference on the line in the one row, first difference first', () => {
+    const row = only(lineRows(misread({ taxableAmount: 25000, lineTotal: 30000 })));
+    expect(row.covers).toEqual(['line-1:reported:taxableAmount', 'line-1:reported:lineTotal']);
+    expect(row.target).toBe('line-1-reported-taxableAmount');
+    expect(row.billValue).toMatch(/^Printed Taxable differs/);
+    expect(row.notes).toEqual(['Printed Line total differs from the calculated amount. Correct the printed value or line entries against the original.']);
+  });
+
+  it('says what is wrong when the printed amount is negative', () => {
+    const row = only(lineRows(misread({ gstAmount: -5 })));
+    expect(row.billValue).toBe('Reported GST: enter a non-negative amount from the invoice.');
+    expect(row.target).toBe('line-1-reported-gstAmount');
+  });
+
+  it('leaves a printed footer difference in the Bill total row, beside the line row', () => {
+    const result = misread({ gstAmount: 4622.98 }, { netPayable: 30341 });
+    expect(rowOf(result.rows, 'bill-total')).toMatchObject({ covers: ['header:bill-total'], target: 'purchase-totals' });
+    expect(only(lineRows(result)).kind).toBe('check');
+  });
+
+  it('is counted as one thing left to fix on its own', () => {
+    const clean = purchaseReviewRows(oneLine());
+    expect(misread({ gstAmount: 4622.98 }).blockingCount).toBe(clean.blockingCount + 1);
+  });
+});
+
 describe('what Accept suggested may take', () => {
   const savedTenLine: SavedSupplier = { id: 's1', name: 'SAMPLE PHARMA DISTRIBUTORS', gstNumber: '36AAQFS4821K1ZP', creditDays: 45 };
 
@@ -508,7 +560,7 @@ describe('checks that need more than a click', () => {
   it('shows a value that cannot be saved, such as a negative rate, once, against its line', () => {
     const base = oneLine();
     const result = purchaseReviewRows({ ...base, lines: [{ line: { ...base.lines[0].line, purchaseRate: '-4' }, flags: base.lines[0].flags }] });
-    const checks = result.rows.filter(row => row.kind === 'check');
+    const checks = result.rows.filter(row => row.kind === 'check' && row.what !== ROW_COPY.printedAmounts);
     expect(checks).toHaveLength(1);
     expect(checks[0]).toMatchObject({ where: 'Line 1', blocking: true });
   });

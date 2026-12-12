@@ -1093,8 +1093,9 @@ describe('PurchaseInvoiceWorkbench', () => {
         items: [{ ...combinedGstBill.items[0], cgstPercent: 6, sgstPercent: 6, ocrFlags: ['gst_amount_disagrees_with_rate'] }] });
       await editSelectedInvoice();
       await waitFor(() => expectPostingBlocked());
-      await waitFor(() => expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent('1 left to fix above.'));
+      await waitFor(() => expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent('2 left to fix above.'));
       expect(rowOf('Bill · Bill total')).toHaveTextContent('Lines add up to ₹112.00, ₹6.00 short of the bill.');
+      expect(rowOf('Line 1 · Printed amounts')).toHaveTextContent('Printed GST differs from the calculated amount');
       fireEvent.click(nextStepButton()!);
       expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
     });

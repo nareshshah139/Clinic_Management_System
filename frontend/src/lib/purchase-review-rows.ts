@@ -4,7 +4,7 @@ import { commitPreflightErrors } from './purchase-commit-preflight';
 import { catalogueFieldLabels, type CatalogueRow } from './purchase-invoice-catalogue';
 import { purchaseBlockingIssues, purchaseReviewField, purchaseReviewIssue, type PurchaseReviewIssue } from './purchase-invoice-review';
 import { HEADER_SOURCE_IDS, LINE_SOURCE_IDS } from './purchase-invoice-source';
-import { headerReviewValues } from './purchase-invoice-totals';
+import { headerReviewValues, reportedLineAmounts } from './purchase-invoice-totals';
 import type { HeaderField, HeaderForm, LineForm } from './purchase-invoice-types';
 import { fixKey, formatFixDate, formatRupees, suggestedFixes, type FixChoice, type SuggestedFix, type SuggestedFixInput } from './purchase-suggested-fixes';
 
@@ -63,6 +63,7 @@ export const ROW_COPY = {
   notSaved: 'not saved yet',
   compareWhat: 'Compare with the bill',
   readingConfidence: 'Reading confidence',
+  printedAmounts: 'Printed amounts',
   needsProductEditor: 'A colleague with product-edit permission must complete this saved product.',
   needsProductCreator: 'A colleague with product-create permission must add the new products.',
   ambiguousProduct: 'More than one saved product matches. Ask a catalogue editor.',
@@ -94,6 +95,8 @@ const GST_RATE_FIX = 'lines:gst-rate';
 const CATALOGUE_URL = 'purchase-master-matching';
 const TOTALS_URL = 'purchase-totals';
 const BILL_TOTAL_MESSAGE = /differs from the calculated amount|\breported\b[^:]*: enter a non-negative amount/i;
+const LINE_AMOUNT_KEYS = new Map(Object.entries(reportedLineAmounts).map(([key, label]) => [label.toLowerCase(), key]));
+const LINE_AMOUNT_MESSAGE = new RegExp(`^Line (\\d+) (?:printed|reported) (${[...LINE_AMOUNT_KEYS.keys()].join('|')})(?: differs from the calculated amount|: enter a non-negative amount)`, 'i');
 const TOTALS_UNCERTAIN = /^(?:(?:AUTO|OCR):\s*)*(?:uncertain|independent_read_disagrees)[_-]/i;
 const RATE_NEEDS_ANSWER = /:gst-rate-(?:not-slab|missing)$/;
 const SERVER_CONFIDENCE = /OCR confidence must be at least 98%/i;
@@ -124,7 +127,7 @@ const finiteNumber = (value: unknown) => {
   return Number.isFinite(parsed) ? parsed : undefined;
 };
 
-type NeedKind = 'field' | 'other' | 'upload' | 'bill-total';
+type NeedKind = 'field' | 'other' | 'upload' | 'bill-total' | 'line-amount';
 type Need = { key: string; kind: NeedKind; scope: string; lineIndex?: number; field?: string; empty: boolean; issue: PurchaseReviewIssue; messages: string[]; seq: number };
 type Entry = { row: ReviewRow; section: number; sub: number; line: number; seq: number };
 type FlagInfo = { raw: string; issue: PurchaseReviewIssue; scope: string; hard: boolean };
@@ -169,7 +172,7 @@ function fixCovers(fix: SuggestedFix, localIds: readonly string[]) {
         for (const [localId, values] of Object.entries(patch.values)) Object.keys(values).forEach(field => keys.add(`${localId}:${field}`));
         if (patch.reported) {
           keys.add(BILL_TOTAL_KEY);
-          Object.keys(patch.reported.lines ?? {}).forEach(localId => keys.add(`${localId}:reported`));
+          for (const [localId, values] of Object.entries(patch.reported.lines ?? {})) Object.keys(values).forEach(amount => keys.add(`${localId}:reported:${amount}`));
         }
         break;
       case 'product': {
@@ -207,7 +210,15 @@ export function purchaseReviewRows(input: ReviewRowsInput): ReviewRows {
     if (!scope) return;
     const text = withoutLinePrefix(issue.message);
     let need: Omit<Need, 'seq' | 'messages'> & { message: string };
-    if (BILL_TOTAL_MESSAGE.test(raw)) {
+    const amount = LINE_AMOUNT_MESSAGE.exec(raw.trim().replace(/^(?:(?:AUTO|OCR):\s*)+/i, ''));
+    const amountLine = amount ? Number(amount[1]) - 1 : -1;
+    if (amount && localIds[amountLine]) {
+      const field = LINE_AMOUNT_KEYS.get(amount[2].toLowerCase()) as string;
+      need = {
+        key: `${localIds[amountLine]}:reported:${field}`, kind: 'line-amount', scope: localIds[amountLine], lineIndex: amountLine, field, empty: false, issue,
+        message: capitalise(raw.trim().replace(/^(?:(?:AUTO|OCR):\s*)*Line \d+ /i, '')),
+      };
+    } else if (BILL_TOTAL_MESSAGE.test(raw)) {
       need = { key: BILL_TOTAL_KEY, kind: 'bill-total', scope: 'header', empty: false, issue, message: text };
     } else if (issue.requiresUpload) {
       need = { key: `${scope}:#${issue.key}`, kind: 'upload', scope, lineIndex: issue.lineIndex, empty: false, issue, message: text };
@@ -341,6 +352,7 @@ export function purchaseReviewRows(input: ReviewRowsInput): ReviewRows {
   }
 
   const lineEmpty = new Map<number, Need[]>();
+  const lineAmounts = new Map<number, Need[]>();
   const generic = new Map<string, Need[]>();
   for (const need of [...needs.values()].sort((a, b) => a.seq - b.seq)) {
     if (covered.has(need.key)) continue;
@@ -352,6 +364,9 @@ export function purchaseReviewRows(input: ReviewRowsInput): ReviewRows {
           key: BILL_TOTAL_KEY, kind: 'bill-total', where, what: 'Bill total', billValue: printedNet === undefined ? '' : ROW_COPY.printed(printedNet),
           notes: addsUpNote(), choices: [], preselect: null, blocking: true, covers: [BILL_TOTAL_KEY], target: TOTALS_URL,
         });
+        break;
+      case 'line-amount':
+        lineAmounts.set(lineIndex as number, [...(lineAmounts.get(lineIndex as number) ?? []), need]);
         break;
       case 'upload':
         place({
@@ -392,6 +407,14 @@ export function purchaseReviewRows(input: ReviewRowsInput): ReviewRows {
     place({
       key: `${localIds[lineIndex]}:fields`, kind: 'line-fields', where: lineLabel(lineIndex), what: ROW_COPY.emptyFields(labels), billValue: ROW_COPY.notRead, notes: [],
       choices: [], preselect: null, blocking: true, covers: labelled.map(entry => entry.need.key), target: `${localIds[lineIndex]}-review`, lines: [lineIndex], fields: labels,
+    }, lineIndex);
+  }
+
+  for (const [lineIndex, group] of lineAmounts) {
+    const messages = [...new Set(group.flatMap(need => need.messages))];
+    place({
+      key: `${localIds[lineIndex]}:reported`, kind: 'check', where: lineLabel(lineIndex), what: ROW_COPY.printedAmounts, billValue: messages[0], notes: messages.slice(1),
+      choices: [], preselect: null, blocking: true, covers: group.map(need => need.key), target: `${localIds[lineIndex]}-reported-${group[0].field}`, lines: [lineIndex],
     }, lineIndex);
   }
 
