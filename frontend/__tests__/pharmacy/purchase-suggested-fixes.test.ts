@@ -958,6 +958,38 @@ describe('suggested fixes: a bill that prints one combined GST rate', () => {
       expect(pickedIndex(fix, {})).toBeNull();
     });
 
+    const savedSupplier = (gstNumber: string | null, name = 'Apex Distributors') => [{ id: 's1', name, gstNumber }];
+    const supplierRow = (overrides: Partial<SuggestedFixInput>) => combined(overrides).find(fix => fix.id === 'header:supplier');
+
+    it.each([
+      ['a saved supplier of the same name is in another state', savedSupplier(OTHER_STATE_CLINIC)],
+      ['a saved supplier of the same name has another GSTIN in the same state', savedSupplier(OTHER_GSTIN)],
+    ])('picks neither tax while the supplier row can replace the scanned GSTIN: %s', (_label, suppliers) => {
+      const fixes = combined({ clinicGstin: GSTIN, suppliers });
+      expect(fixes.find(fix => fix.id === 'header:supplier')?.choices.map(choice => choice.source)).toEqual(['bill', 'saved supplier']);
+      const fix = fixes.find(entry => entry.id === 'lines:gst-rate')!;
+      expect(fix.choices.map(choice => choice.source)).toEqual(['same state', 'other state']);
+      expect(fix.preselect).toBeNull();
+      expect(pickedIndex(fix, {})).toBeNull();
+      expect(fix.notes).toContain('Supplier GSTIN state 36');
+      expect(fix.notes.join(' ')).not.toMatch(/clinic/i);
+    });
+
+    it('picks the tax from the state of the saved supplier once the bill carries that GSTIN', () => {
+      const suppliers = savedSupplier(OTHER_STATE_CLINIC);
+      const resolved = { clinicGstin: GSTIN, suppliers, header: header({ distributorGstin: OTHER_STATE_CLINIC }) };
+      expect(supplierRow(resolved)).toBeUndefined();
+      expect(picked(gstFix(resolved))).toBe('other state');
+    });
+
+    it.each([
+      ['the saved supplier has the bill\'s GSTIN', { suppliers: savedSupplier(GSTIN) }],
+      ['the bill\'s supplier is not saved yet and can be saved', { suppliers: savedSupplier(OTHER_STATE_CLINIC, 'Zenith Pharma') }],
+      ['the saved suppliers have not loaded', { suppliers: null }],
+    ])('keeps the pick when no supplier row can replace the GSTIN: %s', (_label, overrides) => {
+      expect(picked(gstFix({ clinicGstin: GSTIN, ...overrides }))).toBe('same state');
+    });
+
     it('does not name the clinic state when it picks nothing', () => {
       expect(gstFix({ clinicGstin: FAILS_CHECK }).notes).toContain('Supplier GSTIN state 36');
       expect(gstFix({ clinicGstin: FAILS_CHECK }).notes.join(' ')).not.toMatch(/clinic/i);

@@ -4249,6 +4249,36 @@ describe('PurchaseInvoiceWorkbench', () => {
         fireEvent.click(within(row).getByRole('button', { name: SAME_STATE }));
         await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-rate'));
         expect([...new Set(rates('cgst'))]).toEqual(['9']);
+        const savedSupplierIn = (gstNumber: string) => api.get.mockImplementation(async (url: string) =>
+          (url === '/pharmacy/purchase-invoices/suppliers' ? [{ id: 's1', name: tenLineExtract.draft.distributorName, gstNumber }] : []));
+        const supplierRow = () => table().querySelector<HTMLElement>('li[data-row-key="header:supplier"]')!;
+
+        it('leaves the tax out of Accept N suggested while a saved supplier in another state can replace the scanned GSTIN, then follows the saved supplier', async () => {
+          savedSupplierIn('29ABCDE1234F1ZW');
+          const row = await openWith('36ABCDE1234F1Z1');
+          await waitFor(() => expect(supplierRow()).not.toBeNull());
+          expect(suggested(row)).toEqual([]);
+          expect(row).not.toHaveTextContent('clinic GSTIN');
+          fireEvent.click(acceptSuggested());
+          await waitFor(() => expect(rowKeys().some(key => key?.startsWith('lines:packUnitType'))).toBe(false));
+          expect(rowKeys()).toContain('lines:gst-rate');
+          expect([...new Set(rates('cgst'))]).toEqual(['0']);
+          expect([...new Set(rates('igst'))]).toEqual(['0']);
+          expectPostingBlocked();
+          fireEvent.click(within(supplierRow()).getByRole('button', { name: /^Use saved supplier/ }));
+          await waitFor(() => expect(supplierRow()).toBeNull());
+          expect((document.getElementById('distributor-gstin') as HTMLInputElement).value).toBe('29ABCDE1234F1ZW');
+          await waitFor(() => expect(suggested(gstRow())).toEqual([OTHER_STATE]));
+          expect(gstRow()).toHaveTextContent('Supplier GSTIN state 29, clinic GSTIN state 36');
+          expect([...new Set(rates('cgst'))]).toEqual(['0']);
+          expect([...new Set(rates('igst'))]).toEqual(['0']);
+          fireEvent.click(acceptSuggested());
+          await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-rate'));
+          expect([...new Set(rates('cgst'))]).toEqual(['0']);
+          expect([...new Set(rates('sgst'))]).toEqual(['0']);
+          expect([...new Set(rates('igst'))]).toEqual(['18']);
+        });
+
         expect([...new Set(rates('sgst'))]).toEqual(['9']);
         expect([...new Set(rates('igst'))]).toEqual(['0']);
         expect(table()).not.toHaveTextContent(/CGST\/SGST on the bill|Printed CGST/);

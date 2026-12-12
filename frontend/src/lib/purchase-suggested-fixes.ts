@@ -266,13 +266,14 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
  * names no package or only that one, while its product and pack have no open second read, or the tax type of the
  * combined GST rate row. The owner chose that GSTIN-based pre-pick: the row MUST start with CGST and SGST picked when
  * the supplier GSTIN and the clinic GSTIN share their first two characters, and with IGST picked when they differ, only
- * when both pass their GSTIN check digit, no second read of the supplier GSTIN is open, and the row offers that choice.
- * A missing GSTIN, a GSTIN that fails its check digit (a look-alike repair still waiting to be applied included) or a
- * clinic record that cannot be read MUST leave both unpicked. A pick is a selection in the row only: nothing MUST be
- * written to the draft until staff choose Accept suggested or a choice, and staff MUST be able to switch it. A bill type
- * that is not clear on the bill MUST NOT start picked, whatever the supplier, and picking Credit for it MUST keep a due
- * date the bill prints when that date is valid and not before the invoice date. A pick on a row that groups lines MUST
- * NOT reach a line that joined it later.
+ * when both pass their GSTIN check digit, no second read of the supplier GSTIN is open, no open row offers another
+ * supplier GSTIN (a saved supplier with a different GSTIN included), and the row offers that choice. A missing GSTIN, a
+ * GSTIN that fails its check digit (a look-alike repair still waiting to be applied included) or a clinic record that
+ * cannot be read MUST leave both unpicked. A pick is a selection in the row only: nothing MUST be written to the draft
+ * until staff choose Accept suggested or a choice, and staff MUST be able to switch it. A bill type that is not clear on
+ * the bill MUST NOT start picked, whatever the supplier, and picking Credit for it MUST keep a due date the bill prints
+ * when that date is valid and not before the invoice date. A pick on a row that groups lines MUST NOT reach a line that
+ * joined it later.
  * A supplier saved from the bill MUST carry the GSTIN its row shows, and that GSTIN MUST pass its check digit: a bill GSTIN
  * that fails it with no single look-alike repair MUST be shown as failing the GSTIN check, with nothing to pick, instead of
  * offered as a new supplier. When a look-alike repair exists, the repair MUST stay its own picked row beside an unpicked
@@ -452,6 +453,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   const slabs = GST_SLABS.filter(slab => withinRupee(taxable * slab / 100, printedGst ?? 0));
   const ids = lines.map(({ line }) => line.localId);
   let gstRateOpen = false;
+  let statePickedRate: { fix: SuggestedFix; unpicked: SuggestedFix } | undefined;
   if (amountsSettled && ids.length && printedGst !== undefined && printedGst > 0 && slabs.length === 1
     && lines.every(({ line }) => GST_RATES.every(field => !numeric(line[field]))) && GST_SPLITS.every(key => !numeric(input.printedAmounts?.[key]))
     && claim(...ids.flatMap(id => GST_RATES.map(field => `${id}:${field}`)))) {
@@ -476,16 +478,21 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     const taxFromStates = statesKnown ? (supplierGstin.slice(0, 2) === clinicGstin.slice(0, 2) ? 'same state' : 'other state') : undefined;
     const picked = choices.findIndex(choice => choice.source === taxFromStates);
     gstRateOpen = true;
-    if (choices.length) perLine[0].push({
-      id: 'lines:gst-rate', where: lineSpan(ids.map((_, index) => index)), what: 'GST rate', preselect: picked < 0 ? null : picked, target: `${ids[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
+    const rateFix = (pick: number): SuggestedFix => ({
+      id: 'lines:gst-rate', where: lineSpan(ids.map((_, index) => index)), what: 'GST rate', preselect: pick < 0 ? null : pick, target: `${ids[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
       covers: ids.flatMap(id => [`${id}:reported:gstAmount`, `${id}:reported:lineTotal`]),
       notes: [
         `Bill reads 0% on every line; printed GST total Rs ${printedGst.toFixed(2)} is ${slab}% of taxable Rs ${taxable.toFixed(2)}`,
-        ...(picked >= 0 ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}, clinic GSTIN state ${clinicGstin.slice(0, 2)}`] : gstinFormatOk(supplierGstin) ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}`] : []),
+        ...(pick >= 0 ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}, clinic GSTIN state ${clinicGstin.slice(0, 2)}`] : gstinFormatOk(supplierGstin) ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}`] : []),
         'Line GST and CGST/SGST amounts the bill does not print are left blank',
       ],
       choices,
     });
+    if (choices.length) {
+      const fix = rateFix(picked);
+      perLine[0].push(fix);
+      if (picked >= 0) statePickedRate = { fix, unpicked: rateFix(-1) };
+    }
   }
 
   lines.forEach(({ line, flags }, index) => {
@@ -546,6 +553,10 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
       target: HEADER_SOURCE_IDS.distributorGstin,
     });
   }
+
+  const supplierGstinMayChange = header.some(fix => fix.choices.some(({ patch }) =>
+    patch?.target === 'header' && patch.values.distributorGstin !== undefined && gstinOf(patch.values.distributorGstin) !== readGstin));
+  if (statePickedRate && supplierGstinMayChange) perLine[0][perLine[0].indexOf(statePickedRate.fix)] = statePickedRate.unpicked;
 
   const { invoiceDate, goodsReceivedDate, billType, dueDate } = input.header;
   const invoiceDateSettled = ISO_DATE.test(invoiceDate) && !headerReads.has('invoiceDate');
