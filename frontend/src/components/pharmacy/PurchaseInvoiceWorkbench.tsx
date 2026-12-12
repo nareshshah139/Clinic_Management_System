@@ -51,7 +51,7 @@ import { appliedFixes, fixCoverage, pickFix, planFixes, type FixPicks, type Sugg
 import { purchaseReviewRows, readOnlyReviewRows, type ReviewRow, type ReviewRows } from "@/lib/purchase-review-rows";
 import { nextStep } from "@/lib/purchase-next-step";
 import { resolvedServerIssues } from "@/lib/purchase-current-issues";
-import { gstinOf } from "@/lib/gstin";
+import { useClinicGstin } from "@/hooks/useClinicGstin";
 
 const STALE_LINE_ISSUES = "Saved line checks are out of date because a row was removed. Save the bill to check it again.";
 import { describeBulkResult, type BulkResult, type BulkRunContext } from "@/lib/purchase-bulk-products";
@@ -857,16 +857,7 @@ function PurchaseInvoiceEditor({
     error: permissionsError,
   } = usePurchasePermissions(user?.id);
   const supplierDirectory = usePurchaseSuppliers(access.create || access.read);
-  const branchId = user?.branchId;
-  const [clinicGstin, setClinicGstin] = useState("");
-  useEffect(() => {
-    if (!branchId) { setClinicGstin(""); return; }
-    let live = true;
-    Promise.resolve().then(() => apiClient.getClinicDetails(branchId))
-      .then(details => { if (live) setClinicGstin(gstinOf(details?.gstNumber)); })
-      .catch(() => { if (live) setClinicGstin(""); });
-    return () => { live = false; };
-  }, [branchId]);
+  const clinicGstin = useClinicGstin(user?.branchId);
   const [savingSupplier, setSavingSupplier] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [batchOpen, setBatchOpen] = useState(false);

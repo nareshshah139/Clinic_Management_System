@@ -4228,6 +4228,20 @@ describe('PurchaseInvoiceWorkbench', () => {
           expect(row).not.toHaveTextContent('clinic GSTIN');
         });
 
+        it('follows the clinic GSTIN when staff save a new one in the clinic settings while the bill is open', async () => {
+          const row = await openWith('36ABCDE1234F1Z1');
+          await waitFor(() => expect(suggested(row)).toEqual([SAME_STATE]));
+          api.getClinicDetails.mockResolvedValue({ gstNumber: '29ABCDE1234F1ZW' } as any);
+          act(() => { window.dispatchEvent(new CustomEvent('clinic-details-changed', { detail: { branchId: 'branch-1' } })); });
+          await waitFor(() => expect(suggested(gstRow())).toEqual([OTHER_STATE]));
+          expect(gstRow()).toHaveTextContent('Supplier GSTIN state 36, clinic GSTIN state 29');
+          expect([...new Set(rates('cgst'))]).toEqual(['0']);
+          fireEvent.click(acceptSuggested());
+          await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-rate'));
+          expect([...new Set(rates('cgst'))]).toEqual(['0']);
+          expect([...new Set(rates('igst'))]).toEqual(['18']);
+        });
+
         it('pre-picks nothing when the clinic details cannot be read', async () => {
           api.getClinicDetails.mockRejectedValue(new Error('offline'));
           await renderScan(withSupplier(SUPPLIER_GSTIN));
@@ -4235,20 +4249,6 @@ describe('PurchaseInvoiceWorkbench', () => {
           expect(suggested(gstRow())).toEqual([]);
         });
 
-        it('waits for the supplier GSTIN repair, then pre-picks the tax once the repair is applied', async () => {
-          const row = await openWith('36ABCDE1234F1Z1', tenLineExtract);
-          expect(suggested(row)).toEqual([]);
-          fireEvent.click(acceptSuggested());
-          await waitFor(() => expect(suggested(gstRow())).toEqual([SAME_STATE]));
-          expect([...new Set(rates('cgst'))]).toEqual(['0']);
-        });
-      });
-
-      it('applies the split to line rates only when the chip is clicked, raises no printed-split row and never refuses Confirm', async () => {
-        const row = await openIt();
-        fireEvent.click(within(row).getByRole('button', { name: SAME_STATE }));
-        await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-rate'));
-        expect([...new Set(rates('cgst'))]).toEqual(['9']);
         const savedSupplierIn = (gstNumber: string) => api.get.mockImplementation(async (url: string) =>
           (url === '/pharmacy/purchase-invoices/suppliers' ? [{ id: 's1', name: tenLineExtract.draft.distributorName, gstNumber }] : []));
         const supplierRow = () => table().querySelector<HTMLElement>('li[data-row-key="header:supplier"]')!;
@@ -4279,6 +4279,20 @@ describe('PurchaseInvoiceWorkbench', () => {
           expect([...new Set(rates('igst'))]).toEqual(['18']);
         });
 
+        it('waits for the supplier GSTIN repair, then pre-picks the tax once the repair is applied', async () => {
+          const row = await openWith('36ABCDE1234F1Z1', tenLineExtract);
+          expect(suggested(row)).toEqual([]);
+          fireEvent.click(acceptSuggested());
+          await waitFor(() => expect(suggested(gstRow())).toEqual([SAME_STATE]));
+          expect([...new Set(rates('cgst'))]).toEqual(['0']);
+        });
+      });
+
+      it('applies the split to line rates only when the chip is clicked, raises no printed-split row and never refuses Confirm', async () => {
+        const row = await openIt();
+        fireEvent.click(within(row).getByRole('button', { name: SAME_STATE }));
+        await waitFor(() => expect(rowKeys()).not.toContain('lines:gst-rate'));
+        expect([...new Set(rates('cgst'))]).toEqual(['9']);
         expect([...new Set(rates('sgst'))]).toEqual(['9']);
         expect([...new Set(rates('igst'))]).toEqual(['0']);
         expect(table()).not.toHaveTextContent(/CGST\/SGST on the bill|Printed CGST/);
