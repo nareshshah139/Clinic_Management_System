@@ -34,7 +34,8 @@ export class InventoryIntakeService {
    * @cc [owner:nareshshah139,label:product] purchase-csv-preview-before-post
    * CSV parsing MUST retain the source and every data row, report malformed values by row, and
    * return a review draft without changing stock. Repeated headers must identify the same bill.
-   * A date cell on any row that is not a real calendar day MUST be reported with its row rather than carried silently.
+   * A date cell on any row that is not a real calendar day MUST be reported with its row rather than carried silently,
+   * but a date the draft header does not take, or a cash bill's due date, MUST stay a preview issue and not a header check.
    */
   async csv(actor: WorkflowActor, file: Express.Multer.File) {
     await this.workspace.require(actor, 'inventory:po:create');
@@ -86,12 +87,16 @@ export class InventoryIntakeService {
       return n;
     };
     const reportedDates = new Set<string>();
+    const previewOnly = new Set<string>();
     const items = rows.map((r, index) => {
       for (const key of ['invoiceDate', 'goodsReceivedDate', 'dueDate']) {
         const seen = `${key}:${r[key]}`;
         if (r[key] && !isCalendarDate(r[key]) && !reportedDates.has(seen)) {
           reportedDates.add(seen);
-          issues.push(`Row ${index + 2}: ${calendarDateMessage(key)}`);
+          const issue = `Row ${index + 2}: ${calendarDateMessage(key)}`;
+          issues.push(issue);
+          if (index > 0 || (key === 'dueDate' && header.billType === 'CASH'))
+            previewOnly.add(issue);
         }
       }
       for (const key of ['invoiceNumber', 'distributorGstin', 'invoiceDate'])
@@ -163,7 +168,7 @@ export class InventoryIntakeService {
         ? num(header, 'netPayable', 0)
         : sum('lineTotal'),
       items,
-      ocrFlags: issues,
+      ocrFlags: issues.filter((issue) => !previewOnly.has(issue)),
     };
     return { draft, sourceDocument: original, rowCount: items.length, issues };
   }

@@ -7,6 +7,7 @@ const columns = [
   'invoiceDate',
   'goodsReceivedDate',
   'dueDate',
+  'billType',
   'distributorName',
   'productName',
   'manufacturer',
@@ -28,6 +29,7 @@ const line = (overrides: Record<string, string> = {}) => {
     invoiceDate: '2026-11-30',
     goodsReceivedDate: '',
     dueDate: '',
+    billType: '',
     distributorName: 'Acme, Pharma "Distributors"',
     productName: 'Cream, 15 g',
     manufacturer: 'Acme',
@@ -162,6 +164,46 @@ describe('InventoryIntakeService.csv', () => {
       'Row 3: dueDate must be a real calendar date in YYYY-MM-DD format',
       'Row 5: dueDate must be a real calendar date in YYYY-MM-DD format',
     ]);
+  });
+
+  it('keeps a bad date on a row the draft header does not take out of the header checks', async () => {
+    const result: any = await service.csv(
+      actor,
+      file(
+        csv(
+          line({ billType: 'CASH' }),
+          line({ billType: 'CASH', dueDate: '2026-04-31' }),
+          line({ billType: 'CASH', goodsReceivedDate: '2026-02-30' }),
+        ),
+      ),
+    );
+    expect(result.issues).toEqual([
+      'Row 3: dueDate must be a real calendar date in YYYY-MM-DD format',
+      'Row 4: goodsReceivedDate must be a real calendar date in YYYY-MM-DD format',
+    ]);
+    expect(result.draft.ocrFlags).toEqual([]);
+  });
+
+  it('keeps a bad due date on a cash bill out of the header checks', async () => {
+    const result: any = await service.csv(
+      actor,
+      file(csv(line({ billType: 'CASH', dueDate: '2026-04-31' }))),
+    );
+    expect(result.issues).toEqual([
+      'Row 2: dueDate must be a real calendar date in YYYY-MM-DD format',
+    ]);
+    expect(result.draft.ocrFlags).toEqual([]);
+  });
+
+  it('flags a bad due date on the first row of a credit bill as a header check', async () => {
+    const result: any = await service.csv(
+      actor,
+      file(csv(line({ billType: 'CREDIT', dueDate: '2026-04-31' }))),
+    );
+    const flag =
+      'Row 2: dueDate must be a real calendar date in YYYY-MM-DD format';
+    expect(result.issues).toEqual([flag]);
+    expect(result.draft.ocrFlags).toEqual([flag]);
   });
 
   it('accepts a leap day and leaves the bill dates unchanged', async () => {
