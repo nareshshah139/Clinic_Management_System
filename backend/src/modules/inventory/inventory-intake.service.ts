@@ -34,7 +34,7 @@ export class InventoryIntakeService {
    * @cc [owner:nareshshah139,label:product] purchase-csv-preview-before-post
    * CSV parsing MUST retain the source and every data row, report malformed values by row, and
    * return a review draft without changing stock. Repeated headers must identify the same bill.
-   * A bill date that is not a real calendar day MUST be reported rather than carried silently.
+   * A date cell on any row that is not a real calendar day MUST be reported with its row rather than carried silently.
    */
   async csv(actor: WorkflowActor, file: Express.Multer.File) {
     await this.workspace.require(actor, 'inventory:po:create');
@@ -85,10 +85,15 @@ export class InventoryIntakeService {
       }
       return n;
     };
-    for (const key of ['invoiceDate', 'goodsReceivedDate', 'dueDate'])
-      if (header[key] && !isCalendarDate(header[key]))
-        issues.push(`Row 2: ${calendarDateMessage(key)}`);
+    const reportedDates = new Set<string>();
     const items = rows.map((r, index) => {
+      for (const key of ['invoiceDate', 'goodsReceivedDate', 'dueDate']) {
+        const seen = `${key}:${r[key]}`;
+        if (r[key] && !isCalendarDate(r[key]) && !reportedDates.has(seen)) {
+          reportedDates.add(seen);
+          issues.push(`Row ${index + 2}: ${calendarDateMessage(key)}`);
+        }
+      }
       for (const key of ['invoiceNumber', 'distributorGstin', 'invoiceDate'])
         if (r[key] !== header[key])
           issues.push(

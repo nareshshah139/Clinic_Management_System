@@ -125,6 +125,45 @@ describe('InventoryIntakeService.csv', () => {
     },
   );
 
+  it.each(['goodsReceivedDate', 'dueDate'])(
+    'reports an impossible %s on a later row and keeps the first row as the header',
+    async (key) => {
+      const result: any = await service.csv(
+        actor,
+        file(
+          csv(
+            line({ goodsReceivedDate: '2026-12-01', dueDate: '2026-12-30' }),
+            line({ goodsReceivedDate: '2026-12-01', dueDate: '2026-12-30' }),
+            line({
+              goodsReceivedDate: '2026-12-01',
+              dueDate: '2026-12-30',
+              [key]: '2026-04-31',
+            }),
+          ),
+        ),
+      );
+      expect(result.issues).toEqual([
+        `Row 4: ${key} must be a real calendar date in YYYY-MM-DD format`,
+      ]);
+      expect(result.draft).toMatchObject({
+        goodsReceivedDate: '2026-12-01',
+        dueDate: '2026-12-30',
+      });
+    },
+  );
+
+  it('reports a bad date once per distinct value, on the first row that has it', async () => {
+    const bad = line({ dueDate: '2026-02-30' });
+    const result: any = await service.csv(
+      actor,
+      file(csv(line(), bad, bad, line({ dueDate: '2026-02-31' }))),
+    );
+    expect(result.issues).toEqual([
+      'Row 3: dueDate must be a real calendar date in YYYY-MM-DD format',
+      'Row 5: dueDate must be a real calendar date in YYYY-MM-DD format',
+    ]);
+  });
+
   it('accepts a leap day and leaves the bill dates unchanged', async () => {
     const result: any = await service.csv(
       actor,
