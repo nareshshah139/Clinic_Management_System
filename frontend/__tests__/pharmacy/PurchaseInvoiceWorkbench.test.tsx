@@ -4072,6 +4072,16 @@ describe('PurchaseInvoiceWorkbench', () => {
       leftToFix(0);
     });
 
+    it('keeps the due date the bill prints when Credit is chosen, and shows it on the chip', async () => {
+      render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', billType: 'CREDIT', dueDate: '2026-05-20', ocrFlags: ['uncertain_bill_type'] } }} />);
+      const row = await findRow('Bill · Payment');
+      expect(row).toHaveTextContent('Due date as printed on the bill');
+      fireEvent.click(within(row).getByRole('button', { name: 'Credit, due 20 May 2026' }));
+      await waitFor(() => expect(rowKeys()).not.toContain('header:payment'));
+      expect(screen.getByLabelText('Due Date')).toHaveValue('2026-05-20');
+      expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+    });
+
     it('saves the typed drug licence on Enter and settles the row', async () => {
       await renderScan(oneLineExtract);
       const input = within(rowOf('Bill · Drug licence no.')).getByRole('textbox');

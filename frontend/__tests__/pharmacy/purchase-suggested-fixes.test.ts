@@ -712,6 +712,41 @@ describe('suggested fixes: payment terms', () => {
       expect(next).toEqual([]);
     });
 
+    describe('and the bill prints a due date', () => {
+      const printed = (dueDate: string, invoiceDate = '2026-11-21') => unclear({ header: header({ billType: '', invoiceDate, dueDate, goodsReceivedDate: '2026-12-11' }) });
+
+      it('keeps the printed due date when Credit is picked, instead of one worked out from credit days', () => {
+        const fixes = suggestedFixes(printed('2026-12-05'));
+        const payment = only(fixes);
+        expect(payment.choices.map(choice => choice.text)).toEqual(['Credit, due 5 Dec 2026', 'Cash']);
+        expect(payment.notes).toEqual(['Due date as printed on the bill']);
+        expect(payment).toMatchObject({ preselect: null, covers: ['header:billType', 'header:dueDate'] });
+        expect(planFixes(appliedFixes(fixes, pickFix({}, payment, 0))).header).toEqual({ billType: 'CREDIT', dueDate: '2026-12-05' });
+      });
+
+      it('keeps a printed due date that falls on the invoice date', () => {
+        expect(only(suggestedFixes(printed('2026-11-21'))).choices[0].text).toBe('Credit, due 21 Nov 2026');
+      });
+
+      it('keeps it for a saved supplier too, whatever its credit days', () => {
+        const payment = only(suggestedFixes({ ...printed('2026-12-05'), suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, creditDays: 45 }] }));
+        expect(payment.choices[0].text).toBe('Credit, due 5 Dec 2026');
+        expect(payment.notes).toEqual(['Due date as printed on the bill']);
+      });
+
+      it.each([['before the invoice date', '2026-11-01'], ['not a date', '2026-13-45'], ['not in year-month-day order', '05/12/2026']])(
+        'works the due date out from the credit days when the printed one is %s', (_, dueDate) => {
+          const payment = only(suggestedFixes(printed(dueDate)));
+          expect(payment.choices[0].text).toBe('Credit, due 21 Dec 2026');
+          expect(payment.notes).toEqual(['30 days credit by default']);
+        });
+
+      it('clears the printed due date when Cash is picked', () => {
+        const fixes = suggestedFixes(printed('2026-12-05'));
+        expect(planFixes(appliedFixes(fixes, pickFix({}, fixes[0], 1))).header).toEqual({ billType: 'CASH', dueDate: '' });
+      });
+    });
+
     it('sets Cash with no due date when Cash is picked', () => {
       const fixes = suggestedFixes(unclear());
       expect(planFixes(appliedFixes(fixes, pickFix({}, fixes[0], 1))).header).toEqual({ billType: 'CASH', dueDate: '' });

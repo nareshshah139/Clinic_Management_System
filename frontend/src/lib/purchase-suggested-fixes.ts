@@ -88,6 +88,7 @@ export const FIX_COPY = {
   cash: 'Cash',
   defaultCredit: (days: number) => `${days} days credit by default`,
   supplierCredit: (supplier: string, days: number) => `${supplier}: ${days} days credit`,
+  printedDue: 'Due date as printed on the bill',
 } as const;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -261,7 +262,8 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
  * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed) when the bill already
  * states Credit, or the stock unit the scan judged most likely for a line whose bill prints no unit and whose pack size
  * names no package or only that one, while its product and pack have no open second read. A bill type that is not clear on
- * the bill MUST NOT start picked, whatever the supplier. A pick on a row that groups lines MUST NOT reach a line that joined it later.
+ * the bill MUST NOT start picked, whatever the supplier, and picking Credit for it MUST keep a due date the bill prints when that
+ * date is valid and not before the invoice date. A pick on a row that groups lines MUST NOT reach a line that joined it later.
  * A supplier saved from the bill MUST carry the GSTIN its row shows, and that GSTIN MUST pass its check digit: a bill GSTIN
  * that fails it with no single look-alike repair MUST be shown as failing the GSTIN check, with nothing to pick, instead of
  * offered as a new supplier. When a look-alike repair exists, the repair MUST stay its own picked row beside an unpicked
@@ -536,12 +538,13 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
   if ((billTypeUnclear || (billType === 'CREDIT' && !dueDate)) && invoiceDateSettled && claim('header:dueDate', 'header:billType')) {
     const saved = billSupplier?.supplier;
     const days = saved?.creditDays ?? DEFAULT_CREDIT_DAYS;
-    const due = addDays(invoiceDate, days);
+    const printedDue = usable('date', dueDate) && dueDate >= invoiceDate ? dueDate : undefined;
+    const due = printedDue ?? addDays(invoiceDate, days);
     header.push({
       id: PAYMENT_FIX, where: 'Bill', what: 'Payment', covers: ['header:billType', 'header:dueDate'],
       target: billTypeUnclear ? HEADER_SOURCE_IDS.billType : HEADER_SOURCE_IDS.dueDate,
       preselect: !billTypeUnclear && billSupplier?.sameGstin ? 0 : null,
-      notes: [saved ? FIX_COPY.supplierCredit(saved.name, days) : FIX_COPY.defaultCredit(days)],
+      notes: [printedDue ? FIX_COPY.printedDue : saved ? FIX_COPY.supplierCredit(saved.name, days) : FIX_COPY.defaultCredit(days)],
       ...(billTypeUnclear ? { check: { scope: 'header', field: 'billType' } } : {}),
       choices: [
         { source: 'credit', text: FIX_COPY.credit(due), patch: { target: 'header', values: { billType: 'CREDIT', dueDate: due } } },
