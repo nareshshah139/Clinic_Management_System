@@ -2,6 +2,7 @@ import { PurchaseImportRecovery, PurchaseImportFence, claimPurchaseImport, bindP
 import { checkedProductQuery, matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, partialProductMatch, searchPackKey } from '../../shared/search/product-search';
 import { autocompleteDrugCatalog, findDrugSearchCandidates, loadReviewedProductAliases, searchableDrug, DrugSearchCandidate } from '../../shared/search/drug-search';
 import { recentViewer } from '../../shared/search/recent-views';
+import { calendarDateMessage, isCalendarDate } from '../../shared/dates/calendar-date';
 import { hasPurchaseNameEvidence, identityWords, purchaseFormsConflict, purchaseFormsShared, purchaseMatchMismatches } from './purchase-match-safety';
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
@@ -620,9 +621,9 @@ export class PharmacyPurchaseInvoiceService {
 
         const dto = plainToInstance(CreatePharmacyPurchaseInvoiceDto, {
           ...this.formatPurchaseInvoice(invoice),
-          invoiceDate: invoice.invoiceDate.toISOString(),
-          goodsReceivedDate: invoice.goodsReceivedDate?.toISOString(),
-          dueDate: invoice.dueDate?.toISOString(),
+          invoiceDate: invoice.invoiceDate.toISOString().slice(0, 10),
+          goodsReceivedDate: invoice.goodsReceivedDate?.toISOString().slice(0, 10),
+          dueDate: invoice.dueDate?.toISOString().slice(0, 10),
         });
         const issues = await this.automaticSaveErrors(dto);
         if (!issues.length) {
@@ -3350,6 +3351,10 @@ export class PharmacyPurchaseInvoiceService {
   }
 
   private parseDate(value: string, fieldName: string): Date {
+    const day = /^\d{4}-\d{2}-\d{2}(?=$|T)/.exec(value)?.[0];
+    if (day && !isCalendarDate(day)) {
+      throw new BadRequestException(calendarDateMessage(fieldName));
+    }
     const parsed = new Date(value);
     if (Number.isNaN(parsed.getTime())) {
       throw new BadRequestException(`${fieldName} must be a valid date`);

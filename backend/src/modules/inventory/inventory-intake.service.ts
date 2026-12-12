@@ -18,6 +18,10 @@ import {
 import { InventoryWorkspaceService } from './inventory-workspace.service';
 import { PharmacyPurchaseInvoiceService } from '../pharmacy/pharmacy-purchase-invoice.service';
 import { WorkflowActor } from './inventory-workflow.types';
+import {
+  calendarDateMessage,
+  isCalendarDate,
+} from '../../shared/dates/calendar-date';
 
 @Injectable()
 export class InventoryIntakeService {
@@ -30,6 +34,7 @@ export class InventoryIntakeService {
    * @cc [owner:nareshshah139,label:product] purchase-csv-preview-before-post
    * CSV parsing MUST retain the source and every data row, report malformed values by row, and
    * return a review draft without changing stock. Repeated headers must identify the same bill.
+   * A bill date that is not a real calendar day MUST be reported rather than carried silently.
    */
   async csv(actor: WorkflowActor, file: Express.Multer.File) {
     await this.workspace.require(actor, 'inventory:po:create');
@@ -80,6 +85,9 @@ export class InventoryIntakeService {
       }
       return n;
     };
+    for (const key of ['invoiceDate', 'goodsReceivedDate', 'dueDate'])
+      if (header[key] && !isCalendarDate(header[key]))
+        issues.push(`Row 2: ${calendarDateMessage(key)}`);
     const items = rows.map((r, index) => {
       for (const key of ['invoiceNumber', 'distributorGstin', 'invoiceDate'])
         if (r[key] !== header[key])

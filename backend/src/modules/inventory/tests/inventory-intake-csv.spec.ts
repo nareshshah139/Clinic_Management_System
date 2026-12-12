@@ -5,6 +5,8 @@ const columns = [
   'invoiceNumber',
   'distributorGstin',
   'invoiceDate',
+  'goodsReceivedDate',
+  'dueDate',
   'distributorName',
   'productName',
   'manufacturer',
@@ -24,6 +26,8 @@ const line = (overrides: Record<string, string> = {}) => {
     invoiceNumber: 'INV-9',
     distributorGstin: '29ABCDE1234F1Z5',
     invoiceDate: '2026-11-30',
+    goodsReceivedDate: '',
+    dueDate: '',
     distributorName: 'Acme, Pharma "Distributors"',
     productName: 'Cream, 15 g',
     manufacturer: 'Acme',
@@ -99,6 +103,47 @@ describe('InventoryIntakeService.csv', () => {
     expect(result.issues).toEqual([
       'Row 3: invoiceNumber identifies a different invoice',
     ]);
+  });
+
+  it.each(['2026-04-31', '2026-02-29', '2026-13-01'])(
+    'reports %s on the bill header by row instead of carrying it into a draft silently',
+    async (day) => {
+      const result: any = await service.csv(
+        actor,
+        file(
+          csv(
+            line({ invoiceDate: day, goodsReceivedDate: day, dueDate: day }),
+            line({ invoiceDate: day, goodsReceivedDate: day, dueDate: day }),
+          ),
+        ),
+      );
+      expect(result.issues).toEqual([
+        'Row 2: invoiceDate must be a real calendar date in YYYY-MM-DD format',
+        'Row 2: goodsReceivedDate must be a real calendar date in YYYY-MM-DD format',
+        'Row 2: dueDate must be a real calendar date in YYYY-MM-DD format',
+      ]);
+    },
+  );
+
+  it('accepts a leap day and leaves the bill dates unchanged', async () => {
+    const result: any = await service.csv(
+      actor,
+      file(
+        csv(
+          line({
+            invoiceDate: '2024-02-29',
+            goodsReceivedDate: '2024-03-01',
+            dueDate: '2024-04-15',
+          }),
+        ),
+      ),
+    );
+    expect(result.issues).toEqual([]);
+    expect(result.draft).toMatchObject({
+      invoiceDate: '2024-02-29',
+      goodsReceivedDate: '2024-03-01',
+      dueDate: '2024-04-15',
+    });
   });
 
   it('rejects a file over 5 MB before reading it', async () => {

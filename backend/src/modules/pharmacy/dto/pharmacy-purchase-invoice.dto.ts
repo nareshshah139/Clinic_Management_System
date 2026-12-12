@@ -23,6 +23,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { IsCalendarDate } from '../../../shared/dates/calendar-date';
 
 export class SavePharmacyPurchaseSupplierDto {
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
@@ -97,7 +98,7 @@ export class ImportPharmacyPurchaseInvoiceDto {
 
   @ApiPropertyOptional({ description: 'Operator-confirmed date the invoiced goods were received', example: '2026-09-12' })
   @IsOptional()
-  @IsDateString()
+  @IsCalendarDate()
   goodsReceivedDate?: string;
 }
 
@@ -320,12 +321,12 @@ export class CreatePharmacyPurchaseInvoiceDto {
   invoiceNumber: string;
 
   @ApiProperty({ example: '2026-03-01' })
-  @IsDateString()
+  @IsCalendarDate()
   invoiceDate: string;
 
   @ApiPropertyOptional({ example: '2026-03-02' })
   @IsOptional()
-  @IsDateString()
+  @IsCalendarDate()
   goodsReceivedDate?: string;
 
   @ApiProperty({ enum: PharmacyPurchaseBillTypeDto })
@@ -334,7 +335,7 @@ export class CreatePharmacyPurchaseInvoiceDto {
 
   @ApiPropertyOptional({ example: '2026-04-15' })
   @IsOptional()
-  @IsDateString()
+  @IsCalendarDate()
   dueDate?: string;
 
   @ApiPropertyOptional()
@@ -626,7 +627,7 @@ export class ReviewPharmacyPurchaseInvoiceDto {
 
   @ApiPropertyOptional({ example: '2026-03-02' })
   @IsOptional()
-  @IsDateString()
+  @IsCalendarDate()
   goodsReceivedDate?: string;
 
   @ApiPropertyOptional()
