@@ -5,7 +5,7 @@ A pharmacist uploads a bill as a PDF or up to 10 photos, in page order, sets "Re
 ## Sub-features
 
 - `scan-upload`: the file input accepts PDF or images; "Scan bill" stays disabled until a file and a received date are set.
-- `scan-review`: a successful extraction opens review with OCR flags, "Previous" and "Next check" navigation, and a source-page viewer.
+- `scan-review`: a successful extraction opens review with OCR flags, the one review table "Check before adding stock" (each open check is a row with the value on the bill, a crop of where the scan read it, a suggested change and one action) and a source-page viewer.
 - `scan-failure`: a failed extraction keeps the upload ("The original upload is saved; retry or enter the invoice details manually"), offers "Enter complete invoice manually" and "Reject this upload", and adds no stock.
 - `scan-automatic`: under "Automatic import", "Import & Add Stock" posts only if every automatic check passes. Shown only to users with automate permission.
 - `scan-recover`: "Recover interrupted import" resumes an import whose response was lost.

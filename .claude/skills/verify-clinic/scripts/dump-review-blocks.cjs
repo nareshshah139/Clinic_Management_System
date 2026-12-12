@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Lists every visible text block on the purchase-bill review before and after the "Suggested fixes" panel, with block and
+// Lists every visible text block on the purchase-bill review before and after the review table ("Check before adding stock"), with block and
 // word counts for each side. It seeds the review-bill.cjs bill (see there), opens it at 1280px and writes the list and a
 // screenshot of the whole page. The review scrolls inside the page, so the window is grown to its height first.
-// Run it before and after a change that adds or removes text around the panel.
+// Run it before and after a change that adds or removes text around the table.
 // Usage: node .claude/skills/verify-clinic/scripts/dump-review-blocks.cjs [--instance NAME] --out FILE.txt
 const fs = require("node:fs");
 const { chromium } = require("playwright");
@@ -20,11 +20,11 @@ if (!out) throw Error("Pass --out FILE.txt (the screenshot is written beside it 
   await page.goto(`${state.base}/dashboard/inventory?area=purchases&view=intake`, { waitUntil: "domcontentloaded", timeout: 180000 });
   const bill = await seedBill(page, state, Date.now().toString(36).toUpperCase());
   await page.goto(bill.url);
-  await page.getByRole("region", { name: "Suggested fixes" }).waitFor({ timeout: 120000 });
+  await page.getByRole("region", { name: "Check before adding stock" }).waitFor({ timeout: 120000 });
   await page.waitForTimeout(2500);
   const blocks = await page.evaluate(() => {
     const main = document.querySelector("main") || document.body;
-    const panel = document.querySelector('[aria-label="Suggested fixes"]');
+    const panel = document.getElementById("purchase-review-checklist");
     const found = [];
     const walker = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT);
     for (let el = walker.nextNode(); el; el = walker.nextNode()) {
@@ -40,7 +40,7 @@ if (!out) throw Error("Pass --out FILE.txt (the screenshot is written beside it 
     return found;
   });
   const words = (list) => list.reduce((sum, block) => sum + block.text.split(/\s+/).filter(Boolean).length, 0);
-  const stat = (side) => { const list = blocks.filter((block) => block.side === side); return `${side} the panel: ${list.length} blocks, ${words(list)} words`; };
+  const stat = (side) => { const list = blocks.filter((block) => block.side === side); return `${side} the table: ${list.length} blocks, ${words(list)} words`; };
   const summary = `${stat("before")}\n${stat("after")}`;
   fs.writeFileSync(out, `${summary}\n\n${blocks.map((block) => `${block.side}\t${block.tag}\t${block.text}`).join("\n")}\n`);
   const tall = await page.evaluate(() => {

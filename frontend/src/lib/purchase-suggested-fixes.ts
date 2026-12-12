@@ -1,3 +1,4 @@
+import { isCalendarDate } from './calendar-date';
 import type { CatalogueRow } from './purchase-invoice-catalogue';
 import { purchaseReviewIssue } from './purchase-invoice-review';
 import type { HeaderField, HeaderForm, LineField, LineForm, MasterCandidate, MasterMatch } from './purchase-invoice-types';
@@ -7,7 +8,7 @@ import { gstinFormatOk, gstinLookAlike, gstinOf, gstinValid } from './gstin';
 import { STOCK_UNITS, stockUnitFor } from './stock-unit';
 import { isLearnedFlag, learnedFormKey, readLearnedCorrections, type LearnedCorrection } from './purchase-learning';
 
-export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'scan' | 'credit' | 'cash' | 'same state' | 'other state';
+export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'scan' | 'credit' | 'cash' | 'same state' | 'other state' | 'zero gst';
 
 type ReportedLineKey = keyof typeof reportedLineAmounts;
 export type NotPrinted = {
@@ -17,7 +18,7 @@ export type NotPrinted = {
 
 export type FixPatch =
   | { target: 'header'; values: Partial<Record<HeaderField, string>> }
-  | { target: 'line'; localId: string; values: Partial<Record<LineField, string>> }
+  | { target: 'line'; localId: string; values: Partial<Record<LineField | 'gstZeroConfirmed', string>> }
   | { target: 'lines'; values: Record<string, Partial<Record<LineField, string>>>; reported?: NotPrinted }
   | { target: 'amounts'; values: Partial<Record<ReportedAmountKey, string>> }
   | { target: 'product'; lineIndex: number; match: MasterMatch; candidate: MasterCandidate }
@@ -78,6 +79,18 @@ const DEFAULT_CREDIT_DAYS = 30;
 const GST_SLABS = [5, 12, 18, 28, 40];
 const GST_RATES = ['cgstPercent', 'sgstPercent', 'igstPercent'] as const;
 const GST_SPLITS = ['totalCgst', 'totalSgst', 'totalIgst'] as const;
+const PAYMENT_FIX = 'header:payment';
+const inr = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export const formatRupees = (value: number) => inr.format(value);
+
+export const FIX_COPY = {
+  credit: (due: string) => `Credit, due ${formatFixDate(due)}`,
+  cash: 'Cash',
+  defaultCredit: (days: number) => `${days} days credit by default`,
+  supplierCredit: (supplier: string, days: number) => `${supplier}: ${days} days credit`,
+  printedDue: 'Due date as printed on the bill',
+} as const;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const HEADER_READS: Record<string, { field: HeaderField; what: string; kind: ValueKind }> = {
@@ -176,7 +189,7 @@ function usable(kind: ValueKind, value: string): string | undefined {
   const number = Number(value);
   switch (kind) {
     case 'gstin': return gstinFormatOk(gstinOf(value)) ? gstinOf(value) : undefined;
-    case 'date': return ISO_DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) ? value : undefined;
+    case 'date': return isCalendarDate(value) ? value : undefined;
     case 'count': return /^\d+$/.test(value) ? String(number) : undefined;
     case 'amount': return value !== '' && Number.isFinite(number) && number >= 0 ? String(number) : undefined;
     case 'month': return Number.isInteger(number) && number >= 1 && number <= 12 ? String(number) : undefined;
@@ -247,14 +260,18 @@ const GSTIN_CHECK_FIX = 'header:gstin-check';
  * A suggested fix MUST start picked only for a spelling-only product match, a learned product or supplier name at
  * APPLY or TRUSTED tier, a saved supplier with the identical GSTIN, a round-off of at most Rs 1, the one GSTIN whose
  * check digit holds when the bill's read fails it (the other read, or the single look-alike character swap), or a due
- * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed), or the stock unit the scan
- * judged most likely for a line whose bill prints no unit and whose pack size names no package or only that one,
- * while its product and pack have no open second read. A pick on a row that groups lines MUST NOT reach a line that joined it later. A supplier saved from the bill MUST
- * carry the GSTIN its row shows, and that GSTIN MUST pass its check digit: a bill GSTIN that fails it with no single look-alike
- * repair MUST be shown as failing the GSTIN check, with nothing to pick, instead of offered as a new supplier. A second read, any amount (the
- * combined GST rate and the product value line total included), identity or other stock change, and any other date MUST start
- * unpicked. A round-off or date computed from a field whose second-read check is still open, readable or not, MUST NOT be
- * offered. Applying fixes MUST NOT save the invoice for review or add stock.
+ * date from the credit days of the saved supplier whose GSTIN matches the bill (30 unless changed) when the bill already
+ * states Credit, or the stock unit the scan judged most likely for a line whose bill prints no unit and whose pack size
+ * names no package or only that one, while its product and pack have no open second read. A bill type that is not clear on
+ * the bill MUST NOT start picked, whatever the supplier, and picking Credit for it MUST keep a due date the bill prints when that
+ * date is valid and not before the invoice date. A pick on a row that groups lines MUST NOT reach a line that joined it later.
+ * A supplier saved from the bill MUST carry the GSTIN its row shows, and that GSTIN MUST pass its check digit: a bill GSTIN
+ * that fails it with no single look-alike repair MUST be shown as failing the GSTIN check, with nothing to pick, instead of
+ * offered as a new supplier. When a look-alike repair exists, the repair MUST stay its own picked row beside an unpicked
+ * new-supplier row. A second read, any amount (the combined GST rate and the product value line total included), identity
+ * or other stock change, and any other date MUST start unpicked. A round-off or date computed from a field whose
+ * second-read check is still open, readable or not, MUST NOT be offered. Applying fixes MUST NOT save the invoice for
+ * review or add stock.
  */
 /**
  * @cc [owner:nareshshah139,label:product] purchase-combined-gst-rate-fix
@@ -448,6 +465,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     gstRateOpen = true;
     if (choices.length) perLine[0].push({
       id: 'lines:gst-rate', where: lineSpan(ids.map((_, index) => index)), what: 'GST rate', preselect: null, target: `${ids[0]}-${LINE_SOURCE_IDS.cgstPercent}`,
+      covers: ids.flatMap(id => [`${id}:reported:gstAmount`, `${id}:reported:lineTotal`]),
       notes: [
         `Bill reads 0% on every line; printed GST total Rs ${printedGst.toFixed(2)} is ${slab}% of taxable Rs ${taxable.toFixed(2)}`,
         ...(gstinFormatOk(supplierGstin) ? [`Supplier GSTIN state ${supplierGstin.slice(0, 2)}`] : []),
@@ -495,7 +513,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
         ],
         target: HEADER_SOURCE_IDS.distributorName,
       });
-    } else if (!found && input.canSaveSupplier && name.length >= 2 && gstinFormatOk(gstin) && claim('header:distributorName', 'header:distributorGstin')) {
+    } else if (!found && input.canSaveSupplier && name.length >= 2 && gstinFormatOk(gstin) && claim(...(lookAlike ? ['header:distributorName'] : ['header:distributorName', 'header:distributorGstin']))) {
       header.push(gstinValid(gstin) ? {
         id: NEW_SUPPLIER_FIX, where: 'Bill', what: 'Supplier', notes: ['Not in saved suppliers', ...lookAlikeNotes], preselect: null,
         choices: [{ source: 'new supplier', text: `Save ${supplierText(name, gstin)} as a new supplier`, patch: { target: 'new-supplier', name, gstNumber: gstin } }],
@@ -518,17 +536,21 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
 
   const { invoiceDate, goodsReceivedDate, billType, dueDate } = input.header;
   const invoiceDateSettled = ISO_DATE.test(invoiceDate) && !headerReads.has('invoiceDate');
-  if (billType === 'CREDIT' && !dueDate && invoiceDateSettled && claim('header:dueDate', 'header:billType')) {
+  const billTypeUnclear = billType === '';
+  if ((billTypeUnclear || (billType === 'CREDIT' && !dueDate)) && invoiceDateSettled && claim('header:dueDate', 'header:billType')) {
     const saved = billSupplier?.supplier;
     const days = saved?.creditDays ?? DEFAULT_CREDIT_DAYS;
-    const due = addDays(invoiceDate, days);
+    const printedDue = usable('date', dueDate) && dueDate >= invoiceDate ? dueDate : undefined;
+    const due = printedDue ?? addDays(invoiceDate, days);
     header.push({
-      id: 'header:dueDate', where: 'Bill', what: 'Payment', covers: ['header:dueDate'], target: HEADER_SOURCE_IDS.dueDate,
-      preselect: billSupplier?.sameGstin ? 0 : null,
-      notes: [saved ? `${saved.name}: ${days} days credit` : `${days} days credit by default`],
+      id: PAYMENT_FIX, where: 'Bill', what: 'Payment', covers: ['header:billType', 'header:dueDate'],
+      target: billTypeUnclear ? HEADER_SOURCE_IDS.billType : HEADER_SOURCE_IDS.dueDate,
+      preselect: !billTypeUnclear && billSupplier?.sameGstin ? 0 : null,
+      notes: [printedDue ? FIX_COPY.printedDue : saved ? FIX_COPY.supplierCredit(saved.name, days) : FIX_COPY.defaultCredit(days)],
+      ...(billTypeUnclear ? { check: { scope: 'header', field: 'billType' } } : {}),
       choices: [
-        { source: 'credit', text: `Due ${formatFixDate(due)}`, patch: { target: 'header', values: { dueDate: due } } },
-        { source: 'cash', text: 'No due date', patch: { target: 'header', values: { billType: 'CASH', dueDate: '' } } },
+        { source: 'credit', text: FIX_COPY.credit(due), patch: { target: 'header', values: { billType: 'CREDIT', dueDate: due } } },
+        { source: 'cash', text: FIX_COPY.cash, patch: { target: 'header', values: { billType: 'CASH', dueDate: '' } } },
       ],
     });
   }
@@ -633,7 +655,7 @@ export type FixPlan = {
   products: { lineIndex: number; match: MasterMatch; candidate: MasterCandidate }[];
   newSupplier: { name: string; gstNumber: string } | null;
   header: Partial<Record<HeaderField, string>>;
-  lines: Record<string, Partial<Record<LineField, string>>>;
+  lines: Record<string, Partial<Record<LineField | 'gstZeroConfirmed', string>>>;
   amounts: Partial<Record<ReportedAmountKey, string | null>>;
   reportedLines: Record<string, Partial<Record<ReportedLineKey, null>>>;
   undos: { scope: string; correction: LearnedCorrection }[];

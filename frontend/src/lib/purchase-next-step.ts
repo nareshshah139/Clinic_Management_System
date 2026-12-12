@@ -1,25 +1,21 @@
-export type NextStepKind = 'apply-fixes' | 'go-to-fixes' | 'next-check' | 'final';
+export type NextStepKind = 'apply-fixes' | 'next-check' | 'final';
 
 export type NextStep = { kind: NextStepKind; label: string };
 
 /**
  * @cc [owner:nareshshah139,label:product] purchase-next-step-order
- * The step MUST be the first that applies: apply the picked fixes; go to the suggested fixes once
- * per reading while some are shown; go to the next check while one has not been offered; then the final action
- * under its own label. Declining a fix or walking past a check MUST never leave the final action
- * out of reach. The label MUST name the picked or open count. A check counts only while its issue is
- * current: one the values to be saved already satisfy MUST NOT count, offer or require a press.
+ * The step MUST name where the review table's own flow stands, and MUST NOT add a press to it. While any row is
+ * open: apply the picked rows when some are picked, otherwise go to the first open row. With no row open it MUST be the
+ * final action under its own label, even while optional picked rows wait, so declining a suggestion never leaves the
+ * final action out of reach. The label MUST name the picked or open count, taken from the table's rows alone, so nothing
+ * is remembered between renders.
  */
-export function nextStep({ fixes, picked, fixesSeen, checks, checksAhead, finalLabel }: {
-  fixes: number;
+export function nextStep({ picked, open, finalLabel }: {
   picked: number;
-  fixesSeen: boolean;
-  checks: number;
-  checksAhead: boolean;
+  open: number;
   finalLabel: string;
 }): NextStep {
-  if (picked > 0) return { kind: 'apply-fixes', label: `Apply ${picked} ${picked === 1 ? 'fix' : 'fixes'}` };
-  if (fixes > 0 && !fixesSeen) return { kind: 'go-to-fixes', label: 'Go to suggested fixes' };
-  if (checks > 0 && checksAhead) return { kind: 'next-check', label: `Next check · ${checks} left` };
+  if (open > 0 && picked > 0) return { kind: 'apply-fixes', label: `Apply ${picked} ${picked === 1 ? 'fix' : 'fixes'}` };
+  if (open > 0) return { kind: 'next-check', label: `Next check · ${open} left` };
   return { kind: 'final', label: finalLabel };
 }

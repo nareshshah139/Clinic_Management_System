@@ -1,5 +1,5 @@
 import { confirmPurchaseChecks, pendingPurchaseOcrFlags } from '@/components/pharmacy/PurchaseFieldReview';
-import { purchaseCheckStops, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
+import { purchaseReviewIssue } from '@/lib/purchase-invoice-review';
 
 describe('learned correction checks', () => {
   it.each([
@@ -21,10 +21,5 @@ describe('learned correction checks', () => {
     expect(review.flags).toEqual([]);
     expect(pendingPurchaseOcrFlags([], values, review.checked)).toEqual([]);
     expect(pendingPurchaseOcrFlags([], { ...values, distributorName: 'Apex Pharmaceuticals' }, review.checked)).toEqual(['learned_distributor_needs_confirmation']);
-  });
-
-  it('lists a learned flag as its own check stop beside the line it belongs to', () => {
-    const stops = purchaseCheckStops([], [{ localId: 'a', flags: ['learned_product_needs_confirmation'] }], []);
-    expect(stops.map(stop => [stop.id, stop.issue.label])).toEqual([['a:productName', 'learned product match']]);
   });
 });

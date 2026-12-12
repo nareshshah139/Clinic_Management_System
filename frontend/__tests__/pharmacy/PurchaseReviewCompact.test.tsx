@@ -204,12 +204,14 @@ describe('a bill that needs the reviewer', () => {
     expect(detailsOf(screen.getByLabelText('Reported Net payable')).open).toBe(true);
   });
 
-  it('opens a collapsed bill total, with every section inside it, from the Check total link', async () => {
-    await openIntake();
-    expect(totals().open).toBe(false);
-    fireEvent.click(within(screen.getByRole('region', { name: 'Invoice progress' })).getByRole('link', { name: 'Check total' }));
+  it('opens a collapsed bill total, with every section inside it, from Edit amounts on the Bill total row', async () => {
+    await openIntake(intake({}, { originalAmounts: { grossAmount: 100, taxableAmount: 100, totalGst: 12, netPayable: 130 } }));
+    const discounts = within(totals()).getByText('Reported discounts, TCS & rounding').closest('details')!;
+    totals().open = false;
+    discounts.open = false;
+    fireEvent.click(within(screen.getByRole('region', { name: 'Check before adding stock' })).getByRole('button', { name: /^Edit amounts/ }));
     expect(totals().open).toBe(true);
-    expect(within(totals()).getByText('Reported discounts, TCS & rounding').closest('details')!.open).toBe(true);
+    expect(discounts.open).toBe(true);
     expect(detailsOf(screen.getByLabelText('Reported Net payable')).open).toBe(true);
   });
 

@@ -13,41 +13,6 @@ export type PurchaseReviewIssue = {
   category?: 'manual' | 'supplier' | 'product' | 'totals' | 'historical';
 };
 
-export type PurchaseCheckStop = { id: string; issue: PurchaseReviewIssue };
-
-/**
- * @cc [owner:nareshshah139,label:state] purchase-check-navigation-index
- * Checks MUST be derived from current issues in header/row order, deduplicated by field and
- * identified by stable row ID. Missing rows MUST be omitted; navigation grants no review evidence.
- */
-export function purchaseCheckStops(headerFlags: string[], rows: readonly { localId: string; flags: string[] }[], corrections: readonly PurchaseReviewIssue[]): PurchaseCheckStop[] {
-  const issues = [
-    ...headerFlags.map(flag => purchaseReviewIssue(flag)),
-    ...rows.flatMap((row, index) => row.flags.map(flag => ({ ...purchaseReviewIssue(flag, index), lineIndex: index }))),
-    ...corrections,
-  ].sort((a, b) => (a.lineIndex ?? -1) - (b.lineIndex ?? -1));
-  const stops = new Map<string, PurchaseCheckStop>();
-  for (const issue of issues) {
-    const scope = issue.lineIndex === undefined ? 'header' : rows[issue.lineIndex]?.localId;
-    if (!scope) continue;
-    const id = `${scope}:${issue.field || issue.key.slice(issue.key.indexOf(':') + 1)}`;
-    if (!stops.has(id)) stops.set(id, { id, issue });
-  }
-  return [...stops.values()];
-}
-
-export const TYPING_TARGET = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"], [role="listbox"], [role="menu"]';
-
-function reachPurchaseElement(target: HTMLElement) {
-  for (let parent: HTMLElement | null = target; parent; parent = parent.parentElement) {
-    if (parent instanceof HTMLDetailsElement) parent.open = true;
-    if (parent.hidden && 'revealOnFocus' in parent.dataset) parent.hidden = false;
-  }
-  if (!target.matches('input, select, textarea, button, a, [tabindex]')) target.tabIndex = -1;
-  target.focus({ preventScroll: true });
-  target.scrollIntoView?.({ block: 'center', behavior: 'instant' });
-}
-
 /**
  * @cc [owner:nareshshah139,label:accessibility] purchase-correction-target-visible
  * Jumping to a correction MUST open enclosing disclosures and focus the field or section.
@@ -55,30 +20,40 @@ function reachPurchaseElement(target: HTMLElement) {
  */
 export function focusPurchaseField(id: string) {
   const target = document.getElementById(id);
-  if (target) reachPurchaseElement(target);
+  if (!target) return;
+  for (let parent: HTMLElement | null = target; parent; parent = parent.parentElement) {
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+    if (parent.hidden && 'revealOnFocus' in parent.dataset) parent.hidden = false;
+  }
+  if (!target.matches('input, select, textarea, button, a, [tabindex]')) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  scrollUnlessVisible(target, { block: 'center', behavior: 'instant' });
 }
 
-/**
- * @cc [owner:nareshshah139,label:accessibility] purchase-check-stop-ring
- * Every field a check can reach from the keyboard MUST sit inside an element with this class, so the
- * label stop that `focusPurchaseCheckStop` focuses shows a visible ring around the label and its field.
- */
-export const CHECK_STOP_RING = "rounded-md [&_label:focus]:outline-none has-[label:focus]:outline-2 has-[label:focus]:outline-offset-4 has-[label:focus]:outline-info";
+const STICKY_BAR = 120;
 
-/**
- * @cc [owner:nareshshah139,label:accessibility] purchase-check-stop-never-editable
- * Reaching a check from the keyboard MUST open enclosing disclosures and focus a non-editable stop:
- * the field's own label when the target is an editable control, the target itself otherwise. It MUST
- * NOT put the caret in a field, so a key pressed straight after cannot type into it. Enter or Tab on
- * that label MUST move focus to its field, even when a source link sits between them; when the field
- * is disabled, Tab MUST move on as usual instead of keeping focus on the label. Missing targets
- * MUST remain a no-op and MUST NOT change invoice data.
- */
-export function focusPurchaseCheckStop(id: string) {
-  const target = document.getElementById(id);
-  if (!target) return;
-  if (!target.matches(TYPING_TARGET)) return reachPurchaseElement(target);
-  reachPurchaseElement((target as HTMLInputElement).labels?.[0] ?? target.parentElement ?? target);
+export function scrollUnlessVisible(target: HTMLElement, options: ScrollIntoViewOptions) {
+  const box = target.getBoundingClientRect();
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (let parent = target.parentElement; parent; parent = parent.parentElement) {
+    const { overflowY } = window.getComputedStyle(parent);
+    if (/auto|scroll/.test(overflowY) && parent.scrollHeight > parent.clientHeight) {
+      const frame = parent.getBoundingClientRect();
+      top = Math.max(top, frame.top);
+      bottom = Math.min(bottom, frame.bottom);
+      break;
+    }
+  }
+  const visible = (box.width > 0 || box.height > 0) && box.top >= top && box.bottom <= bottom - STICKY_BAR;
+  if (!visible) target.scrollIntoView?.(options);
+}
+
+export function rowControl(row: Element | null | undefined) {
+  return row?.querySelector<HTMLElement>('input:not([disabled])')
+    ?? row?.querySelector<HTMLElement>('button:not([disabled]):not([aria-expanded]), a[href]')
+    ?? row?.querySelector<HTMLElement>('button:not([disabled])')
+    ?? undefined;
 }
 
 const SECOND_READ_VALUE = /(independent_read_disagrees_\w+)=[\w.!~*'()%-]*/gi;

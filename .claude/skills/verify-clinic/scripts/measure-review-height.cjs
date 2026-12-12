@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Usage: node .claude/skills/verify-clinic/scripts/measure-review-height.cjs [--instance NAME] [--fix] [--no-scan] [--viewport WxH] [--out FILE.json]
-//   --fix      adds a second OCR read on the batch number, so the bill shows "1 fix to apply" as a scanned bill often does.
+//   --fix      adds a second OCR read on the batch number, so the review table shows a "Show the 2 values" compare row as a scanned bill often does.
 //   --no-scan  leaves out the original upload.
 const fs = require("node:fs");
 const { chromium } = require("playwright");
@@ -26,7 +26,7 @@ function oneLineBill() {
   const header = {
     distributorName: SUPPLIER.name, distributorAddress: "", distributorGstin: SUPPLIER.gstNumber, distributorDlNo: "20B-TS/HYD/2023-1", distributorFoodLicense: "",
     invoiceNumber: `H-${tag}`, invoiceDate: day(0), goodsReceivedDate: day(0), billType: "CASH", dueDate: "", eWayBillNo: "", casesTransport: "", lrNo: "",
-    salesmanName: "", salesmanContact: "", buyerCode: "", doctorNameOrRegNo: "", urcCode: "", handwrittenNotes: "", source: "MANUAL", tradeDiscount: "0",
+    salesmanName: "", salesmanContact: "", buyerCode: "", doctorNameOrRegNo: "", urcCode: "", handwrittenNotes: "", source: withScan ? "OCR" : "MANUAL", tradeDiscount: "0",
     specialDiscount: "0", cashDiscount: "0", damageAdjustment: "0", visibilityAmount: "0", creditDebitAdjustment: "0", tcsAmount: "0", rounding: "0",
   };
   return { header, lines: [line], originalAmounts: { grossAmount: 1000, taxableAmount: 1000, totalGst: 120, netPayable: 1120 } };
@@ -61,7 +61,7 @@ function oneLineBill() {
   if (saved.status >= 400 || !saved.body?.id) throw Error(`saving the intake draft returned ${saved.status}: ${JSON.stringify(saved.body)}`);
   await page.goto(`${state.base}/dashboard/inventory?area=purchases&view=intake&intake=${saved.body.id}`, { waitUntil: "domcontentloaded", timeout: 180000 });
   await page.locator("#purchase-review-checklist").waitFor({ timeout: 180000 });
-  await page.getByText("Check bill total").first().waitFor({ timeout: 60000 });
+  await page.getByRole("region", { name: "Check before adding stock" }).getByText(/left to fix|Nothing to fix/).first().waitFor({ timeout: 60000 });
   await page.waitForLoadState("networkidle", { timeout: 60000 }).catch(() => {});
   await page.waitForTimeout(3000);
   const result = await page.evaluate(() => {

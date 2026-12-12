@@ -463,11 +463,29 @@ describe('suggested fixes: GSTIN check digit', () => {
   });
 
   it('saves a new supplier under the one look-alike GSTIN that passes, when both reads fail the check', () => {
-    const fix = only(suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [] })));
-    expect(fix).toMatchObject({ id: 'header:new-supplier', preselect: null, notes: ['Not in saved suppliers', `Bill reads ${MISREAD}, which fails the GSTIN check`] });
+    const fixes = suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [] }));
+    const fix = fixes.find(entry => entry.id === 'header:new-supplier')!;
+    expect(fix).toMatchObject({ preselect: null, notes: ['Not in saved suppliers', `Bill reads ${MISREAD}, which fails the GSTIN check`] });
     expect(fix.choices[0].text).toBe(`Save Sidac Pharma · ${VALID} as a new supplier`);
     const plan = planFixes(appliedFixes([fix], { [fixKey(fix)]: 0 }));
     expect(plan.newSupplier).toEqual({ name: 'Sidac Pharma', gstNumber: VALID });
+  });
+
+  it('keeps the look-alike GSTIN repair as its own picked row when the supplier is not saved', () => {
+    const fixes = suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [] }));
+    expect(fixes.map(fix => fix.id).sort()).toEqual(['header:distributorGstin', 'header:new-supplier']);
+    const repair = fixes.find(fix => fix.id === 'header:distributorGstin')!;
+    expect(repair).toMatchObject({ preselect: 0, covers: ['header:distributorGstin'], notes: [`Bill reads ${MISREAD}, which fails the GSTIN check`] });
+    expect(repair.choices).toEqual([{ source: 'check digit', text: VALID, patch: { target: 'header', values: { distributorGstin: VALID } } }]);
+    expect(planFixes(appliedFixes([repair], {})).header).toEqual({ distributorGstin: VALID });
+    expect(fixCoverage(fixes).supplier).toBe(true);
+  });
+
+  it('repairs the GSTIN without saving the supplier, which stays an unpicked choice', () => {
+    const fixes = suggestedFixes(input({ header: header({ distributorName: 'Sidac Pharma', distributorGstin: MISREAD }), suppliers: [] }));
+    const plan = planFixes(appliedFixes(fixes, {}));
+    expect(plan.header).toEqual({ distributorGstin: VALID });
+    expect(plan.newSupplier).toBeNull();
   });
 
   it('picks the saved supplier whose GSTIN the look-alike swap matches', () => {
@@ -508,9 +526,12 @@ describe('suggested fixes: GSTIN check digit', () => {
     });
 
     it('offers the printed GSTIN of the bill whose O was scanned for a Q, never the misread one', () => {
-      const fix = only(billed('36ABOAA7391K1Z0'));
-      expect(fix).toMatchObject({ id: 'header:new-supplier', notes: ['Not in saved suppliers', 'Bill reads 36ABOAA7391K1Z0, which fails the GSTIN check'] });
+      const fixes = billed('36ABOAA7391K1Z0');
+      expect(fixes.map(fix => fix.id).sort()).toEqual(['header:distributorGstin', 'header:new-supplier']);
+      const fix = fixes.find(entry => entry.id === 'header:new-supplier')!;
+      expect(fix).toMatchObject({ notes: ['Not in saved suppliers', 'Bill reads 36ABOAA7391K1Z0, which fails the GSTIN check'] });
       expect(fix.choices[0]).toMatchObject({ text: 'Save Apex Medical Agencies · 36ABQAA7391K1Z0 as a new supplier', patch: { target: 'new-supplier', name: 'Apex Medical Agencies', gstNumber: '36ABQAA7391K1Z0' } });
+      expect(fixes.find(entry => entry.id === 'header:distributorGstin')!.choices[0].text).toBe('36ABQAA7391K1Z0');
     });
 
     it('offers nothing to save when two look-alike swaps both pass the check', () => {
@@ -636,31 +657,31 @@ describe('suggested fixes: payment terms', () => {
     header: header({ billType: 'CREDIT', invoiceDate: '2026-12-03', goodsReceivedDate: '2026-12-04', ...overrides }),
     suppliers: supplier ? [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, ...supplier }] : [],
     canSaveSupplier: false,
-  })).find(fix => fix.id === 'header:dueDate');
+  })).find(fix => fix.id === 'header:payment');
 
   it('picks the due date from the credit days of the saved supplier on the bill', () => {
     const fix = credit({ creditDays: 45 })!;
-    expect(fix).toMatchObject({ what: 'Payment', preselect: 0, notes: ['Apex Distributors: 45 days credit'], covers: ['header:dueDate'], target: 'due-date' });
+    expect(fix).toMatchObject({ what: 'Payment', preselect: 0, notes: ['Apex Distributors: 45 days credit'], covers: ['header:billType', 'header:dueDate'], target: 'due-date' });
     expect(fix.choices.map(choice => [choice.source, choice.text, choice.patch])).toEqual([
-      ['credit', 'Due 17 Jan 2027', { target: 'header', values: { dueDate: '2027-01-17' } }],
-      ['cash', 'No due date', { target: 'header', values: { billType: 'CASH', dueDate: '' } }],
+      ['credit', 'Credit, due 17 Jan 2027', { target: 'header', values: { billType: 'CREDIT', dueDate: '2027-01-17' } }],
+      ['cash', 'Cash', { target: 'header', values: { billType: 'CASH', dueDate: '' } }],
     ]);
   });
 
   it('uses the invoice date for a supplier with no credit', () => {
-    expect(credit({ creditDays: 0 })!.choices[0].patch).toEqual({ target: 'header', values: { dueDate: '2026-12-03' } });
+    expect(credit({ creditDays: 0 })!.choices[0].patch).toEqual({ target: 'header', values: { billType: 'CREDIT', dueDate: '2026-12-03' } });
   });
 
   it('suggests the credit days of a saved supplier matched by name alone, unpicked', () => {
     const fix = credit({ creditDays: 30, gstNumber: OTHER_GSTIN })!;
     expect(fix).toMatchObject({ preselect: null, notes: ['Apex Distributors: 30 days credit'] });
-    expect(fix.choices[0].text).toBe('Due 2 Jan 2027');
+    expect(fix.choices[0].text).toBe('Credit, due 2 Jan 2027');
   });
 
   it('suggests 30 days, unpicked, for a supplier not saved yet', () => {
     const fix = credit(null)!;
     expect(fix).toMatchObject({ preselect: null, notes: ['30 days credit by default'] });
-    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['credit', 'Due 2 Jan 2027'], ['cash', 'No due date']]);
+    expect(fix.choices.map(choice => [choice.source, choice.text])).toEqual([['credit', 'Credit, due 2 Jan 2027'], ['cash', 'Cash']]);
   });
 
   it('uses 30 days for a saved supplier whose list entry has no credit days', () => {
@@ -671,6 +692,84 @@ describe('suggested fixes: payment terms', () => {
     ['a cash bill', { billType: 'CASH' }], ['a credit bill with a due date', { dueDate: '2027-01-02' }], ['a credit bill with no invoice date', { invoiceDate: '' }],
   ])('offers nothing for %s', (_, overrides) => {
     expect(credit({ creditDays: 30 }, overrides)).toBeUndefined();
+  });
+
+  describe('when the bill type is not clear on the bill', () => {
+    const unclear = (overrides: Partial<SuggestedFixInput> = {}) => input({
+      header: header({ billType: '', invoiceDate: '2026-11-21', goodsReceivedDate: '2026-12-11' }), headerFlags: ['uncertain_bill_type'], suppliers: [], canSaveSupplier: false, ...overrides,
+    });
+
+    it('gives one Payment row with Credit and Cash, neither picked, and picking Credit sets bill type and due date together, leaving no Payment row behind', () => {
+      const fixes = suggestedFixes(unclear());
+      const payment = only(fixes);
+      expect(payment).toMatchObject({ id: 'header:payment', where: 'Bill', what: 'Payment', preselect: null, covers: ['header:billType', 'header:dueDate'], check: { scope: 'header', field: 'billType' }, target: 'bill-type' });
+      expect(payment.choices.map(choice => choice.text)).toEqual(['Credit, due 21 Dec 2026', 'Cash']);
+      expect(planFixes(appliedFixes(fixes, {})).header).toEqual({});
+      const plan = planFixes(appliedFixes(fixes, pickFix({}, payment, 0)));
+      expect(plan.header).toEqual({ billType: 'CREDIT', dueDate: '2026-12-21' });
+      expect(plan.confirms).toEqual([{ scope: 'header', field: 'billType' }]);
+      const next = suggestedFixes(unclear({ header: header({ billType: 'CREDIT', dueDate: '2026-12-21', invoiceDate: '2026-11-21', goodsReceivedDate: '2026-12-11' }) }));
+      expect(next).toEqual([]);
+    });
+
+    describe('and the bill prints a due date', () => {
+      const printed = (dueDate: string, invoiceDate = '2026-11-21') => unclear({ header: header({ billType: '', invoiceDate, dueDate, goodsReceivedDate: '2026-12-11' }) });
+
+      it('keeps the printed due date when Credit is picked, instead of one worked out from credit days', () => {
+        const fixes = suggestedFixes(printed('2026-12-05'));
+        const payment = only(fixes);
+        expect(payment.choices.map(choice => choice.text)).toEqual(['Credit, due 5 Dec 2026', 'Cash']);
+        expect(payment.notes).toEqual(['Due date as printed on the bill']);
+        expect(payment).toMatchObject({ preselect: null, covers: ['header:billType', 'header:dueDate'] });
+        expect(planFixes(appliedFixes(fixes, pickFix({}, payment, 0))).header).toEqual({ billType: 'CREDIT', dueDate: '2026-12-05' });
+      });
+
+      it('keeps a real leap day', () => {
+        const payment = only(suggestedFixes(printed('2028-02-29', '2028-02-01')));
+        expect(payment.choices[0].text).toBe('Credit, due 29 Feb 2028');
+        expect(planFixes(appliedFixes([payment], pickFix({}, payment, 0))).header).toEqual({ billType: 'CREDIT', dueDate: '2028-02-29' });
+      });
+
+      it('keeps a printed due date that falls on the invoice date', () => {
+        expect(only(suggestedFixes(printed('2026-11-21'))).choices[0].text).toBe('Credit, due 21 Nov 2026');
+      });
+
+      it('keeps it for a saved supplier too, whatever its credit days', () => {
+        const payment = only(suggestedFixes({ ...printed('2026-12-05'), suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, creditDays: 45 }] }));
+        expect(payment.choices[0].text).toBe('Credit, due 5 Dec 2026');
+        expect(payment.notes).toEqual(['Due date as printed on the bill']);
+      });
+
+      it.each([
+        ['before the invoice date', '2026-11-01'], ['not a date', '2026-13-45'], ['not in year-month-day order', '05/12/2026'],
+        ['a day its month does not have', '2026-11-31'], ['a leap day in a year that has none', '2027-02-29'],
+      ])(
+        'works the due date out from the credit days when the printed one is %s', (_, dueDate) => {
+          const payment = only(suggestedFixes(printed(dueDate)));
+          expect(payment.choices[0].text).toBe('Credit, due 21 Dec 2026');
+          expect(payment.notes).toEqual(['30 days credit by default']);
+        });
+
+      it('clears the printed due date when Cash is picked', () => {
+        const fixes = suggestedFixes(printed('2026-12-05'));
+        expect(planFixes(appliedFixes(fixes, pickFix({}, fixes[0], 1))).header).toEqual({ billType: 'CASH', dueDate: '' });
+      });
+    });
+
+    it('sets Cash with no due date when Cash is picked', () => {
+      const fixes = suggestedFixes(unclear());
+      expect(planFixes(appliedFixes(fixes, pickFix({}, fixes[0], 1))).header).toEqual({ billType: 'CASH', dueDate: '' });
+    });
+
+    it('never picks a bill type, even for a saved supplier whose GSTIN matches the bill', () => {
+      const payment = only(suggestedFixes(unclear({ suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, creditDays: 45 }] })));
+      expect(payment).toMatchObject({ preselect: null, notes: ['Apex Distributors: 45 days credit'] });
+      expect(payment.choices[0].text).toBe('Credit, due 5 Jan 2027');
+    });
+
+    it('offers no Payment row while the invoice date is unknown, since the due date needs it', () => {
+      expect(suggestedFixes(unclear({ header: header({ billType: '', invoiceDate: '' }) }))).toEqual([]);
+    });
   });
 });
 
@@ -706,7 +805,7 @@ describe('suggested fixes that wait for another pick', () => {
         header: header({ billType: 'CREDIT', invoiceDate: '2026-12-03', goodsReceivedDate: '2026-12-01' }), headerFlags: [flag],
         suppliers: [{ id: 's1', name: 'Apex Distributors', gstNumber: GSTIN, creditDays: 30 }],
       }));
-      expect(fixes.map(fix => fix.id)).not.toEqual(expect.arrayContaining(['header:dueDate']));
+      expect(fixes.map(fix => fix.id)).not.toContain('header:payment');
       expect(fixes.map(fix => fix.id)).not.toContain('header:goodsReceivedDate');
     });
 });
@@ -723,7 +822,7 @@ describe('suggested fixes: evidence that keeps a row unpicked', () => {
   it('leaves a saved supplier found through a look-alike GSTIN unpicked when its name differs from the bill', () => {
     const fixes = suggestedFixes(input({ header: header({ billType: 'CREDIT', distributorName: 'Northside Medical', distributorGstin: '36AERFS5763B1Z0', goodsReceivedDate: '2026-05-01' }), suppliers: [{ id: 's1', name: 'Sidac Pharma', gstNumber: '36AERFS5763B1ZO', creditDays: 21 }] }));
     expect(fixes.find(fix => fix.id === 'header:supplier')).toMatchObject({ preselect: null, notes: ['Bill reads 36AERFS5763B1Z0, which fails the GSTIN check', 'Supplier names differ'] });
-    expect(fixes.find(fix => fix.id === 'header:dueDate')).toMatchObject({ preselect: null });
+    expect(fixes.find(fix => fix.id === 'header:payment')).toMatchObject({ preselect: null });
   });
 
   it.each([

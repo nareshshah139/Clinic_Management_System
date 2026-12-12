@@ -45,6 +45,11 @@ const productValueBill = {
   items: [{ ...item(1, 4, { purchaseRate: 250, discountPercent: 10, cgstPercent: 6, sgstPercent: 6 }), taxableAmount: 900, gstAmount: 108, lineTotal: 1000 }],
 };
 
+const misreadLineGstBill = {
+  ...productValueBill, id: 'pinv-line-gst', invoiceNumber: 'SYN-020', netPayable: 1008,
+  items: [{ ...productValueBill.items[0], gstAmount: 118, lineTotal: 1008 }],
+};
+
 beforeEach(() => {
   jest.resetAllMocks();
   global.structuredClone = value => JSON.parse(JSON.stringify(value));
@@ -70,7 +75,7 @@ async function openSaved(invoice: typeof oneRateBill) {
   render(<PurchaseInvoiceWorkbench invoiceId={invoice.id} />);
   await screen.findByRole('status', { name: 'Stock status' });
   await screen.findAllByLabelText('Batch');
-  return screen.findByRole('region', { name: 'Suggested fixes' });
+  return screen.findByRole('region', { name: 'Check before adding stock' });
 }
 
 async function confirm() {
@@ -87,26 +92,48 @@ const savedPayload = async () => {
   return api.updatePharmacyPurchaseInvoiceDraft.mock.calls.at(-1)![1] as any;
 };
 
+const rowOfKey = (key: string) => document.querySelector<HTMLElement>(`li[data-row-key="${key}"], li[data-row-key$=":${key}"]`)!;
+
+describe('a printed line amount that does not match its line', () => {
+  it('is its own row on that line, Edit lands on that line\'s reported amount, and correcting it clears the row', async () => {
+    await openSaved(misreadLineGstBill);
+    const row = await waitFor(() => { const found = rowOfKey('reported'); expect(found).not.toBeNull(); return found; });
+    expect(row).toHaveTextContent('Line 1');
+    expect(row).toHaveTextContent('Printed GST differs from the calculated amount');
+    expect(document.querySelector('li[data-row-key="header:bill-total"]')).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: /^Edit/ }));
+    const input = screen.getByLabelText('Reported GST');
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue(118);
+    fireEvent.change(input, { target: { value: '108' } });
+    await waitFor(() => expect(rowOfKey('reported')).toBeNull());
+    await confirm();
+    const payload = await savedPayload();
+    expect(payload.items[0].gstAmount).toBe(108);
+  });
+});
+
 describe('amount fixes from the paper', () => {
-  it('lets one pick set a bill-wide GST rate, and the first Confirm goes through', async () => {
-    const panel = await openSaved(oneRateBill);
-    const same = within(panel).getByRole('radio', { name: 'Same state: CGST 9% + SGST 9%' });
-    const other = within(panel).getByRole('radio', { name: 'Other state: IGST 18%' });
-    expect(same).not.toBeChecked();
-    expect(other).not.toBeChecked();
-    expect(within(panel).getByText('Changes Lines 1–2')).toBeVisible();
+  it('lets one click set a bill-wide GST rate, and the first Confirm goes through', async () => {
+    const view = await openSaved(oneRateBill);
+    const row = await waitFor(() => { const found = rowOfKey('lines:gst-rate'); expect(found).not.toBeNull(); return found; });
+    const same = within(row).getByRole('button', { name: 'Same state: CGST 9% + SGST 9%' });
+    const other = within(row).getByRole('button', { name: 'Other state: IGST 18%' });
+    expect(same).not.toHaveAttribute('data-suggested', 'true');
+    expect(other).not.toHaveAttribute('data-suggested', 'true');
+    expect(within(view).queryByRole('button', { name: /^Accept \d+ suggested$/ })).not.toBeInTheDocument();
     expect(screen.getAllByLabelText('CGST %').map(input => (input as HTMLInputElement).value)).toEqual(['0', '0']);
     expect(screen.getByLabelText('Reported CGST')).toHaveValue(0);
     expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
 
     fireEvent.click(same);
-    fireEvent.click(within(panel).getByRole('button', { name: /^Apply \d+ fix/ }));
     expect(await screen.findByText(/applied\. Stock has not changed\./)).toBeInTheDocument();
     expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
     expect(screen.getAllByLabelText('CGST %').map(input => (input as HTMLInputElement).value)).toEqual(['9', '9']);
     expect(screen.queryByLabelText('Reported CGST')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Reported GST total')).toHaveValue(270);
+    expect(rowOfKey('lines:gst-rate')).toBeNull();
 
     await confirm();
     const payload = await savedPayload();
@@ -116,20 +143,48 @@ describe('amount fixes from the paper', () => {
     expect(payload.totalGst).toBe(oneRateBill.totalGst);
   });
 
-  it('lets one pick mark a product value line total as not printed, and the first Confirm goes through', async () => {
-    const panel = await openSaved(productValueBill);
-    const bill = within(panel).getByRole('radio', { name: 'Bill: 1000.00' });
-    const calculated = within(panel).getByRole('radio', { name: 'Calculated: not printed, 1008.00' });
-    expect(bill).not.toBeChecked();
-    expect(calculated).not.toBeChecked();
+  it('names the GST rate row on the main button, goes to its first chip, and one click there applies it', async () => {
+    await openSaved(oneRateBill);
+    const row = await waitFor(() => { const found = rowOfKey('lines:gst-rate'); expect(found).not.toBeNull(); return found; });
+    const main = () => document.querySelector<HTMLElement>('[data-purchase-next-step]')!;
+    await waitFor(() => expect(main()).not.toHaveAttribute('aria-disabled'));
+    expect(main()).toHaveAccessibleName('Next check · 1 left');
+    fireEvent.click(main());
+    expect(within(row).getByRole('button', { name: 'Same state: CGST 9% + SGST 9%' })).toHaveFocus();
+    expect(screen.getAllByLabelText('IGST %').map(input => (input as HTMLInputElement).value)).toEqual(['0', '0']);
+    fireEvent.click(within(row).getByRole('button', { name: 'Other state: IGST 18%' }));
+    expect(await screen.findByText(/applied\. Stock has not changed\./)).toBeInTheDocument();
+    expect(screen.getAllByLabelText('IGST %').map(input => (input as HTMLInputElement).value)).toEqual(['18', '18']);
+    expect(rowOfKey('lines:gst-rate')).toBeNull();
+    await waitFor(() => expect(main()).toHaveAccessibleName('Confirm reviewed values & add stock'));
+    expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
+  });
+
+  it('lets one click mark a product value line total as not printed, and the first Confirm goes through', async () => {
+    const view = await openSaved(productValueBill);
+    const row = await waitFor(() => { const found = rowOfKey('lineTotal'); expect(found).not.toBeNull(); return found; });
+    expect(row).toHaveTextContent('1000.00');
+    expect(row).toHaveTextContent('not printed, 1008.00');
+    const calculated = within(row).getByRole('button', { name: /^Accept/ });
+    expect(calculated).not.toHaveAttribute('data-suggested', 'true');
+    expect(within(view).queryByRole('button', { name: /^Accept \d+ suggested$/ })).not.toBeInTheDocument();
 
     fireEvent.click(calculated);
-    fireEvent.click(within(panel).getByRole('button', { name: /^Apply \d+ fix/ }));
     expect(await screen.findByText(/applied\. Stock has not changed\./)).toBeInTheDocument();
+    expect(rowOfKey('lineTotal')).toBeNull();
 
     await confirm();
     const payload = await savedPayload();
     expect(screen.queryByText(/differs from the calculated amount/)).not.toBeInTheDocument();
     expect(payload.items[0].lineTotal).toBe(900 + 900 * 0.12);
+  });
+
+  it('keeps the bill\'s line total when the reviewer leaves the row alone, and Confirm stays refused', async () => {
+    await openSaved(productValueBill);
+    await waitFor(() => expect(rowOfKey('lineTotal')).not.toBeNull());
+    const main = document.querySelector<HTMLElement>('[data-purchase-next-step]')!;
+    expect(main).toHaveAttribute('data-purchase-next-step', 'next-check');
+    expect(screen.queryByRole('button', { name: /Confirm reviewed values & add stock|Confirm & post bill/ })).not.toBeInTheDocument();
+    expect(api.updatePharmacyPurchaseInvoiceDraft).not.toHaveBeenCalled();
   });
 });

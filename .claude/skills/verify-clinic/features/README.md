@@ -31,7 +31,7 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 
 - [Manual purchase bill](./manual-bill.md): typing a distributor bill and adding its stock, plus new and known products, multi-line bills, duplicates, double-clicks, phone layout and read-back. **Scripted:** `drive-manual-bill.cjs`.
 - [Import purchase CSV](./csv-import.md): uploading a CSV that opens the same review draft as manual entry.
-- [Suggested fixes on the bill review](./suggested-fixes.md): one panel of tap-to-choose fixes for every mismatch that has a second value (saved product, second read, learned correction, supplier, rounding, received date), one Apply button, then Add stock. **Scripted:** `drive-suggested-fixes.cjs`.
+- [The review table on the bill review](./suggested-fixes.md): one table with a row for every check that needs the reviewer (supplier, payment, missing header fields, bill total, stock unit, product, second read), one-click suggestions, an "Accept N suggested" button, then Confirm. **Scripted:** `drive-suggested-fixes.cjs`.
 - [Scan a bill (OCR)](./scan-bill.md): uploading a PDF or photos for extraction. Blocked in this stack, so only its failure UX can be verified here.
 - [Opening stock](./opening-stock.md): the Excel opening-stock import and the manual opening-stock document.
 - [Purchase bills and unfinished intake](./purchase-bills.md): the register where posted bills appear, and the "Recent invoices" list where saved drafts resume.

@@ -1,17 +1,9 @@
 import { purchaseInvoiceReviewTone } from '@/lib/purchase-invoice-review';
-import { focusPurchaseField, purchaseCheckStops, purchaseInvoiceStatusLabel, purchaseIssueText, purchaseReviewIssue } from '@/lib/purchase-invoice-review';
+import { focusPurchaseField, purchaseInvoiceStatusLabel, purchaseIssueText, purchaseReviewIssue, rowControl, scrollUnlessVisible } from '@/lib/purchase-invoice-review';
 
 const confidence = 'AUTO: Line 1: OCR confidence must be at least 98% for automatic stock intake; review this line manually.';
 
 describe('invoice check navigation', () => {
-  it('deduplicates product validation wording against the current required product field', () => {
-    const stops = purchaseCheckStops([], [{ localId: 'first', flags: [] }], [
-      purchaseReviewIssue('Line 1: productName is required before review'),
-      purchaseReviewIssue('Line 1: product is required'),
-    ]);
-    expect(stops.map(stop => [stop.id, stop.issue.target])).toEqual([['first:productName', 'product']]);
-  });
-
   it('routes an expired batch to expiry while retaining the restriction on review and stock', () => {
     const message = 'Line 1: expired batches can be saved for correction but cannot be reviewed or committed';
     expect(purchaseReviewIssue(message)).toMatchObject({ field: 'expiryMonth', target: 'expiry-month', lineIndex: 0, message });
@@ -33,35 +25,6 @@ describe('invoice check navigation', () => {
     expect(issue.field).toBeUndefined();
   });
 
-  it('orders current header and row checks and merges repeated field flags without approving them', () => {
-    const rows = [
-      { localId: 'first', flags: ['uncertain_batchNumber', 'missing_batchNumber', 'uncertain_hsnCode'] },
-      { localId: 'second', flags: ['uncertain_expiry'] },
-    ];
-    const stops = purchaseCheckStops(['uncertain_distributorGstin'], rows, [purchaseReviewIssue('Line 1: batchNumber is required')]);
-    expect(stops.map(stop => [stop.id, stop.issue.target])).toEqual([
-      ['header:distributorGstin', 'distributor-gstin'], ['first:batchNumber', 'batch'],
-      ['first:hsnCode', 'hsn'], ['second:expiryMonth', 'expiry-month'],
-    ]);
-    expect(rows[0].flags).toEqual(['uncertain_batchNumber', 'missing_batchNumber', 'uncertain_hsnCode']);
-  });
-
-  it('keeps a row identity after removal or reorder, including old ordinal text in a row flag', () => {
-    const first = { localId: 'first', flags: ['uncertain_batchNumber'] };
-    const second = { localId: 'second', flags: ['Line 2: uncertain_batchNumber'] };
-    expect(purchaseCheckStops([], [first, second], []).map(stop => stop.id)).toEqual(['first:batchNumber', 'second:batchNumber']);
-    expect(purchaseCheckStops([], [second], []).map(stop => [stop.id, stop.issue.lineIndex])).toEqual([['second:batchNumber', 0]]);
-    expect(purchaseCheckStops([], [second, first], []).map(stop => [stop.id, stop.issue.lineIndex])).toEqual([['second:batchNumber', 0], ['first:batchNumber', 1]]);
-    expect(purchaseCheckStops([], [], [purchaseReviewIssue('Line 3: missing_batchNumber')])).toEqual([]);
-  });
-
-  it('retains upload and explanation stops while an empty invoice has no navigation', () => {
-    expect(purchaseCheckStops(['missing_pages', 'unexpected_document_note'], [], []).map(stop => [stop.id, stop.issue.target])).toEqual([
-      ['header:pages', 'purchase-invoice-upload'], ['header:unexpected_document_note', undefined],
-    ]);
-    expect(purchaseCheckStops([], [{ localId: 'clear', flags: [] }], [])).toEqual([]);
-  });
-
   it('opens nested details to focus a field and leaves current focus when its target is absent', () => {
     const container = document.createElement('div');
     container.innerHTML = '<details><summary>Commercial</summary><details><summary>Tax</summary><input id="nested-check" value="3004"></details></details>';
@@ -73,6 +36,87 @@ describe('invoice check navigation', () => {
     expect(document.activeElement).toBe(container.querySelector('input'));
     expect(container.querySelector('input')?.value).toBe('3004');
     container.remove();
+  });
+});
+
+describe('scrolling to a field', () => {
+  const place = (target: HTMLElement, rect: Partial<DOMRect>) => {
+    target.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, right: 100, width: 100, height: 20, top: 0, bottom: 20, toJSON: () => ({}), ...rect }) as DOMRect;
+    target.scrollIntoView = jest.fn();
+    return target;
+  };
+  const setup = (rect: Partial<DOMRect>) => {
+    const input = document.createElement('input');
+    document.body.append(input);
+    return place(input, rect);
+  };
+  const innerHeight = window.innerHeight;
+  afterEach(() => { document.body.innerHTML = ''; Object.defineProperty(window, 'innerHeight', { value: innerHeight, configurable: true }); });
+
+  it('leaves the page still when the field is fully on screen above the action bar', () => {
+    Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true });
+    const input = setup({ top: 300, bottom: 330 });
+    scrollUnlessVisible(input, { block: 'center' });
+    expect(input.scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['above the screen', { top: -40, bottom: -10 }],
+    ['below the screen', { top: 950, bottom: 980 }],
+    ['under the sticky action bar', { top: 800, bottom: 840 }],
+    ['not laid out', { width: 0, height: 0, top: 0, bottom: 0 }],
+  ])('scrolls when the field is %s', (_label, rect) => {
+    Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true });
+    const input = setup(rect);
+    scrollUnlessVisible(input, { block: 'center' });
+    expect(input.scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+  });
+
+  it('measures against the scrolling panel that holds the field, not only the window', () => {
+    Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true });
+    const panel = document.createElement('main');
+    panel.style.overflowY = 'auto';
+    Object.defineProperty(panel, 'scrollHeight', { value: 3000, configurable: true });
+    Object.defineProperty(panel, 'clientHeight', { value: 500, configurable: true });
+    panel.getBoundingClientRect = () => ({ top: 100, bottom: 600, left: 0, right: 800, width: 800, height: 500, x: 0, y: 100, toJSON: () => ({}) }) as DOMRect;
+    const input = document.createElement('input');
+    panel.append(input);
+    document.body.append(panel);
+    place(input, { top: 560, bottom: 590 });
+    scrollUnlessVisible(input, { block: 'center' });
+    expect(input.scrollIntoView).toHaveBeenCalledTimes(1);
+    place(input, { top: 200, bottom: 230 });
+    scrollUnlessVisible(input, { block: 'center' });
+    expect(input.scrollIntoView).not.toHaveBeenCalled();
+  });
+});
+
+describe('the control a review row hands focus to', () => {
+  const row = (html: string) => {
+    const item = document.createElement('li');
+    item.innerHTML = html;
+    return item;
+  };
+
+  it('is the input of the row when it has one', () => {
+    const item = row('<button aria-expanded="false">See on the bill</button><button>Accept</button><input aria-label="Licence" />');
+    expect(rowControl(item)).toBe(item.querySelector('input'));
+  });
+
+  it('is the action, not the See on the bill toggle, when the row has no input', () => {
+    const item = row('<button aria-expanded="false">See on the bill</button><button>Edit</button>');
+    expect(rowControl(item)?.textContent).toBe('Edit');
+  });
+
+  it('is a link when the row has one and no input', () => {
+    const item = row('<button aria-expanded="false">See on the bill</button><a href="#x">Open</a>');
+    expect(rowControl(item)?.textContent).toBe('Open');
+  });
+
+  it('falls back to the toggle when nothing else can be used, and skips disabled controls', () => {
+    expect(rowControl(row('<button aria-expanded="false">See on the bill</button><button disabled>Edit</button><input disabled />'))?.textContent).toBe('See on the bill');
+    expect(rowControl(row('<p>Nothing to press</p>'))).toBeUndefined();
+    expect(rowControl(null)).toBeUndefined();
   });
 });
 

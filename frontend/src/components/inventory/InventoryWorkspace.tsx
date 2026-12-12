@@ -125,7 +125,8 @@ export function InventoryWorkspace() {
   const [permissions, setPermissions] = useState<{ actor: string; caps: any } | null>(null),
     [error, setError] = useState(""),
     [initial, setInitial] = useState<any>(null),
-    [importedDraft, setImportedDraft] = useState<any>(null);
+    [importedDraft, setImportedDraft] = useState<any>(null),
+    [reviewFocus, setReviewFocus] = useState(false);
   const navigate = useCallback(
     (changes: Record<string, string>) => {
       router.push(`${path}?${nextWorkspaceSearch(params, changes)}`, { scroll: false });
@@ -197,20 +198,8 @@ export function InventoryWorkspace() {
     router.push(`${path}?area=${a}`, { scroll: false });
     setInitial(null);
   };
-  return (
-    <section className="inventory-surface min-w-0 space-y-5 pb-12">
-      <PageHeader title={<>Inventory</>} actions={<><InventoryAction
-          label="Refresh inventory"
-          onClick={() => {
-            void loadPermissions();
-            router.refresh();
-            window.dispatchEvent(
-              new CustomEvent("inventory-workspace-refresh"),
-            );
-          }}
-        >
-          <RefreshCw className="h-4 w-4" />
-        </InventoryAction></>} />
+  const chrome = (
+    <>
       <nav
         aria-label="Inventory areas"
         className="-mx-4 flex gap-1 overflow-x-auto border-b px-4 pb-2 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 print:hidden"
@@ -230,6 +219,28 @@ export function InventoryWorkspace() {
       {areaTasks && taskGroups.length > 0 && (
         <WorkspaceTaskNav key={area} label={`${areaTasks.label} tasks`} groups={taskGroups} current={view} taskLabel={taskLabel} onSelect={switchTask} />
       )}
+    </>
+  );
+  return (
+    <section className={`inventory-surface min-w-0 ${reviewFocus ? "space-y-3 pb-4" : "space-y-5 pb-12"}`}>
+      <PageHeader title={<>Inventory</>} className={reviewFocus ? "items-center" : undefined} actions={<>{reviewFocus && (
+        <details className="relative print:hidden">
+          <summary className="cursor-pointer py-1 text-sm">Inventory menu</summary>
+          <div className="fixed inset-x-3 top-20 z-30 space-y-5 rounded-md border bg-background p-4 shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[44rem] sm:max-w-[calc(100vw-6rem)]">{chrome}</div>
+        </details>
+      )}<InventoryAction
+          label="Refresh inventory"
+          onClick={() => {
+            void loadPermissions();
+            router.refresh();
+            window.dispatchEvent(
+              new CustomEvent("inventory-workspace-refresh"),
+            );
+          }}
+        >
+          <RefreshCw className="h-4 w-4" />
+        </InventoryAction></>} />
+      {!reviewFocus && chrome}
       {area === "stock" && (
         <button type="button" className="block rounded-sm text-left text-sm underline underline-offset-4 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 print:hidden"
           onClick={() => router.push(`${path}?area=purchases&view=register&tab=returns`, { scroll: false })}>
@@ -301,11 +312,11 @@ export function InventoryWorkspace() {
           )}
           {area === "purchases" && view === "intake" && (
             <Tabs value={intakeMethod} onValueChange={(method: string) => navigate({ view: "intake", method: method === "scan" ? "" : method })}>
-              <TabsList aria-label="Bill intake method" className="justify-start">
+              {!reviewFocus && <TabsList aria-label="Bill intake method" className="justify-start">
                 {INTAKE_METHODS.map(([id, label]) => (
                   <TabsTrigger key={id} value={id} className="min-h-10 px-3 text-sm sm:px-4">{label}</TabsTrigger>
                 ))}
-              </TabsList>
+              </TabsList>}
               <TabsContent value="scan">
                 <PurchaseInvoiceWorkbench
                   invoiceId={query.invoice}
@@ -318,6 +329,7 @@ export function InventoryWorkspace() {
                   onImported={() => setImportedDraft(null)}
                   onBack={back}
                   onInvoice={invoice}
+                  onReviewFocus={setReviewFocus}
                   draftKey={query.new}
                   onNew={() => {
                     setImportedDraft(null);
