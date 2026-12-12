@@ -46,6 +46,8 @@ describe('purchase match name rule', () => {
       ['THE DERMA CO PRODUCT BAG', 'The Derma Co Hyaluronic Sunscreen', 'product, bag'],
       ['DOLO 650 TAB SAMPLE', 'Dolo 650 Tablet', 'sample'],
       ['AKOSMA CASE', 'AKOSMA ECO-SCREEN SUNSCREEN', 'case'],
+      ['ELECTRAL SACHET', 'Electral Liquid', 'sachet'],
+      ['ELECTRAL SACH', 'Electral Liquid', 'sach'],
       ['AKOSMA BAG', 'Akosma Badge Sunscreen', 'bag'],
     ])('names what %p has that the saved %p does not', (invoiceName, savedName, missing) => {
       expect(reasons(invoiceName, savedName)).toEqual(['Product names differ', `Not on the saved product: ${missing}`]);
@@ -68,6 +70,7 @@ describe('purchase match name rule', () => {
       ['AKOSMA SUNSCREEN 20 NOS', 'Akosma Eco-Screen Sunscreen'],
       ['REGA NP SRM 60ML', 'REGA-NP Serum'],
       ['DOLO 650 CAPS 10S', 'Dolo 650 Capsule'],
+      ['ELECTRAL SACHET', 'Electral Sachet'],
     ])('adds nothing to %p against %p, which differ only in spelling or pack notation', (invoiceName, savedName) => {
       expect(reasons(invoiceName, savedName).filter(reason => reason !== 'Product names differ')).toEqual([]);
     });
