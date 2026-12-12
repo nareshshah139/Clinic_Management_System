@@ -1,4 +1,4 @@
-import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, productStrengthConflict, productVariantConflict, searchPackKey } from '../../shared/search/product-search';
+import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, ocrWordMatches, productStrengthConflict, productVariantConflict, searchPackKey } from '../../shared/search/product-search';
 import { purchaseNameKey } from './purchase-invoice-identity';
 import { purchaseProductKind } from './purchase-product-catalog';
 
@@ -6,6 +6,15 @@ type PurchaseLineIdentity = { productName: string; packSize?: string; packUnitTy
 type SavedProductIdentity = { name: string; packSizeLabel?: string | null; type?: string | null; strength?: string | null; aliases?: string[] };
 const genericNameWords = new Set('tablet capsule cream ointment gel lotion solution syrup suspension injection drops powder soap wash oil spray foam shampoo serum moisturizer moisturiser of pack strip tube bottle box kit vial ampoule piece ml g mg mcg iu w v'.split(' '));
 export const identityWords = (value: string) => normalizeProductSearch(value).split(' ').filter(token => /\p{L}/u.test(token) && !genericNameWords.has(token)).join(' ');
+// What a product is, unlike a form, a unit or a pack: "AKOSMA SOAP" is not "AKOSMA ECO-SCREEN SUNSCREEN".
+const productTypeWords = new Set('soap wash oil spray foam shampoo serum moisturizer moisturiser powder kit'.split(' '));
+const noiseWords = [...genericNameWords].filter(word => !productTypeWords.has(word));
+
+function unplacedBillWords(billName: string, savedName: string): string[] {
+  const saved = normalizeProductSearch(savedName).split(' ');
+  return [...new Set(normalizeProductSearch(billName).split(' '))].filter(word => /\p{L}/u.test(word) && word.length >= 3
+    && !noiseWords.some(noise => ocrWordMatches(word, noise)) && !saved.some(target => ocrWordMatches(word, target)));
+}
 
 /**
  * @cc [owner:nareshshah139,label:product] purchase-name-evidence-required
@@ -22,8 +31,10 @@ export function hasPurchaseNameEvidence(line: PurchaseLineIdentity, product: Sav
 /**
  * @cc [owner:nareshshah139,label:product] purchase-mismatch-warning-reasons
  * Different normalized names, strengths or pack dimensions MUST require acknowledgement, and a known
- * product kind adds a reason only when the names differ. Unknown kind/pack data MUST NOT be asserted
- * equal or inferred from price.
+ * product kind adds a reason only when the names differ. When the names differ, each word of the bill
+ * line that names the product and has no counterpart in the saved name, however the product was found
+ * (name, reviewed alias or learned alias), MUST be listed as a reason. Unknown kind/pack data MUST NOT
+ * be asserted equal or inferred from price.
  */
 export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: SavedProductIdentity): string[] {
   const reasons: string[] = [];
@@ -33,6 +44,8 @@ export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: Sav
   if (namesDiffer) reasons.push('Product names differ');
   if (namesDiffer && productVariantConflict(query, [product.name])) reasons.push('Product variants differ');
   if (namesDiffer && line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
+  const unplaced = namesDiffer ? unplacedBillWords(query, product.name) : [];
+  if (unplaced.length) reasons.push(`Not on the saved product: ${unplaced.join(', ')}`);
   // searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
   const withZero = (value: string) => value.normalize('NFKC').replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');
   const pack = searchPackKey(withZero(line.packSize || '')), savedPack = searchPackKey(withZero(product.packSizeLabel || ''));

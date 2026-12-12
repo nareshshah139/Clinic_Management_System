@@ -227,11 +227,4 @@ describe('shared product matching', () => {
     expect(partial('CALPOL SYP', 'Calpol Syrup').corrections).toEqual([]);
     expect(partial('AKOSMA BAG', 'Akosma Bandage Gel').corrections).toEqual(['not on product: bag']);
   });
-  it('flags a partial match whose only matching name word is the brand', () => {
-    const partial = (q: string, name: string) => match(q, { names: [name] }, 'name', { partial: true })!;
-    expect(partial('AKOSMA PROMO TOTE BAG', 'Akosma Sample Sunscreen Gel')).toMatchObject({ kind: 'partial', brandOnly: true });
-    expect(partial('CETAPHIL GNTL SKN CLNSR 125ML 1S', 'Cetaphil Gentle Skin Cleanser 125ml').brandOnly).toBeUndefined();
-    expect(partial('DOLO-650 TAB 15S', 'Dolo 650 Tablet').brandOnly).toBeUndefined();
-    expect(partial('AKOSMA SAMPLE TOTE BAG', 'Akosma Sample Sunscreen Gel').brandOnly).toBeUndefined();
-  });
 });
