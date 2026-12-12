@@ -45,6 +45,8 @@ describe('purchase match name rule', () => {
       ['AKOSMA SOAP', 'AKOSMA ECO-SCREEN SUNSCREEN', 'soap'],
       ['THE DERMA CO PRODUCT BAG', 'The Derma Co Hyaluronic Sunscreen', 'product, bag'],
       ['DOLO 650 TAB SAMPLE', 'Dolo 650 Tablet', 'sample'],
+      ['AKOSMA CASE', 'AKOSMA ECO-SCREEN SUNSCREEN', 'case'],
+      ['AKOSMA BAG', 'Akosma Badge Sunscreen', 'bag'],
     ])('names what %p has that the saved %p does not', (invoiceName, savedName, missing) => {
       expect(reasons(invoiceName, savedName)).toEqual(['Product names differ', `Not on the saved product: ${missing}`]);
     });
@@ -62,6 +64,10 @@ describe('purchase match name rule', () => {
       ['BETNOVATE OINT 15G', 'Betnovate Ointment 15 g'],
       ['AKOSMA SUNSCREEN 50ML TUBE', 'Akosma Eco-Screen Sunscreen 50 ml'],
       ['MOISTUREX SERUM 30 ML (DPC)', 'Moisturex Hydra Serum'],
+      ['DOLO 650 TAB 15 PCS', 'Dolo 650 Tablet'],
+      ['AKOSMA SUNSCREEN 20 NOS', 'Akosma Eco-Screen Sunscreen'],
+      ['REGA NP SRM 60ML', 'REGA-NP Serum'],
+      ['DOLO 650 CAPS 10S', 'Dolo 650 Capsule'],
     ])('adds nothing to %p against %p, which differ only in spelling or pack notation', (invoiceName, savedName) => {
       expect(reasons(invoiceName, savedName).filter(reason => reason !== 'Product names differ')).toEqual([]);
     });

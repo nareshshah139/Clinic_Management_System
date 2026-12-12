@@ -278,6 +278,7 @@ describe('a learned product whose saved name lacks words of the line', () => {
     expect(learnedProductFits(bag, eco, 'branch-1')).toBe(false);
     expect(learnedProductFits(line({ productName: 'DOLO SOAP' }), eco, 'branch-1')).toBe(false);
     expect(learnedProductFits(line(), dolo, 'branch-1')).toBe(true);
+    expect(learnedProductFits(line({ productName: 'DOLO-650 TAB 15 PCS' }), dolo, 'branch-1')).toBe(true);
   });
 
   it('leaves the line as read when the lesson was picked on two invoices', () => {

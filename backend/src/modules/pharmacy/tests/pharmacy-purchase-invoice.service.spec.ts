@@ -669,6 +669,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     ['partial', 'AKOSMA PROMO TOTE BAG', 'partial', 'promo, tote, bag'],
     ['partial, brand repeated', 'AKOSMA AKOSMA PRODUCT BAG', 'partial', 'product, bag'],
     ['partial, one word left once generic words go', 'AKOSMA SOAP', 'partial', 'soap'],
+    ['partial, a word that is only an abbreviation of a form', 'AKOSMA CASE', 'partial', 'case'],
   ])('says which bill words the saved product lacks (%s), so the suggestion is more than a spelling difference', async (_tier, productName, kind, missing) => {
     prisma.drug.findMany.mockResolvedValue([sunscreen()]);
     const result = await service.suggestMasterMatches([freeLine(productName)], branchId);
