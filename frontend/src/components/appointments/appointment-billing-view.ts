@@ -54,8 +54,9 @@ function chip(byWidth: Record<ChipWidth, string>, tone: BillingTone, label: stri
  * @cc [owner:nareshshah139,label:product] appointment-billing-chip
  * A desktop row MUST show the bill's state with the amount to act on ("₹500 · Paid", "₹200 due",
  * "Not billed"); a wide row MUST add the bill total once part is paid ("₹1,700 · ₹200 due") and the
- * bill count when there is more than one. The chip MUST mark unpaid money or a finished visit without a bill in
- * words as well as colour, and its label MUST carry the total, the count and the amount due.
+ * bill count when there is more than one. A bill of ₹0 MUST read "₹0 · No charge", never Paid. The
+ * chip MUST mark unpaid money or a finished visit without a bill in words as well as colour, and its
+ * label MUST carry the total, the count and the amount due.
  */
 export function billingChip(billing: AppointmentBilling, billType?: BillType): BillingChip {
   const count = billing.invoices.length;
@@ -71,10 +72,11 @@ export function billingChip(billing: AppointmentBilling, billType?: BillType): B
     );
   }
   if (billing.state === 'PAID') {
+    const settled = billing.total === 0 ? 'No charge' : 'Paid';
     return chip(
-      { phone: '₹✓', narrow: 'Paid', desk: `${total} · Paid`, full: `${total} · Paid${bills}` },
+      { phone: '₹✓', narrow: settled, desk: `${total} · ${settled}`, full: `${total} · ${settled}${bills}` },
       'paid',
-      `${kind}: ${total}${count > 1 ? ` in ${count} bills` : ''}, paid`,
+      `${kind}: ${total}${count > 1 ? ` in ${count} bills` : ''}, ${settled.toLowerCase()}`,
     );
   }
   const due = `${rupee(billing.due)} due`;

@@ -35,6 +35,15 @@ describe('buildClinicCollection', () => {
     expect([clinic.received, clinic.refunds, clinic.net]).toEqual([2400, 100, 2300]);
   });
 
+  it('lists a bill at no charge as raised that day with ₹0 billed, received and due', () => {
+    const free = bill('free', DAY, 0, []);
+    const clinic = buildClinicCollection(DAY, [free]);
+    expect([clinic.billCount, clinic.billed, clinic.collectedOnTodaysBills, clinic.dueAtDayEnd, clinic.received, clinic.net]).toEqual([1, 0, 0, 0, 0, 0]);
+    const rows = clinicCollectionSections(clinic, buildWholeDay(clinic, buildDailyCollection({ day: DAY, bills: [], counterSales: [], returns: [], history: [] })), [free])
+      .find((s) => s.id === 'clinic-bills')!.rows;
+    expect(rows.map((r) => [r.cells.number, r.cells.type, r.cells.amount, r.cells.paidToday, r.cells.due])).toEqual([['INV-free', 'Bill', 0, 0, 0]]);
+  });
+
   it('shows Cash, UPI and Card even on a day with no clinic money', () => {
     expect(buildClinicCollection(DAY, []).modes.map((m) => [m.label, m.net])).toEqual([['Cash', 0], ['UPI', 0], ['Card', 0]]);
   });
