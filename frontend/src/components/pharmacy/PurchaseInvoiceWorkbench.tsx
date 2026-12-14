@@ -3817,7 +3817,9 @@ function PurchaseInvoiceEditor({
         : !access.review || !access.create
           ? "Confirming this invoice requires create and review permissions."
           : !catalogueReady
-            ? "Resolve the product checks before adding stock."
+            ? !access.editProduct && catalogueBlockers.length > 0 && catalogueBlockers.every(row => row.resolution.state === 'incomplete')
+              ? "A colleague with product-edit permission must finish the saved product details before stock can be added."
+              : "Resolve the product checks before adding stock."
             : invalidReviewValues.length > 0
               ? invalidReviewValues[0]
               : hardOcrFlags.length > 0
