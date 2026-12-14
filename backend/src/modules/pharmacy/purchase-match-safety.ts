@@ -16,6 +16,19 @@ const noiseAbbreviations = new Set('syp syr susp oint ointm crm soln drp drps lo
 const isNoiseWord = (word: string) => [word, word.replace(/s$/, '')].some(form =>
   noiseAbbreviations.has(form) || (form.length >= 3 && noiseWords.some(noise => noise.startsWith(form))));
 
+// searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
+const withZero = (value: string) => value.normalize('NFKC').replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');
+const standaloneMeasure = /(?<![\p{L}\p{N}.]|[/+]\s*)(\d+(?:\.\d+)?|\.\d+)(?:\s*-\s*|\s*)(\p{L}+)(?![\p{L}\p{N}]|\s*[/+])/gu;
+
+// A weight or volume pack that a name carries ("COSGLO NEW 30GM CREAM" on a 30 Gm line) is the pack, not part of the name, when it stands alone: "10 MG/5 ML", ".5 ML", "2.5 ML" and "OMEGA3 ML" are not a 5 ml pack. A count is left in: it may be a strength.
+function withoutLinePack(name: string, packSize?: string): string {
+  const [amount, unit, ...rest] = normalizeProductSearch(withZero(packSize || '')).split(' ');
+  if (!amount || !['g', 'ml'].includes(unit) || rest.length) return name;
+  const text = name.normalize('NFKC');
+  const pack = [...text.matchAll(standaloneMeasure)].find(([, number, word]) => Number(number) === Number(amount) && normalizeProductSearch(word) === unit);
+  return pack ? `${text.slice(0, pack.index)} ${text.slice(pack.index + pack[0].length)}` : name;
+}
+
 function unplacedBillWords(billName: string, savedName: string): string[] {
   const saved = normalizeProductSearch(savedName).split(' ');
   return [...new Set(normalizeProductSearch(billName).split(' '))].filter(word => /\p{L}/u.test(word) && word.length >= 3
@@ -46,14 +59,13 @@ export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: Sav
   const reasons: string[] = [];
   const query = ocrProductSearchQuery(line.productName).query;
   // The same name, or the same words once case, punctuation and tab/tablet-style synonyms are ignored.
-  const namesDiffer = purchaseNameKey(query) !== purchaseNameKey(product.name) && normalizeProductSearch(query) !== normalizeProductSearch(product.name);
+  const billName = withoutLinePack(query, line.packSize), savedName = withoutLinePack(product.name, line.packSize);
+  const namesDiffer = purchaseNameKey(billName) !== purchaseNameKey(savedName) && normalizeProductSearch(billName) !== normalizeProductSearch(savedName);
   if (namesDiffer) reasons.push('Product names differ');
   if (namesDiffer && productVariantConflict(query, [product.name])) reasons.push('Product variants differ');
   if (namesDiffer && line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
   const unplaced = namesDiffer ? unplacedBillWords(query, product.name) : [];
   if (unplaced.length) reasons.push(`Not on the saved product: ${unplaced.join(', ')}`);
-  // searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
-  const withZero = (value: string) => value.normalize('NFKC').replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');
   const pack = searchPackKey(withZero(line.packSize || '')), savedPack = searchPackKey(withZero(product.packSizeLabel || ''));
   // searchPackKey reads only ASCII digits. When both packs are written and one has a digit from another script left after folding, they are the same pack only as the same text, ignoring case and spacing.
   const packText = (value: string | null | undefined) => (value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();

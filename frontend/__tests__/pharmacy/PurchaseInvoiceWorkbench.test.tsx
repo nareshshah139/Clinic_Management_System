@@ -403,6 +403,22 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.patch).not.toHaveBeenCalled();
   });
 
+  it('tells staff without product-edit permission who must finish the saved product before stock can be added', async () => {
+    mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true, editProduct: false } as typeof mockPurchaseAccess;
+    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(cosgloMatches());
+    renderSavedInvoice(cosgloInvoice);
+    await screen.findByText('Missing composition, category, dosage form, strength.');
+    await waitFor(() => expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent(/^A colleague with product-edit permission must finish the saved product details before stock can be added\./));
+  });
+
+  it('keeps the plain product-check blocker when staff can edit the saved product themselves', async () => {
+    mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true, editProduct: true } as typeof mockPurchaseAccess;
+    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(cosgloMatches());
+    renderSavedInvoice(cosgloInvoice);
+    await screen.findByText('Missing composition, category, dosage form, strength.');
+    await waitFor(() => expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent(/^Resolve the product checks before adding stock\./));
+  });
+
   it('checks catalogue readiness for review-only users without allowing edits', async () => {
     mockPurchaseAccess = { ...mockPurchaseAccess, create: false, review: true };
     api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(cosgloMatches());
