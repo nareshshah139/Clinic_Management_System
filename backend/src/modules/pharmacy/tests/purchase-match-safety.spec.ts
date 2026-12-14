@@ -71,6 +71,13 @@ describe('purchase match name rule', () => {
         expect(purchaseMatchMismatches(bill(name, '.5 ml'), { name: 'AQUA PURE GEL', packSizeLabel: '0.5 ml' })).toEqual([]);
       });
 
+      it.each([
+        ['AQUA PURE GEL 5 ML', 'AQUA PURE GEL .5 ML'],
+        ['AQUA PURE GEL .5 ML', 'AQUA PURE GEL 5 ML'],
+      ])('still calls %p and %p different names when the saved product has no pack', (name, savedName) => {
+        expect(purchaseMatchMismatches(bill(name, '5 ml'), { name: savedName, packSizeLabel: '' })).toContain('Product names differ');
+      });
+
       it('does not read a name that says 5 ml as the half millilitre pack', () => {
         expect(purchaseMatchMismatches(bill('AQUA PURE GEL 5 ML', '.5 ml'), { name: 'AQUA PURE GEL', packSizeLabel: '.5 ml' })).toContain('Product names differ');
       });
