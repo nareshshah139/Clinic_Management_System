@@ -24,12 +24,57 @@ describe('purchase match name rule', () => {
       expect(purchaseMatchMismatches(bill('COSGLO NEW CREAM'), { ...saved, name: 'COSGLO NEW 30GM CREAM' })).toEqual([]);
     });
 
+    it.each([
+      ['COSGLO NEW 30-GM CREAM', 'COSGLO NEW CREAM'],
+      ['COSGLO NEW 30 - GM CREAM', 'COSGLO NEW 30GM CREAM'],
+      ['COSGLO NEW 30GM CREAM', 'COSGLO NEW 30-GM CREAM'],
+    ])('does not make %p a different name from %p when a hyphen joins the line pack', (name, savedName) => {
+      expect(purchaseMatchMismatches(bill(name), { ...saved, name: savedName })).toEqual([]);
+    });
+
+    it.each(['COSGLO NEW 60-GM CREAM', 'COSGLO NEW 10-30 GM CREAM'])('still calls %p a different name', name => {
+      expect(purchaseMatchMismatches(bill(name), saved)).toContain('Product names differ');
+    });
+
     it.each(['COSGLO NEW 60GM CREAM', 'COSGLO NEW 30GM LOTION'])('still calls %p a different name, because the pack in it is not the line pack or the rest differs', name => {
       expect(purchaseMatchMismatches(bill(name), saved)).toContain('Product names differ');
     });
 
     it('leaves a count in the name alone, because it may be a strength', () => {
       expect(purchaseMatchMismatches(bill('AMLODIPINE 10 TABLET', '10 Tab'), { name: 'AMLODIPINE', packSizeLabel: '10 Tab' })).toContain('Product names differ');
+    });
+
+    describe('only a stand-alone pack is the pack', () => {
+      const ampoule = { name: 'EXAMPLE 10 MG INJECTION', packSizeLabel: '5 ml', strength: '10 mg/ml' };
+
+      it.each(['EXAMPLE 10 MG/5 ML INJECTION', 'EXAMPLE 10 MG / 5 ML INJECTION'])('keeps the volume a concentration is measured per in %p', name => {
+        expect(purchaseMatchMismatches(bill(name, '5 ml'), ampoule)).toContain('Product names differ');
+      });
+
+      it('keeps the volume a concentration is measured per in the saved name', () => {
+        expect(purchaseMatchMismatches(bill('EXAMPLE 10 MG INJECTION', '5 ml'), { ...ampoule, name: 'EXAMPLE 10 MG/5 ML INJECTION' })).toContain('Product names differ');
+      });
+
+      it.each(['AQUA PURE GEL .5 ML', 'AQUA PURE GEL 0.5 ML', 'AQUA PURE GEL 2.5 ML', 'AQUA PURE GEL 15 ML'])('does not read the amount in %p as the 5 ml pack', name => {
+        expect(purchaseMatchMismatches(bill(name, '5 ml'), { name: 'AQUA PURE GEL', packSizeLabel: '5 ml' })).toContain('Product names differ');
+      });
+
+      it.each(['AQUA PURE GEL .5 ML', 'AQUA PURE GEL 0.5 ML'])('still drops %p when the line pack is the same half millilitre', name => {
+        expect(purchaseMatchMismatches(bill(name, '.5 ml'), { name: 'AQUA PURE GEL', packSizeLabel: '0.5 ml' })).toEqual([]);
+      });
+
+      it('does not read a name that says 5 ml as the half millilitre pack', () => {
+        expect(purchaseMatchMismatches(bill('AQUA PURE GEL 5 ML', '.5 ml'), { name: 'AQUA PURE GEL', packSizeLabel: '.5 ml' })).toContain('Product names differ');
+      });
+
+      it.each([
+        ['AMPOULE 2 X 5 ML', 'AMPOULE', '5 ml'],
+        ['AMPOULE 5ML X 2', 'AMPOULE', '5 ml'],
+        ['AMPOULE 5ML+5ML', 'AMPOULE', '5 ml'],
+        ['OMEGA3 ML GEL', 'OMEGA GEL', '3 ml'],
+      ])('calls %p different from %p on a %p line', (name, single, pack) => {
+        expect(purchaseMatchMismatches(bill(name, pack), { name: single, packSizeLabel: pack })).toContain('Product names differ');
+      });
     });
   });
 
