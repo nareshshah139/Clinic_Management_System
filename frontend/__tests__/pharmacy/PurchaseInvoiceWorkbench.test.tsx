@@ -3446,6 +3446,20 @@ describe('PurchaseInvoiceWorkbench', () => {
     await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenLastCalledWith('pinv-1', expect.objectContaining({ ocrFlags: ['uncertain_distributorGstin'] })));
   });
 
+  it('counts an unresolved product check as a stop, so the bar agrees with the summary and can reach it', async () => {
+    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({ matches: [{ lineIndex: 0, ocr: {}, candidates: [], recommendedAction: 'REVIEW_MATCHES', catalogueResolution: { state: 'missing' } }] } as any);
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', items: [{ ...draftInvoice.items[0], ocrFlags: ['low_confidence_line'] }] } }} />);
+    await screen.findByDisplayValue('APX-001');
+    const checks = await screen.findByRole('navigation', { name: 'Invoice checks' });
+    expect(await within(await checklist()).findByText('2 checks left')).toBeInTheDocument();
+    await waitFor(() => expect(checks).toHaveTextContent('2 checks left'));
+    fireEvent.click(await nextCheck());
+    expect(checks).toHaveTextContent('Check 1 of 2 · Line 1 invoice details');
+    fireEvent.click(await nextCheck());
+    expect(checks).toHaveTextContent('Check 2 of 2 · Line 1 product');
+    expect(screen.getByRole('region', { name: 'Invoice product checks' })).toHaveFocus();
+  });
+
   it('settles the supplier GSTIN and invoice number checks when each is corrected in a scanned draft', async () => {
     const flags = ['independent_read_disagrees_distributorGstin', 'independent_read_disagrees_invoiceNumber'];
     render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', ocrFlags: flags } }} />);
