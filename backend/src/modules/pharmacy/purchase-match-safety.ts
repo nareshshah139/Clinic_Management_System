@@ -59,8 +59,8 @@ export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: Sav
   const reasons: string[] = [];
   const query = ocrProductSearchQuery(line.productName).query;
   // The same name, or the same words once case, punctuation and tab/tablet-style synonyms are ignored.
-  const billName = withoutLinePack(query, line.packSize), savedName = withoutLinePack(product.name, line.packSize);
-  const namesDiffer = purchaseNameKey(billName) !== purchaseNameKey(savedName) && normalizeProductSearch(billName) !== normalizeProductSearch(savedName);
+  const differ = (billName: string, savedName: string) => purchaseNameKey(billName) !== purchaseNameKey(savedName) && normalizeProductSearch(billName) !== normalizeProductSearch(savedName);
+  const namesDiffer = differ(query, product.name) && differ(withoutLinePack(query, line.packSize), withoutLinePack(product.name, line.packSize));
   if (namesDiffer) reasons.push('Product names differ');
   if (namesDiffer && productVariantConflict(query, [product.name])) reasons.push('Product variants differ');
   if (namesDiffer && line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
