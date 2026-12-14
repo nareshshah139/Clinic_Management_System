@@ -18,7 +18,7 @@ const isNoiseWord = (word: string) => [word, word.replace(/s$/, '')].some(form =
 
 // searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
 const withZero = (value: string) => value.normalize('NFKC').replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');
-const standaloneMeasure = /(?<![\p{L}\p{N}.]|[/+]\s*)(\d+(?:\.\d+)?|\.\d+)\s*(\p{L}+)(?![\p{L}\p{N}]|\s*[/+])/gu;
+const standaloneMeasure = /(?<![\p{L}\p{N}.]|[/+]\s*)(\d+(?:\.\d+)?|\.\d+)(?:\s*-\s*|\s*)(\p{L}+)(?![\p{L}\p{N}]|\s*[/+])/gu;
 
 // A weight or volume pack that a name carries ("COSGLO NEW 30GM CREAM" on a 30 Gm line) is the pack, not part of the name, when it stands alone: "10 MG/5 ML", ".5 ML", "2.5 ML" and "OMEGA3 ML" are not a 5 ml pack. A count is left in: it may be a strength.
 function withoutLinePack(name: string, packSize?: string): string {
