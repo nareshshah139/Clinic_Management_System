@@ -3495,7 +3495,7 @@ function PurchaseInvoiceEditor({
       </div>
       <PurchaseSuggestedFixes fixes={shownFixes} picks={fixPicks} disabled={busy || masterRefreshing || masterConfirming !== null}
         onPick={(fix, index) => setFixPicks(current => pickFix(current, fix, index))} onApply={() => void applySuggestedFixes(shownFixes)} onEdit={focusPurchaseField} />
-      {catalogueChecks > 0 && <section aria-label="Invoice product checks" className="space-y-3 rounded-md border border-warning-border bg-warning-soft/40 p-4 text-sm">
+      {catalogueChecks > 0 && <section id="purchase-product-checks" aria-label="Invoice product checks" className="space-y-3 rounded-md border border-warning-border bg-warning-soft/40 p-4 text-sm">
         <h5 className="font-semibold">{catalogue.state === 'pending' ? 'Checking invoice products…' : 'Products need attention'}</h5>
         {catalogue.state === 'failed' && <p role="alert">{catalogue.productSaved ? 'Product details saved. Invoice check could not finish. Retry the check without saving again.' : 'Invoice products could not be checked. Retry the check before final review.'}</p>}
         {uncoveredBlockers.map(row => <div key={row.localId} className="space-y-2">
@@ -3617,6 +3617,10 @@ function PurchaseInvoiceEditor({
     ? purchaseCheckStops(currentHeaderFlags, lines.map((line, index) => ({ localId: line.localId, flags: currentLineFlags[index] })), [
       ...correctionIssues.filter(issue => issue.lineIndex === undefined && issue.key !== `header:${STALE_LINE_ISSUES.toLowerCase()}`),
       ...uniquePurchaseReviewIssues([...missingStockFields, ...validateDraft(header, lines), ...draftWarnings(lines)]),
+      ...(catalogueChecks > 0 && catalogue.state === 'assessed' ? uncoveredBlockers.map(row => ({
+        key: `${row.lineIndex}:product-check`, lineIndex: row.lineIndex, label: 'product', target: 'purchase-product-checks',
+        message: 'Check the saved product.', help: 'Resolve the product checks before adding stock.',
+      })) : []),
     ])
     : [];
   const checkStops = allCheckStops.filter(stop => !covered.fields.has(stop.id));

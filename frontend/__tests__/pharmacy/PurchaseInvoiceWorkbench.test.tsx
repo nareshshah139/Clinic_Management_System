@@ -3457,7 +3457,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(checks).toHaveTextContent('Check 1 of 2 · Line 1 invoice details');
     fireEvent.click(await nextCheck());
     expect(checks).toHaveTextContent('Check 2 of 2 · Line 1 product');
-    expect(screen.getByRole('region', { name: 'Invoice product checks' })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Invoice product checks' })).toHaveFocus());
   });
 
   it('settles the supplier GSTIN and invoice number checks when each is corrected in a scanned draft', async () => {
