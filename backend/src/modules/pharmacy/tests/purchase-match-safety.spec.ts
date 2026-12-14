@@ -32,6 +32,14 @@ describe('purchase match name rule', () => {
       expect(purchaseMatchMismatches(bill(name), { ...saved, name: savedName })).toEqual([]);
     });
 
+    it.each([
+      ['COSGLO NEW 30GMCREAM', 'COSGLO NEW 30GM CREAM'],
+      ['COSGLO NEW 30GM CREAM', 'COSGLO NEW 30GMCREAM'],
+      ['COSGLO NEW30GM CREAM', 'COSGLO NEW 30GM CREAM'],
+    ])('still treats %p and %p as the same name when they differ only in spacing', (name, savedName) => {
+      expect(purchaseMatchMismatches(bill(name), { ...saved, name: savedName })).toEqual([]);
+    });
+
     it.each(['COSGLO NEW 60-GM CREAM', 'COSGLO NEW 10-30 GM CREAM'])('still calls %p a different name', name => {
       expect(purchaseMatchMismatches(bill(name), saved)).toContain('Product names differ');
     });
@@ -61,6 +69,13 @@ describe('purchase match name rule', () => {
 
       it.each(['AQUA PURE GEL .5 ML', 'AQUA PURE GEL 0.5 ML'])('still drops %p when the line pack is the same half millilitre', name => {
         expect(purchaseMatchMismatches(bill(name, '.5 ml'), { name: 'AQUA PURE GEL', packSizeLabel: '0.5 ml' })).toEqual([]);
+      });
+
+      it.each([
+        ['AQUA PURE GEL 5 ML', 'AQUA PURE GEL .5 ML'],
+        ['AQUA PURE GEL .5 ML', 'AQUA PURE GEL 5 ML'],
+      ])('still calls %p and %p different names when the saved product has no pack', (name, savedName) => {
+        expect(purchaseMatchMismatches(bill(name, '5 ml'), { name: savedName, packSizeLabel: '' })).toContain('Product names differ');
       });
 
       it('does not read a name that says 5 ml as the half millilitre pack', () => {
