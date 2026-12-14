@@ -12,6 +12,27 @@ describe('purchase match name rule', () => {
     expect(purchaseMatchMismatches(line, saved(name))).toContain('Product names differ');
   });
 
+  describe('a pack the bill prints inside the product name', () => {
+    const saved = { name: 'COSGLO NEW CREAM', packSizeLabel: '30 Gm' };
+    const bill = (productName: string, packSize = '30 Gm') => ({ productName, packSize, packUnitType: 'Tube' });
+
+    it.each(['COSGLO NEW 30GM CREAM', 'COSGLO NEW CREAM 30GM', 'Cosglo New Cream 30 g'])('does not make %p a different name when it is the line pack', name => {
+      expect(purchaseMatchMismatches(bill(name), saved)).toEqual([]);
+    });
+
+    it('does not make the saved name a different name when it carries the line pack', () => {
+      expect(purchaseMatchMismatches(bill('COSGLO NEW CREAM'), { ...saved, name: 'COSGLO NEW 30GM CREAM' })).toEqual([]);
+    });
+
+    it.each(['COSGLO NEW 60GM CREAM', 'COSGLO NEW 30GM LOTION'])('still calls %p a different name, because the pack in it is not the line pack or the rest differs', name => {
+      expect(purchaseMatchMismatches(bill(name), saved)).toContain('Product names differ');
+    });
+
+    it('leaves a count in the name alone, because it may be a strength', () => {
+      expect(purchaseMatchMismatches(bill('AMLODIPINE 10 TABLET', '10 Tab'), { name: 'AMLODIPINE', packSizeLabel: '10 Tab' })).toContain('Product names differ');
+    });
+  });
+
   it.each([
     ['Thyronorm 12 5 mcg', 'Thyronorm 125 mcg'],
     ['Syringe 1/2 mL', 'Syringe 12 mL'],
