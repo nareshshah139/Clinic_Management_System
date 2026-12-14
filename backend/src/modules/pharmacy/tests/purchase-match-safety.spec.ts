@@ -32,6 +32,14 @@ describe('purchase match name rule', () => {
       expect(purchaseMatchMismatches(bill(name), { ...saved, name: savedName })).toEqual([]);
     });
 
+    it.each([
+      ['COSGLO NEW 30GMCREAM', 'COSGLO NEW 30GM CREAM'],
+      ['COSGLO NEW 30GM CREAM', 'COSGLO NEW 30GMCREAM'],
+      ['COSGLO NEW30GM CREAM', 'COSGLO NEW 30GM CREAM'],
+    ])('still treats %p and %p as the same name when they differ only in spacing', (name, savedName) => {
+      expect(purchaseMatchMismatches(bill(name), { ...saved, name: savedName })).toEqual([]);
+    });
+
     it.each(['COSGLO NEW 60-GM CREAM', 'COSGLO NEW 10-30 GM CREAM'])('still calls %p a different name', name => {
       expect(purchaseMatchMismatches(bill(name), saved)).toContain('Product names differ');
     });
