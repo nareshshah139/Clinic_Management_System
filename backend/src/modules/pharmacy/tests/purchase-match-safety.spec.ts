@@ -24,6 +24,18 @@ describe('purchase match name rule', () => {
       expect(purchaseMatchMismatches(bill('COSGLO NEW CREAM'), { ...saved, name: 'COSGLO NEW 30GM CREAM' })).toEqual([]);
     });
 
+    it.each([
+      ['COSGLO NEW 30-GM CREAM', 'COSGLO NEW CREAM'],
+      ['COSGLO NEW 30 - GM CREAM', 'COSGLO NEW 30GM CREAM'],
+      ['COSGLO NEW 30GM CREAM', 'COSGLO NEW 30-GM CREAM'],
+    ])('does not make %p a different name from %p when a hyphen joins the line pack', (name, savedName) => {
+      expect(purchaseMatchMismatches(bill(name), { ...saved, name: savedName })).toEqual([]);
+    });
+
+    it.each(['COSGLO NEW 60-GM CREAM', 'COSGLO NEW 10-30 GM CREAM'])('still calls %p a different name', name => {
+      expect(purchaseMatchMismatches(bill(name), saved)).toContain('Product names differ');
+    });
+
     it.each(['COSGLO NEW 60GM CREAM', 'COSGLO NEW 30GM LOTION'])('still calls %p a different name, because the pack in it is not the line pack or the rest differs', name => {
       expect(purchaseMatchMismatches(bill(name), saved)).toContain('Product names differ');
     });
