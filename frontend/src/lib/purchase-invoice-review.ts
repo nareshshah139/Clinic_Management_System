@@ -9,6 +9,7 @@ export type PurchaseReviewIssue = {
   target?: string;
   lineIndex?: number;
   requiresUpload?: boolean;
+  needsEdit?: boolean;
   uploadLabel?: { text: string; accessibleName: string };
   category?: 'manual' | 'supplier' | 'product' | 'totals' | 'historical';
 };
@@ -99,6 +100,8 @@ export function splitFlags(value: string) {
   return flags.length ? flags : undefined;
 }
 
+const PACK_CONFLICT = /^printed pack\b.*\bconflicts? with\b.*\bproduct\b/i;
+
 const fields = [
   ['billType', 'bill type', 'bill-type', /bill.?type|cash or credit/i],
   ['distributorGstin', 'supplier GSTIN', 'distributor-gstin', /distributor.?gstin|supplier.*gstin/i],
@@ -110,8 +113,8 @@ const fields = [
   ['netPayable', 'net payable', 'invoice-reported-netPayable', /independent_read_disagrees_net.?payable/i],
   ['invoiceDate', 'invoice date', 'invoice-date', /invoice.?date/i],
   ['manufacturer', 'manufacturer', 'manufacturer', /manufacturer/i],
-  ['packUnitType', 'stock unit', 'unit', /pack.?unit|stock unit/i],
-  ['packSize', 'pack size', 'pack-size', /pack.?size|(?:^|[^a-z])packs?(?![a-z])/i],
+  ['packUnitType', 'stock unit', 'unit', /pack.?unit.?type|stock unit/i],
+  ['packSize', 'pack size', 'pack-size', /pack.?size/i],
   ['productName', 'product', 'product', /product.?name|^product (?:is )?(?:required|missing)/i],
   ['hsnCode', 'HSN', 'hsn', /hsn/i],
   ['batchNumber', 'batch', 'batch', /batch/i],
@@ -120,6 +123,8 @@ const fields = [
   ['quantityPurchased', 'purchased quantity', 'qty', /quantity.?purchased/i],
   ['purchaseRate', 'purchase rate', 'rate', /purchase.?rate/i],
   ['mrp', 'MRP', 'mrp', /mrp/i],
+  ['packSize', 'pack size', 'pack-size', /^(?:uncertain[_\s-]+)?pack$/i],
+  ['packSize', 'pack size', 'pack-size', PACK_CONFLICT],
 ] as const;
 
 /**
@@ -264,7 +269,7 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
     if (field === 'manufacturer') help = 'Manufacturer is optional. Compare it with the original and correct it if known, or leave it blank before confirming this check.';
     if (field === 'packUnitType') help = 'Enter the stock unit for the purchased pack, such as Bottle, Tube or Strip. Check the product packaging or saved product.';
     return { ...base, key: `${index ?? 'header'}:${field}:${missing ? 'missing' : 'check'}`,
-      field, label, target, message: prefix + message, help };
+      field, label, target, message: prefix + message, help, ...(PACK_CONFLICT.test(body) && { needsEdit: true }) };
   }
   if (/total|taxable|gst|discount|rounding|rate|quantit(?:y|ies)|scheme.?amount/i.test(body)) {
     return { ...base, category: 'totals', label: index === undefined ? 'invoice totals' : 'product amounts',

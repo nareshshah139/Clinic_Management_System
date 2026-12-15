@@ -3522,7 +3522,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', items: [item] } }} />);
     await screen.findByDisplayValue('APX-001');
     expect(await screen.findByText(/Resolve the upload or unsupported invoice checks/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^(Confirm reviewed values & add stock|Confirm & post bill)$/ })).toBeDisabled();
+    await expectFinalBlocked();
   });
 
   it('settles the supplier GSTIN and invoice number checks when each is corrected in a scanned draft', async () => {
