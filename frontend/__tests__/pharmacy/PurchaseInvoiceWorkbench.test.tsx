@@ -3460,6 +3460,34 @@ describe('PurchaseInvoiceWorkbench', () => {
     await waitFor(() => expect(screen.getByRole('region', { name: 'Invoice product checks' })).toHaveFocus());
   });
 
+  it('lets staff settle a scanned line check that the bill\'s printed pack disagrees with the product, by correcting the pack size', async () => {
+    const item = { ...draftInvoice.items[0], productName: 'LIQUONIS K LOTION 100ML', packSize: '30GM', packUnitType: 'Bottle', ocrFlags: ['printed pack 30GM conflicts with product 100ML'] };
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', items: [item] } }} />);
+    await screen.findByDisplayValue('APX-001');
+    const checks = await screen.findByRole('navigation', { name: 'Invoice checks' });
+    expect(checks).toHaveTextContent('1 check left');
+    fireEvent.click(await nextCheck());
+    expect(checks).toHaveTextContent('Check 1 of 1 · Line 1 pack size');
+    expect(screen.queryByText(/Resolve the upload or unsupported invoice checks/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Pack Size')).toHaveValue('30GM');
+    fireEvent.change(screen.getByLabelText('Pack Size'), { target: { value: '100ML' } });
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Invoice checks' })).not.toBeInTheDocument());
+    expect(await reviewConfirmation()).toBeEnabled();
+  });
+
+  it('lets staff settle that line check with the final confirmation when the bill really prints that pack', async () => {
+    const item = { ...draftInvoice.items[0], productName: 'LIQUONIS K LOTION 100ML', packSize: '30GM', packUnitType: 'Bottle', ocrFlags: ['printed pack 30GM conflicts with product 100ML'] };
+    api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...draftInvoice, status: 'REVIEWED' });
+    api.commitPharmacyPurchaseInvoiceStock.mockResolvedValue({ ...draftInvoice, status: 'STOCK_COMMITTED', stockCommittedAt: '2026-11-26T00:00:00Z' });
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', items: [item] } }} />);
+    await screen.findByDisplayValue('APX-001');
+    fireEvent.click(await reviewConfirmation());
+    await waitFor(() => expect(api.createPharmacyPurchaseInvoiceDraft).toHaveBeenCalledTimes(1));
+    const saved = api.createPharmacyPurchaseInvoiceDraft.mock.calls[0][0] as { items: { packSize: string; ocrFlags?: string }[] };
+    expect(saved.items[0]).toMatchObject({ packSize: '30GM' });
+    expect(saved.items[0].ocrFlags || '').toBe('');
+  });
+
   it('settles the supplier GSTIN and invoice number checks when each is corrected in a scanned draft', async () => {
     const flags = ['independent_read_disagrees_distributorGstin', 'independent_read_disagrees_invoiceNumber'];
     render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', ocrFlags: flags } }} />);

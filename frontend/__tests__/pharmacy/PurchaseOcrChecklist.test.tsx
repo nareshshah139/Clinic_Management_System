@@ -81,6 +81,25 @@ describe('Purchase OCR review controls', () => {
     expect(confirmPurchaseChecks([flag], {}).flags).toEqual([flag]);
   });
 
+  it.each([
+    'printed pack 30GM conflicts with product 100ML',
+    'Line 3: printed pack 30GM conflicts with product 100ML',
+    'uncertain_pack',
+  ])('settles the pack check %p when the pack size is corrected, and not while it is blank or another field is edited', flag => {
+    render(<PurchaseOcrChecklist flags={[flag]} lineIndex={2} lineId="line-3" values={{ packSize: '30GM' }} />);
+    expect(screen.getByRole('link', { name: 'Edit line 3 pack size' })).toHaveAttribute('href', '#line-3-pack-size');
+    expect(confirmPurchaseChecks([flag], { packSize: '' }, {}, 2, 'packSize').flags).toEqual([flag]);
+    expect(confirmPurchaseChecks([flag], { packSize: '30GM', batchNumber: 'B2' }, {}, 2, 'batchNumber').flags).toEqual([flag]);
+    const corrected = confirmPurchaseChecks([flag], { packSize: '100ML' }, {}, 2, 'packSize');
+    expect(corrected.flags).toEqual([]);
+    expect(pendingPurchaseOcrFlags([], { packSize: '100ML' }, corrected.checked, 2)).toEqual([]);
+    expect(pendingPurchaseOcrFlags([], { packSize: '30GM' }, corrected.checked, 2)).toEqual([flag]);
+  });
+
+  it('keeps a stock unit check on the stock unit, which a pack size correction does not settle', () => {
+    expect(confirmPurchaseChecks(['uncertain_packUnitType'], { packSize: '100ML', packUnitType: 'Bottle' }, {}, 0, 'packSize').flags).toEqual(['uncertain_packUnitType']);
+  });
+
   it('never silently accepts an unknown check or a catalogue mismatch', () => {
     expect(confirmPurchaseChecks(['new_unknown_server_obligation', 'Confirm the product master record'], {}).flags).toEqual(['new_unknown_server_obligation', 'Confirm the product master record']);
   });
