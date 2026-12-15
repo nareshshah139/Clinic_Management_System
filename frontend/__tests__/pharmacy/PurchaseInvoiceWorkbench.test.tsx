@@ -3483,9 +3483,9 @@ describe('PurchaseInvoiceWorkbench', () => {
     await screen.findByDisplayValue('APX-001');
     fireEvent.click(await reviewConfirmation());
     await waitFor(() => expect(api.createPharmacyPurchaseInvoiceDraft).toHaveBeenCalledTimes(1));
-    const saved = api.createPharmacyPurchaseInvoiceDraft.mock.calls[0][0] as { items: { packSize: string; ocrFlags?: string }[] };
+    const saved = api.createPharmacyPurchaseInvoiceDraft.mock.calls[0][0] as { items: { packSize: string; ocrFlags?: string[] }[] };
     expect(saved.items[0]).toMatchObject({ packSize: '30GM' });
-    expect(saved.items[0].ocrFlags || '').toBe('');
+    expect(saved.items[0].ocrFlags ?? []).toEqual([]);
   });
 
   it('settles the supplier GSTIN and invoice number checks when each is corrected in a scanned draft', async () => {
