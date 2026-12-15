@@ -3,6 +3,8 @@ import type { HeaderForm, LineForm, MasterCandidate, MasterMatch } from '@/lib/p
 import type { LearnedCorrection } from '@/lib/purchase-learning';
 import { gstinValid } from '@/lib/gstin';
 import { applyFixPlan, type FixedForm } from '@/components/pharmacy/purchase-fix-apply';
+import { confirmPurchaseChecks } from '@/components/pharmacy/PurchaseFieldReview';
+import { splitFlags } from '@/lib/purchase-invoice-review';
 
 const GSTIN = '36ABCDE1234F1Z1';
 const OTHER_GSTIN = '36ABCDE1234F2Z0';
@@ -899,5 +901,31 @@ describe('suggested fixes: a line total read from the product value column', () 
     ['the bill total matches taxable plus GST', discounted(), 1008],
   ])('offers no line total fix when %s', (_, entry, lineTotal) => {
     expect(productValue(entry, lineTotal)).toEqual([]);
+  });
+});
+
+describe('suggested fixes: the bill pack against a printed-pack conflict', () => {
+  const CONFLICT = 'printed pack 30GM conflicts with product 100ML';
+  const SECOND_READ = 'independent_read_disagrees_packSize=50GM';
+  const entry = () => line({ productName: 'LIQUONIS K LOTION 100ML', packSize: '30GM', packUnitType: 'Bottle', ocrFlags: `${CONFLICT}, ${SECOND_READ}` });
+  const pick = (choice: number) => {
+    const fix = only(suggestedFixes(input({ lines: [{ line: entry(), flags: [CONFLICT, SECOND_READ] }] })));
+    expect(fix.choices.map(item => item.source)).toEqual(['bill', 'second read']);
+    return applyFixPlan({ header: header(), headerFlags: '', headerLearned: [], lines: [entry()], amounts: null, checked: {} },
+      planFixes(appliedFixes([fix], pickFix({}, fix, choice))), [], current => current);
+  };
+
+  it('settles the second read but leaves the conflict when the bill pack is kept unchanged', () => {
+    const applied = pick(0);
+    expect(applied.lines[0]).toMatchObject({ packSize: '30GM', ocrFlags: CONFLICT });
+  });
+
+  it('settles the conflict at the final confirmation after the bill pack was kept', () => {
+    const applied = pick(0);
+    expect(confirmPurchaseChecks(splitFlags(applied.lines[0].ocrFlags) ?? [], applied.lines[0], applied.checked['line-a'], 0).flags).toEqual([]);
+  });
+
+  it('settles both when the second read changes the pack size', () => {
+    expect(pick(1).lines[0]).toMatchObject({ packSize: '50GM', ocrFlags: '' });
   });
 });
