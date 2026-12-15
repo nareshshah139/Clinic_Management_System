@@ -3491,6 +3491,18 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(await reviewConfirmation()).toBeEnabled();
   });
 
+  it('settles the check worded as the reporter typed it, with the line number and no colon, when the pack size is corrected', async () => {
+    const item = { ...draftInvoice.items[0], productName: 'LIQUONIS K LOTION 100ML', packSize: '30GM', packUnitType: 'Bottle', ocrFlags: ['LINE 3 PRINTED PACK 30GRAMS CONFLICTS WITH PRODUCT 100ML'] };
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', items: [item] } }} />);
+    await screen.findByDisplayValue('APX-001');
+    const checks = await screen.findByRole('navigation', { name: 'Invoice checks' });
+    fireEvent.click(await nextCheck());
+    expect(checks).toHaveTextContent('Check 1 of 1 · Line 1 pack size');
+    fireEvent.change(screen.getByLabelText('Pack Size'), { target: { value: '100ML' } });
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Invoice checks' })).not.toBeInTheDocument());
+    expect(await reviewConfirmation()).toBeEnabled();
+  });
+
   it('lets staff settle that line check with the final confirmation when the bill really prints that pack', async () => {
     const item = { ...draftInvoice.items[0], productName: 'LIQUONIS K LOTION 100ML', packSize: '30GM', packUnitType: 'Bottle', ocrFlags: ['printed pack 30GM conflicts with product 100ML'] };
     api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...draftInvoice, status: 'REVIEWED' });

@@ -161,6 +161,7 @@ describe('a pack mentioned in a check', () => {
 
   it.each([
     'printed pack 30GM conflicts with product 100ML', 'Line 3: printed pack 30GM conflicts with product 100ML', 'uncertain_pack', 'pack',
+    'LINE 3 PRINTED PACK 30GRAMS CONFLICTS WITH PRODUCT 100ML', 'Line 3 printed pack 30GM conflicts with product 100ML',
   ])('sends %p to the pack size', flag => {
     expect(purchaseReviewIssue(flag, 2)).toMatchObject({ field: 'packSize', target: 'pack-size', lineIndex: 2, message: 'Line 3: Check pack size.' });
   });
