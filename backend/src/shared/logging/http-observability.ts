@@ -54,10 +54,12 @@ interface ParserDiagnostic {
 interface RequestDiagnostic extends ParserDiagnostic {
   requestId: string;
   errorCode?: Failure;
+  reasonCode?: string;
   databaseCode?: string;
   validation?: Array<{ field: string; rules: string[] }>;
   routeCandidate?: string;
 }
+const REASON_CODE = /^[A-Z]{2,20}(?:_[A-Z]{2,20}){0,5}$/;
 const diagnostics = new WeakMap<Request, RequestDiagnostic>();
 const validationDiagnostics = new WeakMap<
   object,
@@ -247,7 +249,8 @@ function writeEvent(
  * @cc [owner:nareshshah139,label:security] request-log-privacy
  * Request diagnostics MUST contain only a UUID reference, method, registered route template
  * and attribution source, status, duration, attempt, declared validation fields/rules,
- * fixed error/parser codes and bounded parser byte counts; never bodies, URL parameters, headers,
+ * fixed error/parser codes, the letters-and-underscores `code` of an HttpException body,
+ * and bounded parser byte counts; never bodies, URL parameters, headers,
  * credentials, patient identifiers, exception messages or stacks. Sink errors MUST NOT affect requests.
  */
 /**
@@ -314,6 +317,9 @@ export function requestDiagnostics(
             ? {
                 errorCode: diagnostic.errorCode || failureCode(status!),
               }
+            : {}),
+          ...(diagnostic.reasonCode
+            ? { reasonCode: diagnostic.reasonCode }
             : {}),
           ...(diagnostic.databaseCode
             ? { databaseCode: diagnostic.databaseCode }
@@ -400,6 +406,9 @@ export class DiagnosticExceptionFilter implements ExceptionFilter {
                   ? 'Internal server error'
                   : 'Request rejected',
           };
+    const reason = (original as { code?: unknown })?.code;
+    if (typeof reason === 'string' && REASON_CODE.test(reason))
+      diagnostic.reasonCode = reason;
     res.status(status).json({
       ...(typeof original === 'string'
         ? { statusCode: status, message: original }
