@@ -100,7 +100,7 @@ export function splitFlags(value: string) {
   return flags.length ? flags : undefined;
 }
 
-const PACK_CONFLICT = /^printed pack\b.*\bconflicts? with\b.*\bproduct\b/i;
+const PACK_CONFLICT = /^(?:line \d+:?\s+)?printed pack\b.*\bconflicts? with\b.*\bproduct\b/i;
 
 const fields = [
   ['billType', 'bill type', 'bill-type', /bill.?type|cash or credit/i],
