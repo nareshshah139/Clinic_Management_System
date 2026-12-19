@@ -2420,9 +2420,10 @@ export class PharmacyPurchaseInvoiceService {
    * name match MUST NOT be a candidate when the bill line has a distinguishing word that the saved name and every
    * alias lack, and the saved name has one the bill line lacks: that is another product of the same brand, left to
    * pick or create. Two words are the same word when they are spelled alike in proportion to their length (under
-   * half of the longer word's letters differ, with at least four letters), when one is the other's stem or
-   * abbreviation, or when one word's letters are the other side's run of fragments ("SUN SCR EEN", "NEWCREAM");
-   * a word of three letters or fewer has to be equal. An alias keeps a candidate when it covers the bill line, or
+   * half of the longer word's letters differ, lengths within two letters, at least four letters), when one is the
+   * other's stem or abbreviation, or when one word's letters are the other side's run of fragments ("SUN SCR EEN",
+   * "NEWCREAM") and four fifths of them agree; a word of three letters or fewer has to be equal, and a joined word
+   * is never a lone generic form ("NEWCREAM" is not "CREAM"). An alias keeps a candidate when it covers the bill line, or
    * when what it leaves out is under a third of the line's distinguishing letters. The check only removes
    * candidates from the closest three and applies to partial matches only: it never offers a product the
    * unfiltered ranking did not, and a strict match is never removed by it.
