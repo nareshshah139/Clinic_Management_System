@@ -660,25 +660,41 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(result.matches[0].candidates[0].score).toBeLessThan(65);
   });
 
+  describe('a saved product that lacks a distinctive word of the bill line', () => {
+    const naos = 'Naos Skin Care India Pvt Ltd';
+    const cleanser = (dosageForm: string | null = null) => completeDrug({ id: 'cleanser', name: 'BIODERMA SEBIUM HYDRA CLEANSER', manufacturerName: naos, packSizeLabel: '200 Ml', dosageForm, strength: null, price: 1350, type: 'cosmetic' });
+    const moisturiser = () => completeDrug({ id: 'moisturiser', name: 'BIODERMA SEBIUM HYDRA MOISTURISER', manufacturerName: naos, packSizeLabel: '40 Ml', dosageForm: 'Cream', strength: null, price: 1250, type: 'cosmetic' });
+    const billLine = (productName: string, packSize: string) => ({ ...validDto().items[0], productName, manufacturer: 'BIODER', packSize, packUnitType: '', mrp: 1250 });
+
+    it.each([null, 'Gel'])('offers no saved product for SEBIUM GEL MOUSSANT when only the hydra cleanser is saved (dosage form %p)', async (dosageForm) => {
+      prisma.drug.findMany.mockResolvedValue([cleanser(dosageForm)]);
+      const result = await service.suggestMasterMatches([billLine('SEBIUM GEL MOUSSANT', '200 Ml')], branchId);
+      expect(result.matches[0]).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW', matchLabel: 'Not in inventory' });
+    });
+
+    it('offers the hydra moisturiser for SEBIUM HYDRA CREAM and nothing for SEBIUM GEL MOUSSANT on the same bill', async () => {
+      prisma.drug.findMany.mockResolvedValue([cleanser(), moisturiser()]);
+      const result = await service.suggestMasterMatches([billLine('SEBIUM HYDRA CREAM', '40 Ml'), billLine('SEBIUM GEL MOUSSANT', '200 Ml')], branchId);
+      expect(result.matches[0].candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ id: 'moisturiser' }), mismatches: ['Product names differ'] })]);
+      expect(result.matches[1]).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
+    });
+  });
+
   const sunscreen = () => completeDrug({ name: 'AKOSMA ECO-SCREEN SUNSCREEN', manufacturerName: 'Akosma', packSizeLabel: '50 ml', dosageForm: 'Gel', strength: null, price: 1099, type: 'cosmetic' });
   const freeLine = (productName: string) => ({ ...validDto().items[0], productName, manufacturer: '', packSize: 'NOS', packUnitType: 'Piece', quantityPurchased: 0, freeQuantity: 20, mrp: 0, purchaseRate: 1 });
   const learnedPick = { invoiceId: 'inv-1', slot: 's1', field: 'product', supplierGstin: '36ABCDE1234F1Z5', rawKey: 'akosma product bag|nos', rawValue: 'AKOSMA PRODUCT BAG',
     finalValue: 'AKOSMA ECO-SCREEN SUNSCREEN', drugId: 'drug-1', provenance: 'HUMAN_CORRECTED', origin: 'HUMAN_REVIEW', identitySnapshot: null, revokedAt: null, committedAt: new Date('2026-12-01T00:00:00Z') };
 
   it.each([
-    ['partial', 'AKOSMA PROMO TOTE BAG', 'partial', 'promo, tote, bag'],
-    ['partial, brand repeated', 'AKOSMA AKOSMA PRODUCT BAG', 'partial', 'product, bag'],
-    ['partial, one word left once generic words go', 'AKOSMA SOAP', 'partial', 'soap'],
-    ['partial, a word that is only an abbreviation of a form', 'AKOSMA CASE', 'partial', 'case'],
-    ['partial, a presentation the saved name does not give', 'AKOSMA SACHET', 'partial', 'sachet'],
-  ])('says which bill words the saved product lacks (%s), so the suggestion is more than a spelling difference', async (_tier, productName, kind, missing) => {
+    'AKOSMA PROMO TOTE BAG',
+    'AKOSMA AKOSMA PRODUCT BAG',
+    'AKOSMA SOAP',
+    'AKOSMA CASE',
+    'AKOSMA SACHET',
+  ])('offers no saved product that lacks a distinctive word of the bill line (%s), leaving the line to pick or create', async (productName) => {
     prisma.drug.findMany.mockResolvedValue([sunscreen()]);
     const result = await service.suggestMasterMatches([freeLine(productName)], branchId);
-    expect(result.matches[0]).toMatchObject({ recommendedAction: 'REVIEW_MATCHES' });
-    expect(result.matches[0].candidates[0]).toMatchObject({
-      drug: expect.objectContaining({ name: 'AKOSMA ECO-SCREEN SUNSCREEN' }), confidence: 'LOW', sameName: false, searchMatch: expect.objectContaining({ kind }),
-      mismatches: ['Product names differ', `Not on the saved product: ${missing}`], differences: [],
-    });
+    expect(result.matches[0]).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW', matchLabel: 'Not in inventory' });
   });
 
   it.each([
