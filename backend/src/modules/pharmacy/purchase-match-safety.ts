@@ -77,7 +77,7 @@ function wordsWithoutCounterpart(bill: string[], saved: string[]): { bill: strin
     const single = billRun.length === 1 && savedRun.length === 1;
     if (!single && billRun.length > 1 && savedRun.length > 1 && x !== y) return null;
     const withForm = (billRun.length === 1 && joinsWithForm(x, savedRun.map(index => saved[index]))) || (savedRun.length === 1 && joinsWithForm(y, billRun.map(index => bill[index])));
-    const toForm = single && isGenericWord(x) !== isGenericWord(y) && sharedPrefix(x, y) < 2;
+    const toForm = single && isGenericWord(x) !== isGenericWord(y) && sharedPrefix(x, y) < (x.length === y.length ? 2 : 3);
     const fit = single && sameWord(x, y) ? 1 : !toForm && spelledAlike(x, y, !single) ? similarity(x, y) : withForm ? 1 : 0;
     return fit ? { bill: billRun, saved: savedRun, weight: fit * (x.length + y.length) } : null;
   };

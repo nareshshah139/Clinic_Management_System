@@ -2425,8 +2425,8 @@ export class PharmacyPurchaseInvoiceService {
    * "NEWCREAM") and four fifths of them agree, or when a word is the other's vowel-less abbreviation, whichever
    * side abbreviates; a word of three letters or fewer has to be equal. A joined word is its first part plus a
    * generic form ("NEWCRM" is "NEW CREAM"), never a lone generic form ("NEWCREAM" is not "CREAM"), and a
-   * distinguishing word is paired with a generic form only when they share their first two letters ("CLEAR" is
-   * not "CREAM", "CRFAN" is). An alias keeps a candidate when it covers the bill line, or
+   * distinguishing word is paired with a generic form only when they share their first three letters, or their first two
+   * when the words are as long as each other, as a misread is ("CLEAR" and "CRAN" are not "CREAM"; "CREN" and "CRFAN" are). An alias keeps a candidate when it covers the bill line, or
    * when what it leaves out is under a third of the line's distinguishing letters. The check only removes
    * candidates from the closest three and applies to partial matches only: it never offers a product the
    * unfiltered ranking did not, and a strict match is never removed by it.
