@@ -416,7 +416,11 @@
   {"id":"f-02","label":"MAIN_PARITY","bill":"CETAPHIL MOISTURISINGCREME","saved":{"name":"CETAPHIL MOISTURISING LOTION"},"main":"partial","why":"review thread: a cream line offered a lotion because the form check reads only whole listed form words; offered on main too, left for a decision"},
   {"id":"f-03","label":"MUST_KEEP","bill":"CETAPHIL MOISTURISINGCREME","saved":{"name":"CETAPHIL MOISTURISING CREAM"},"main":"partial","why":"CREME is CREAM, joined to MOISTURISING"},
   {"id":"f-04","label":"MUST_DROP","bill":"AVEENO CLEAR","saved":{"name":"AVEENO DAILY MOISTURISING CREAM"},"main":"partial","why":"CLEAR is not the form CREAM"},
-  {"id":"f-05","label":"MAIN_PARITY","bill":"NEUTROGENA CLEAR","saved":{"name":"NEUTROGENA CLEAR PORE CLEANSER"},"main":"strict","why":"extension: the saved name adds PORE CLEANSER"}
+  {"id":"f-05","label":"MAIN_PARITY","bill":"NEUTROGENA CLEAR","saved":{"name":"NEUTROGENA CLEAR PORE CLEANSER"},"main":"strict","why":"extension: the saved name adds PORE CLEANSER"},
+  {"id":"h-01","label":"MUST_KEEP","bill":"SEBIUM HYDRA CRFAN","pack":"40 Ml","saved":{"name":"BIODERMA SEBIUM HYDRA CREAM","pack":"40 Ml"},"main":"partial","why":"review thread: CRFAN is CREAM misread in two letters (E as F, M as N), with the brand left off the bill"},
+  {"id":"h-05","label":"MUST_DROP","bill":"SEBIUM HYDRA CRFAN","pack":"40 Ml","saved":{"name":"BIODERMA SEBIUM GEL MOUSSANT","pack":"40 Ml"},"main":"partial","why":"the same garbled line against a product that is neither the cream nor named HYDRA"},
+  {"id":"h-06","label":"MUST_KEEP","bill":"SEBIUM HYDRA LOXIOM","saved":{"name":"BIODERMA SEBIUM HYDRA LOTION"},"main":"partial","why":"LOXIOM is LOTION misread in two letters, with the brand left off the bill"},
+  {"id":"h-07","label":"MUST_DROP","bill":"CETAPHIL GENTLE SKIN CRFAN","saved":{"name":"CETAPHIL GENTLE SKIN CLEANSER"},"main":"partial","why":"CRFAN is a cream and the saved product is a cleanser, not a form of the same name"}
 ],
 "catalogue": {
   "CETAPHIL": ["GENTLE SKIN CLEANSER","OILY SKIN CLEANSER","BABY WASH","BABY LOTION","MOISTURISING LOTION","MOISTURISING CREAM","DAILY ADVANCE LOTION","PRO AD DERMA WASH","PRO OIL CONTROL FOAM WASH","GENTLE CLEANSING BAR"],
