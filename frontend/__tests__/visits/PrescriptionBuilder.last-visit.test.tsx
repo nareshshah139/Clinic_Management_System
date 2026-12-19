@@ -327,7 +327,21 @@ it('still fills treatment for a diagnosis the doctor types over the carried one'
   fireEvent.click(within(await offer()).getByRole('button', { name: 'Start from last visit' }));
   await settled();
   expect(suggestedTreatment()).toBeNull();
+  fireEvent.change(field('Diagnosis'), { target: { value: 'acne vulgaris' } });
+  expect(((await screen.findByDisplayValue('Adapalene 0.1% Gel')) as HTMLInputElement).value).toBe('Adapalene 0.1% Gel');
+});
+
+it('offers, but does not fill, treatment for a typed diagnosis that only partly matches the history', async () => {
+  history = [diagnosisOnlyVisit, olderAcneVisit];
+  renderNewVisit();
+  fireEvent.click(within(await offer()).getByRole('button', { name: 'Start from last visit' }));
+  await settled();
   fireEvent.change(field('Diagnosis'), { target: { value: 'Acne vulgaris, grade 3' } });
+  await settled();
+  await settled();
+  expect(suggestedTreatment()).toBeNull();
+
+  fireEvent.click(await screen.findByRole('button', { name: /Reapply learned plan/ }));
   expect(((await screen.findByDisplayValue('Adapalene 0.1% Gel')) as HTMLInputElement).value).toBe('Adapalene 0.1% Gel');
 });
 

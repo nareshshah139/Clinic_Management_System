@@ -111,7 +111,7 @@ export class CreateInvoiceDto {
 
   @IsOptional()
   @IsString()
-  recurringFrequency?: string; // MONTHLY, QUARTERLY, YEARLY
+  recurringFrequency?: string;
 
   @IsOptional()
   @IsObject()
