@@ -397,7 +397,11 @@
   {"id":"c-17","label":"MUST_DROP","bill":"BIODERMA SEBIUMGLOBAL","saved":{"name":"BIODERMA SEBIUM HYDRA CLEANSER"},"main":"partial","why":"SEBIUM GLOBAL joined; HYDRA CLEANSER is another product"},
   {"id":"c-18","label":"MUST_DROP","bill":"CETAPHIL BBAYWASH","saved":{"name":"CETAPHIL PRO OIL CONTROL FOAM WASH"},"main":"partial","why":"BABY WASH joined and swapped; a foam wash is another product"},
   {"id":"c-19","label":"MUST_KEEP","bill":"BIODERMA SEBIUMGLOBAL","saved":{"name":"BIODERMA SEBIUM GLOBAL"},"main":"strict","why":"SEBIUM GLOBAL joined"},
-  {"id":"c-20","label":"MUST_KEEP","bill":"LA ROCHE POSAY EFFACLARDUO","saved":{"name":"LA ROCHE POSAY EFFACLAR DUO"},"main":"strict","why":"EFFACLAR DUO joined"}
+  {"id":"c-20","label":"MUST_KEEP","bill":"LA ROCHE POSAY EFFACLARDUO","saved":{"name":"LA ROCHE POSAY EFFACLAR DUO"},"main":"strict","why":"EFFACLAR DUO joined"},
+  {"id":"d-01","label":"MUST_DROP","bill":"NEOSTRATA LACTIC ACID SERUM","saved":{"name":"NEOSTRATA LACTOBIONIC ACID SERUM"},"main":"partial","why":"review thread on 513a28ac: LACTIC and LACTOBIONIC are different acids, eleven letters against six"},
+  {"id":"d-02","label":"MUST_DROP","bill":"NEOSTRATA LACTIC ACID SERUM","pack":"30 Ml","saved":{"name":"NEOSTRATA LACTOBIONIC ACID SERUM","pack":"30 Ml"},"main":"partial","why":"the same pair with a matching pack"},
+  {"id":"d-03","label":"MUST_DROP","bill":"NEOSTRATA LACTOBIONIC ACID SERUM","saved":{"name":"NEOSTRATA LACTIC ACID SERUM"},"main":"partial","why":"the same pair, the other way round"},
+  {"id":"d-04","label":"MAIN_PARITY","bill":"NEOSTRATA LACTIC ACID SERUM","saved":{"name":"NEOSTRATA LACTIC ACID SERUM FACE"},"main":"strict","why":"extension: the saved name adds FACE"}
 ],
 "catalogue": {
   "CETAPHIL": ["GENTLE SKIN CLEANSER","OILY SKIN CLEANSER","BABY WASH","BABY LOTION","MOISTURISING LOTION","MOISTURISING CREAM","DAILY ADVANCE LOTION","PRO AD DERMA WASH","PRO OIL CONTROL FOAM WASH","GENTLE CLEANSING BAR"],

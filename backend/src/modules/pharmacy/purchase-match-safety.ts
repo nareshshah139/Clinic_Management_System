@@ -45,8 +45,9 @@ const sharedPrefix = (a: string, b: string) => {
 const similarity = (a: string, b: string) => 1 - productEditDistance(a, b) / Math.max(a.length, b.length);
 const stemGap = 2;
 const joinedFit = 0.8;
+const mostEdits = 3;
 const spelledAlike = (a: string, b: string, joined = false) => Math.min(a.length, b.length) >= 4 && Math.abs(a.length - b.length) <= stemGap
-  && similarity(a, b) >= (joined ? joinedFit : sharedPrefix(a, b) >= 3 ? 0.5 : 0.6);
+  && productEditDistance(a, b) <= mostEdits && similarity(a, b) >= (joined ? joinedFit : sharedPrefix(a, b) >= 3 ? 0.5 : 0.6);
 const sameWord = (billWord: string, savedWord: string) => (ocrWordMatches(billWord, savedWord)
     && (billWord.length - savedWord.length <= stemGap || (billWord.startsWith(savedWord) && isGenericWord(billWord.slice(savedWord.length)))))
   || (formRoot(billWord).length >= 4 && formRoot(billWord) === formRoot(savedWord));
