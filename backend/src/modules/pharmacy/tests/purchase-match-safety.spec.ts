@@ -291,6 +291,8 @@ describe('purchase match name rule', () => {
       ['a saved name that abbreviates', 'CETAPHIL GENTLE SKIN CLEANSER', 'CETAPHIL GENTLE SKN CLNSR'],
       ['a word joined to an abbreviated form', 'COSGLO NEWCRM 30GM', 'COSGLO NEW CREAM'],
       ['a generic form with two letters wrong', 'SEBIUM HYDRA CREN', 'BIODERMA SEBIUM HYDRA CREAM'],
+      ['a generic form misread in its last two letters', 'SEBIUM HYDRA CRFAN', 'BIODERMA SEBIUM HYDRA CREAM'],
+      ['a generic form misread in its middle two letters', 'SEBIUM HYDRA LOXIOM', 'BIODERMA SEBIUM HYDRA LOTION'],
       ['one family of words', 'AVEENO DAILY MOISTURISATION LOTION', 'AVEENO DAILY MOISTURISING LOTION'],
       ['CREME for CREAM, joined', 'CETAPHIL MOISTURISINGCREME', 'CETAPHIL MOISTURISING CREAM'],
     ])('does not call the names crossed for %s', (_why, billName, savedName) => {
