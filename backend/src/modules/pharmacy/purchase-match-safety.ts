@@ -57,8 +57,11 @@ const namingWords = (name: string) => normalizeProductSearch(name).split(' ').fi
 type Claim = { bill: number[]; saved: number[]; weight: number };
 
 const joinsWithForm = (joined: string, run: string[]) => {
-  const head = run.length > 1 && isGenericWord(run[run.length - 1]) ? run.slice(0, -1) : run;
+  const last = run[run.length - 1];
+  const formed = run.length > 1 && isGenericWord(last);
+  const head = formed ? run.slice(0, -1) : run;
   return Array.from({ length: Math.max(0, joined.length - 5) }, (_, k) => k + 3).some(at => isGenericWord(joined.slice(at))
+    && (!formed || sameWord(joined.slice(at), last) || spelledAlike(joined.slice(at), last))
     && (head.length === 1 ? sameWord(joined.slice(0, at), head[0]) || spelledAlike(joined.slice(0, at), head[0]) : spelledAlike(joined.slice(0, at), head.join(''), true)));
 };
 
@@ -77,7 +80,8 @@ function wordsWithoutCounterpart(bill: string[], saved: string[]): { bill: strin
     const single = billRun.length === 1 && savedRun.length === 1;
     if (!single && billRun.length > 1 && savedRun.length > 1 && x !== y) return null;
     const withForm = (billRun.length === 1 && joinsWithForm(x, savedRun.map(index => saved[index]))) || (savedRun.length === 1 && joinsWithForm(y, billRun.map(index => bill[index])));
-    const fit = single && sameWord(x, y) ? 1 : spelledAlike(x, y, !single) ? similarity(x, y) : withForm ? 1 : 0;
+    const toForm = single && isGenericWord(x) !== isGenericWord(y) && sharedPrefix(x, y) < 3;
+    const fit = single && sameWord(x, y) ? 1 : !toForm && spelledAlike(x, y, !single) ? similarity(x, y) : withForm ? 1 : 0;
     return fit ? { bill: billRun, saved: savedRun, weight: fit * (x.length + y.length) } : null;
   };
   for (let claims: Claim[] = []; (claims = runs(bill, open.bill).flatMap(billRun => runs(saved, open.saved).map(savedRun => claimOf(billRun, savedRun)).filter((claim): claim is Claim => !!claim))).length;) {

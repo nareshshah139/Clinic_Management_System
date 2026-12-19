@@ -411,7 +411,12 @@
   {"id":"e-07","label":"MUST_DROP","bill":"SEBIUM HYDRA CREN","pack":"40 Ml","saved":{"name":"BIODERMA SEBIUM GEL MOUSSANT","pack":"40 Ml"},"main":"partial","why":"a typo of CREAM does not make HYDRA CREAM into GEL MOUSSANT"},
   {"id":"e-08","label":"MUST_DROP","bill":"CETAPHIL GENTLE SKIN CLEANSER","saved":{"name":"CETAPHIL OILY SKN CLNSR"},"main":"partial","why":"the saved name is abbreviated, and OILY is not GENTLE"},
   {"id":"e-09","label":"MUST_KEEP","bill":"SEBIUM HYDRACRM","pack":"40 Ml","saved":{"name":"BIODERMA SEBIUM HYDRA MOISTURISER","pack":"40 Ml"},"main":"partial","why":"HYDRACRM is HYDRA CREAM joined and abbreviated"},
-  {"id":"e-10","label":"MUST_KEEP","bill":"COSGLO GOLDCREME","saved":{"name":"COSGLO GOLD CREAM"},"main":"partial","why":"CREME is a spelling of CREAM, joined to GOLD"}
+  {"id":"e-10","label":"MUST_KEEP","bill":"COSGLO GOLDCREME","saved":{"name":"COSGLO GOLD CREAM"},"main":"partial","why":"CREME is a spelling of CREAM, joined to GOLD"},
+  {"id":"f-01","label":"MUST_DROP","bill":"NEUTROGENA CLEAR","saved":{"name":"NEUTROGENA NORWEGIAN FORMULA HAND CREAM"},"main":"partial","why":"review thread: CLEAR is not the form CREAM, two letters apart"},
+  {"id":"f-02","label":"MAIN_PARITY","bill":"CETAPHIL MOISTURISINGCREME","saved":{"name":"CETAPHIL MOISTURISING LOTION"},"main":"partial","why":"review thread: a cream line offered a lotion because the form check reads only whole listed form words; offered on main too, left for a decision"},
+  {"id":"f-03","label":"MUST_KEEP","bill":"CETAPHIL MOISTURISINGCREME","saved":{"name":"CETAPHIL MOISTURISING CREAM"},"main":"partial","why":"CREME is CREAM, joined to MOISTURISING"},
+  {"id":"f-04","label":"MUST_DROP","bill":"AVEENO CLEAR","saved":{"name":"AVEENO DAILY MOISTURISING CREAM"},"main":"partial","why":"CLEAR is not the form CREAM"},
+  {"id":"f-05","label":"MAIN_PARITY","bill":"NEUTROGENA CLEAR","saved":{"name":"NEUTROGENA CLEAR PORE CLEANSER"},"main":"strict","why":"extension: the saved name adds PORE CLEANSER"}
 ],
 "catalogue": {
   "CETAPHIL": ["GENTLE SKIN CLEANSER","OILY SKIN CLEANSER","BABY WASH","BABY LOTION","MOISTURISING LOTION","MOISTURISING CREAM","DAILY ADVANCE LOTION","PRO AD DERMA WASH","PRO OIL CONTROL FOAM WASH","GENTLE CLEANSING BAR"],

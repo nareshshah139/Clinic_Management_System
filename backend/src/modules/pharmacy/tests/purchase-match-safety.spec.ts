@@ -253,6 +253,7 @@ describe('purchase match name rule', () => {
       ['NEOSTRATA LACTIC ACID SERUM', 'NEOSTRATA LACTOBIONIC ACID SERUM'],
       ['COSGLO NEWCREAM 30GM', 'COSGLO GOLD CREAM'],
       ['COSGLO NEWCRM 30GM', 'COSGLO GOLD CREAM'],
+      ['NEUTROGENA CLEAR', 'NEUTROGENA NORWEGIAN FORMULA HAND CREAM'],
       ['CETAPHIL GENTLE SKIN CLEANSER', 'CETAPHIL OILY SKN CLNSR'],
       ['LA ROCHE POSAY EFFACLARDUO', 'LA ROCHE POSAY EFFACLAR MAT'],
       ['BIODERMA SEBIUMGLOBAL', 'BIODERMA SEBIUM HYDRA CLEANSER'],
@@ -291,6 +292,7 @@ describe('purchase match name rule', () => {
       ['a word joined to an abbreviated form', 'COSGLO NEWCRM 30GM', 'COSGLO NEW CREAM'],
       ['a generic form with two letters wrong', 'SEBIUM HYDRA CREN', 'BIODERMA SEBIUM HYDRA CREAM'],
       ['one family of words', 'AVEENO DAILY MOISTURISATION LOTION', 'AVEENO DAILY MOISTURISING LOTION'],
+      ['CREME for CREAM, joined', 'CETAPHIL MOISTURISINGCREME', 'CETAPHIL MOISTURISING CREAM'],
     ])('does not call the names crossed for %s', (_why, billName, savedName) => {
       expect(crossed(billName, savedName)).toBe(false);
     });
