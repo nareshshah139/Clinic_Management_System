@@ -2,7 +2,7 @@ import { PurchaseImportRecovery, PurchaseImportFence, claimPurchaseImport, bindP
 import { checkedProductQuery, matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, partialProductMatch, searchPackKey } from '../../shared/search/product-search';
 import { autocompleteDrugCatalog, findDrugSearchCandidates, loadReviewedProductAliases, searchableDrug, DrugSearchCandidate } from '../../shared/search/drug-search';
 import { recentViewer } from '../../shared/search/recent-views';
-import { hasPurchaseNameEvidence, identityWords, purchaseFormsConflict, purchaseFormsShared, purchaseMatchMismatches } from './purchase-match-safety';
+import { hasPurchaseNameEvidence, identityWords, purchaseFormsConflict, purchaseFormsShared, purchaseMatchMismatches, unplacedBillWords } from './purchase-match-safety';
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { markScan } from './purchase-scan-progress';
@@ -2416,7 +2416,9 @@ export class PharmacyPurchaseInvoiceService {
    * catalogue, invoice or stock data or bypass explicit selection and exact commitment checks.
    * A low-confidence candidate MUST request review instead of recommending a duplicate new record.
    * Every candidate MUST have distinguishing name/alias evidence; generic forms or pack metadata
-   * alone MUST produce no candidates, regardless of manufacturer, price or combined score.
+   * alone MUST produce no candidates, regardless of manufacturer, price or combined score. A partial
+   * name match MUST NOT be a candidate while a distinguishing word of the bill line is missing from the
+   * saved name: the line is left to pick or create.
    */
   private rankMasterMatchCandidates(item: CreatePharmacyPurchaseInvoiceItemDto, candidates: DrugSearchCandidate[], chosen?: Map<string, number>) {
     const strict = candidates.map(drug => this.scoreMasterCandidate(item, drug, chosen?.get(drug.id) || 0))
@@ -2455,6 +2457,7 @@ export class PharmacyPurchaseInvoiceService {
 
   private scorePartialMasterCandidate(item: CreatePharmacyPurchaseInvoiceItemDto, drug: DrugSearchCandidate) {
     if (purchaseFormsConflict(item.productName, drug)) return null;
+    if (unplacedBillWords(ocrProductSearchQuery(item.productName).query, drug.name).length) return null;
     const mismatches = purchaseMatchMismatches(item, drug);
     if (mismatches.includes('Product kinds differ')) return null;
     const pack = searchPackKey(item.packSize || ''), candidatePack = searchPackKey(drug.packSizeLabel || '');

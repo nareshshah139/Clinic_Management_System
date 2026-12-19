@@ -29,7 +29,7 @@ function withoutLinePack(name: string, packSize?: string): string {
   return pack ? `${text.slice(0, pack.index)} ${text.slice(pack.index + pack[0].length)}` : name;
 }
 
-function unplacedBillWords(billName: string, savedName: string): string[] {
+export function unplacedBillWords(billName: string, savedName: string): string[] {
   const saved = normalizeProductSearch(savedName).split(' ');
   return [...new Set(normalizeProductSearch(billName).split(' '))].filter(word => /\p{L}/u.test(word) && word.length >= 3
     && !isNoiseWord(word) && !saved.some(target => ocrWordMatches(word, target)));
