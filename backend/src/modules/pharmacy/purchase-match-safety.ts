@@ -57,11 +57,8 @@ const namingWords = (name: string) => normalizeProductSearch(name).split(' ').fi
 type Claim = { bill: number[]; saved: number[]; weight: number };
 
 const joinsWithForm = (joined: string, run: string[]) => {
-  const last = run[run.length - 1];
-  const formed = run.length > 1 && isGenericWord(last);
-  const head = formed ? run.slice(0, -1) : run;
+  const head = run.length > 1 && isGenericWord(run[run.length - 1]) ? run.slice(0, -1) : run;
   return Array.from({ length: Math.max(0, joined.length - 5) }, (_, k) => k + 3).some(at => isGenericWord(joined.slice(at))
-    && (!formed || sameWord(joined.slice(at), last) || spelledAlike(joined.slice(at), last))
     && (head.length === 1 ? sameWord(joined.slice(0, at), head[0]) || spelledAlike(joined.slice(0, at), head[0]) : spelledAlike(joined.slice(0, at), head.join(''), true)));
 };
 
