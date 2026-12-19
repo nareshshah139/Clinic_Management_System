@@ -252,6 +252,8 @@ describe('purchase match name rule', () => {
       ['CETAPHIL BABY WASH', 'CETAPHIL BODY WASH'],
       ['NEOSTRATA LACTIC ACID SERUM', 'NEOSTRATA LACTOBIONIC ACID SERUM'],
       ['COSGLO NEWCREAM 30GM', 'COSGLO GOLD CREAM'],
+      ['COSGLO NEWCRM 30GM', 'COSGLO GOLD CREAM'],
+      ['CETAPHIL GENTLE SKIN CLEANSER', 'CETAPHIL OILY SKN CLNSR'],
       ['LA ROCHE POSAY EFFACLARDUO', 'LA ROCHE POSAY EFFACLAR MAT'],
       ['BIODERMA SEBIUMGLOBAL', 'BIODERMA SEBIUM HYDRA CLEANSER'],
       ['CETAPHIL GENTLESKIN CLEANSER', 'CETAPHIL GENTLE CLEANSING BAR'],
@@ -285,6 +287,10 @@ describe('purchase match name rule', () => {
       ['a word broken into three fragments', 'DERMA FEEL SUN SCR EEN GEL 50GM', 'DERMA FEEL SUNSCREEN GEL'],
       ['two garbled words joined', 'COSGLO NEWCRAEM', 'COSGLO NEW CREAM'],
       ['a word joined to a generic form', 'SEBIUM HYDRACREAM', 'BIODERMA SEBIUM HYDRA MOISTURISER'],
+      ['a saved name that abbreviates', 'CETAPHIL GENTLE SKIN CLEANSER', 'CETAPHIL GENTLE SKN CLNSR'],
+      ['a word joined to an abbreviated form', 'COSGLO NEWCRM 30GM', 'COSGLO NEW CREAM'],
+      ['a generic form with two letters wrong', 'SEBIUM HYDRA CREN', 'BIODERMA SEBIUM HYDRA CREAM'],
+      ['one family of words', 'AVEENO DAILY MOISTURISATION LOTION', 'AVEENO DAILY MOISTURISING LOTION'],
     ])('does not call the names crossed for %s', (_why, billName, savedName) => {
       expect(crossed(billName, savedName)).toBe(false);
     });

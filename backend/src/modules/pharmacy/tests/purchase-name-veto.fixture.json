@@ -401,7 +401,17 @@
   {"id":"d-01","label":"MUST_DROP","bill":"NEOSTRATA LACTIC ACID SERUM","saved":{"name":"NEOSTRATA LACTOBIONIC ACID SERUM"},"main":"partial","why":"review thread on 513a28ac: LACTIC and LACTOBIONIC are different acids, eleven letters against six"},
   {"id":"d-02","label":"MUST_DROP","bill":"NEOSTRATA LACTIC ACID SERUM","pack":"30 Ml","saved":{"name":"NEOSTRATA LACTOBIONIC ACID SERUM","pack":"30 Ml"},"main":"partial","why":"the same pair with a matching pack"},
   {"id":"d-03","label":"MUST_DROP","bill":"NEOSTRATA LACTOBIONIC ACID SERUM","saved":{"name":"NEOSTRATA LACTIC ACID SERUM"},"main":"partial","why":"the same pair, the other way round"},
-  {"id":"d-04","label":"MAIN_PARITY","bill":"NEOSTRATA LACTIC ACID SERUM","saved":{"name":"NEOSTRATA LACTIC ACID SERUM FACE"},"main":"strict","why":"extension: the saved name adds FACE"}
+  {"id":"d-04","label":"MAIN_PARITY","bill":"NEOSTRATA LACTIC ACID SERUM","saved":{"name":"NEOSTRATA LACTIC ACID SERUM FACE"},"main":"strict","why":"extension: the saved name adds FACE"},
+  {"id":"e-01","label":"MUST_KEEP","bill":"CETAPHIL GENTLE SKIN CLEANSER","saved":{"name":"CETAPHIL GENTLE SKN CLNSR"},"main":"partial","why":"review thread: the saved name is the abbreviated one, CLNSR for CLEANSER"},
+  {"id":"e-02","label":"MUST_KEEP","bill":"COSGLO NEWCRM 30GM","pack":"30 Gm","saved":{"name":"COSGLO NEW CREAM","pack":"30 gm"},"main":"partial","why":"review thread: NEWCRM is NEW CREAM joined and abbreviated"},
+  {"id":"e-03","label":"MUST_DROP","bill":"COSGLO NEWCRM 30GM","pack":"30 Gm","saved":{"name":"COSGLO GOLD CREAM","pack":"30 gm"},"main":"partial","why":"NEWCRM is NEW CREAM; GOLD CREAM is another product"},
+  {"id":"e-04","label":"MUST_KEEP","bill":"SEBIUM HYDRA CREN","pack":"40 Ml","saved":{"name":"BIODERMA SEBIUM HYDRA CREAM","pack":"40 Ml"},"main":"partial","why":"review thread: CREN is CREAM with two letters wrong"},
+  {"id":"e-05","label":"MUST_KEEP","bill":"AVEENO DAILY MOISTURISATION LOTION","saved":{"name":"AVEENO DAILY MOISTURISING LOTION"},"main":"partial","why":"review thread: MOISTURISATION and MOISTURISING are one family of words"},
+  {"id":"e-06","label":"MUST_DROP","bill":"AVEENO DAILY MOISTURISATION LOTION","saved":{"name":"AVEENO DAILY CLEANSING LOTION"},"main":"partial","why":"a moisturising lotion is not a cleansing lotion"},
+  {"id":"e-07","label":"MUST_DROP","bill":"SEBIUM HYDRA CREN","pack":"40 Ml","saved":{"name":"BIODERMA SEBIUM GEL MOUSSANT","pack":"40 Ml"},"main":"partial","why":"a typo of CREAM does not make HYDRA CREAM into GEL MOUSSANT"},
+  {"id":"e-08","label":"MUST_DROP","bill":"CETAPHIL GENTLE SKIN CLEANSER","saved":{"name":"CETAPHIL OILY SKN CLNSR"},"main":"partial","why":"the saved name is abbreviated, and OILY is not GENTLE"},
+  {"id":"e-09","label":"MUST_KEEP","bill":"SEBIUM HYDRACRM","pack":"40 Ml","saved":{"name":"BIODERMA SEBIUM HYDRA MOISTURISER","pack":"40 Ml"},"main":"partial","why":"HYDRACRM is HYDRA CREAM joined and abbreviated"},
+  {"id":"e-10","label":"MUST_KEEP","bill":"COSGLO GOLDCREME","saved":{"name":"COSGLO GOLD CREAM"},"main":"partial","why":"CREME is a spelling of CREAM, joined to GOLD"}
 ],
 "catalogue": {
   "CETAPHIL": ["GENTLE SKIN CLEANSER","OILY SKIN CLEANSER","BABY WASH","BABY LOTION","MOISTURISING LOTION","MOISTURISING CREAM","DAILY ADVANCE LOTION","PRO AD DERMA WASH","PRO OIL CONTROL FOAM WASH","GENTLE CLEANSING BAR"],

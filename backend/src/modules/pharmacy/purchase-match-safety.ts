@@ -35,8 +35,8 @@ function unplacedBillWords(billName: string, savedName: string): string[] {
     && !isNoiseWord(word) && !saved.some(target => ocrWordMatches(word, target)));
 }
 
-const formSpellings = new Map([['baume', 'balm']]);
-const formRoot = (word: string) => (formSpellings.get(word) ?? word).replace(/z/g, 's').replace(/(?:ing|ers?|s)$/, '');
+const formSpellings = new Map([['baume', 'balm'], ['creme', 'cream']]);
+const formRoot = (word: string) => (formSpellings.get(word) ?? word).replace(/z/g, 's').replace(/(?:ation|ing|ers?|s)$/, '');
 const sharedPrefix = (a: string, b: string) => {
   let length = 0;
   while (length < Math.min(a.length, b.length) && a[length] === b[length]) length++;
@@ -48,13 +48,19 @@ const joinedFit = 0.8;
 const mostEdits = 3;
 const spelledAlike = (a: string, b: string, joined = false) => Math.min(a.length, b.length) >= 4 && Math.abs(a.length - b.length) <= stemGap
   && productEditDistance(a, b) <= mostEdits && similarity(a, b) >= (joined ? joinedFit : sharedPrefix(a, b) >= 3 ? 0.5 : 0.6);
-const sameWord = (billWord: string, savedWord: string) => (ocrWordMatches(billWord, savedWord)
-    && (billWord.length - savedWord.length <= stemGap || (billWord.startsWith(savedWord) && isGenericWord(billWord.slice(savedWord.length)))))
+const sameWord = (billWord: string, savedWord: string) => (ocrWordMatches(billWord, savedWord) && billWord.length - savedWord.length <= stemGap)
+  || (!billWord.startsWith(savedWord) && ocrWordMatches(savedWord, billWord))
   || (formRoot(billWord).length >= 4 && formRoot(billWord) === formRoot(savedWord));
-const isGenericWord = (word: string) => isNoiseWord(word) || (word.length >= 5 && noiseWords.some(noise => noise.length >= 5 && ocrWordMatches(word, noise)));
+const isGenericWord = (word: string) => isNoiseWord(word) || noiseWords.includes(formSpellings.get(word) ?? '') || (word.length >= 5 && noiseWords.some(noise => noise.length >= 5 && ocrWordMatches(word, noise)));
 const namingWords = (name: string) => normalizeProductSearch(name).split(' ').filter(word => /\p{L}/u.test(word) && word.length >= 3);
 
 type Claim = { bill: number[]; saved: number[]; weight: number };
+
+const joinsWithForm = (joined: string, run: string[]) => {
+  const head = run.length > 1 && isGenericWord(run[run.length - 1]) ? run.slice(0, -1) : run;
+  return Array.from({ length: Math.max(0, joined.length - 5) }, (_, k) => k + 3).some(at => isGenericWord(joined.slice(at))
+    && (head.length === 1 ? sameWord(joined.slice(0, at), head[0]) || spelledAlike(joined.slice(0, at), head[0]) : spelledAlike(joined.slice(0, at), head.join(''), true)));
+};
 
 function wordsWithoutCounterpart(bill: string[], saved: string[]): { bill: string[]; saved: string[] } {
   const open = { bill: new Set(bill.keys()), saved: new Set(saved.keys()) };
@@ -70,7 +76,8 @@ function wordsWithoutCounterpart(bill: string[], saved: string[]): { bill: strin
     const [x, y] = [text(bill, billRun), text(saved, savedRun)];
     const single = billRun.length === 1 && savedRun.length === 1;
     if (!single && billRun.length > 1 && savedRun.length > 1 && x !== y) return null;
-    const fit = single && sameWord(x, y) ? 1 : isGenericWord(x) === isGenericWord(y) && spelledAlike(x, y, !single) ? similarity(x, y) : 0;
+    const withForm = (billRun.length === 1 && joinsWithForm(x, savedRun.map(index => saved[index]))) || (savedRun.length === 1 && joinsWithForm(y, billRun.map(index => bill[index])));
+    const fit = single && sameWord(x, y) ? 1 : spelledAlike(x, y, !single) ? similarity(x, y) : withForm ? 1 : 0;
     return fit ? { bill: billRun, saved: savedRun, weight: fit * (x.length + y.length) } : null;
   };
   for (let claims: Claim[] = []; (claims = runs(bill, open.bill).flatMap(billRun => runs(saved, open.saved).map(savedRun => claimOf(billRun, savedRun)).filter((claim): claim is Claim => !!claim))).length;) {

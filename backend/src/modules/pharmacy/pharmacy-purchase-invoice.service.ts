@@ -2422,8 +2422,9 @@ export class PharmacyPurchaseInvoiceService {
    * pick or create. Two words are the same word when they are spelled alike in proportion to their length (under
    * half of the longer word's letters differ, at most three edits, lengths within two letters, at least four letters), when one is the
    * other's stem or abbreviation, or when one word's letters are the other side's run of fragments ("SUN SCR EEN",
-   * "NEWCREAM") and four fifths of them agree; a word of three letters or fewer has to be equal, and a joined word
-   * is never a lone generic form ("NEWCREAM" is not "CREAM"). An alias keeps a candidate when it covers the bill line, or
+   * "NEWCREAM") and four fifths of them agree, or when a word is the other's vowel-less abbreviation, whichever
+   * side abbreviates; a word of three letters or fewer has to be equal. A joined word is its first part plus a
+   * generic form ("NEWCRM" is "NEW CREAM"), never a lone generic form ("NEWCREAM" is not "CREAM"). An alias keeps a candidate when it covers the bill line, or
    * when what it leaves out is under a third of the line's distinguishing letters. The check only removes
    * candidates from the closest three and applies to partial matches only: it never offers a product the
    * unfiltered ranking did not, and a strict match is never removed by it.
