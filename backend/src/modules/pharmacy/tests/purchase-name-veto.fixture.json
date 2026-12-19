@@ -1,4 +1,12 @@
 {
+"labels": {
+  "MUST_DROP": "clearly another product: the suggestion must not be offered",
+  "MUST_KEEP": "the same product however the scan garbled, split, joined or inflected it: the suggestion must be offered",
+  "MAIN_PARITY": "not the veto's call (an extension, a form word, a number, a strict-tier hit, or a pair main never offered): offered exactly when main offered it",
+  "main": "what main (ef50faa0) did with the pair: partial tier, strict tier or none",
+  "invariant": "the veto only removes a candidate, so nothing is offered that main did not offer",
+  "catalogue": "clean names of one brand; two products differ when each has a distinguishing word, spelled exactly, that the other lacks, and such a pair must not be offered"
+},
 "pairs": [
   {"id":"a-01","label":"MUST_DROP","bill":"SEBIUM GEL MOUSSANT","pack":"200 Ml","maker":"BIODER","saved":{"name":"BIODERMA SEBIUM HYDRA CLEANSER","pack":"200 Ml","maker":"Naos Skin Care India Pvt Ltd","type":"cosmetic"},"main":"partial","why":"reporter line 2: SEBIUM GEL MOUSSANT is another Sebium product than HYDRA CLEANSER; the tails share no word"},
   {"id":"a-02","label":"MUST_KEEP","bill":"SEBIUM HYDRA CREAM","pack":"40 Ml","maker":"BIODER","saved":{"name":"BIODERMA SEBIUM HYDRA MOISTURISER","pack":"40 Ml","maker":"Naos Skin Care India Pvt Ltd","type":"cosmetic"},"main":"partial","why":"reporter line 9: same Sebium Hydra line, cream written for moisturiser (decided keep in round 1)"},
@@ -66,7 +74,7 @@
   {"id":"a-64","label":"MUST_KEEP","bill":"AZITHRAL 500 TABLET","pack":"Strip of 3","saved":{"name":"Azithral 500 Tablet","pack":"Strip of 3","form":"Tablet"},"main":"strict","why":"exact name"},
   {"id":"a-66","label":"MUST_KEEP","bill":"ENVIRON AVST 3 MOISTURISER","saved":{"name":"ENVIRON AVST 3 MOISTURISING CREAM","pack":"50 ml"},"main":"partial","why":"MOISTURISER, MOISTURISING: same word family"},
   {"id":"a-67","label":"MAIN_PARITY","bill":"SEBIUM GLOBAL","pack":"30 Ml","saved":{"name":"BIODERMA SEBIUM GLOBAL COVER","pack":"30 Ml"},"main":"strict","why":"extension: saved adds COVER"},
-  {"id":"a-68","label":"MAIN_PARITY","bill":"SEBIUM GLOBAL COVER FOUNDATION","pack":"30 Ml","saved":{"name":"BIODERMA SEBIUM GLOBAL","pack":"30 Ml"},"main":"partial","why":"brand left off plus two descriptors on the bill; arguable, kept as on main"},
+  {"id":"a-68","label":"MUST_DROP","bill":"SEBIUM GLOBAL COVER FOUNDATION","pack":"30 Ml","saved":{"name":"BIODERMA SEBIUM GLOBAL","pack":"30 Ml"},"main":"partial","why":"brand left off plus two descriptors on the bill, as a-R3: the saved name lacks the bill descriptors and the bill lacks the saved brand"},
   {"id":"a-69","label":"MUST_KEEP","bill":"CETAPHIL GALDERMA GENTLE SKIN CLEANSER","pack":"125 Ml","saved":{"name":"CETAPHIL GENTLE SKIN CLEANSER","pack":"125 ml"},"main":"partial","why":"maker name inside the bill name"},
   {"id":"a-70","label":"MUST_KEEP","bill":"CETAPHIL GENTLE SKIN CLEANSER GALDERMA","pack":"125 Ml","saved":{"name":"CETAPHIL GENTLE SKIN CLEANSER","pack":"125 ml"},"main":"partial","why":"maker name trailing the bill name"},
   {"id":"a-A1","label":"MUST_KEEP","bill":"COSGLO NEW CREAM 30GM","pack":"30 Gm","saved":{"name":"COSGLO CREAM","pack":"30 gm","aliases":["COSGLO NEW CREAM"]},"main":"strict","why":"alias names the bill; pack glued"},

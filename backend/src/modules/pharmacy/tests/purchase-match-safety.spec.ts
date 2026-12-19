@@ -245,6 +245,11 @@ describe('purchase match name rule', () => {
 
     it.each([
       ['SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM HYDRA CLEANSER'],
+      ['DERMA FEEL ACNE FACE WASH', 'DERMA FEEL SUNSCREEN GEL'],
+      ['CETAPHIL GENTLE SKN CLNSER', 'CETAPHIL OILY SKIN CLEANSER'],
+      ['MINIMALIST SALICYLIC ACID FACE SERUM', 'MINIMALIST LACTIC ACID FACE SERUM'],
+      ['MINIMALIST AHA FACE SERUM', 'MINIMALIST BHA FACE SERUM'],
+      ['CETAPHIL BABY WASH', 'CETAPHIL BODY WASH'],
       ['SEBIUM GEL MOUSSNT', 'BIODERMA SEBIUM HYDRA CLEANSER'],
       ['SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM'],
       ['AKOSMA PROMO TOTE BAG', 'AKOSMA ECO-SCREEN SUNSCREEN'],
@@ -268,6 +273,12 @@ describe('purchase match name rule', () => {
       ['one more descriptor on the bill', 'COSGLO NEW CREAM', 'COSGLO CREAM'],
       ['several more descriptors on the bill', 'NEUTROGENA OIL FREE ACNE WASH', 'NEUTROGENA ACNE WASH'],
       ['one more descriptor on the saved name', 'COSGLO CREAM', 'COSGLO NEW CREAM'],
+      ['two letters garbled in a six-letter word', 'DERMA FEEL GFNTIE SUNSCREEN', 'DERMA FEEL GENTLE SUNSCREEN'],
+      ['two letters dropped from a long word', 'CETAPHIL GENTLE CLNSNG BAR', 'CETAPHIL GENTLE CLEANSING BAR'],
+      ['an inflection of the saved word', 'JOHNSONS BABIES LOTION', 'JOHNSONS BABY LOTION'],
+      ['an inflection of the bill word', 'DERMA FEEL MATTIFIER SUNSCREEN', 'DERMA FEEL MATTIFYING SUNSCREEN'],
+      ['a word broken into three fragments', 'DERMA FEEL SUN SCR EEN GEL 50GM', 'DERMA FEEL SUNSCREEN GEL'],
+      ['two garbled words joined', 'COSGLO NEWCRAEM', 'COSGLO NEW CREAM'],
     ])('does not call the names crossed for %s', (_why, billName, savedName) => {
       expect(crossed(billName, savedName)).toBe(false);
     });
@@ -282,6 +293,10 @@ describe('purchase match name rule', () => {
 
     it('calls the names crossed when an alias names only part of the bill line', () => {
       expect(crossed('SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM HYDRA CLEANSER', ['SEBIUM GEL'])).toBe(true);
+    });
+
+    it('does not call the names crossed when an alias names the bill line and a small descriptor of it is garbled', () => {
+      expect(crossed('DERMA FEEL SUN SCR EEN GEL 50GM', 'DERMA FEEL DAILY DEFENCE', ['DERMA FEEL SUNSCREEN GEL'])).toBe(false);
     });
 
     it('does not call the names crossed when an alias names the whole bill line and more', () => {

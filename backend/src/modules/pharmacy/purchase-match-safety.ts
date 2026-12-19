@@ -1,4 +1,4 @@
-import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, ocrWordMatches, productStrengthConflict, productVariantConflict, searchPackKey } from '../../shared/search/product-search';
+import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, ocrWordMatches, productEditDistance, productStrengthConflict, productVariantConflict, searchPackKey } from '../../shared/search/product-search';
 import { purchaseNameKey } from './purchase-invoice-identity';
 import { purchaseProductKind } from './purchase-product-catalog';
 
@@ -37,23 +37,56 @@ function unplacedBillWords(billName: string, savedName: string): string[] {
 
 const formSpellings = new Map([['baume', 'balm']]);
 const formRoot = (word: string) => (formSpellings.get(word) ?? word).replace(/z/g, 's').replace(/(?:ing|ers?|s)$/, '');
-const sameWord = (billWord: string, savedWord: string) => ocrWordMatches(billWord, savedWord) || (formRoot(billWord).length >= 4 && formRoot(billWord) === formRoot(savedWord));
+const sharedPrefix = (a: string, b: string) => {
+  let length = 0;
+  while (length < Math.min(a.length, b.length) && a[length] === b[length]) length++;
+  return length;
+};
+const similarity = (a: string, b: string) => 1 - productEditDistance(a, b) / Math.max(a.length, b.length);
+const spelledAlike = (a: string, b: string) => Math.min(a.length, b.length) >= 4 && similarity(a, b) >= (sharedPrefix(a, b) >= 3 ? 0.5 : 0.6);
+const sameWord = (billWord: string, savedWord: string) => ocrWordMatches(billWord, savedWord)
+  || (formRoot(billWord).length >= 4 && formRoot(billWord) === formRoot(savedWord));
 const isGenericWord = (word: string) => isNoiseWord(word) || (word.length >= 5 && noiseWords.some(noise => noise.length >= 5 && ocrWordMatches(word, noise)));
-const joinedPairs = (words: string[]) => words.slice(1).map((word, index) => words[index] + word);
+const namingWords = (name: string) => normalizeProductSearch(name).split(' ').filter(word => /\p{L}/u.test(word) && word.length >= 3);
 
-function wordsWithoutCounterpart(words: string[], others: string[], same: (word: string, other: string) => boolean): string[] {
-  const joined = new Set([...others, ...joinedPairs(others)]);
-  return words.filter((word, index) => /\p{L}/u.test(word) && word.length >= 3 && !isGenericWord(word)
-    && !others.some(other => same(word, other))
-    && ![word, `${words[index - 1] ?? ''}${word}`, `${word}${words[index + 1] ?? ''}`].some(form => joined.has(form)));
+type Claim = { bill: number[]; saved: number[]; weight: number };
+
+function wordsWithoutCounterpart(bill: string[], saved: string[]): { bill: string[]; saved: string[] } {
+  const open = { bill: new Set(bill.keys()), saved: new Set(saved.keys()) };
+  bill.forEach((word, index) => {
+    const same = [...open.saved].find(at => saved[at] === word);
+    if (same !== undefined) open.saved.delete(same);
+    if (saved.includes(word)) open.bill.delete(index);
+  });
+  const runs = (words: string[], side: Set<number>) => words.flatMap((_, start) => words.slice(start).map((__, length) => Array.from({ length: length + 1 }, (___, k) => start + k)))
+    .filter(run => run.every(index => side.has(index)));
+  const text = (words: string[], run: number[]) => run.map(index => words[index]).join('');
+  const claimOf = (billRun: number[], savedRun: number[]): Claim | null => {
+    const [x, y] = [text(bill, billRun), text(saved, savedRun)];
+    const single = billRun.length === 1 && savedRun.length === 1;
+    if (!single && (billRun.length > 1 && savedRun.length > 1 || Math.abs(x.length - y.length) > 2)) return null;
+    const fit = single && sameWord(x, y) ? 1 : spelledAlike(x, y) ? similarity(x, y) : 0;
+    return fit ? { bill: billRun, saved: savedRun, weight: fit * (x.length + y.length) } : null;
+  };
+  for (let claims: Claim[] = []; (claims = runs(bill, open.bill).flatMap(billRun => runs(saved, open.saved).map(savedRun => claimOf(billRun, savedRun)).filter((claim): claim is Claim => !!claim))).length;) {
+    const best = claims.reduce((a, b) => (b.weight > a.weight ? b : a));
+    best.bill.forEach(index => open.bill.delete(index));
+    best.saved.forEach(index => open.saved.delete(index));
+  }
+  const left = (words: string[], side: Set<number>) => [...side].map(index => words[index]).filter(word => !isGenericWord(word));
+  return { bill: left(bill, open.bill), saved: left(saved, open.saved) };
 }
 
+const letters = (words: string[]) => words.join('').length;
+
 export function namesCross(billName: string, product: { name: string; aliases?: string[] }): boolean {
-  const words = (name: string) => normalizeProductSearch(name).split(' ');
-  const bill = words(billName), saved = words(product.name);
-  return wordsWithoutCounterpart(bill, saved, sameWord).length > 0
-    && wordsWithoutCounterpart(saved, bill, (savedWord, billWord) => sameWord(billWord, savedWord)).length > 0
-    && (product.aliases || []).every(alias => wordsWithoutCounterpart(bill, words(alias), sameWord).length > 0);
+  const bill = namingWords(billName);
+  const against = (name: string) => wordsWithoutCounterpart(bill, namingWords(name));
+  const own = against(product.name);
+  return own.bill.length > 0 && own.saved.length > 0 && (product.aliases || []).every(alias => {
+    const left = against(alias);
+    return left.bill.length > 0 && (left.saved.length > 0 || letters(left.bill) * 3 > letters(bill.filter(word => !isGenericWord(word))));
+  });
 }
 
 /**

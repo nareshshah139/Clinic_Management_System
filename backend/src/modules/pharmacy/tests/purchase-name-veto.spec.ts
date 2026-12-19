@@ -1,13 +1,6 @@
 import { PharmacyPurchaseInvoiceService } from '../pharmacy-purchase-invoice.service';
 import fixture from './purchase-name-veto.fixture.json';
 
-// The acceptance test for the partial-name veto in rankMasterMatchCandidates. Every pair in the fixture is one bill line against one saved
-// product, labelled by what a clinic reviewer wants to see:
-//   MUST_DROP    clearly another product: the suggestion must not be offered.
-//   MUST_KEEP    the same product, however the scan garbled, split, joined or inflected it: the suggestion must be offered.
-//   MAIN_PARITY  not the veto's call (an extension, a form word, a number, a strict-tier hit, or a pair main never offered):
-//                offered exactly when main offered it. `main` records what main (ef50faa0) did: partial, strict or none.
-// The veto may only remove a candidate, so nothing is ever offered that main did not offer.
 type Label = 'MUST_DROP' | 'MUST_KEEP' | 'MAIN_PARITY';
 type Saved = { name: string; pack?: string; maker?: string; form?: string; type?: string; strength?: string; aliases?: string[] };
 type Row = { id: string; label: Label; bill: string; pack?: string; maker?: string; saved: Saved; main: 'partial' | 'strict' | 'none'; why: string };
@@ -31,7 +24,6 @@ const ofLabel = (label: Label) => rows.filter(row => row.label === label).map(ro
 
 const words = (name: string) => name.toLowerCase().split(/\s+/).filter(word => /[a-z]/.test(word) && !genericWords.has(word));
 const genericWords = new Set('tablet capsule cream ointment gel lotion solution syrup suspension injection drops powder pack strip tube bottle box kit vial ampoule piece ml g mg mcg iu w v'.split(' '));
-// Clean names of one brand: two products differ when each has a distinguishing word, spelled exactly, that the other lacks.
 const catalogueRows = Object.entries(fixture.catalogue).flatMap(([brand, names]) => names.flatMap(a => names.map(b => [a, b] as const))
   .filter(([a, b]) => a !== b && words(a).some(word => !words(b).includes(word)) && words(b).some(word => !words(a).includes(word)))
   .map(([a, b]) => [`${brand} ${a}`, `${brand} ${b}`] as const));
@@ -77,5 +69,17 @@ describe('partial-name veto across several saved products', () => {
       { name: 'CETAPHIL OILY SKIN CLEANSER' }, { name: 'CETAPHIL BABY WASH' }, { name: 'CETAPHIL GENTLE SKIN CLEANSER' },
       { name: 'CETAPHIL MOISTURISING LOTION' }, { name: 'CETAPHIL GENTLE CLEANSING BAR' },
     ])).toEqual(['CETAPHIL GENTLE SKIN CLEANSER']);
+  });
+
+  it('removes crossing candidates from the closest three without offering a fourth that main ranked below them', () => {
+    expect(offeredNames('CETAPHIL GENTLE SKN CLNSER', [
+      { name: 'CETAPHIL OILY SKIN CLEANSER' }, { name: 'CETAPHIL GENTLE CLEANSING BAR' }, { name: 'CETAPHIL DRY SKIN CLEANSER' }, { name: 'CETAPHIL SKIN CLEANSER' },
+    ])).toEqual([]);
+  });
+
+  it('keeps an extension of the bill line among crossing candidates', () => {
+    expect(offeredNames('CETAPHIL GENTLE SKN CLNSER', [
+      { name: 'CETAPHIL OILY SKIN CLEANSER' }, { name: 'CETAPHIL GENTLE CLEANSING BAR' }, { name: 'CETAPHIL DRY SKIN CLEANSER' }, { name: 'CETAPHIL GENTLE' },
+    ])).toEqual(['CETAPHIL GENTLE']);
   });
 });

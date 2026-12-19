@@ -2419,10 +2419,13 @@ export class PharmacyPurchaseInvoiceService {
    * alone MUST produce no candidates, regardless of manufacturer, price or combined score. A partial
    * name match MUST NOT be a candidate when the bill line has a distinguishing word that the saved name and every
    * alias lack, and the saved name has one the bill line lacks: that is another product of the same brand, left to
-   * pick or create. An alias keeps a candidate only when it names every distinguishing word of the bill line.
-   * Joined or split words, small typos and spellings of a generic form (craem, creme; moisturiser, moisturising;
-   * balm, baume) count as the same word, and a bill line with one more descriptor than the saved name, or the
-   * reverse, stays a suggestion.
+   * pick or create. Two words are the same word when they are spelled alike in proportion to their length (under
+   * half of the longer word's letters differ, with at least four letters), when one is the other's stem or
+   * abbreviation, or when one word's letters are the other side's run of fragments ("SUN SCR EEN", "NEWCREAM");
+   * a word of three letters or fewer has to be equal. An alias keeps a candidate when it covers the bill line, or
+   * when what it leaves out is under a third of the line's distinguishing letters. The check only removes
+   * candidates from the closest three and applies to partial matches only: it never offers a product the
+   * unfiltered ranking did not, and a strict match is never removed by it.
    */
   private rankMasterMatchCandidates(item: CreatePharmacyPurchaseInvoiceItemDto, candidates: DrugSearchCandidate[], chosen?: Map<string, number>) {
     const strict = candidates.map(drug => this.scoreMasterCandidate(item, drug, chosen?.get(drug.id) || 0))
@@ -2433,9 +2436,13 @@ export class PharmacyPurchaseInvoiceService {
     const packDiffers = (c: typeof scored[number]) => c.sameName && c.differences.some(difference => difference.startsWith('Pack:'));
     const makerDiffers = (c: typeof scored[number]) => c.differences.some(difference => difference.startsWith('Maker:'));
     const fitting = scored.filter(c => c.sameName && !packDiffers(c));
-    return scored.filter(c => !(packDiffers(c) && fitting.some(f => !makerDiffers(f) || makerDiffers(c))))
+    const closest = scored.filter(c => !(packDiffers(c) && fitting.some(f => !makerDiffers(f) || makerDiffers(c))))
       .sort((a,b) => b.score-a.score || b.searchMatch.score-a.searchMatch.score || a.drug.name.localeCompare(b.drug.name) || a.drug.id.localeCompare(b.drug.id))
       .slice(0,3);
+    if (strict.length) return closest;
+    const saved = new Map(candidates.map(drug => [drug.id, drug]));
+    const billName = ocrProductSearchQuery(item.productName).query;
+    return closest.filter(c => !(c.mismatches.includes('Product names differ') && namesCross(billName, saved.get(c.drug.id)!)));
   }
 
   private scoreMasterCandidate(item: CreatePharmacyPurchaseInvoiceItemDto, drug: DrugSearchCandidate, chosen = 0) {
@@ -2463,7 +2470,6 @@ export class PharmacyPurchaseInvoiceService {
     if (purchaseFormsConflict(item.productName, drug)) return null;
     const mismatches = purchaseMatchMismatches(item, drug);
     if (mismatches.includes('Product kinds differ')) return null;
-    if (mismatches.includes('Product names differ') && namesCross(ocrProductSearchQuery(item.productName).query, drug)) return null;
     const pack = searchPackKey(item.packSize || ''), candidatePack = searchPackKey(drug.packSizeLabel || '');
     if (pack && candidatePack && pack !== candidatePack) return null;
     // Only distinguishing words count, so a line reading just "Cream" or "50 ml" still suggests nothing.
