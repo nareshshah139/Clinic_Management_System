@@ -49,12 +49,11 @@ function wordsWithoutCounterpart(words: string[], others: string[], same: (word:
 }
 
 export function namesCross(billName: string, product: { name: string; aliases?: string[] }): boolean {
-  const bill = normalizeProductSearch(billName).split(' ');
-  return [product.name, ...(product.aliases || [])].every(name => {
-    const saved = normalizeProductSearch(name).split(' ');
-    return wordsWithoutCounterpart(bill, saved, sameWord).length > 0
-      && wordsWithoutCounterpart(saved, bill, (savedWord, billWord) => sameWord(billWord, savedWord)).length > 0;
-  });
+  const words = (name: string) => normalizeProductSearch(name).split(' ');
+  const bill = words(billName), saved = words(product.name);
+  return wordsWithoutCounterpart(bill, saved, sameWord).length > 0
+    && wordsWithoutCounterpart(saved, bill, (savedWord, billWord) => sameWord(billWord, savedWord)).length > 0
+    && (product.aliases || []).every(alias => wordsWithoutCounterpart(bill, words(alias), sameWord).length > 0);
 }
 
 /**

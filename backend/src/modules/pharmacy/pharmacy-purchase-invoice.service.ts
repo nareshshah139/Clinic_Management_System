@@ -2417,11 +2417,12 @@ export class PharmacyPurchaseInvoiceService {
    * A low-confidence candidate MUST request review instead of recommending a duplicate new record.
    * Every candidate MUST have distinguishing name/alias evidence; generic forms or pack metadata
    * alone MUST produce no candidates, regardless of manufacturer, price or combined score. A partial
-   * name match MUST NOT be a candidate when every name the product is known by (its name and its aliases) has a
-   * distinguishing word the bill line lacks and the bill line has one that name lacks: that is another product of
-   * the same brand, left to pick or create. Joined or split words, small typos and spellings of a generic form
-   * (craem, creme; moisturiser, moisturising; balm, baume) count as the same word, and a bill line with one more
-   * descriptor than the saved name, or the reverse, stays a suggestion.
+   * name match MUST NOT be a candidate when the bill line has a distinguishing word that the saved name and every
+   * alias lack, and the saved name has one the bill line lacks: that is another product of the same brand, left to
+   * pick or create. An alias keeps a candidate only when it names every distinguishing word of the bill line.
+   * Joined or split words, small typos and spellings of a generic form (craem, creme; moisturiser, moisturising;
+   * balm, baume) count as the same word, and a bill line with one more descriptor than the saved name, or the
+   * reverse, stays a suggestion.
    */
   private rankMasterMatchCandidates(item: CreatePharmacyPurchaseInvoiceItemDto, candidates: DrugSearchCandidate[], chosen?: Map<string, number>) {
     const strict = candidates.map(drug => this.scoreMasterCandidate(item, drug, chosen?.get(drug.id) || 0))
