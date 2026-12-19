@@ -2,7 +2,7 @@ import { PurchaseImportRecovery, PurchaseImportFence, claimPurchaseImport, bindP
 import { checkedProductQuery, matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, partialProductMatch, searchPackKey } from '../../shared/search/product-search';
 import { autocompleteDrugCatalog, findDrugSearchCandidates, loadReviewedProductAliases, searchableDrug, DrugSearchCandidate } from '../../shared/search/drug-search';
 import { recentViewer } from '../../shared/search/recent-views';
-import { hasPurchaseNameEvidence, identityWords, purchaseFormsConflict, purchaseFormsShared, purchaseMatchMismatches } from './purchase-match-safety';
+import { hasPurchaseNameEvidence, identityWords, purchaseFormsConflict, purchaseFormsShared, purchaseMatchMismatches, namesCross } from './purchase-match-safety';
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { markScan } from './purchase-scan-progress';
@@ -2416,7 +2416,20 @@ export class PharmacyPurchaseInvoiceService {
    * catalogue, invoice or stock data or bypass explicit selection and exact commitment checks.
    * A low-confidence candidate MUST request review instead of recommending a duplicate new record.
    * Every candidate MUST have distinguishing name/alias evidence; generic forms or pack metadata
-   * alone MUST produce no candidates, regardless of manufacturer, price or combined score.
+   * alone MUST produce no candidates, regardless of manufacturer, price or combined score. A partial
+   * name match MUST NOT be a candidate when the bill line has a distinguishing word that the saved name and every
+   * alias lack, and the saved name has one the bill line lacks: that is another product of the same brand, left to
+   * pick or create. Two words are the same word when they are spelled alike in proportion to their length (under
+   * half of the longer word's letters differ, at most three edits, lengths within two letters, at least four letters), when one is the
+   * other's stem or abbreviation, or when one word's letters are the other side's run of fragments ("SUN SCR EEN",
+   * "NEWCREAM") and four fifths of them agree, or when a word is the other's vowel-less abbreviation, whichever
+   * side abbreviates; a word of three letters or fewer has to be equal. A joined word is its first part plus a
+   * generic form ("NEWCRM" is "NEW CREAM"), never a lone generic form ("NEWCREAM" is not "CREAM"), and a
+   * distinguishing word is paired with a generic form only when they share their first three letters, or their first two
+   * when the words are as long as each other, as a misread is ("CLEAR" and "CRAN" are not "CREAM"; "CREN" and "CRFAN" are). An alias keeps a candidate when it covers the bill line, or
+   * when what it leaves out is under a third of the line's distinguishing letters. The check only removes
+   * candidates from the closest three and applies to partial matches only: it never offers a product the
+   * unfiltered ranking did not, and a strict match is never removed by it.
    */
   private rankMasterMatchCandidates(item: CreatePharmacyPurchaseInvoiceItemDto, candidates: DrugSearchCandidate[], chosen?: Map<string, number>) {
     const strict = candidates.map(drug => this.scoreMasterCandidate(item, drug, chosen?.get(drug.id) || 0))
@@ -2427,9 +2440,13 @@ export class PharmacyPurchaseInvoiceService {
     const packDiffers = (c: typeof scored[number]) => c.sameName && c.differences.some(difference => difference.startsWith('Pack:'));
     const makerDiffers = (c: typeof scored[number]) => c.differences.some(difference => difference.startsWith('Maker:'));
     const fitting = scored.filter(c => c.sameName && !packDiffers(c));
-    return scored.filter(c => !(packDiffers(c) && fitting.some(f => !makerDiffers(f) || makerDiffers(c))))
+    const closest = scored.filter(c => !(packDiffers(c) && fitting.some(f => !makerDiffers(f) || makerDiffers(c))))
       .sort((a,b) => b.score-a.score || b.searchMatch.score-a.searchMatch.score || a.drug.name.localeCompare(b.drug.name) || a.drug.id.localeCompare(b.drug.id))
       .slice(0,3);
+    if (strict.length) return closest;
+    const saved = new Map(candidates.map(drug => [drug.id, drug]));
+    const billName = ocrProductSearchQuery(item.productName).query;
+    return closest.filter(c => !(c.mismatches.includes('Product names differ') && namesCross(billName, saved.get(c.drug.id)!)));
   }
 
   private scoreMasterCandidate(item: CreatePharmacyPurchaseInvoiceItemDto, drug: DrugSearchCandidate, chosen = 0) {
