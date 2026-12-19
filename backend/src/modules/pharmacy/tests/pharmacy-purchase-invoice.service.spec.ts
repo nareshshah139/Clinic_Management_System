@@ -709,6 +709,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     it.each([
       ['joined words', 'COSGLO NEWCREAM 30GM', '30 Gm', 'COSGLO NEW CREAM', '30 Gm', []],
       ['a name split in the wrong place', 'SEBA MEDCLEANSING BAR', '100 Gm', 'SEBAMED CLEANSING BAR', '100 Gm', []],
+      ['spacing that moves letters across several words', 'DERMA FEEL S UNS CREEN GEL', '50 Gm', 'DERMA FEEL SUNSCREEN GEL', '50 Gm', []],
       ['a typo of a generic word', 'SEBIUM HYDRA CRAEM', '40 Ml', 'BIODERMA SEBIUM HYDRA MOISTURISER', '40 Ml', [differs, 'Not on the saved product: craem']],
       ['baume for balm', 'ATODERM INTENSIVE BAUME', '500 Ml', 'BIODERMA ATODERM INTENSIVE BALM', '500 Ml', [differs, 'Not on the saved product: baume']],
       ['moisturiser for moisturising', 'CETAPHIL MOISTURISER', '100 Ml', 'CETAPHIL MOISTURISING LOTION', '100 Ml', [differs, 'Not on the saved product: moisturiser']],

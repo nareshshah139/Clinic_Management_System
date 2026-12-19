@@ -29,10 +29,32 @@ function withoutLinePack(name: string, packSize?: string): string {
   return pack ? `${text.slice(0, pack.index)} ${text.slice(pack.index + pack[0].length)}` : name;
 }
 
-export function unplacedBillWords(billName: string, savedName: string): string[] {
+function unplacedBillWords(billName: string, savedName: string): string[] {
   const saved = normalizeProductSearch(savedName).split(' ');
   return [...new Set(normalizeProductSearch(billName).split(' '))].filter(word => /\p{L}/u.test(word) && word.length >= 3
     && !isNoiseWord(word) && !saved.some(target => ocrWordMatches(word, target)));
+}
+
+const formSpellings = new Map([['baume', 'balm']]);
+const formRoot = (word: string) => (formSpellings.get(word) ?? word).replace(/z/g, 's').replace(/(?:ing|ers?|s)$/, '');
+const sameWord = (billWord: string, savedWord: string) => ocrWordMatches(billWord, savedWord) || (formRoot(billWord).length >= 4 && formRoot(billWord) === formRoot(savedWord));
+const isGenericWord = (word: string) => isNoiseWord(word) || (word.length >= 5 && noiseWords.some(noise => noise.length >= 5 && ocrWordMatches(word, noise)));
+const joinedPairs = (words: string[]) => words.slice(1).map((word, index) => words[index] + word);
+
+function wordsWithoutCounterpart(words: string[], others: string[], same: (word: string, other: string) => boolean): string[] {
+  const joined = new Set([...others, ...joinedPairs(others)]);
+  return words.filter((word, index) => /\p{L}/u.test(word) && word.length >= 3 && !isGenericWord(word)
+    && !others.some(other => same(word, other))
+    && ![word, `${words[index - 1] ?? ''}${word}`, `${word}${words[index + 1] ?? ''}`].some(form => joined.has(form)));
+}
+
+export function namesCross(billName: string, product: { name: string; aliases?: string[] }): boolean {
+  const bill = normalizeProductSearch(billName).split(' ');
+  return [product.name, ...(product.aliases || [])].every(name => {
+    const saved = normalizeProductSearch(name).split(' ');
+    return wordsWithoutCounterpart(bill, saved, sameWord).length > 0
+      && wordsWithoutCounterpart(saved, bill, (savedWord, billWord) => sameWord(billWord, savedWord)).length > 0;
+  });
 }
 
 /**
