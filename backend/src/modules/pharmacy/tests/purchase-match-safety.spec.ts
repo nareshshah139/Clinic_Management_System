@@ -250,6 +250,10 @@ describe('purchase match name rule', () => {
       ['MINIMALIST SALICYLIC ACID FACE SERUM', 'MINIMALIST LACTIC ACID FACE SERUM'],
       ['MINIMALIST AHA FACE SERUM', 'MINIMALIST BHA FACE SERUM'],
       ['CETAPHIL BABY WASH', 'CETAPHIL BODY WASH'],
+      ['COSGLO NEWCREAM 30GM', 'COSGLO GOLD CREAM'],
+      ['LA ROCHE POSAY EFFACLARDUO', 'LA ROCHE POSAY EFFACLAR MAT'],
+      ['BIODERMA SEBIUMGLOBAL', 'BIODERMA SEBIUM HYDRA CLEANSER'],
+      ['CETAPHIL GENTLESKIN CLEANSER', 'CETAPHIL GENTLE CLEANSING BAR'],
       ['SEBIUM GEL MOUSSNT', 'BIODERMA SEBIUM HYDRA CLEANSER'],
       ['SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM'],
       ['AKOSMA PROMO TOTE BAG', 'AKOSMA ECO-SCREEN SUNSCREEN'],
@@ -279,6 +283,7 @@ describe('purchase match name rule', () => {
       ['an inflection of the bill word', 'DERMA FEEL MATTIFIER SUNSCREEN', 'DERMA FEEL MATTIFYING SUNSCREEN'],
       ['a word broken into three fragments', 'DERMA FEEL SUN SCR EEN GEL 50GM', 'DERMA FEEL SUNSCREEN GEL'],
       ['two garbled words joined', 'COSGLO NEWCRAEM', 'COSGLO NEW CREAM'],
+      ['a word joined to a generic form', 'SEBIUM HYDRACREAM', 'BIODERMA SEBIUM HYDRA MOISTURISER'],
     ])('does not call the names crossed for %s', (_why, billName, savedName) => {
       expect(crossed(billName, savedName)).toBe(false);
     });

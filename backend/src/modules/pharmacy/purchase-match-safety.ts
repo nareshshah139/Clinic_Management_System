@@ -43,8 +43,12 @@ const sharedPrefix = (a: string, b: string) => {
   return length;
 };
 const similarity = (a: string, b: string) => 1 - productEditDistance(a, b) / Math.max(a.length, b.length);
-const spelledAlike = (a: string, b: string) => Math.min(a.length, b.length) >= 4 && similarity(a, b) >= (sharedPrefix(a, b) >= 3 ? 0.5 : 0.6);
-const sameWord = (billWord: string, savedWord: string) => ocrWordMatches(billWord, savedWord)
+const stemGap = 2;
+const joinedFit = 0.8;
+const spelledAlike = (a: string, b: string, joined = false) => Math.min(a.length, b.length) >= 4 && Math.abs(a.length - b.length) <= stemGap
+  && similarity(a, b) >= (joined ? joinedFit : sharedPrefix(a, b) >= 3 ? 0.5 : 0.6);
+const sameWord = (billWord: string, savedWord: string) => (ocrWordMatches(billWord, savedWord)
+    && (billWord.length - savedWord.length <= stemGap || (billWord.startsWith(savedWord) && isGenericWord(billWord.slice(savedWord.length)))))
   || (formRoot(billWord).length >= 4 && formRoot(billWord) === formRoot(savedWord));
 const isGenericWord = (word: string) => isNoiseWord(word) || (word.length >= 5 && noiseWords.some(noise => noise.length >= 5 && ocrWordMatches(word, noise)));
 const namingWords = (name: string) => normalizeProductSearch(name).split(' ').filter(word => /\p{L}/u.test(word) && word.length >= 3);
@@ -64,8 +68,8 @@ function wordsWithoutCounterpart(bill: string[], saved: string[]): { bill: strin
   const claimOf = (billRun: number[], savedRun: number[]): Claim | null => {
     const [x, y] = [text(bill, billRun), text(saved, savedRun)];
     const single = billRun.length === 1 && savedRun.length === 1;
-    if (!single && (billRun.length > 1 && savedRun.length > 1 || Math.abs(x.length - y.length) > 2)) return null;
-    const fit = single && sameWord(x, y) ? 1 : spelledAlike(x, y) ? similarity(x, y) : 0;
+    if (!single && billRun.length > 1 && savedRun.length > 1 && x !== y) return null;
+    const fit = single && sameWord(x, y) ? 1 : isGenericWord(x) === isGenericWord(y) && spelledAlike(x, y, !single) ? similarity(x, y) : 0;
     return fit ? { bill: billRun, saved: savedRun, weight: fit * (x.length + y.length) } : null;
   };
   for (let claims: Claim[] = []; (claims = runs(bill, open.bill).flatMap(billRun => runs(saved, open.saved).map(savedRun => claimOf(billRun, savedRun)).filter((claim): claim is Claim => !!claim))).length;) {
