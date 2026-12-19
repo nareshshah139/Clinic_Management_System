@@ -279,5 +279,13 @@ describe('purchase match name rule', () => {
     it('calls the names crossed when no alias names the bill line either', () => {
       expect(crossed('SEBIUM GEL FOAMING', 'BIODERMA SEBIUM HYDRA CLEANSER', ['SEBIUM GEL MOUSSANT'])).toBe(true);
     });
+
+    it('calls the names crossed when an alias names only part of the bill line', () => {
+      expect(crossed('SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM HYDRA CLEANSER', ['SEBIUM GEL'])).toBe(true);
+    });
+
+    it('does not call the names crossed when an alias names the whole bill line and more', () => {
+      expect(crossed('SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM HYDRA CLEANSER', ['SEBIUM GEL MOUSSANT 200 ML FOR OILY SKIN'])).toBe(false);
+    });
   });
 });

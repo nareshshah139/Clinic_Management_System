@@ -742,6 +742,12 @@ describe('PharmacyPurchaseInvoiceService', () => {
       expect(match.candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ id: 'saved' }) })]);
     });
 
+    it('offers nothing for SEBIUM GEL MOUSSANT when the saved product is only known by the shorter name SEBIUM GEL', async () => {
+      prisma.inventoryItem.findMany.mockResolvedValue([{ name: 'SEBIUM GEL', metadata: JSON.stringify({ nameNormalization: { version: 1, aliases: [] } }), drugs: [{ id: 'saved', branchId }] }]);
+      const match = await suggest('SEBIUM GEL MOUSSANT', '200 Ml', saved('BIODERMA SEBIUM HYDRA CLEANSER', '200 Ml'));
+      expect(match).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
+    });
+
     it.each([
       ['CETAPHIL BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER'],
       ['SEBIUM GEL MOUSSNT', 'BIODERMA SEBIUM HYDRA CLEANSER'],
