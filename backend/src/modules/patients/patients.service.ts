@@ -170,6 +170,7 @@ export class PatientsService {
     const holders = submittedAbha ? await this.findAbhaHolders(tx, branchId, submittedAbha) : [];
     if (holders.length > 0 && !this.closestHolders(holders, identity).length) {
       throw new ConflictException({
+        code: 'PATIENT_ABHA_TAKEN',
         message: 'This ABHA number is already registered to another patient. Check the number, or find the patient by search.',
       });
     }
@@ -179,10 +180,12 @@ export class PatientsService {
     if (candidates.length === 0) return;
     if (candidates.some((one) => candidates.some((other) => this.distinguishable(one, other)))) {
       throw new ConflictException({
+        code: 'PATIENT_AMBIGUOUS_MATCH',
         message: 'More than one patient matches these details. Search for the patient by name or phone and pick them from the list.',
       });
     }
     throw new ConflictException({
+      code: 'PATIENT_ALREADY_REGISTERED',
       message: `${candidates[0].name} (${candidates[0].phone}) is already registered in this branch.`,
       existingPatient: candidates[0],
     });

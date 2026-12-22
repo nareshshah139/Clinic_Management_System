@@ -231,7 +231,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
 
         expect(status).toBe(409);
         expect(body).not.toHaveProperty('existingPatient');
-        expect(body.message).toBe(ANOTHER_PATIENT);
+        expect(body).toMatchObject({ code: 'PATIENT_ABHA_TAKEN', message: ANOTHER_PATIENT });
         expect(await prisma.patient.count()).toBe(1);
       });
 
@@ -243,7 +243,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
 
         const { status, body } = await refusal();
 
-        expect([status, body.existingPatient, body.message]).toEqual([409, undefined, ANOTHER_PATIENT]);
+        expect([status, body.existingPatient, body.code, body.message]).toEqual([409, undefined, 'PATIENT_ABHA_TAKEN', ANOTHER_PATIENT]);
       });
     });
 
@@ -285,7 +285,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
 
         const { status, body } = await refusal();
 
-        expect([status, body.existingPatient, body.message]).toEqual([409, undefined, ANOTHER_PATIENT]);
+        expect([status, body.existingPatient, body.code, body.message]).toEqual([409, undefined, 'PATIENT_ABHA_TAKEN', ANOTHER_PATIENT]);
         expect(await prisma.patient.count()).toBe(people.length);
       });
     });
@@ -296,7 +296,7 @@ databaseTests('One rule for what an ABHA ID says about who a patient is, on Post
       const error = await register(undefined).then(() => null, (e: unknown) => e);
 
       expect((error as HttpException).getStatus()).toBe(409);
-      expect((error as HttpException).getResponse()).toEqual({ message: expect.stringContaining('pick') });
+      expect((error as HttpException).getResponse()).toEqual({ code: 'PATIENT_AMBIGUOUS_MATCH', message: expect.stringContaining('pick') });
     });
 
     it('does not take a stored ABHA address with the same 14 digits for a holder of the number', async () => {
