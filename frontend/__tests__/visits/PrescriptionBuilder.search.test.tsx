@@ -42,6 +42,10 @@ beforeEach(() => {
 afterEach(() => { jest.useRealTimers(); });
 
 describe.each([false, true])('prescription medicine search (template=%s)', template => {
+  it('turns browser suggestions off on the search box', async () => {
+    expect(await mount(template)).toHaveAttribute('autocomplete', 'off');
+  });
+
   it('retains the latest results when an older query finishes later', async () => {
     const old = pending();
     get.mockImplementation((url, params) => url === '/prescriptions/drugs/autocomplete'
@@ -103,4 +107,9 @@ describe.each([false, true])('prescription medicine search (template=%s)', templ
     await act(async () => old.resolve([drug('Stale medicine')]));
     expect(screen.queryByText(medicineText('Stale medicine'))).not.toBeInTheDocument();
   });
+});
+
+it('turns browser suggestions off on the diagnosis box, which lists its own', async () => {
+  await mount();
+  expect(screen.getByRole('textbox', { name: 'Diagnosis' })).toHaveAttribute('autocomplete', 'off');
 });
