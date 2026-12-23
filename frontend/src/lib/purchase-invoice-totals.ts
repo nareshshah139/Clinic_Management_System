@@ -21,6 +21,28 @@ export function printedHeaderAmounts(printed: Fields | null): Partial<typeof rep
   return Object.fromEntries(Object.entries(reportedHeaderAmounts).filter(([key]) => !(gstSplitKeys as readonly string[]).includes(key)));
 }
 
+const taxableNotRead = (values: Fields) => Array.isArray(values.ocrFlags) && values.ocrFlags.includes('missing_taxableAmount');
+const without = (values: Fields, keys: string[]): Fields => Object.fromEntries(Object.entries(values).filter(([key]) => !keys.includes(key)));
+const headerAdjustments = ['tradeDiscount', 'specialDiscount', 'cashDiscount', 'damageAdjustment', 'visibilityAmount', 'creditDebitAdjustment'];
+
+export function amountsAsRead(draft: Fields | null): Fields | null {
+  if (!draft) return null;
+  let header = draft;
+  if (taxableNotRead(draft)) {
+    const derivedGross = headerAdjustments.reduce((total, key) => total + Number(draft[key] || 0), Number(draft.taxableAmount || 0));
+    header = without(draft, ['taxableAmount',
+      ...(Math.abs(Number(draft.grossAmount) - derivedGross) < 0.005 ? ['grossAmount'] : []),
+      ...(Number(draft.totalGst) === 0 ? ['totalGst', ...gstSplitKeys] : [])]);
+  }
+  if (!Array.isArray(header.items)) return header;
+  const items = header.items.map((item: Fields) => taxableNotRead(item)
+    ? without(item, ['taxableAmount',
+      ...(Number(item.gstAmount) === 0 ? ['gstAmount'] : []),
+      ...(Number(item.lineTotal) === Number(item.gstAmount) ? ['lineTotal'] : [])])
+    : item);
+  return { ...header, items };
+}
+
 export function headerReviewValues<T extends Record<string, unknown>>(header: T, printed: Fields | null) {
   const net = printed?.netPayable;
   return { ...header, printedAmounts: JSON.stringify(printed), netPayable: net === undefined || net === null ? '' : String(net) } as Record<string, string>;
