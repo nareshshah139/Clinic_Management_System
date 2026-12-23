@@ -133,3 +133,72 @@ describe('amount fixes from the paper', () => {
     expect(payload.items[0].lineTotal).toBe(900 + 900 * 0.12);
   });
 });
+
+const rowWithUnreadAmounts = {
+  ...item(1, 10, { productName: 'Testbalm Lip 15ML', packSize: '15ML', freeQuantity: 5, mrp: 899, purchaseRate: 761.86, discountPercent: 100, cgstPercent: 9, sgstPercent: 9 }),
+  taxableAmount: 0, gstAmount: 0, lineTotal: 0, ocrFlags: ['missing_taxableAmount'],
+};
+const unreadAmountsBill = {
+  ...oneRateBill, id: 'pinv-unread', invoiceNumber: 'SYN-379', grossAmount: 6626.66, taxableAmount: 6626.66, totalGst: 1192.8, totalCgst: 596.4, totalSgst: 596.4, netPayable: 7819.46,
+  items: [rowWithUnreadAmounts],
+};
+const calculatedRow = { taxableAmount: 6626.66, gstAmount: 1192.8, lineTotal: 7819.46, ocrFlags: [] };
+
+const nextStep = () => document.querySelector<HTMLElement>('[data-purchase-next-step]');
+async function walkAndConfirm() {
+  await waitFor(() => expect(nextStep()).toBeInTheDocument());
+  for (let walked = 0; walked < 10 && ['next-check', 'go-to-fixes'].includes(nextStep()?.dataset.purchaseNextStep || ''); walked++) {
+    await waitFor(() => expect(nextStep()).not.toHaveAttribute('aria-disabled'));
+    fireEvent.click(nextStep()!);
+  }
+  await confirm();
+}
+
+async function correctDiscount() {
+  fireEvent.change(await screen.findByLabelText('Disc %'), { target: { value: '13' } });
+  fireEvent.change(screen.getByLabelText('Special %'), { target: { value: '0.02' } });
+}
+
+describe('a row whose amounts the scan did not read', () => {
+  it('asks for a check in words, and Confirm posts the calculated amounts instead of comparing them with 0', async () => {
+    api.createPharmacyPurchaseInvoiceDraft.mockImplementation(async (payload: any) => ({ ...payload, id: 'pinv-new', status: 'DRAFT', updatedAt: '2026-12-02T08:00:00.000Z' }));
+    api.reviewPharmacyPurchaseInvoice.mockImplementation(async () => ({ ...unreadAmountsBill, id: 'pinv-new', status: 'REVIEWED' }));
+    api.commitPharmacyPurchaseInvoiceStock.mockImplementation(async () => ({ ...unreadAmountsBill, id: 'pinv-new', status: 'STOCK_COMMITTED', stockCommittedAt: '2026-12-02T08:00:00.000Z' }));
+    const scan = { ...unreadAmountsBill, id: undefined, updatedAt: undefined, status: undefined, invoiceDate: '2026-11-20', goodsReceivedDate: '2026-11-21',
+      grossAmount: 0, taxableAmount: 0, totalGst: 0, totalCgst: 0, totalSgst: 0, netPayable: 0, ocrFlags: ['missing_taxableAmount', 'missing_netPayable'] };
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: scan }} />);
+    await screen.findByDisplayValue('SYN-379');
+    await correctDiscount();
+
+    expect(screen.getAllByText('Line 1: The taxable amount was not read from the bill.').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/missing_taxableAmount/)).not.toBeInTheDocument();
+    for (const label of ['Reported Taxable', 'Reported GST', 'Reported Line total', 'Reported Gross', 'Reported GST total', 'Reported CGST']) expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+    expect(screen.getAllByText('Net payable is missing.').length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText('Reported Net payable'), { target: { value: '7819.46' } });
+    expect(screen.queryByText(/Resolve the upload or unsupported invoice checks/)).not.toBeInTheDocument();
+
+    await walkAndConfirm();
+    await waitFor(() => expect(api.commitPharmacyPurchaseInvoiceStock).toHaveBeenCalled());
+    const payload = api.createPharmacyPurchaseInvoiceDraft.mock.calls.at(-1)![0] as any;
+    expect(payload.items[0]).toMatchObject(calculatedRow);
+    expect(payload).toMatchObject({ grossAmount: 6626.66, taxableAmount: 6626.66, totalGst: 1192.8, netPayable: 7819.46, ocrFlags: [] });
+  });
+
+  it('drops the line GST sum mismatch of a draft saved with 0 once the row is corrected', async () => {
+    const saved = { ...unreadAmountsBill, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1,
+      reconciliationIssues: ['Line taxable sum 0 does not match header taxable 6626.66', 'Line GST sum 0 does not match header GST 1192.8', 'Line total sum 0 does not match taxable+GST total'] };
+    api.getPharmacyPurchaseInvoiceById.mockResolvedValue(saved);
+    api.updatePharmacyPurchaseInvoiceDraft.mockImplementation(async (_id, payload: any) => ({ ...saved, ...payload, status: 'DRAFT', reconciliationIssues: [], unresolvedOcrFlags: 0, updatedAt: '2026-12-02T08:00:00.000Z' }));
+    api.reviewPharmacyPurchaseInvoice.mockImplementation(async () => ({ ...saved, status: 'REVIEWED' }));
+    api.commitPharmacyPurchaseInvoiceStock.mockImplementation(async () => ({ ...saved, status: 'STOCK_COMMITTED', stockCommittedAt: '2026-12-02T08:00:00.000Z' }));
+    render(<PurchaseInvoiceWorkbench invoiceId={saved.id} />);
+    await screen.findByRole('status', { name: 'Stock status' });
+    await waitFor(() => expect(screen.getByLabelText('Disc %')).toBeEnabled());
+    await screen.findByText(/Line GST sum 0/);
+    await correctDiscount();
+
+    await waitFor(() => expect(screen.queryByText(/Line GST sum 0/)).not.toBeInTheDocument());
+    await walkAndConfirm();
+    expect((await savedPayload()).items[0]).toMatchObject(calculatedRow);
+  });
+});
