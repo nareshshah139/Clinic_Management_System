@@ -28,6 +28,7 @@ const splitRates = { totalCgst: 'cgstPercent', totalSgst: 'sgstPercent', totalIg
 const sumOf = <T,>(values: T[], amount: (value: T) => unknown) => values.reduce((total, value) => total + Number(amount(value) || 0), 0);
 const rateAmount = (item: Fields, rate: string) => Math.round(Number(item.taxableAmount || 0) * Number(item[rate] || 0)) / 100;
 const matches = (value: unknown, calculated: number) => Math.abs(Number(value || 0) - calculated) < 0.05;
+const rowGst = (item: Fields) => sumOf(Object.values(splitRates), rate => rateAmount(item, rate));
 
 export function amountsAsRead(draft: Fields | null): Fields | null {
   if (!draft) return null;
@@ -38,7 +39,7 @@ export function amountsAsRead(draft: Fields | null): Fields | null {
     derived.push('taxableAmount');
     if (matches(draft.grossAmount, Number(draft.taxableAmount || 0) + sumOf(headerAdjustments, key => draft[key]))) derived.push('grossAmount');
   }
-  if ((billUnread || rows.some(taxableNotRead)) && matches(draft.totalGst, sumOf(rows, item => item.gstAmount)) &&
+  if (rows.some(item => taxableNotRead(item) && matches(item.gstAmount, rowGst(item))) && matches(draft.totalGst, sumOf(rows, item => item.gstAmount)) &&
     Object.entries(splitRates).every(([key, rate]) => matches(draft[key], 0) || matches(draft[key], sumOf(rows, item => rateAmount(item, rate))))) {
     derived.push('totalGst', ...gstSplitKeys);
   }
@@ -47,7 +48,7 @@ export function amountsAsRead(draft: Fields | null): Fields | null {
   const items = rows.map(item => {
     if (!taxableNotRead(item)) return item;
     const taxable = Number(item.taxableAmount || 0);
-    const gst = sumOf(Object.values(splitRates), rate => rateAmount(item, rate));
+    const gst = rowGst(item);
     return without(item, ['taxableAmount',
       ...(matches(item.gstAmount, gst) ? ['gstAmount'] : []),
       ...(matches(item.lineTotal, taxable + gst) || matches(item.lineTotal, taxable + Number(item.gstAmount || 0)) ? ['lineTotal'] : [])]);
