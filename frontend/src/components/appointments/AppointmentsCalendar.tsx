@@ -483,6 +483,7 @@ export default function AppointmentsCalendar({
             )}
             <Input
               aria-label="Patient"
+              autoComplete="off"
               className="h-8 min-w-28 flex-1"
               placeholder="Find patient"
               value={patientSearch}

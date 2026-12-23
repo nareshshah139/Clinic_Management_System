@@ -2105,6 +2105,7 @@ export function PharmacyInvoiceBuilderFixed({
                   <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
                   <Input
                     id="patient"
+                    autoComplete="off"
                     placeholder="Search patients by name or phone..."
                     className="pl-8"
                     value={patientSearchQuery}
@@ -2197,6 +2198,7 @@ export function PharmacyInvoiceBuilderFixed({
                     <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
                       id="drugSearch"
+                      autoComplete="off"
                       ref={searchInputRef}
                       placeholder="Search by drug name, manufacturer, or ingredient..."
                       value={drugSearchQuery}
