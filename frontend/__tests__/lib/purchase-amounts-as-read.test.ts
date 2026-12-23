@@ -37,3 +37,12 @@ it('drops a GST total added up from only the rows that were read', () => {
 
   expect(read).toEqual({ ocrFlags: [], taxableAmount: 1000, items: [{ ocrFlags: ['missing_taxableAmount'] }, readRow] });
 });
+
+it('matches a calculated total on a long bill where each row is rounded', () => {
+  const row = { ocrFlags: ['missing_taxableAmount'], cgstPercent: 9, sgstPercent: 9, taxableAmount: 100.05, gstAmount: 18, lineTotal: 118.05 };
+  const read = amountsAsRead({ ocrFlags: [], totalGst: 720, totalCgst: 360, totalSgst: 360, items: Array.from({ length: 40 }, () => row) });
+
+  expect(read).not.toHaveProperty('totalGst');
+  expect(read).not.toHaveProperty('totalCgst');
+});
+

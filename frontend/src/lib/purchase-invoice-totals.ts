@@ -24,22 +24,34 @@ export function printedHeaderAmounts(printed: Fields | null): Partial<typeof rep
 const taxableNotRead = (values: Fields) => Array.isArray(values.ocrFlags) && values.ocrFlags.includes('missing_taxableAmount');
 const without = (values: Fields, keys: string[]): Fields => Object.fromEntries(Object.entries(values).filter(([key]) => !keys.includes(key)));
 const headerAdjustments = ['tradeDiscount', 'specialDiscount', 'cashDiscount', 'damageAdjustment', 'visibilityAmount', 'creditDebitAdjustment'];
+const splitRates = { totalCgst: 'cgstPercent', totalSgst: 'sgstPercent', totalIgst: 'igstPercent' };
+const sumOf = <T,>(values: T[], amount: (value: T) => unknown) => values.reduce((total, value) => total + Number(amount(value) || 0), 0);
+const rateAmount = (item: Fields, rate: string) => Math.round(Number(item.taxableAmount || 0) * Number(item[rate] || 0)) / 100;
+const matches = (value: unknown, calculated: number) => Math.abs(Number(value || 0) - calculated) < 0.05;
 
 export function amountsAsRead(draft: Fields | null): Fields | null {
   if (!draft) return null;
-  let header = draft;
-  if (taxableNotRead(draft)) {
-    const derivedGross = headerAdjustments.reduce((total, key) => total + Number(draft[key] || 0), Number(draft.taxableAmount || 0));
-    header = without(draft, ['taxableAmount',
-      ...(Math.abs(Number(draft.grossAmount) - derivedGross) < 0.005 ? ['grossAmount'] : []),
-      ...(Number(draft.totalGst) === 0 ? ['totalGst', ...gstSplitKeys] : [])]);
+  const rows: Fields[] = Array.isArray(draft.items) ? draft.items : [];
+  const billUnread = taxableNotRead(draft);
+  const derived: string[] = [];
+  if (billUnread) {
+    derived.push('taxableAmount');
+    if (matches(draft.grossAmount, Number(draft.taxableAmount || 0) + sumOf(headerAdjustments, key => draft[key]))) derived.push('grossAmount');
   }
-  if (!Array.isArray(header.items)) return header;
-  const items = header.items.map((item: Fields) => taxableNotRead(item)
-    ? without(item, ['taxableAmount',
-      ...(Number(item.gstAmount) === 0 ? ['gstAmount'] : []),
-      ...(Number(item.lineTotal) === Number(item.gstAmount) ? ['lineTotal'] : [])])
-    : item);
+  if ((billUnread || rows.some(taxableNotRead)) && matches(draft.totalGst, sumOf(rows, item => item.gstAmount)) &&
+    Object.entries(splitRates).every(([key, rate]) => matches(draft[key], 0) || matches(draft[key], sumOf(rows, item => rateAmount(item, rate))))) {
+    derived.push('totalGst', ...gstSplitKeys);
+  }
+  const header = without(draft, derived);
+  if (!Array.isArray(draft.items)) return header;
+  const items = rows.map(item => {
+    if (!taxableNotRead(item)) return item;
+    const taxable = Number(item.taxableAmount || 0);
+    const gst = sumOf(Object.values(splitRates), rate => rateAmount(item, rate));
+    return without(item, ['taxableAmount',
+      ...(matches(item.gstAmount, gst) ? ['gstAmount'] : []),
+      ...(matches(item.lineTotal, taxable + gst) || matches(item.lineTotal, taxable + Number(item.gstAmount || 0)) ? ['lineTotal'] : [])]);
+  });
   return { ...header, items };
 }
 
