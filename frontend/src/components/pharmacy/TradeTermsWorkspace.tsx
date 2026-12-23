@@ -170,7 +170,7 @@ function ProductSearch({ onAdd }: { onAdd: (pick: { drugId?: string; productName
   return (
     <div className="space-y-2">
       <Label htmlFor="trade-terms-product-search">Find product</Label>
-      <Input id="trade-terms-product-search" placeholder="Search the product list, or type a product name" value={query} onChange={event => setQuery(event.target.value)} />
+      <Input id="trade-terms-product-search" autoComplete="off" placeholder="Search the product list, or type a product name" value={query} onChange={event => setQuery(event.target.value)} />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {!!hits.length && (
         <ul className="space-y-1" aria-label="Matching products">

@@ -117,6 +117,7 @@ export function PrescriptionInventoryLink({
           <label className="space-y-1">
             Search clinic inventory
             <input
+              autoComplete="off"
               className="w-full rounded-md border p-2"
               value={query}
               onChange={(e) => {
