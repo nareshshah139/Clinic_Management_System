@@ -201,4 +201,23 @@ describe('a row whose amounts the scan did not read', () => {
     await walkAndConfirm();
     expect((await savedPayload()).items[0]).toMatchObject(calculatedRow);
   });
+
+  it('does not treat what Save draft calculated as printed on the bill', async () => {
+    const stored = async (payload: any) => ({ ...payload, id: 'pinv-new', status: 'DRAFT', updatedAt: '2026-12-02T08:00:00.000Z' });
+    api.createPharmacyPurchaseInvoiceDraft.mockImplementation(stored);
+    api.updatePharmacyPurchaseInvoiceDraft.mockImplementation(async (_id, payload: any) => stored(payload));
+    api.reviewPharmacyPurchaseInvoice.mockImplementation(async () => ({ ...unreadAmountsBill, id: 'pinv-new', status: 'REVIEWED' }));
+    api.commitPharmacyPurchaseInvoiceStock.mockImplementation(async () => ({ ...unreadAmountsBill, id: 'pinv-new', status: 'STOCK_COMMITTED', stockCommittedAt: '2026-12-02T08:00:00.000Z' }));
+    const scan = { ...unreadAmountsBill, id: undefined, updatedAt: undefined, status: undefined, invoiceDate: '2026-11-20', goodsReceivedDate: '2026-11-21',
+      items: [{ ...rowWithUnreadAmounts, discountPercent: 50 }] };
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: scan }} />);
+    await screen.findByDisplayValue('SYN-379');
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await screen.findAllByText(/saved\. Stock not added\./);
+    await correctDiscount();
+
+    await walkAndConfirm();
+    await waitFor(() => expect(api.commitPharmacyPurchaseInvoiceStock).toHaveBeenCalled());
+    expect((await savedPayload()).items[0]).toMatchObject(calculatedRow);
+  });
 });
