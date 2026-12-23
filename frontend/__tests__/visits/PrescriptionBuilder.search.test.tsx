@@ -113,3 +113,8 @@ it('turns browser suggestions off on the diagnosis box, which lists its own', as
   await mount();
   expect(screen.getByRole('textbox', { name: 'Diagnosis' })).toHaveAttribute('autocomplete', 'off');
 });
+
+it('turns browser suggestions off on the follow-up instructions box, which lists its own', async () => {
+  await mount();
+  expect(screen.getByRole('textbox', { name: 'Follow-up instructions' })).toHaveAttribute('autocomplete', 'off');
+});
