@@ -332,6 +332,38 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     }
   });
 
+  it('keeps the kind closed while stock on hand is recorded as prescription-only or controlled', async () => {
+    const make = (name: string) => prisma.drug.create({ data: { branchId, name, manufacturerName: 'Oaknet', packSizeLabel: '30 Gm', price: 100 } });
+    const stock = (drugId: string, data: { requiresPrescription?: boolean; isControlled?: boolean; currentStock?: number; heldStock?: number }) =>
+      prisma.inventoryItem.create({ data: { branchId, name: 'Flagged batch', type: 'MEDICINE', costPrice: 1, sellingPrice: 1, unit: 'TUBES', drugs: { connect: { id: drugId } }, ...data } });
+    const prescription = await make('Stocked Prescription Cream');
+    const controlled = await make('Held Controlled Cream');
+    const soldOut = await make('Sold Out Cream');
+    const ids = [prescription.id, controlled.id, soldOut.id];
+    const batches = [
+      await stock(prescription.id, { requiresPrescription: true, currentStock: 20 }),
+      await stock(controlled.id, { isControlled: true, heldStock: 2 }),
+      await stock(soldOut.id, { requiresPrescription: true }),
+    ];
+    try {
+      const match = async (productName: string) => (await service.suggestMasterMatches(
+        [{ ...draft.items[0], productName, manufacturer: 'Oaknet', packSize: '30 Gm', packUnitType: 'Tube' }], branchId)).matches[0];
+      for (const drug of [prescription, controlled]) {
+        const found = await match(drug.name);
+        expect(found.catalogueResolution).toMatchObject({ state: 'incomplete', product: { canSetKind: false } });
+        expect(found.candidates.find(candidate => candidate.drug.id === drug.id)?.drug.canSetKind).toBe(false);
+        await expect(service.setProductKind(drug.id, 'COSMETIC', branchId, userId)).rejects.toMatchObject({ status: 403, message: expect.stringContaining('prescription-only or controlled') });
+        expect(await prisma.drug.findUniqueOrThrow({ where: { id: drug.id } })).toEqual(drug);
+      }
+      expect((await match(soldOut.name)).catalogueResolution).toMatchObject({ product: { canSetKind: true } });
+      await expect(service.setProductKind(soldOut.id, 'COSMETIC', branchId, userId)).resolves.toMatchObject({ productKind: 'COSMETIC' });
+    } finally {
+      await prisma.auditLog.deleteMany({ where: { entityId: { in: ids } } });
+      await prisma.inventoryItem.deleteMany({ where: { id: { in: batches.map(batch => batch.id) } } });
+      await prisma.drug.deleteMany({ where: { id: { in: ids } } });
+    }
+  });
+
   it('records the bill pack on a saved product with none only when the bill is saved, as a pack that reads like the bill pack (#316, #318)', async () => {
     const product = await prisma.drug.create({ data: { branchId, name: 'Gm Cream Np', manufacturerName: 'Rega Pharma', packSizeLabel: '', price: 120, type: 'cosmetic', category: 'Skin care' } });
     const packOnProduct = async () => (await prisma.drug.findUniqueOrThrow({ where: { id: product.id } })).packSizeLabel;
