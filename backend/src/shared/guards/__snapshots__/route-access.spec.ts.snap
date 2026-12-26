@@ -323,6 +323,7 @@ PATCH /pharmacy/packages/:id | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION
 PATCH /pharmacy/purchase-invoices/:id/review | roles: ADMIN,PHARMACIST,RECEPTION | permissions: pharmacy:purchase-invoice:review|inventory:po:update
 PATCH /pharmacy/purchase-invoices/drafts/:id | roles: ADMIN,PHARMACIST,RECEPTION | permissions: pharmacy:purchase-invoice:create|inventory:po:create
 PATCH /pharmacy/purchase-invoices/master-records/:id | roles: ADMIN,PHARMACIST,RECEPTION | permissions: pharmacy:drug:update & pharmacy:purchase-invoice:create|inventory:po:create
+PATCH /pharmacy/purchase-invoices/master-records/:id/kind | roles: ADMIN,PHARMACIST,RECEPTION | permissions: pharmacy:purchase-invoice:create|inventory:po:create
 PATCH /pharmacy/purchase-invoices/suppliers/:id/gstin | roles: ADMIN,PHARMACIST,RECEPTION | permissions: inventory:supplier:update & pharmacy:purchase-invoice:create|inventory:po:create
 PATCH /prescriptions/:id | roles: DOCTOR,ADMIN,OWNER | permissions: -
 PATCH /procedures/:id | roles: OWNER,ADMIN,MANAGER,DOCTOR,NURSE,RECEPTION,PHARMACIST,ACCOUNTANT | permissions: -

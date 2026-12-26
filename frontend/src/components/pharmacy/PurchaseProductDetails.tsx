@@ -107,3 +107,48 @@ export function PurchaseProductDetails({ id, product, invoiceKind, disabled, sav
     {saved && <p role="status">{savedMessage}</p>}
   </section>;
 }
+
+type NonMedicineKind = Exclude<PurchaseProductCatalog['productKind'], 'MEDICINE'>;
+
+/**
+ * @cc [owner:nareshshah139,label:product] purchase-kind-only-choice
+ * Staff without product-edit permission MUST choose the kind themselves: nothing is preselected and no
+ * other product field is asked for or sent. Choosing Medicine MUST NOT save and MUST say who can add
+ * the missing details.
+ */
+export function PurchaseProductKind({ id, disabled, onSave }: {
+  id: string;
+  disabled: boolean;
+  onSave: (productKind: NonMedicineKind) => Promise<string | null | undefined>;
+}) {
+  const [kind, setKind] = useState<ProductKind>('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const lock = useRef(false);
+  const save = async () => {
+    if (!kind || kind === 'MEDICINE' || disabled || lock.current) return;
+    lock.current = true; setSaving(true); setError('');
+    try {
+      const message = await onSave(kind);
+      if (message) setError(message);
+    } catch { setError('Product save could not be confirmed. Check the invoice status and retry.'); }
+    finally { lock.current = false; setSaving(false); }
+  };
+  return <section data-purchase-catalogue-editor aria-label="Choose saved product kind" className="space-y-3 border-t pt-3 text-sm">
+    <fieldset disabled={disabled || saving} className="space-y-3">
+      <div>
+        <Label htmlFor={`${id}-kind`}>What kind of product is this?</Label>
+        <NativeSelect id={`${id}-kind`} value={kind} className="mt-1 block w-full" onChange={event => { setKind(event.target.value as ProductKind); setError(''); }}>
+          <option value="">Choose after checking the product label</option>
+          <option value="COSMETIC">Cosmetic / skin care</option>
+          <option value="CONSUMABLE">Other consumable</option>
+          <option value="MEDICINE">Medicine</option>
+        </NativeSelect>
+      </div>
+      {kind === 'MEDICINE' && <p>A colleague who can edit products must add the missing medicine details.</p>}
+      {!!kind && kind !== 'MEDICINE' && <p className="text-muted-foreground">It will be saved as not a medicine, so no prescription is needed to sell it.</p>}
+      <Button type="button" disabled={!kind || kind === 'MEDICINE'} onClick={save}>{saving ? 'Saving product…' : 'Save product kind and recheck invoice'}</Button>
+    </fieldset>
+    {error && <p role="alert" className="text-destructive">{error}</p>}
+  </section>;
+}
