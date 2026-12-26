@@ -62,7 +62,7 @@ const joinsWithForm = (joined: string, run: string[]) => {
     && (head.length === 1 ? sameWord(joined.slice(0, at), head[0]) || spelledAlike(joined.slice(0, at), head[0]) : spelledAlike(joined.slice(0, at), head.join(''), true)));
 };
 
-function wordsWithoutCounterpart(bill: string[], saved: string[]): { bill: string[]; saved: string[] } {
+function wordsWithoutCounterpart(bill: string[], saved: string[]): { bill: string[]; saved: string[]; unmatched: string[] } {
   const open = { bill: new Set(bill.keys()), saved: new Set(saved.keys()) };
   bill.forEach((word, index) => {
     const same = [...open.saved].find(at => saved[at] === word);
@@ -86,17 +86,26 @@ function wordsWithoutCounterpart(bill: string[], saved: string[]): { bill: strin
     best.bill.forEach(index => open.bill.delete(index));
     best.saved.forEach(index => open.saved.delete(index));
   }
-  const left = (words: string[], side: Set<number>) => [...side].map(index => words[index]).filter(word => !isGenericWord(word));
-  return { bill: left(bill, open.bill), saved: left(saved, open.saved) };
+  const left = (words: string[], side: Set<number>) => [...side].map(index => words[index]);
+  const naming = (words: string[]) => words.filter(word => !isGenericWord(word));
+  const unmatched = left(saved, open.saved);
+  return { bill: naming(left(bill, open.bill)), saved: naming(unmatched), unmatched };
 }
 
 const letters = (words: string[]) => words.join('').length;
 
-export function namesCross(billName: string, product: { name: string; aliases?: string[] }): boolean {
+export function namesCross(billName: string, product: { name: string; aliases?: string[] }, savedProducts: { name: string }[]): boolean {
   const bill = namingWords(billName);
   const against = (name: string) => wordsWithoutCounterpart(bill, namingWords(name));
   const own = against(product.name);
-  return own.bill.length > 0 && own.saved.length > 0 && (product.aliases || []).every(alias => {
+  // A saved name leads with its brand, and a bill may leave that off. The line then lacks that word alone, form words
+  // counting (a serum is not the cream), and adds at most one, which is not another saved brand. The saved name keeps two
+  // words or more without it, since a range name alone does not say which product.
+  const [brand, ...afterBrand] = namingWords(product.name);
+  const savedBrands = savedProducts.flatMap(saved => namingWords(saved.name).slice(0, 1));
+  const brandLeftOff = afterBrand.length >= 2 && own.unmatched.length === 1 && own.unmatched[0] === brand && own.bill.length <= 1
+    && !own.bill.some(word => savedBrands.some(other => sameWord(word, other)));
+  return !brandLeftOff && own.bill.length > 0 && own.saved.length > 0 && (product.aliases || []).every(alias => {
     const left = against(alias);
     return left.bill.length > 0 && (left.saved.length > 0 || letters(left.bill) * 3 > letters(bill.filter(word => !isGenericWord(word))));
   });

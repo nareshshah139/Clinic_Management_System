@@ -690,7 +690,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
 
     it.each([
       ['SEBIUM GEL MOUSSANT NEW', 'BIODERMA SEBIUM GEL MOUSSANT', 'new'],
-      ['SEBIUM GEL MOUSSNT IMPORTED', 'BIODERMA SEBIUM GEL MOUSSANT', 'moussnt, imported'],
+      ['SEBIUM GEL MOUSSNT IMPORTED', 'BIODERMA SEBIUM GEL MOUSSANT', 'imported'],
       ['SEBIUM HYDRA CRM SPECIAL', 'BIODERMA SEBIUM HYDRA CREAM', 'special'],
     ])('suggests its saved product for %s, still to be picked by the reviewer', async (billName, savedName, missing) => {
       const match = await suggest(billName, sebium);
@@ -703,6 +703,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
       ['a serum where the cream is saved', 'SEBIUM HYDRA SERUM', ['BIODERMA SEBIUM HYDRA CREAM']],
       ['a cleanser where the cream is saved', 'SEBIUM HYDRA CLEANSER', ['BIODERMA SEBIUM HYDRA CREAM']],
       ['a line that adds two words', 'SEBIUM GLOBAL COVER FOUNDATION', ['BIODERMA SEBIUM GLOBAL']],
+      ['a saved range name that does not say which product', 'SEBIUM GEL MOUSSANT', ['BIODERMA SEBIUM']],
       ['a line that prints another saved brand', 'BABY WASH CETAPHIL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
       ['a line that prints another saved brand, misread', 'BABY WASH CETAPHL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
     ])('offers nothing for %s: %s', async (_why, billName, savedNames) => {
