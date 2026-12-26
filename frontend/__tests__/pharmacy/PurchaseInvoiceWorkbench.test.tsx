@@ -207,6 +207,35 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(kind === 'new' ? api.createPharmacyPurchaseInvoiceDraft : api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenCalledTimes(1);
   });
 
+  it('shows CSV rows the bill does not use as a note that never blocks adding stock', async () => {
+    const saved = { ...draftInvoice, updatedAt: '2026-11-03T00:00:00Z' };
+    const committed = { ...draftInvoice, status: 'STOCK_COMMITTED', stockCommittedAt: '2026-11-03T00:00:00Z', stockCommitReference: 'CSV-NOTE-STOCK' };
+    api.createPharmacyPurchaseInvoiceDraft.mockResolvedValue(saved);
+    api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...draftInvoice, status: 'REVIEWED' });
+    api.commitPharmacyPurchaseInvoiceStock.mockResolvedValue(committed);
+    api.getPharmacyPurchaseInvoiceById.mockResolvedValue(committed);
+    const laterRow = 'Row 3: goodsReceivedDate must be a real calendar date in YYYY-MM-DD format';
+    render(<PurchaseInvoiceWorkbench importedDraft={{
+      draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', ocrFlags: [] },
+      issues: [laterRow], rowCount: 3,
+    }} />);
+    await screen.findByDisplayValue('APX-001');
+    const note = screen.getByRole('note', { name: "CSV rows this bill doesn't use" });
+    expect(note).toHaveTextContent('This bill takes its dates from the first row.');
+    expect(note).toHaveTextContent(laterRow);
+    await reviewConfirmation();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' }));
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Stock status' })).toHaveTextContent('CSV-NOTE-STOCK'));
+    expect(api.commitPharmacyPurchaseInvoiceStock).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no CSV note when every warning is already a check on the bill', async () => {
+    const header = 'Row 2: goodsReceivedDate must be a real calendar date in YYYY-MM-DD format';
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, ocrFlags: [header] }, issues: [header], rowCount: 1 }} />);
+    await screen.findByDisplayValue('APX-001');
+    expect(screen.queryByRole('note', { name: "CSV rows this bill doesn't use" })).toBeNull();
+  });
+
   it('keeps Save draft separate from posting even after final confirmation', async () => {
     renderSavedInvoice();
     await editSelectedInvoice();
