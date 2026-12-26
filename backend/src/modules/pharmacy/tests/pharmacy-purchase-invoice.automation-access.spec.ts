@@ -13,7 +13,7 @@ describe('Automatic intake HTTP permissions', () => {
   let permissions: string[];
   let role: string;
   const required = ['create', 'review', 'commit-stock'].map((action) => `pharmacy:purchase-invoice:${action}`);
-  const service = { recoverDelegatedImport: jest.fn().mockResolvedValue({ outcome: 'NO_STOCK_WRITTEN', invoiceId: null }), recoverUnlinkedImport: jest.fn().mockResolvedValue({ outcome: 'RETRY_REJECTED' }), capabilities:jest.fn().mockResolvedValue({read:true}), getSourceMap:jest.fn().mockResolvedValue({sourceMap:null}), locateDocumentSources:jest.fn().mockResolvedValue({version:1}), getDocumentPreview:jest.fn().mockResolvedValue(Buffer.from('image')), updateProductCatalog: jest.fn().mockResolvedValue({ id: 'product-1' }), savePurchaseSupplier: jest.fn().mockResolvedValue({ id: 'supplier-1' }), importWithRecovery: jest.fn().mockResolvedValue({}), resolveImportAttempt: jest.fn().mockResolvedValue({ outcome: 'NO_STOCK_WRITTEN' }), processInvoice: jest.fn().mockResolvedValue({}) };
+  const service = { recoverDelegatedImport: jest.fn().mockResolvedValue({ outcome: 'NO_STOCK_WRITTEN', invoiceId: null }), recoverUnlinkedImport: jest.fn().mockResolvedValue({ outcome: 'RETRY_REJECTED' }), capabilities:jest.fn().mockResolvedValue({read:true}), getSourceMap:jest.fn().mockResolvedValue({sourceMap:null}), locateDocumentSources:jest.fn().mockResolvedValue({version:1}), getDocumentPreview:jest.fn().mockResolvedValue(Buffer.from('image')), updateProductCatalog: jest.fn().mockResolvedValue({ id: 'product-1' }), setProductKind: jest.fn().mockResolvedValue({ id: 'product-1' }), savePurchaseSupplier: jest.fn().mockResolvedValue({ id: 'supplier-1' }), importWithRecovery: jest.fn().mockResolvedValue({}), resolveImportAttempt: jest.fn().mockResolvedValue({ outcome: 'NO_STOCK_WRITTEN' }), processInvoice: jest.fn().mockResolvedValue({}) };
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
@@ -127,6 +127,33 @@ describe('Automatic intake HTTP permissions', () => {
       await request(app.getHttpServer()).patch('/pharmacy/purchase-invoices/master-records/product-1').send(data).expect(400);
     }
     expect(service.updateProductCatalog).not.toHaveBeenCalled();
+  });
+
+  const kindPath = '/pharmacy/purchase-invoices/master-records/product-1/kind';
+  it('lets Reception set the product kind without product-edit permission', async () => {
+    role = 'RECEPTION'; permissions = ['inventory:po:create'];
+    await request(app.getHttpServer()).patch(kindPath).send({ productKind: 'COSMETIC' }).expect(200);
+    expect(service.setProductKind).toHaveBeenCalledWith('product-1', 'COSMETIC', 'branch-1', 'user-1');
+    await request(app.getHttpServer()).patch('/pharmacy/purchase-invoices/master-records/product-1').send({ productKind: 'COSMETIC' }).expect(403);
+    expect(service.updateProductCatalog).not.toHaveBeenCalled();
+  });
+  it.each([
+    { category: 'Cosmetic' }, { composition1: 'Ingredient' }, { dosageForm: 'Cream' }, { strength: '1%' },
+    { requiresPrescription: false }, { name: 'Renamed' }, { type: 'cosmetic' }, { branchId: 'other-branch' },
+  ])('refuses any other field sent with the product kind (%j)', async extra => {
+    role = 'RECEPTION'; permissions = ['inventory:po:create'];
+    await request(app.getHttpServer()).patch(kindPath).send({ productKind: 'COSMETIC', ...extra }).expect(400);
+    expect(service.setProductKind).not.toHaveBeenCalled();
+  });
+  it.each([{}, { productKind: 'MEDICINE' }, { productKind: 'GUESSED' }])('accepts only a non-medicine kind (%j)', async body => {
+    role = 'RECEPTION'; permissions = ['inventory:po:create'];
+    await request(app.getHttpServer()).patch(kindPath).send(body).expect(400);
+    expect(service.setProductKind).not.toHaveBeenCalled();
+  });
+  it('denies setting a product kind without purchase intake access', async () => {
+    role = 'RECEPTION'; permissions = ['inventory:po:read', 'pharmacy:drug:update'];
+    await request(app.getHttpServer()).patch(kindPath).send({ productKind: 'COSMETIC' }).expect(403);
+    expect(service.setProductKind).not.toHaveBeenCalled();
   });
 
   it('allows Reception to save suppliers only with the corresponding existing permissions', async () => {

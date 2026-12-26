@@ -285,6 +285,53 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     }
   });
 
+  it('lets the kind-only path reclassify a saved product that has no recorded kind, changing nothing else (#370, #371, #374)', async () => {
+    const make = (name: string, data: Record<string, unknown> = {}) => prisma.drug.create({ data: { branchId, name, manufacturerName: 'Oaknet', packSizeLabel: '30 Gm', price: 100, ...data } });
+    const open = await make('Cosglo New Cream');
+    const noted = await make('Tyrodin Cream', { composition1: 'Kojic acid', category: 'Skin care', dosageForm: 'Cream' });
+    const closed = {
+      completeMedicine: await make('Complete Cream', { composition1: 'Urea', category: 'Skin care', dosageForm: 'Cream', strength: '10%' }),
+      prescription: await make('Prescription Cream', { requiresPrescription: true }),
+      otherSystem: await make('Herbal Cream', { type: 'ayurveda' }),
+      recordedKind: await make('Recorded Cream', { type: 'cosmetic', category: 'Cosmetic' }),
+    };
+    const ids = [open, noted, ...Object.values(closed)].map(drug => drug.id);
+    const row = (id: string) => prisma.drug.findUniqueOrThrow({ where: { id } });
+    const audits = () => prisma.auditLog.findMany({ where: { entityId: { in: ids }, action: 'KIND_SET' } });
+    try {
+      const line = { ...draft.items[0], productName: 'Cosglo New Cream', manufacturer: 'Oaknet', packSize: '30 Gm', packUnitType: 'Tube' };
+      const resolution = async () => (await service.suggestMasterMatches([line], branchId)).matches[0].catalogueResolution;
+      expect(await resolution()).toMatchObject({ state: 'incomplete', product: { canSetKind: true } });
+
+      const result = await service.setProductKind(open.id, 'COSMETIC', branchId, userId);
+      expect(result).toMatchObject({ productKind: 'COSMETIC', catalogIssues: [], canSetKind: false });
+      expect(await row(open.id)).toEqual({ ...open, type: 'cosmetic', category: 'Cosmetic', updatedAt: expect.any(Date) });
+      expect(await resolution()).toMatchObject({ state: 'ready' });
+      expect(await audits()).toEqual([expect.objectContaining({ entityId: open.id, userId,
+        oldValues: JSON.stringify({ branchId, type: 'allopathy', category: null }),
+        newValues: JSON.stringify({ branchId, type: 'cosmetic', category: 'Cosmetic' }) })]);
+
+      const saved = await row(open.id);
+      await expect(service.setProductKind(open.id, 'COSMETIC', branchId, userId)).resolves.toMatchObject({ productKind: 'COSMETIC' });
+      expect(await row(open.id)).toEqual(saved);
+      expect(await audits()).toHaveLength(1);
+      await expect(service.setProductKind(open.id, 'CONSUMABLE', branchId, userId)).rejects.toMatchObject({ status: 403 });
+
+      await service.setProductKind(noted.id, 'CONSUMABLE', branchId, userId);
+      expect(await row(noted.id)).toEqual({ ...noted, type: 'consumable', updatedAt: expect.any(Date) });
+
+      for (const drug of Object.values(closed)) {
+        await expect(service.setProductKind(drug.id, 'CONSUMABLE', branchId, userId)).rejects.toMatchObject({ status: 403 });
+        expect(await row(drug.id)).toEqual(drug);
+      }
+      await expect(service.setProductKind(open.id, 'COSMETIC', 'other-branch', userId)).rejects.toMatchObject({ status: 404 });
+      expect(await audits()).toHaveLength(2);
+    } finally {
+      await prisma.auditLog.deleteMany({ where: { entityId: { in: ids } } });
+      await prisma.drug.deleteMany({ where: { id: { in: ids } } });
+    }
+  });
+
   it('records the bill pack on a saved product with none only when the bill is saved, as a pack that reads like the bill pack (#316, #318)', async () => {
     const product = await prisma.drug.create({ data: { branchId, name: 'Gm Cream Np', manufacturerName: 'Rega Pharma', packSizeLabel: '', price: 120, type: 'cosmetic', category: 'Skin care' } });
     const packOnProduct = async () => (await prisma.drug.findUniqueOrThrow({ where: { id: product.id } })).packSizeLabel;
