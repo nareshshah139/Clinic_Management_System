@@ -241,7 +241,7 @@ describe('purchase match name rule', () => {
   });
 
   describe('names that cross', () => {
-    const crossed = (billName: string, savedName: string, aliases?: string[]) => namesCross(billName, { name: savedName, aliases });
+    const crossed = (billName: string, savedName: string, aliases?: string[]) => namesCross(billName, { name: savedName, aliases }, []);
 
     it.each([
       ['SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM HYDRA CLEANSER'],
