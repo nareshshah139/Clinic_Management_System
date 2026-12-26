@@ -110,7 +110,7 @@ const fields = [
   ['invoiceNumber', 'invoice number', 'invoice-number', /invoice.?number/i],
   ['goodsReceivedDate', 'goods received date', 'goods-date', /goods.?received/i],
   ['dueDate', 'due date', 'due-date', /due.?date/i],
-  ['netPayable', 'net payable', 'invoice-reported-netPayable', /independent_read_disagrees_net.?payable/i],
+  ['netPayable', 'net payable', 'invoice-reported-netPayable', /(?:independent_read_disagrees|missing)_net.?payable/i],
   ['invoiceDate', 'invoice date', 'invoice-date', /invoice.?date/i],
   ['manufacturer', 'manufacturer', 'manufacturer', /manufacturer/i],
   ['packUnitType', 'stock unit', 'unit', /pack.?unit.?type|stock unit/i],
@@ -182,6 +182,11 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
     return { ...base, key: `${index ?? 'header'}:${field}:learned`, field, label, target,
       message: `${prefix}Check the ${label}.`,
       help: `The ${subject} was corrected using earlier reviews of bills from this supplier. Compare it with the original invoice. Use Undo on the learned note to go back to what was read, or edit it, then confirm this check.` };
+  }
+  if (/missing_taxableAmount/i.test(body)) {
+    return { ...base, category: 'manual', key: `${index ?? 'header'}:taxable-not-read`, label: 'taxable amount', target: index === undefined ? 'purchase-totals' : 'purchase-line-items',
+      message: `${prefix}The taxable amount was not read from the bill.`,
+      help: 'Compare the quantity, rate, discount and GST % of each product with the original bill and correct anything wrong. Taxable and GST are worked out from them. Then confirm the invoice.' };
   }
   if (/gst_rate_inferred_from_bill_total/i.test(body)) {
     return { ...base, category: 'manual', key: `${index ?? 'header'}:gst-rate-inferred`, label: 'GST rates', target: 'purchase-line-items',

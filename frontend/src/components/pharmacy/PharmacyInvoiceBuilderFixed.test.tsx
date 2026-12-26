@@ -375,3 +375,10 @@ describe('the bill follows the selected patient', () => {
     expect(api.updatePharmacyInvoice.mock.calls[0][1]).toEqual(expect.objectContaining({ patientId: 'p-bina', prescriptionId: 'rx-bina' }));
   });
 });
+
+it('turns browser suggestions off on the bill patient and medicine searches', () => {
+  api.get.mockResolvedValue({ data: [], packages: [] });
+  render(<PharmacyInvoiceBuilderFixed canLinkInventory />);
+  expect(screen.getByLabelText('Patient *')).toHaveAttribute('autocomplete', 'off');
+  expect(screen.getByLabelText('Search Drugs')).toHaveAttribute('autocomplete', 'off');
+});

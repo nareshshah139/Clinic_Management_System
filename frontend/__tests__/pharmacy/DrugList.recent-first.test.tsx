@@ -33,3 +33,8 @@ it('searches drugs for a package recent-first and records the one staff add', as
   await userEvent.click(add);
   expect(post.mock.calls).toEqual([['/prescriptions/drugs/recent-views', { id: 'drug-dolo' }]]);
 });
+
+it('turns browser suggestions off on the package drug search', () => {
+  render(<PharmacyPackageCreator onCreated={() => {}} onCancel={() => {}} />);
+  expect(screen.getByLabelText('Add drugs')).toHaveAttribute('autocomplete', 'off');
+});

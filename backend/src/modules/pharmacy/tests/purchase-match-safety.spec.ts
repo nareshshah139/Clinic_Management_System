@@ -1,4 +1,4 @@
-import { purchaseMatchMismatches } from '../purchase-match-safety';
+import { namesCross, purchaseMatchMismatches } from '../purchase-match-safety';
 
 describe('purchase match name rule', () => {
   const line = { productName: 'MAXRICH YU CREAM', packSize: '100 G', packUnitType: 'Tube' };
@@ -237,6 +237,87 @@ describe('purchase match name rule', () => {
 
     it('warns on Aquapure Gel .5 mL against Aqua Pure Gel 5 mL vial, although the names differ only in spacing', () => {
       expect(purchaseMatchMismatches({ productName: 'Aquapure Gel', packSize: '.5 mL', packUnitType: '' }, { name: 'Aqua Pure Gel', packSizeLabel: '5 mL vial' })).toEqual(['Pack sizes or types differ']);
+    });
+  });
+
+  describe('names that cross', () => {
+    const crossed = (billName: string, savedName: string, aliases?: string[]) => namesCross(billName, { name: savedName, aliases });
+
+    it.each([
+      ['SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM HYDRA CLEANSER'],
+      ['DERMA FEEL ACNE FACE WASH', 'DERMA FEEL SUNSCREEN GEL'],
+      ['CETAPHIL GENTLE SKN CLNSER', 'CETAPHIL OILY SKIN CLEANSER'],
+      ['MINIMALIST SALICYLIC ACID FACE SERUM', 'MINIMALIST LACTIC ACID FACE SERUM'],
+      ['MINIMALIST AHA FACE SERUM', 'MINIMALIST BHA FACE SERUM'],
+      ['CETAPHIL BABY WASH', 'CETAPHIL BODY WASH'],
+      ['NEOSTRATA LACTIC ACID SERUM', 'NEOSTRATA LACTOBIONIC ACID SERUM'],
+      ['COSGLO NEWCREAM 30GM', 'COSGLO GOLD CREAM'],
+      ['COSGLO NEWCRM 30GM', 'COSGLO GOLD CREAM'],
+      ['NEUTROGENA CLEAR', 'NEUTROGENA NORWEGIAN FORMULA HAND CREAM'],
+      ['NOW CRAN', 'NOW NATURAL PROGESTERONE CREAM'],
+      ['CETAPHIL GENTLE SKIN CLEANSER', 'CETAPHIL OILY SKN CLNSR'],
+      ['LA ROCHE POSAY EFFACLARDUO', 'LA ROCHE POSAY EFFACLAR MAT'],
+      ['BIODERMA SEBIUMGLOBAL', 'BIODERMA SEBIUM HYDRA CLEANSER'],
+      ['CETAPHIL GENTLESKIN CLEANSER', 'CETAPHIL GENTLE CLEANSING BAR'],
+      ['SEBIUM GEL MOUSSNT', 'BIODERMA SEBIUM HYDRA CLEANSER'],
+      ['SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM'],
+      ['AKOSMA PROMO TOTE BAG', 'AKOSMA ECO-SCREEN SUNSCREEN'],
+      ['CETAPHIL BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER'],
+    ])('calls %p and %p crossed, because each names a word the other lacks', (billName, savedName) => {
+      expect(crossed(billName, savedName)).toBe(true);
+    });
+
+    it.each([
+      ['a typo of a generic form', 'SEBIUM HYDRA CRAEM', 'BIODERMA SEBIUM HYDRA MOISTURISER'],
+      ['words joined', 'COSGLO NEWCREAM ADVANCED 30GM', 'COSGLO NEW CREAM'],
+      ['words joined, with one more descriptor on the saved name', 'COSGLO NEWCREAM 30GM', 'COSGLO NEW CREAM ADVANCED'],
+      ['a word split', 'SEBA MED CLEANSING BAR ADVANCED', 'SEBAMED CLEANSING BAR'],
+      ['a split in the wrong place', 'SEBA MEDCLEANSING BAR ADVANCED', 'SEBAMED CLEANSING BAR'],
+      ['baume for balm', 'ATODERM INTENSIVE BAUME', 'BIODERMA ATODERM INTENSIVE BALM'],
+      ['moisturiser for moisturising', 'CETAPHIL MOISTURISER', 'CETAPHIL MOISTURISING LOTION'],
+      ['moisturizing for moisturiser', 'ENVIRON AVST 3 MOISTURIZING CREAM', 'ENVIRON AVST 3 MOISTURISER'],
+      ['cleansing for cleanser', 'SEBIUM HYDRA CLEANSING', 'BIODERMA SEBIUM HYDRA CLEANSER'],
+      ['abbreviations', 'CETAPHIL GNTL SKN CLNSR', 'CETAPHIL GENTLE SKIN CLEANSER'],
+      ['the brand left off', 'SEBIUM HYDRA CREAM', 'BIODERMA SEBIUM HYDRA MOISTURISER'],
+      ['one more descriptor on the bill', 'COSGLO NEW CREAM', 'COSGLO CREAM'],
+      ['several more descriptors on the bill', 'NEUTROGENA OIL FREE ACNE WASH', 'NEUTROGENA ACNE WASH'],
+      ['one more descriptor on the saved name', 'COSGLO CREAM', 'COSGLO NEW CREAM'],
+      ['two letters garbled in a six-letter word', 'DERMA FEEL GFNTIE SUNSCREEN', 'DERMA FEEL GENTLE SUNSCREEN'],
+      ['two letters dropped from a long word', 'CETAPHIL GENTLE CLNSNG BAR', 'CETAPHIL GENTLE CLEANSING BAR'],
+      ['an inflection of the saved word', 'JOHNSONS BABIES LOTION', 'JOHNSONS BABY LOTION'],
+      ['an inflection of the bill word', 'DERMA FEEL MATTIFIER SUNSCREEN', 'DERMA FEEL MATTIFYING SUNSCREEN'],
+      ['a word broken into three fragments', 'DERMA FEEL SUN SCR EEN GEL 50GM', 'DERMA FEEL SUNSCREEN GEL'],
+      ['two garbled words joined', 'COSGLO NEWCRAEM', 'COSGLO NEW CREAM'],
+      ['a word joined to a generic form', 'SEBIUM HYDRACREAM', 'BIODERMA SEBIUM HYDRA MOISTURISER'],
+      ['a saved name that abbreviates', 'CETAPHIL GENTLE SKIN CLEANSER', 'CETAPHIL GENTLE SKN CLNSR'],
+      ['a word joined to an abbreviated form', 'COSGLO NEWCRM 30GM', 'COSGLO NEW CREAM'],
+      ['a generic form with two letters wrong', 'SEBIUM HYDRA CREN', 'BIODERMA SEBIUM HYDRA CREAM'],
+      ['a generic form misread in its last two letters', 'SEBIUM HYDRA CRFAN', 'BIODERMA SEBIUM HYDRA CREAM'],
+      ['a generic form misread in its middle two letters', 'SEBIUM HYDRA LOXIOM', 'BIODERMA SEBIUM HYDRA LOTION'],
+      ['one family of words', 'AVEENO DAILY MOISTURISATION LOTION', 'AVEENO DAILY MOISTURISING LOTION'],
+      ['CREME for CREAM, joined', 'CETAPHIL MOISTURISINGCREME', 'CETAPHIL MOISTURISING CREAM'],
+    ])('does not call the names crossed for %s', (_why, billName, savedName) => {
+      expect(crossed(billName, savedName)).toBe(false);
+    });
+
+    it('does not call the names crossed when an alias of the saved product names the bill line', () => {
+      expect(crossed('SEBIUM GEL MOUSSANT 200ML', 'BIODERMA SEBIUM HYDRA CLEANSER', ['SEBIUM GEL MOUSSANT'])).toBe(false);
+    });
+
+    it('calls the names crossed when no alias names the bill line either', () => {
+      expect(crossed('SEBIUM GEL FOAMING', 'BIODERMA SEBIUM HYDRA CLEANSER', ['SEBIUM GEL MOUSSANT'])).toBe(true);
+    });
+
+    it('calls the names crossed when an alias names only part of the bill line', () => {
+      expect(crossed('SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM HYDRA CLEANSER', ['SEBIUM GEL'])).toBe(true);
+    });
+
+    it('does not call the names crossed when an alias names the bill line and a small descriptor of it is garbled', () => {
+      expect(crossed('DERMA FEEL SUN SCR EEN GEL 50GM', 'DERMA FEEL DAILY DEFENCE', ['DERMA FEEL SUNSCREEN GEL'])).toBe(false);
+    });
+
+    it('does not call the names crossed when an alias names the whole bill line and more', () => {
+      expect(crossed('SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM HYDRA CLEANSER', ['SEBIUM GEL MOUSSANT 200 ML FOR OILY SKIN'])).toBe(false);
     });
   });
 });

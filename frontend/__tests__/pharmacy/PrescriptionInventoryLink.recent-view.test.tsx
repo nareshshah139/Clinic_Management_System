@@ -14,6 +14,7 @@ it('records the inventory item the pharmacist chooses as a recent pick', async (
   post.mockResolvedValue({});
   render(<PrescriptionInventoryLink prescriptionId="rx-1" lineIndex={0} name="Crocin" onLinked={async () => {}} />);
   await userEvent.click(screen.getByRole('button', { name: 'Link inventory for Crocin' }));
+  expect(screen.getByLabelText('Search clinic inventory')).toHaveAttribute('autocomplete', 'off');
   const choice = await screen.findByRole('radio');
   expect(post).not.toHaveBeenCalled();
   await userEvent.click(choice);

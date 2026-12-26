@@ -660,24 +660,101 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(result.matches[0].candidates[0].score).toBeLessThan(65);
   });
 
+  describe('a saved product that lacks a distinctive word of the bill line', () => {
+    const naos = 'Naos Skin Care India Pvt Ltd';
+    const cleanser = (dosageForm: string | null = null) => completeDrug({ id: 'cleanser', name: 'BIODERMA SEBIUM HYDRA CLEANSER', manufacturerName: naos, packSizeLabel: '200 Ml', dosageForm, strength: null, price: 1350, type: 'cosmetic' });
+    const moisturiser = () => completeDrug({ id: 'moisturiser', name: 'BIODERMA SEBIUM HYDRA MOISTURISER', manufacturerName: naos, packSizeLabel: '40 Ml', dosageForm: 'Cream', strength: null, price: 1250, type: 'cosmetic' });
+    const billLine = (productName: string, packSize: string) => ({ ...validDto().items[0], productName, manufacturer: 'BIODER', packSize, packUnitType: '', mrp: 1250 });
+
+    it.each([null, 'Gel'])('offers no saved product for SEBIUM GEL MOUSSANT when only the hydra cleanser is saved (dosage form %p)', async (dosageForm) => {
+      prisma.drug.findMany.mockResolvedValue([cleanser(dosageForm)]);
+      const result = await service.suggestMasterMatches([billLine('SEBIUM GEL MOUSSANT', '200 Ml')], branchId);
+      expect(result.matches[0]).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW', matchLabel: 'Not in inventory' });
+    });
+
+    it('offers the hydra moisturiser for SEBIUM HYDRA CREAM and nothing for SEBIUM GEL MOUSSANT on the same bill', async () => {
+      prisma.drug.findMany.mockResolvedValue([cleanser(), moisturiser()]);
+      const result = await service.suggestMasterMatches([billLine('SEBIUM HYDRA CREAM', '40 Ml'), billLine('SEBIUM GEL MOUSSANT', '200 Ml')], branchId);
+      expect(result.matches[0].candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ id: 'moisturiser' }), mismatches: ['Product names differ'] })]);
+      expect(result.matches[1]).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
+    });
+  });
+
   const sunscreen = () => completeDrug({ name: 'AKOSMA ECO-SCREEN SUNSCREEN', manufacturerName: 'Akosma', packSizeLabel: '50 ml', dosageForm: 'Gel', strength: null, price: 1099, type: 'cosmetic' });
   const freeLine = (productName: string) => ({ ...validDto().items[0], productName, manufacturer: '', packSize: 'NOS', packUnitType: 'Piece', quantityPurchased: 0, freeQuantity: 20, mrp: 0, purchaseRate: 1 });
   const learnedPick = { invoiceId: 'inv-1', slot: 's1', field: 'product', supplierGstin: '36ABCDE1234F1Z5', rawKey: 'akosma product bag|nos', rawValue: 'AKOSMA PRODUCT BAG',
     finalValue: 'AKOSMA ECO-SCREEN SUNSCREEN', drugId: 'drug-1', provenance: 'HUMAN_CORRECTED', origin: 'HUMAN_REVIEW', identitySnapshot: null, revokedAt: null, committedAt: new Date('2026-12-01T00:00:00Z') };
 
   it.each([
-    ['partial', 'AKOSMA PROMO TOTE BAG', 'partial', 'promo, tote, bag'],
-    ['partial, brand repeated', 'AKOSMA AKOSMA PRODUCT BAG', 'partial', 'product, bag'],
-    ['partial, one word left once generic words go', 'AKOSMA SOAP', 'partial', 'soap'],
-    ['partial, a word that is only an abbreviation of a form', 'AKOSMA CASE', 'partial', 'case'],
-    ['partial, a presentation the saved name does not give', 'AKOSMA SACHET', 'partial', 'sachet'],
-  ])('says which bill words the saved product lacks (%s), so the suggestion is more than a spelling difference', async (_tier, productName, kind, missing) => {
+    'AKOSMA PROMO TOTE BAG',
+    'AKOSMA AKOSMA PRODUCT BAG',
+    'AKOSMA SOAP',
+    'AKOSMA CASE',
+    'AKOSMA SACHET',
+  ])('offers no saved product that lacks a distinctive word of the bill line (%s), leaving the line to pick or create', async (productName) => {
     prisma.drug.findMany.mockResolvedValue([sunscreen()]);
     const result = await service.suggestMasterMatches([freeLine(productName)], branchId);
-    expect(result.matches[0]).toMatchObject({ recommendedAction: 'REVIEW_MATCHES' });
-    expect(result.matches[0].candidates[0]).toMatchObject({
-      drug: expect.objectContaining({ name: 'AKOSMA ECO-SCREEN SUNSCREEN' }), confidence: 'LOW', sameName: false, searchMatch: expect.objectContaining({ kind }),
-      mismatches: ['Product names differ', `Not on the saved product: ${missing}`], differences: [],
+    expect(result.matches[0]).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW', matchLabel: 'Not in inventory' });
+  });
+
+  describe('a saved product that is the same name written another way, or the bill line without a descriptor', () => {
+    const saved = (name: string, packSizeLabel: string, overrides: any = {}) => completeDrug({ id: 'saved', name, manufacturerName: '', packSizeLabel, dosageForm: null, strength: null, price: 100, type: 'cosmetic', ...overrides });
+    const suggest = async (productName: string, packSize: string, drug: any) => {
+      prisma.drug.findMany.mockResolvedValue([drug]);
+      const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName, manufacturer: '', packSize, packUnitType: '' }], branchId, '36ABCDE1234F1Z5');
+      return result.matches[0];
+    };
+    const differs = 'Product names differ';
+
+    it.each([
+      ['joined words', 'COSGLO NEWCREAM 30GM', '30 Gm', 'COSGLO NEW CREAM', '30 Gm', []],
+      ['a name split in the wrong place', 'SEBA MEDCLEANSING BAR', '100 Gm', 'SEBAMED CLEANSING BAR', '100 Gm', []],
+      ['spacing that moves letters across several words', 'DERMA FEEL S UNS CREEN GEL', '50 Gm', 'DERMA FEEL SUNSCREEN GEL', '50 Gm', []],
+      ['a typo of a generic word', 'SEBIUM HYDRA CRAEM', '40 Ml', 'BIODERMA SEBIUM HYDRA MOISTURISER', '40 Ml', [differs, 'Not on the saved product: craem']],
+      ['baume for balm', 'ATODERM INTENSIVE BAUME', '500 Ml', 'BIODERMA ATODERM INTENSIVE BALM', '500 Ml', [differs, 'Not on the saved product: baume']],
+      ['moisturiser for moisturising', 'CETAPHIL MOISTURISER', '100 Ml', 'CETAPHIL MOISTURISING LOTION', '100 Ml', [differs, 'Not on the saved product: moisturiser']],
+      ['moisturiser for moisturising, no bill pack', 'ENVIRON AVST 3 MOISTURISER', '', 'ENVIRON AVST 3 MOISTURISING CREAM', '50 Ml', [differs, 'Not on the saved product: moisturiser']],
+      ['cleansing for cleanser', 'SEBIUM HYDRA CLEANSING', '40 Ml', 'BIODERMA SEBIUM HYDRA CLEANSER', '40 Ml', [differs, 'Not on the saved product: cleansing']],
+      ['joined words and one more descriptor', 'COSGLO NEWCREAM ADVANCED 30GM', '30 Gm', 'COSGLO NEW CREAM', '30 Gm', [differs, 'Not on the saved product: newcream, advanced']],
+      ['a split name and one more descriptor', 'SEBA MED CLEANSING BAR ADVANCED', '100 Gm', 'SEBAMED CLEANSING BAR', '100 Gm', [differs, 'Not on the saved product: med, advanced']],
+    ])('still suggests the saved product for %s, with the same warnings as before', async (_why, billName, billPack, savedName, savedPack, mismatches) => {
+      const match = await suggest(billName, billPack, saved(savedName, savedPack));
+      expect(match.candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ id: 'saved' }), sameName: false, mismatches })]);
+      expect(match.recommendedAction).toBe('REVIEW_MATCHES');
+    });
+
+    it.each([
+      ['COSGLO NEW 30GM CREAM', '30 Gm', 'COSGLO CREAM', '30 Gm', 'new'],
+      ['BETADINE ANTISEPTIC SOLN', '100 Ml', 'BETADINE 5% SOLUTION', '100 Ml', 'antiseptic'],
+      ['NEUTROGENA OIL FREE ACNE WASH', '175 Ml', 'NEUTROGENA ACNE WASH', '175 Ml', 'oil, free'],
+      ['CETAPHIL MOISTURISER FOR DRY SKIN', '100 Ml', 'CETAPHIL MOISTURISER', '100 Ml', 'for, dry, skin'],
+    ])('suggests the saved product that is the bill line %p without a descriptor, and names the descriptor', async (billName, billPack, savedName, savedPack, missing) => {
+      const match = await suggest(billName, billPack, saved(savedName, savedPack));
+      expect(match.candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ id: 'saved' }), mismatches: [differs, `Not on the saved product: ${missing}`] })]);
+    });
+
+    it.each([
+      ['reviewed name', () => prisma.inventoryItem.findMany.mockResolvedValue([{ name: 'SEBIUM GEL MOUSSANT', metadata: JSON.stringify({ nameNormalization: { version: 1, aliases: [] } }), drugs: [{ id: 'saved', branchId }] }])],
+      ['learned from one earlier pick', () => { prisma.pharmacyPurchaseLearningExample = { findMany: jest.fn().mockResolvedValue([{ ...learnedPick, rawKey: 'sebium gel moussant|200ML', rawValue: 'SEBIUM GEL MOUSSANT', finalValue: 'BIODERMA SEBIUM HYDRA CLEANSER', drugId: 'saved' }]) }; }],
+    ])('suggests a saved product that is known by the bill name as its %s, though its own name lacks a word of it', async (_source, arrange) => {
+      arrange();
+      const match = await suggest('SEBIUM GEL MOUSSANT 200ML', '200 Ml', saved('BIODERMA SEBIUM HYDRA CLEANSER', ''));
+      expect(match.candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ id: 'saved' }) })]);
+    });
+
+    it('offers nothing for SEBIUM GEL MOUSSANT when the saved product is only known by the shorter name SEBIUM GEL', async () => {
+      prisma.inventoryItem.findMany.mockResolvedValue([{ name: 'SEBIUM GEL', metadata: JSON.stringify({ nameNormalization: { version: 1, aliases: [] } }), drugs: [{ id: 'saved', branchId }] }]);
+      const match = await suggest('SEBIUM GEL MOUSSANT', '200 Ml', saved('BIODERMA SEBIUM HYDRA CLEANSER', '200 Ml'));
+      expect(match).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
+    });
+
+    it.each([
+      ['CETAPHIL BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER'],
+      ['SEBIUM GEL MOUSSNT', 'BIODERMA SEBIUM HYDRA CLEANSER'],
+      ['SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM'],
+    ])('still offers nothing for %s against %s, which each name a word the other lacks', async (billName, savedName) => {
+      const match = await suggest(billName, '200 Ml', saved(savedName, '200 Ml'));
+      expect(match).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
     });
   });
 

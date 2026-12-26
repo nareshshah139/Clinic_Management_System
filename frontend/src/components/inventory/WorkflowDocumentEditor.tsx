@@ -1142,6 +1142,7 @@ export function WorkflowDocumentEditor({
               <label className="block max-w-xl text-sm">
                 Add a batch
                 <input
+                  autoComplete="off"
                   className={inputClass}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}

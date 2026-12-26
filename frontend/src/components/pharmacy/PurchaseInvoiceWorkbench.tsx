@@ -82,6 +82,7 @@ import { purchaseRecovery, purchaseRecoveryTarget, purchaseDifferences, isPurcha
 import { useDashboardUser } from "@/components/layout/dashboard-user-context";
 import {
   preserveInvoiceTotals,
+  amountsAsRead,
   headerReviewValues,
   reportedAmountErrors,
   reportedHeaderAmounts,
@@ -1343,7 +1344,7 @@ function PurchaseInvoiceEditor({
         setWorkflowReceiptId(saved.workflowReceiptId || "");
         setServerDraft(saved.serverDraft || null);
         draftRequestKey.current = saved.draftRequestKey || "";
-        setOriginalAmounts(saved.originalAmounts || null);
+        setOriginalAmounts(amountsAsRead(saved.originalAmounts || null));
         setSourceDocument(saved.sourceDocument || null);
         setHeaderFlags((splitFlags(saved.headerFlags || "") || []).join(", "));
         setOcrSummary(saved.ocrSummary || null);
@@ -1671,7 +1672,7 @@ function PurchaseInvoiceEditor({
     setShowIntakeHome(false);
     setManualReviewCandidateId(null);
     setActiveInvoice(null);
-    setOriginalAmounts(draft as Record<string, unknown>);
+    setOriginalAmounts(amountsAsRead(draft as Record<string, unknown>));
     setEditingId(null);
     setDraftServerRevision(null);
     setRevisionConflict(null);
@@ -2567,7 +2568,7 @@ function PurchaseInvoiceEditor({
         setLines(confirmed.lines);
         setCheckedOcr(confirmed.checks);
       }
-      setOriginalAmounts(created as unknown as Record<string, unknown>);
+      setOriginalAmounts(amountsAsRead(created as unknown as Record<string, unknown>));
       setSourceDocument(created.documents?.[0] || sourceDocument);
       void loadUnlinkedUploads();
       setNotice(
@@ -2827,7 +2828,7 @@ function PurchaseInvoiceEditor({
     setEditingId(p.editingId || null);
     setHeaderFlags(p.headerFlags || "");
     setOcrSummary(p.ocrSummary || null);
-    setOriginalAmounts(p.originalAmounts || null);
+    setOriginalAmounts(amountsAsRead(p.originalAmounts || null));
     setSourceDocument(p.sourceDocument || null);
     setWorkflowReceiptId(p.workflowReceiptId || "");
     setAdditionalSourceIds(p.additionalSourceIds || saved.documentIds || []);
