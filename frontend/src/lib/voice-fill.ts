@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiClient } from '@/lib/api';
 import { handleUnauthorizedRedirect } from '@/lib/authRedirect';
-import { postAudio } from '@/lib/speech-to-text';
+import { postAudio, serverMessage } from '@/lib/speech-to-text';
 
 export type VoiceFillFormId = 'patient-intake' | 'visit-consultation' | 'inventory-item' | 'voice-command';
 export type VoiceFillRow = Record<string, string | number>;
@@ -152,15 +152,6 @@ export function useVoiceFillAvailable(): boolean {
 
 export function resetVoiceFillStatusForTests() {
   statusPromise = null;
-}
-
-function serverMessage(detail: string): string {
-  try {
-    const message = JSON.parse(detail)?.message;
-    return typeof message === 'string' ? message.slice(0, 140) : '';
-  } catch {
-    return '';
-  }
 }
 
 export function formatVoiceFillError(status: number, detail: string): string {
