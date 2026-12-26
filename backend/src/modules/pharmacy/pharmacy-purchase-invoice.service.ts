@@ -873,12 +873,10 @@ export class PharmacyPurchaseInvoiceService {
       })));
     }
 
-    const offered = matches.flatMap(match => [
+    await this.closeStockedKinds(matches.flatMap(match => [
       ...('product' in match.catalogueResolution ? [match.catalogueResolution.product] : []),
       ...match.candidates.map(candidate => candidate.drug),
-    ]).filter(product => product.canSetKind);
-    const flagged = await this.prescriptionStocked(this.prisma, offered.map(product => product.id), branchId);
-    for (const product of offered) product.canSetKind = !flagged.has(product.id);
+    ]), branchId);
 
     return {
       matches: matches.map((match) => {
@@ -971,9 +969,12 @@ export class PharmacyPurchaseInvoiceService {
         return saved;
       });
 
+      const drug = this.masterDrugSummary(updated);
+      await this.closeStockedKinds([drug], branchId);
+
       return {
         action: PharmacyPurchaseMasterActionDto.MATCH_EXISTING,
-        drug: this.masterDrugSummary(updated),
+        drug,
         linePatch: { ...this.linePatchFromDrug(updated, item), ...(recordsPack ? { recordPackOnProduct: updated.id } : {}) },
         message: `Matched ${item.productName} to ${updated.name}${recordsPack ? `. Saving the bill records pack ${purchasePackLabel(item.packSize, item.packUnitType)} on this product.` : ''}`,
       };
@@ -1057,6 +1058,12 @@ export class PharmacyPurchaseInvoiceService {
       select: { drugs: { select: { id: true } } },
     });
     return new Set(batches.flatMap(batch => batch.drugs.map(drug => drug.id)));
+  }
+
+  private async closeStockedKinds(products: Array<{ id: string; canSetKind: boolean }>, branchId: string) {
+    const open = products.filter(product => product.canSetKind);
+    const flagged = await this.prescriptionStocked(this.prisma, open.map(product => product.id), branchId);
+    for (const product of open) product.canSetKind = !flagged.has(product.id);
   }
 
   /**
