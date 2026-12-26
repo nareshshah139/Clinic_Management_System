@@ -16,6 +16,10 @@ const noiseAbbreviations = new Set('syp syr susp oint ointm crm soln drp drps lo
 const isNoiseWord = (word: string) => [word, word.replace(/s$/, '')].some(form =>
   noiseAbbreviations.has(form) || (form.length >= 3 && noiseWords.some(noise => noise.startsWith(form))));
 
+// What a bill prints beside a name about how the pack is sold, never about which product it is. Listed, not guessed: a
+// brand or a variant can be any word, and one that is not listed here is taken for one.
+const saleMarks = new Set('new free offer special original imported imp promo mrp india pump jar'.split(' '));
+
 // searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
 const withZero = (value: string) => value.normalize('NFKC').replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');
 const standaloneMeasure = /(?<![\p{L}\p{N}.]|[/+]\s*)(\d+(?:\.\d+)?|\.\d+)(?:\s*-\s*|\s*)(\p{L}+)(?![\p{L}\p{N}]|\s*[/+])/gu;
@@ -96,19 +100,17 @@ const letters = (words: string[]) => words.join('').length;
 // A number that is not a pack or a count tells one product from another: AVST 3 is not AVST 4.
 const variantNumbers = (name: string) => normalizeProductSearch(withZero(name)).split(' ')
   .filter((token, index, all) => /^\d+(\.\d+)?$/.test(token) && !['ml', 'g', 's'].includes(all[index + 1])).join();
-const namesBrand = (word: string, brand: string) => word === brand || (word.length > 3 && (sameWord(word, brand) || spelledAlike(word, brand)));
 
-export function namesCross(billName: string, product: { name: string; aliases?: string[] }, savedProducts: { name: string }[]): boolean {
+export function namesCross(billName: string, product: { name: string; aliases?: string[] }): boolean {
   const bill = namingWords(billName);
   const against = (name: string) => wordsWithoutCounterpart(bill, namingWords(name));
   const own = against(product.name);
   // A saved name leads with its brand, and a bill may leave that off. The line then lacks that word alone, form words
-  // counting (a serum is not the cream), keeps its numbers, and adds at most one word, which is not another saved brand.
+  // counting (a serum is not the cream), keeps its numbers, and adds nothing but sale marks, so no other brand or variant.
   // The saved name keeps two words or more without it, since a range name alone does not say which product.
   const [brand, ...afterBrand] = namingWords(product.name);
-  const savedBrands = savedProducts.flatMap(saved => namingWords(saved.name).slice(0, 1));
-  const brandLeftOff = afterBrand.length >= 2 && own.unmatched.length === 1 && own.unmatched[0] === brand && own.bill.length <= 1
-    && !own.bill.some(word => savedBrands.some(other => namesBrand(word, other))) && variantNumbers(billName) === variantNumbers(product.name);
+  const brandLeftOff = afterBrand.length >= 2 && own.unmatched.length === 1 && own.unmatched[0] === brand
+    && own.bill.every(word => saleMarks.has(word)) && variantNumbers(billName) === variantNumbers(product.name);
   return !brandLeftOff && own.bill.length > 0 && own.saved.length > 0 && (product.aliases || []).every(alias => {
     const left = against(alias);
     return left.bill.length > 0 && (left.saved.length > 0 || letters(left.bill) * 3 > letters(bill.filter(word => !isGenericWord(word))));
