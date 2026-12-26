@@ -873,6 +873,13 @@ export class PharmacyPurchaseInvoiceService {
       })));
     }
 
+    const offered = matches.flatMap(match => [
+      ...('product' in match.catalogueResolution ? [match.catalogueResolution.product] : []),
+      ...match.candidates.map(candidate => candidate.drug),
+    ]).filter(product => product.canSetKind);
+    const flagged = await this.prescriptionStocked(this.prisma, offered.map(product => product.id), branchId);
+    for (const product of offered) product.canSetKind = !flagged.has(product.id);
+
     return {
       matches: matches.map((match) => {
         const best = match.candidates[0];
@@ -1036,6 +1043,23 @@ export class PharmacyPurchaseInvoiceService {
   }
 
   /**
+   * @cc [owner:nareshshah139,label:security] purchase-kind-keeps-prescription-stock
+   * While any batch with units on hand or held is recorded as prescription-only or controlled, its
+   * product's kind MUST NOT be offered to or recorded by the kind-only choice.
+   */
+  private async prescriptionStocked(db: Pick<Prisma.TransactionClient, 'inventoryItem'>, drugIds: string[], branchId: string) {
+    if (!drugIds.length) return new Set<string>();
+    const batches = await db.inventoryItem.findMany({
+      where: { branchId, drugs: { some: { id: { in: drugIds } } }, AND: [
+        { OR: [{ requiresPrescription: true }, { isControlled: true }] },
+        { OR: [{ currentStock: { gt: 0 } }, { heldStock: { gt: 0 } }] },
+      ] },
+      select: { drugs: { select: { id: true } } },
+    });
+    return new Set(batches.flatMap(batch => batch.drugs.map(drug => drug.id)));
+  }
+
+  /**
    * @cc [owner:nareshshah139,label:security;product] purchase-kind-only-write
    * Recording a kind MUST write only the product type, plus the kind's standard category when none is
    * recorded, together with an audit naming the user and the old and new values. A repeat of the
@@ -1048,6 +1072,9 @@ export class PharmacyPurchaseInvoiceService {
       if (purchaseProductKind(existing.type) === productKind) return this.masterDrugSummary(existing);
       if (!purchaseKindCanBeSet(existing)) {
         throw new ForbiddenException('This product already has recorded details. Ask a colleague who can edit products to change it.');
+      }
+      if ((await this.prescriptionStocked(tx, [id], branchId)).has(id)) {
+        throw new ForbiddenException('Stock of this product is recorded as prescription-only or controlled. Ask a colleague who can edit products to change its kind.');
       }
       const data = purchaseKindData(productKind, existing.category);
       const written = await tx.drug.updateMany({ where: { id, branchId, updatedAt: existing.updatedAt }, data });
