@@ -703,6 +703,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
       ['the same number as the saved name', 'AVST 3 MOISTURISER NEW', ['ENVIRON AVST 3 MOISTURISER'], 'ENVIRON AVST 3 MOISTURISER'],
       ['a pack written after the name', 'SEBIUM GEL MOUSSANT NEW 200ML', sebium, 'BIODERMA SEBIUM GEL MOUSSANT'],
       ['an added word that only begins another saved brand', 'SEBIUM GEL MOUSSANT NEW', [...sebium, 'NEWBORN BABY LOTION'], 'BIODERMA SEBIUM GEL MOUSSANT'],
+      ['a sale mark that another saved name carries only after a short first word', 'VOLUMISING SHAMPOO PUMP', ['DOVE VOLUMISING SHAMPOO', 'XL PUMP DISPENSER'], 'DOVE VOLUMISING SHAMPOO'],
     ])('suggests the saved product for a line with %s', async (_why, billName, savedNames, savedName) => {
       expect((await suggest(billName, savedNames)).candidates.map(candidate => candidate.drug.name)).toEqual([savedName]);
     });
