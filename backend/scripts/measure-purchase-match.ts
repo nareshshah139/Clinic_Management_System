@@ -1,6 +1,6 @@
 /**
- * Counts what scanned purchase lines are offered, in this checkout and at a base ref, on synthetic names only.
- * Run from backend/: npx ts-node --transpile-only scripts/measure-purchase-match.ts [--base origin/main]
+ * Counts what scanned purchase lines are offered, in this checkout and at each base ref, on synthetic names only.
+ * Run from backend/: npx ts-node --transpile-only scripts/measure-purchase-match.ts [--base origin/main] [--base <ref>]
  * No database: the saved products of each case stand in for the retrieved candidates.
  */
 import { execFileSync } from 'node:child_process';
@@ -9,8 +9,8 @@ import * as path from 'node:path';
 import fixture from '../src/modules/pharmacy/tests/purchase-name-veto.fixture.json';
 
 const backend = path.resolve(__dirname, '..');
-const baseAt = process.argv.indexOf('--base');
-const baseRef = baseAt < 0 ? 'origin/main' : process.argv[baseAt + 1];
+const asked = process.argv.flatMap((arg, i) => (arg === '--base' ? [process.argv[i + 1]] : []));
+const baseRefs = asked.length ? asked : ['origin/main'];
 
 type Offer = (bill: string, saved: string[], pack?: string, maker?: string, details?: Record<string, unknown>) => string[];
 function offerFrom(src: string): Offer {
@@ -28,6 +28,9 @@ const brands = Object.entries(fixture.catalogue as Record<string, string[]>);
 const catalogue = (brand: string, names: string[]) => names.map(name => `${brand} ${name}`);
 const oneWord = ['NEW', 'COMBO', 'IMPORTED', 'OFFER', 'SPECIAL', 'ORIGINAL'];
 const twoWords = ['SPECIAL OFFER', 'NEW LAUNCH', 'FOR DRY SKIN'];
+// Words that make it another product, and brands the case's catalogue has not saved yet.
+const variantWords = ['LITE', 'TINTED', 'KIDS', 'NIGHT', 'MATTE', 'ULTRA', 'MEN', 'ADVANCED'];
+const unsavedBrands = ['CETAPHIL', 'SEBAMED', 'NEUTROGENA', 'DOVE', 'AVEENO', 'ZYLORA', 'KAVIDERM', 'NEUVAL'];
 
 let seed = 20261226;
 const random = (below: number) => { seed = (seed * 48271) % 2147483647; return seed % below; };
@@ -54,6 +57,8 @@ for (const [brand, names] of brands) {
       add(wrong, 'not saved: brand left off + 1 extra word', { bill: `${name} ${extra}`, saved: others });
     }
     for (const extra of twoWords) add(right, 'brand left off + 2 or more extra words', { bill: `${name} ${extra}`, saved: all, target });
+    for (const extra of variantWords.filter(word => !name.includes(word))) add(wrong, 'variant word added, brand left off', { bill: `${name} ${extra}`, saved: [target] });
+    for (const other of unsavedBrands.filter(other => other !== brand)) add(wrong, 'brand with no saved product printed after the name', { bill: `${name} ${other}`, saved: all });
     add(wrong, 'not saved: brand left off', { bill: name, saved: others });
     add(wrong, 'not saved: brand printed', { bill: target, saved: others });
     const words = name.split(' ');
@@ -88,26 +93,29 @@ for (const [brand, names] of brands) {
 }
 
 function main() {
-  const base = mkdtempSync(path.join(backend, '.measure-base-'));
+  const temp = mkdtempSync(path.join(backend, '.measure-base-'));
   try {
-    execFileSync('sh', ['-c', 'git archive "$1" backend/src | tar -x -C "$2"', 'sh', baseRef, base], { cwd: path.dirname(backend), stdio: 'inherit' });
-    const offers = [offerFrom(path.join(base, 'backend/src')), offerFrom(path.join(backend, 'src'))];
-    const row = (label: string, n: number, counts: number[]) => console.log(`| ${label} | ${n} | ${counts[0]} | ${counts[1]} |`);
+    const offers = [...baseRefs.map((ref, i) => {
+      execFileSync('sh', ['-c', 'mkdir "$2" && git archive "$1" backend/src | tar -x -C "$2"', 'sh', ref, path.join(temp, `${i}`)], { cwd: path.dirname(backend), stdio: 'inherit' });
+      return offerFrom(path.join(temp, `${i}`, 'backend/src'));
+    }), offerFrom(path.join(backend, 'src'))];
+    const columns = `${[...baseRefs, 'this checkout'].join(' | ')} |\n|${'---|'.repeat(offers.length + 2)}`;
+    const row = (label: string, n: number, counts: number[]) => console.log(`| ${label} | ${n} | ${counts.join(' | ')} |`);
     const table = (title: string, sets: Record<string, Case[]>, hit: (offered: string[], c: Case) => boolean) => {
-      console.log(`\n### ${title}\n\n| set | lines | ${baseRef} | this checkout |\n|---|---|---|---|`);
+      console.log(`\n### ${title}\n\n| set | lines | ${columns}`);
       for (const [label, cases] of Object.entries(sets)) row(label, cases.length, offers.map(offer => cases.filter(c => hit(offer(c.bill, c.saved), c)).length));
     };
     table('Right product offered (higher is better)', right, (offered, c) => offered.includes(c.target!));
     table('Wrong product offered (lower is better)', wrong, offered => offered.length > 0);
 
-    console.log(`\n### Labelled pairs of purchase-name-veto.fixture.json: offered\n\n| label | pairs | ${baseRef} | this checkout |\n|---|---|---|---|`);
+    console.log(`\n### Labelled pairs of purchase-name-veto.fixture.json: offered\n\n| label | pairs | ${columns}`);
     for (const label of Object.keys(fixture.labels).filter(l => l.startsWith('MUST') || l === 'MAIN_PARITY')) {
       const pairs = (fixture.pairs as any[]).filter(p => p.label === label);
       row(label, pairs.length, offers.map(offer => pairs.filter(({ bill, pack, maker, saved }) => offer(bill, [saved.name], pack, maker,
         { manufacturerName: saved.maker || '', type: saved.type || 'allopathy', packSizeLabel: saved.pack || '', dosageForm: saved.form ?? null, strength: saved.strength ?? null, aliases: saved.aliases || [] }).includes(saved.name)).length));
     }
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    rmSync(temp, { recursive: true, force: true });
   }
 }
 
