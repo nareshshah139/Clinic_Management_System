@@ -699,6 +699,14 @@ describe('PharmacyPurchaseInvoiceService', () => {
     });
 
     it.each([
+      ['the same number as the saved name', 'AVST 3 MOISTURISER NEW', ['ENVIRON AVST 3 MOISTURISER'], 'ENVIRON AVST 3 MOISTURISER'],
+      ['a pack written after the name', 'SEBIUM GEL MOUSSANT NEW 200ML', sebium, 'BIODERMA SEBIUM GEL MOUSSANT'],
+      ['an added word that only begins another saved brand', 'SEBIUM GEL MOUSSANT NEW', [...sebium, 'NEWBORN BABY LOTION'], 'BIODERMA SEBIUM GEL MOUSSANT'],
+    ])('suggests the saved product for a line with %s', async (_why, billName, savedNames, savedName) => {
+      expect((await suggest(billName, savedNames)).candidates.map(candidate => candidate.drug.name)).toEqual([savedName]);
+    });
+
+    it.each([
       ['another product of the brand', 'SEBIUM GEL MOUSSANT NEW', ['BIODERMA SEBIUM HYDRA CLEANSER']],
       ['a serum where the cream is saved', 'SEBIUM HYDRA SERUM', ['BIODERMA SEBIUM HYDRA CREAM']],
       ['a cleanser where the cream is saved', 'SEBIUM HYDRA CLEANSER', ['BIODERMA SEBIUM HYDRA CREAM']],
@@ -706,6 +714,8 @@ describe('PharmacyPurchaseInvoiceService', () => {
       ['a saved range name that does not say which product', 'SEBIUM GEL MOUSSANT', ['BIODERMA SEBIUM']],
       ['a line that prints another saved brand', 'BABY WASH CETAPHIL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
       ['a line that prints another saved brand, misread', 'BABY WASH CETAPHL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+      ['a line that prints another saved brand, badly misread', 'BABY WASH CETARL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+      ['a line with another number than the saved name', 'AVST 4 MOISTURISER NEW', ['ENVIRON AVST 3 MOISTURISER']],
     ])('offers nothing for %s: %s', async (_why, billName, savedNames) => {
       expect(await suggest(billName, savedNames)).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
     });
