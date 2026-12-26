@@ -138,6 +138,21 @@ describe('Automatic intake HTTP permissions', () => {
     expect(service.updateProductCatalog).not.toHaveBeenCalled();
   });
   it.each([
+    ['records a composition and lacks only strength', { composition1: 'Kojic acid', category: 'Skin care', dosageForm: 'Cream' }, 403],
+    ['records no composition', {}, 200],
+  ])('answers Reception on the kind route for a saved product that %s', async (_shape, details, status) => {
+    const tx = {
+      drug: { findFirst: async () => ({ id: 'product-1', type: 'allopathy', ...details }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      inventoryItem: { findMany: async () => [] },
+      auditLog: { create: jest.fn() },
+    };
+    const real = new PharmacyPurchaseInvoiceService({ $transaction: (work: (db: unknown) => unknown) => work(tx) } as any);
+    service.setProductKind.mockImplementationOnce(real.setProductKind.bind(real));
+    role = 'RECEPTION'; permissions = ['inventory:po:create'];
+    await request(app.getHttpServer()).patch(kindPath).send({ productKind: 'COSMETIC' }).expect(status);
+    expect(tx.drug.updateMany).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+  });
+  it.each([
     { category: 'Cosmetic' }, { composition1: 'Ingredient' }, { dosageForm: 'Cream' }, { strength: '1%' },
     { requiresPrescription: false }, { name: 'Renamed' }, { type: 'cosmetic' }, { branchId: 'other-branch' },
   ])('refuses any other field sent with the product kind (%j)', async extra => {

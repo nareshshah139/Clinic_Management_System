@@ -469,14 +469,17 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.commitPharmacyPurchaseInvoiceStock).not.toHaveBeenCalled();
   });
 
-  it('offers no kind choice when the saved product already has a recorded kind', async () => {
+  it('offers no kind choice on a saved product that records a composition and lacks only strength', async () => {
     mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true, editProduct: false } as typeof mockPurchaseAccess;
-    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(cosgloMatches());
+    const tyrodin = { ...cosglo, composition1: 'Kojic acid', category: 'Skin care', dosageForm: 'Cream', catalogIssues: ['strength'], canSetKind: false };
+    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({ matches: [{ lineIndex: 0, ocr: {}, candidates: [], recommendedAction: 'REVIEW_MATCHES',
+      catalogueResolution: { state: 'incomplete', product: tyrodin, missingFields: tyrodin.catalogIssues } }] });
     renderSavedInvoice(cosgloInvoice);
-    await screen.findByText('Missing composition, category, dosage form, strength.');
+    await screen.findByText('Missing strength.');
+    expect(screen.queryByRole('button', { name: /Choose product kind/ })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('What kind of product is this?')).not.toBeInTheDocument();
     expect(screen.getByText('A colleague with product-edit permission must complete this saved product.')).toBeInTheDocument();
-    expect(document.body).not.toHaveTextContent(/composition1|dosageForm/);
+    await waitFor(() => expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent(/^A colleague with product-edit permission must finish the saved product details before stock can be added\./));
   });
 
   it('keeps the plain product-check blocker when staff can edit the saved product themselves', async () => {
