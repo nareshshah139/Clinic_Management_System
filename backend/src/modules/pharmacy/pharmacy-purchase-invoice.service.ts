@@ -2421,7 +2421,8 @@ export class PharmacyPurchaseInvoiceService {
    * pick or create. The exception is a bill line that leaves off the saved product's brand: the saved name has two
    * or more words after its first, that first word is the only one of its words, forms included, that the line lacks,
    * the two have the same numbers once packs and counts are set aside, and every distinguishing word the line adds is
-   * a listed sale mark such as NEW or FREE, so that a brand or variant word never counts as one.
+   * a listed sale mark such as NEW or FREE that no retrieved product's name starts with, so that a brand or variant word
+   * never counts as one.
    * Two words are the same word when they are spelled alike in proportion to their length (under
    * half of the longer word's letters differ, at most three edits, lengths within two letters, at least four letters), when one is the
    * other's stem or abbreviation, or when one word's letters are the other side's run of fragments ("SUN SCR EEN",
@@ -2449,7 +2450,7 @@ export class PharmacyPurchaseInvoiceService {
     if (strict.length) return closest;
     const saved = new Map(candidates.map(drug => [drug.id, drug]));
     const billName = ocrProductSearchQuery(item.productName).query;
-    return closest.filter(c => !(c.mismatches.includes('Product names differ') && namesCross(billName, saved.get(c.drug.id)!)));
+    return closest.filter(c => !(c.mismatches.includes('Product names differ') && namesCross(billName, saved.get(c.drug.id)!, candidates)));
   }
 
   private scoreMasterCandidate(item: CreatePharmacyPurchaseInvoiceItemDto, drug: DrugSearchCandidate, chosen = 0) {

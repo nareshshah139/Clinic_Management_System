@@ -17,7 +17,7 @@ const isNoiseWord = (word: string) => [word, word.replace(/s$/, '')].some(form =
   noiseAbbreviations.has(form) || (form.length >= 3 && noiseWords.some(noise => noise.startsWith(form))));
 
 // What a bill prints beside a name about how the pack is sold, never about which product it is. Listed, not guessed: a
-// brand or a variant can be any word, and one that is not listed here is taken for one.
+// brand or a variant can be any word, so one not listed here may be either, and so may one a saved product starts with.
 const saleMarks = new Set('new free offer special original imported imp promo mrp india pump jar'.split(' '));
 
 // searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
@@ -101,7 +101,7 @@ const letters = (words: string[]) => words.join('').length;
 const variantNumbers = (name: string) => normalizeProductSearch(withZero(name)).split(' ')
   .filter((token, index, all) => /^\d+(\.\d+)?$/.test(token) && !['ml', 'g', 's'].includes(all[index + 1])).join();
 
-export function namesCross(billName: string, product: { name: string; aliases?: string[] }): boolean {
+export function namesCross(billName: string, product: { name: string; aliases?: string[] }, savedProducts: { name: string }[]): boolean {
   const bill = namingWords(billName);
   const against = (name: string) => wordsWithoutCounterpart(bill, namingWords(name));
   const own = against(product.name);
@@ -109,8 +109,9 @@ export function namesCross(billName: string, product: { name: string; aliases?: 
   // counting (a serum is not the cream), keeps its numbers, and adds nothing but sale marks, so no other brand or variant.
   // The saved name keeps two words or more without it, since a range name alone does not say which product.
   const [brand, ...afterBrand] = namingWords(product.name);
+  const savedBrands = new Set(savedProducts.map(saved => namingWords(saved.name)[0]));
   const brandLeftOff = afterBrand.length >= 2 && own.unmatched.length === 1 && own.unmatched[0] === brand
-    && own.bill.every(word => saleMarks.has(word)) && variantNumbers(billName) === variantNumbers(product.name);
+    && own.bill.every(word => saleMarks.has(word) && !savedBrands.has(word)) && variantNumbers(billName) === variantNumbers(product.name);
   return !brandLeftOff && own.bill.length > 0 && own.saved.length > 0 && (product.aliases || []).every(alias => {
     const left = against(alias);
     return left.bill.length > 0 && (left.saved.length > 0 || letters(left.bill) * 3 > letters(bill.filter(word => !isGenericWord(word))));
