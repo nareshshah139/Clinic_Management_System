@@ -692,6 +692,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
       ['SEBIUM GEL MOUSSANT NEW', 'BIODERMA SEBIUM GEL MOUSSANT', 'new'],
       ['SEBIUM GEL MOUSSNT IMPORTED', 'BIODERMA SEBIUM GEL MOUSSANT', 'imported'],
       ['SEBIUM HYDRA CRM SPECIAL', 'BIODERMA SEBIUM HYDRA CREAM', 'special'],
+      ['SEBIUM GEL MOUSSANT SPECIAL OFFER', 'BIODERMA SEBIUM GEL MOUSSANT', 'special, offer'],
     ])('suggests its saved product for %s, still to be picked by the reviewer', async (billName, savedName, missing) => {
       const match = await suggest(billName, sebium);
       expect(match.candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ name: savedName }), confidence: 'LOW', mismatches: ['Product names differ', `Not on the saved product: ${missing}`] })]);
@@ -716,6 +717,15 @@ describe('PharmacyPurchaseInvoiceService', () => {
       ['a line that prints another saved brand, misread', 'BABY WASH CETAPHL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
       ['a line that prints another saved brand, badly misread', 'BABY WASH CETARL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
       ['a line with another number than the saved name', 'AVST 4 MOISTURISER NEW', ['ENVIRON AVST 3 MOISTURISER']],
+      ['a line that prints a brand with no saved product', 'BABY WASH SEBAMED', ['CETAPHIL BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+      ['a line that prints a brand with no saved product', 'SEBIUM GEL MOUSSANT SEBAMED', sebium],
+      ['a line that prints a brand with no saved product', 'SEBIUM HYDRA CREAM NEUTROGENA', sebium],
+      ['a line that prints a brand with no saved product', 'HYDRO BOOST WATER GEL ZYLORA', ['NEUTROGENA HYDRO BOOST WATER GEL']],
+      ['a line that prints a brand with no saved product, after a print mark', 'BABY WASH NEW AVEENO', ['CETAPHIL BABY WASH']],
+      ['a line that adds a variant word', 'SEBIUM GEL MOUSSANT LITE', sebium],
+      ['a line that adds a word which can mean a bundle', 'SEBIUM GEL MOUSSANT COMBO', sebium],
+      ['a line that repeats part of a saved word', 'NIACINAMIDE FACE SERUM SER', ['MINIMALIST NIACINAMIDE FACE SERUM']],
+      ['a saved name with no brand and a line with another qualifier', 'SKIN CLEANSER DRY', ['OILY SKIN CLEANSER']],
     ])('offers nothing for %s: %s', async (_why, billName, savedNames) => {
       expect(await suggest(billName, savedNames)).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
     });
