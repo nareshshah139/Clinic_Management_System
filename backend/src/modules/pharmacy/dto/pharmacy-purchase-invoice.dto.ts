@@ -689,6 +689,11 @@ export class PurchaseProductCatalogDto {
   requiresPrescription?: boolean;
 }
 
+export class PurchaseProductKindDto {
+  @IsIn(['COSMETIC', 'CONSUMABLE'])
+  productKind: 'COSMETIC' | 'CONSUMABLE';
+}
+
 export class ConfirmPharmacyPurchaseMasterDto {
   @IsOptional()
   @IsBoolean()

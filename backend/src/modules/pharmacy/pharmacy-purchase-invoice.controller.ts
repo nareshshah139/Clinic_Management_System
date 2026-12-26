@@ -16,9 +16,11 @@ import {
   UploadedFiles,
   UseInterceptors,
   UseGuards,
+  ValidationPipe,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBody,
   ApiConsumes,
   ApiOperation,
   ApiResponse,
@@ -49,6 +51,7 @@ import {
   SavePharmacyPurchaseSupplierDto,
   CorrectPharmacyPurchaseSupplierGstinDto,
   PurchaseProductCatalogDto,
+  PurchaseProductKindDto,
   SuggestPharmacyPurchaseMasterMatchesDto,
   QueryPurchaseLearningMetricsDto,
   ForgetPurchaseLessonDto,
@@ -127,6 +130,25 @@ export class PharmacyPurchaseInvoiceController {
   @ApiOperation({ summary: 'Correct verified catalog details from the invoice screen' })
   updateProductCatalog(@Param('id') id: string, @Body() dto: PurchaseProductCatalogDto, @Request() req: any) {
     return this.purchaseInvoiceService.updateProductCatalog(id, dto, req.user.branchId);
+  }
+
+  /**
+   * @cc [owner:nareshshah139,label:security] purchase-kind-only-route
+   * Recording a saved product's kind MUST need only invoice intake access, and a request carrying any
+   * field besides productKind MUST be refused. Other product changes keep product-edit permission.
+   */
+  @Patch('master-records/:id/kind')
+  @Roles(UserRole.ADMIN, UserRole.PHARMACIST, UserRole.RECEPTION)
+  @Permissions(['pharmacy:purchase-invoice:create', 'inventory:po:create'])
+  @ApiOperation({ summary: 'Record the kind of a saved product that has none, from the invoice screen' })
+  @ApiBody({ type: PurchaseProductKindDto })
+  setProductKind(
+    @Param('id') id: string,
+    // Typed as object so the global whitelist pipe leaves extra fields for this pipe to refuse.
+    @Body(new ValidationPipe({ expectedType: PurchaseProductKindDto, whitelist: true, forbidNonWhitelisted: true })) body: object,
+    @Request() req: any,
+  ) {
+    return this.purchaseInvoiceService.setProductKind(id, (body as PurchaseProductKindDto).productKind, req.user.branchId, req.user.id);
   }
 
   @Post('drafts')

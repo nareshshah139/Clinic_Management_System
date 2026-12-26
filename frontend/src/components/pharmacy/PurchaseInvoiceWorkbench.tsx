@@ -2,7 +2,7 @@
 
 import { displayUtcDate, displayClinicDate } from '@/lib/date-display';
 import { Spinner } from '@/components/ui/spinner';
-import { assessCatalogue, catalogueFieldLabels, catalogueFingerprint, sameCatalogueRequest, type CatalogueAssessment, type CatalogueRequest, type CatalogueRow } from '@/lib/purchase-invoice-catalogue';
+import { assessCatalogue, catalogueFieldLabels, catalogueFields, catalogueFingerprint, sameCatalogueRequest, type CatalogueAssessment, type CatalogueRequest, type CatalogueRow } from '@/lib/purchase-invoice-catalogue';
 import { PurchaseDocumentActions } from "@/components/inventory/PurchaseDocumentActions";
 import {
   useCallback,
@@ -38,7 +38,7 @@ import {
   type SourceTarget,
 } from "@/lib/purchase-invoice-source";
 import {
-  PurchaseProductDetails,
+  PurchaseProductDetails, PurchaseProductKind,
   type PurchaseProductCatalog,
 } from "./PurchaseProductDetails";
 import { PurchaseManualMatchSearch } from "./PurchaseManualMatchSearch";
@@ -1837,7 +1837,7 @@ function PurchaseInvoiceEditor({
   const openCatalogueDetails = (row: CatalogueRow, focus = focusPurchaseField) => {
     if (catalogue.state !== 'assessed' || !catalogueCurrent(catalogue.request) || row.resolution.state !== 'incomplete') return;
     setShowIntakeHome(false);
-    setProductFocus({ request: catalogue.request, lineIndex: row.lineIndex, productId: row.resolution.product.id, field: row.resolution.missingFields[0], focus });
+    setProductFocus({ request: catalogue.request, lineIndex: row.lineIndex, productId: row.resolution.product.id, field: access.editProduct ? row.resolution.missingFields[0] : 'kind', focus });
   };
 
   /**
@@ -1983,8 +1983,7 @@ function PurchaseInvoiceEditor({
    * product and recheck current lines without invoice or stock writes. Stale completions MUST NOT
    * alter another editor. Failed saves MUST retain form entries; failed checks MUST offer check-only retry.
    */
-  const saveProductDetails = async (drug: MasterDrug, catalog: PurchaseProductCatalog): Promise<string | null | undefined> => {
-    if (!access.editProduct) return 'Product-edit permission is required to correct this saved product.';
+  const saveProduct = async (drug: MasterDrug, patch: () => Promise<MasterDrug>): Promise<string | null | undefined> => {
     if (catalogueTimer.current) clearTimeout(catalogueTimer.current);
     const request = { ...catalogueIdentityRef.current, generation: editorGeneration.current, sequence: ++catalogueSequence.current };
     const sourceLines = lines;
@@ -1995,7 +1994,7 @@ function PurchaseInvoiceEditor({
     setError(null);
     let updated: MasterDrug;
     try {
-      updated = await apiClient.patch<MasterDrug>(`/pharmacy/purchase-invoices/master-records/${drug.id}`, catalog);
+      updated = await patch();
       if (!catalogueCurrent(request)) return null;
       savedCatalogueProduct.current = request;
       setMasterMatches(current => current.map(match => ({ ...match,
@@ -2015,6 +2014,12 @@ function PurchaseInvoiceEditor({
     await refreshMasterMatches(sourceLines, true, request);
     if (!catalogueCurrent(request)) return null;
   };
+  const saveProductDetails = async (drug: MasterDrug, catalog: PurchaseProductCatalog) => access.editProduct
+    ? saveProduct(drug, () => apiClient.patch<MasterDrug>(`/pharmacy/purchase-invoices/master-records/${drug.id}`, catalog))
+    : 'Product-edit permission is required to correct this saved product.';
+  const saveProductKind = (drug: MasterDrug, productKind: string) =>
+    saveProduct(drug, () => apiClient.patch<MasterDrug>(`/pharmacy/purchase-invoices/master-records/${drug.id}/kind`, { productKind }));
+  const choosesKindOnly = (product: MasterDrug) => !access.editProduct && access.create && !!product.canSetKind;
 
   const applyAutomationResult = (
     data: Pick<OcrExtractionResponse, "invoice" | "automation">,
@@ -3508,8 +3513,8 @@ function PurchaseInvoiceEditor({
           <p className="font-medium">Line {row.lineIndex + 1} · {row.resolution.state === 'incomplete' ? row.resolution.product.name : row.name}</p>
           {row.resolution.state === 'incomplete' ? <>
             <p>Missing {row.resolution.missingFields.map(field => catalogueFieldLabels[field]).join(', ')}.</p>
-            <p>Check the product type first. Enter verified details from the product label.</p>
-            {access.editProduct && !savedFormLocked && !draftWriteBlocked ? <Button type="button" variant="outline" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => openCatalogueDetails(row)}>Complete {row.resolution.product.name} details</Button> : <p>A colleague with product-edit permission must complete this saved product.</p>}
+            <p>{choosesKindOnly(row.resolution.product) ? 'If this is a cosmetic or consumable, choose its product kind. If it is a medicine, a colleague who can edit products must add these details.' : 'Check the product type first. Enter verified details from the product label.'}</p>
+            {(access.editProduct || choosesKindOnly(row.resolution.product)) && !savedFormLocked && !draftWriteBlocked ? <Button type="button" variant="outline" disabled={busy || masterRefreshing || masterConfirming !== null} onClick={() => openCatalogueDetails(row)}>{access.editProduct ? `Complete ${row.resolution.product.name} details` : `Choose product kind for ${row.resolution.product.name}`}</Button> : <p>A colleague with product-edit permission must complete this saved product.</p>}
           </> : <p>{row.resolution.state === 'missing' ? 'Not in inventory. Search or create it below.' : row.resolution.state === 'ambiguous' ? 'More than one saved product matches. Ask a catalogue editor to resolve the duplicates.' : 'This product has not been checked.'}</p>}
         </div>)}
         {catalogue.state !== 'pending' && !catalogueBlockers.length && <p>Check the saved products before final review. Your invoice entries are retained.</p>}
@@ -3828,7 +3833,9 @@ function PurchaseInvoiceEditor({
           ? "Confirming this invoice requires create and review permissions."
           : !catalogueReady
             ? !access.editProduct && catalogueBlockers.length > 0 && catalogueBlockers.every(row => row.resolution.state === 'incomplete')
-              ? "A colleague with product-edit permission must finish the saved product details before stock can be added."
+              ? catalogueBlockers.every(row => row.resolution.state === 'incomplete' && choosesKindOnly(row.resolution.product))
+                ? "Choose the product kind of the saved product before stock can be added. If it is a medicine, a colleague who can edit products must add its missing details."
+                : "A colleague with product-edit permission must finish the saved product details before stock can be added."
               : "Resolve the product checks before adding stock."
             : invalidReviewValues.length > 0
               ? invalidReviewValues[0]
@@ -5107,12 +5114,10 @@ function PurchaseInvoiceEditor({
                                           role="alert"
                                           className="my-2 text-sm text-destructive"
                                         >
-                                          Complete the saved product details:{" "}
-                                          {savedProduct.catalogIssues.join(
-                                            ", ",
-                                          )}
-                                          . Choose the correct product kind if
-                                          this is a cosmetic or consumable.
+                                          {savedProduct.productKind === "MEDICINE" && "This product is saved as a medicine. "}
+                                          Missing:{" "}
+                                          {catalogueFields(savedProduct.catalogIssues).map(field => catalogueFieldLabels[field]).join(", ")}.
+                                          {access.editProduct && " Choose the correct product kind if this is a cosmetic or consumable."}
                                         </p>
                                       )}
                                       {access.editProduct ? (
@@ -5133,10 +5138,18 @@ function PurchaseInvoiceEditor({
                                             )
                                           }
                                         />
+                                      ) : choosesKindOnly(savedProduct) ? (
+                                        <PurchaseProductKind
+                                          key={`${catalogueIdentity.scope}:${catalogueIdentity.invoiceId || "new"}:${line?.localId}:${savedProduct.id}`}
+                                          id={`product-${match.lineIndex}-edit`}
+                                          disabled={busy || masterConfirming !== null || draftWriteBlocked}
+                                          onSave={(productKind) => saveProductKind(savedProduct, productKind)}
+                                        />
                                       ) : (
                                         <p className="mt-2 text-sm">
-                                          Staff with product-edit permission
-                                          must correct this saved record.
+                                          {savedProduct.catalogIssues?.length
+                                            ? "Staff with product-edit permission must correct this saved record."
+                                            : "Only staff with product-edit permission can change this saved record."}
                                         </p>
                                       )}
                                     </details>

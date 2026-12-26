@@ -7,7 +7,7 @@ import { hasPurchaseNameEvidence, identityWords, purchaseFormsConflict, purchase
 import { Prisma } from '@prisma/client';
 import { alignPurchaseSource, matchingSourceRows, readPurchaseSourcePages, PurchaseSourceMap } from './purchase-invoice-source';
 import { markScan } from './purchase-scan-progress';
-import { purchaseCatalogData, purchaseCatalogIssues, purchaseInventoryClassification, purchaseProductKind } from './purchase-product-catalog';
+import { purchaseCatalogData, purchaseCatalogIssues, purchaseFieldNames, purchaseInventoryClassification, purchaseKindCanBeSet, purchaseKindData, purchaseProductKind } from './purchase-product-catalog';
 import { batchUnitLabel, canonicalPurchasePack, isPackContentUnit, normalizedIdentity, purchaseNameKey, purchasePackLabel, siblingUnitLabel, verifyPurchaseRead } from './purchase-invoice-identity';
 import { compactNameMatches, sameNameDifferences } from './purchase-name-lookup';
 import { gstinCheckDigitHolds } from './gstin-check-digit';
@@ -873,6 +873,11 @@ export class PharmacyPurchaseInvoiceService {
       })));
     }
 
+    await this.closeStockedKinds(matches.flatMap(match => [
+      ...('product' in match.catalogueResolution ? [match.catalogueResolution.product] : []),
+      ...match.candidates.map(candidate => candidate.drug),
+    ]), branchId);
+
     return {
       matches: matches.map((match) => {
         const best = match.candidates[0];
@@ -964,9 +969,12 @@ export class PharmacyPurchaseInvoiceService {
         return saved;
       });
 
+      const drug = this.masterDrugSummary(updated);
+      await this.closeStockedKinds([drug], branchId);
+
       return {
         action: PharmacyPurchaseMasterActionDto.MATCH_EXISTING,
-        drug: this.masterDrugSummary(updated),
+        drug,
         linePatch: { ...this.linePatchFromDrug(updated, item), ...(recordsPack ? { recordPackOnProduct: updated.id } : {}) },
         message: `Matched ${item.productName} to ${updated.name}${recordsPack ? `. Saving the bill records pack ${purchasePackLabel(item.packSize, item.packUnitType)} on this product.` : ''}`,
       };
@@ -1033,6 +1041,56 @@ export class PharmacyPurchaseInvoiceService {
       description: 'Product catalog details explicitly reviewed from the invoice screen.',
     } });
     return this.masterDrugSummary(updated);
+  }
+
+  /**
+   * @cc [owner:nareshshah139,label:security] purchase-kind-keeps-prescription-stock
+   * While any batch with units on hand or held is recorded as prescription-only or controlled, its
+   * product's kind MUST NOT be offered to or recorded by the kind-only choice.
+   */
+  private async prescriptionStocked(db: Pick<Prisma.TransactionClient, 'inventoryItem'>, drugIds: string[], branchId: string) {
+    if (!drugIds.length) return new Set<string>();
+    const batches = await db.inventoryItem.findMany({
+      where: { branchId, drugs: { some: { id: { in: drugIds } } }, AND: [
+        { OR: [{ requiresPrescription: true }, { isControlled: true }] },
+        { OR: [{ currentStock: { gt: 0 } }, { heldStock: { gt: 0 } }] },
+      ] },
+      select: { drugs: { select: { id: true } } },
+    });
+    return new Set(batches.flatMap(batch => batch.drugs.map(drug => drug.id)));
+  }
+
+  private async closeStockedKinds(products: Array<{ id: string; canSetKind: boolean }>, branchId: string) {
+    const open = products.filter(product => product.canSetKind);
+    const flagged = await this.prescriptionStocked(this.prisma, open.map(product => product.id), branchId);
+    for (const product of open) product.canSetKind = !flagged.has(product.id);
+  }
+
+  /**
+   * @cc [owner:nareshshah139,label:security;product] purchase-kind-only-write
+   * Recording a kind MUST write only the product type, plus the kind's standard category when none is
+   * recorded, together with an audit naming the user and the old and new values. A repeat of the
+   * recorded kind MUST succeed without writing. It MUST NOT write stock or invoices.
+   */
+  async setProductKind(id: string, productKind: 'COSMETIC' | 'CONSUMABLE', branchId: string, userId: string) {
+    return this.prisma.$transaction(async tx => {
+      const existing = await tx.drug.findFirst({ where: { id, branchId, isActive: true, isDiscontinued: false } });
+      if (!existing) throw new NotFoundException('Active product not found in this branch.');
+      if (purchaseProductKind(existing.type) === productKind) return this.masterDrugSummary(existing);
+      if (!purchaseKindCanBeSet(existing)) {
+        throw new ForbiddenException('This product already has recorded details. Ask a colleague who can edit products to change it.');
+      }
+      if ((await this.prescriptionStocked(tx, [id], branchId)).has(id)) {
+        throw new ForbiddenException('Stock of this product is recorded as prescription-only or controlled. Ask a colleague who can edit products to change its kind.');
+      }
+      const data = purchaseKindData(productKind, existing.category);
+      const written = await tx.drug.updateMany({ where: { id, branchId, updatedAt: existing.updatedAt }, data });
+      if (written.count !== 1) throw new ConflictException('This product changed while you were saving. Check the invoice products again.');
+      await tx.auditLog.create({ data: { entity: 'PurchaseProductMatch', entityId: id, action: 'KIND_SET', userId,
+        oldValues: JSON.stringify({ branchId, type: existing.type, category: existing.category }),
+        newValues: JSON.stringify({ branchId, ...data }) } });
+      return this.masterDrugSummary({ ...existing, ...data });
+    });
   }
 
   async createDraft(
@@ -2015,6 +2073,7 @@ export class PharmacyPurchaseInvoiceService {
       requiresPrescription: true,
       packSizeLabel: true,
       composition1: true,
+      composition2: true,
       category: true,
       dosageForm: true,
       strength: true,
@@ -2097,7 +2156,7 @@ export class PharmacyPurchaseInvoiceService {
       const missing = resolution.missingFields;
       throw new BadRequestException({
         code: 'PURCHASE_CATALOG_REVIEW_REQUIRED', reason: 'incomplete', lineNumber: item.lineNumber, missingFields: missing,
-        message: `${this.lineLabel(item)}: product master is incomplete; missing ${missing.join(', ')}. Complete its catalogue details here before adding stock.`,
+        message: `${this.lineLabel(item)}: product master is incomplete; missing ${purchaseFieldNames(missing)}. Complete its catalogue details here before adding stock.`,
       });
     }
 
@@ -2514,6 +2573,7 @@ export class PharmacyPurchaseInvoiceService {
       productKind: purchaseProductKind(drug.type),
       requiresPrescription: drug.requiresPrescription,
       catalogIssues: purchaseCatalogIssues(drug),
+      canSetKind: purchaseKindCanBeSet(drug),
       price: this.money(drug.price),
       manufacturerName: drug.manufacturerName,
       packSizeLabel: drug.packSizeLabel,
