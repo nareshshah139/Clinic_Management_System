@@ -23,13 +23,14 @@ const KIND_CATEGORY = { COSMETIC: 'Cosmetic', CONSUMABLE: 'Consumable' } as cons
 /**
  * @cc [owner:nareshshah139,label:security;product] purchase-unrecorded-kind
  * A saved product's kind is open to invoice staff only while none was recorded: its type MUST still be
- * the catalogue default, it MUST NOT be marked prescription-only and it MUST fail the medicine detail
- * check. Changing any other product MUST need product-edit permission.
+ * the catalogue default, it MUST NOT be marked prescription-only and it MUST record no composition,
+ * since a composition can mean a real medicine whatever else is missing. Changing any other product
+ * MUST need product-edit permission.
  */
-export function purchaseKindCanBeSet(drug: Parameters<typeof purchaseCatalogIssues>[0] & { requiresPrescription?: boolean | null }) {
+export function purchaseKindCanBeSet(drug: Parameters<typeof purchaseCatalogIssues>[0] & { composition2?: string | null; requiresPrescription?: boolean | null }) {
   return ['', 'allopathy'].includes(drug.type?.trim().toLowerCase() || '')
     && drug.requiresPrescription !== true
-    && purchaseCatalogIssues(drug).length > 0;
+    && ![drug.composition1, drug.composition2].some(hasCatalogValue);
 }
 
 export function purchaseKindData(kind: keyof typeof KIND_CATEGORY, category?: string | null) {

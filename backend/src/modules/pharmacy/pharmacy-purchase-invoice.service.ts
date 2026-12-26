@@ -2073,6 +2073,7 @@ export class PharmacyPurchaseInvoiceService {
       requiresPrescription: true,
       packSizeLabel: true,
       composition1: true,
+      composition2: true,
       category: true,
       dosageForm: true,
       strength: true,
