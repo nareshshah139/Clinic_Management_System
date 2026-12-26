@@ -352,6 +352,9 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
         const found = await match(drug.name);
         expect(found.catalogueResolution).toMatchObject({ state: 'incomplete', product: { canSetKind: false } });
         expect(found.candidates.find(candidate => candidate.drug.id === drug.id)?.drug.canSetKind).toBe(false);
+        const confirmed = await service.confirmMasterRecord({ action: 'MATCH_EXISTING' as any, drugId: drug.id,
+          item: { ...draft.items[0], productName: drug.name, manufacturer: 'Oaknet', packSize: '30 Gm', packUnitType: 'Tube', mrp: 0 } }, branchId, userId);
+        expect(confirmed.drug.canSetKind).toBe(false);
         await expect(service.setProductKind(drug.id, 'COSMETIC', branchId, userId)).rejects.toMatchObject({ status: 403, message: expect.stringContaining('prescription-only or controlled') });
         expect(await prisma.drug.findUniqueOrThrow({ where: { id: drug.id } })).toEqual(drug);
       }
