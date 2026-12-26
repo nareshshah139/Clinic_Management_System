@@ -680,6 +680,36 @@ describe('PharmacyPurchaseInvoiceService', () => {
     });
   });
 
+  describe('a bill line that leaves off the brand of the saved product', () => {
+    const suggest = async (productName: string, savedNames: string[]) => {
+      prisma.drug.findMany.mockResolvedValue(savedNames.map(name => completeDrug({ id: name, name, manufacturerName: 'Naos Skin Care India Pvt Ltd', packSizeLabel: '', dosageForm: null, strength: null, price: 100, type: 'cosmetic' })));
+      const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName, manufacturer: 'BIODER', packSize: '', packUnitType: '' }], branchId);
+      return result.matches[0];
+    };
+    const sebium = ['BIODERMA SEBIUM HYDRA CLEANSER', 'BIODERMA SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM HYDRA CREAM', 'BIODERMA SEBIUM GLOBAL'];
+
+    it.each([
+      ['SEBIUM GEL MOUSSANT NEW', 'BIODERMA SEBIUM GEL MOUSSANT', 'new'],
+      ['SEBIUM GEL MOUSSNT IMPORTED', 'BIODERMA SEBIUM GEL MOUSSANT', 'moussnt, imported'],
+      ['SEBIUM HYDRA CRM SPECIAL', 'BIODERMA SEBIUM HYDRA CREAM', 'special'],
+    ])('suggests its saved product for %s, still to be picked by the reviewer', async (billName, savedName, missing) => {
+      const match = await suggest(billName, sebium);
+      expect(match.candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ name: savedName }), confidence: 'LOW', mismatches: ['Product names differ', `Not on the saved product: ${missing}`] })]);
+      expect(match.recommendedAction).toBe('REVIEW_MATCHES');
+    });
+
+    it.each([
+      ['another product of the brand', 'SEBIUM GEL MOUSSANT NEW', ['BIODERMA SEBIUM HYDRA CLEANSER']],
+      ['a serum where the cream is saved', 'SEBIUM HYDRA SERUM', ['BIODERMA SEBIUM HYDRA CREAM']],
+      ['a cleanser where the cream is saved', 'SEBIUM HYDRA CLEANSER', ['BIODERMA SEBIUM HYDRA CREAM']],
+      ['a line that adds two words', 'SEBIUM GLOBAL COVER FOUNDATION', ['BIODERMA SEBIUM GLOBAL']],
+      ['a line that prints another saved brand', 'BABY WASH CETAPHIL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+      ['a line that prints another saved brand, misread', 'BABY WASH CETAPHL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+    ])('offers nothing for %s: %s', async (_why, billName, savedNames) => {
+      expect(await suggest(billName, savedNames)).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
+    });
+  });
+
   const sunscreen = () => completeDrug({ name: 'AKOSMA ECO-SCREEN SUNSCREEN', manufacturerName: 'Akosma', packSizeLabel: '50 ml', dosageForm: 'Gel', strength: null, price: 1099, type: 'cosmetic' });
   const freeLine = (productName: string) => ({ ...validDto().items[0], productName, manufacturer: '', packSize: 'NOS', packUnitType: 'Piece', quantityPurchased: 0, freeQuantity: 20, mrp: 0, purchaseRate: 1 });
   const learnedPick = { invoiceId: 'inv-1', slot: 's1', field: 'product', supplierGstin: '36ABCDE1234F1Z5', rawKey: 'akosma product bag|nos', rawValue: 'AKOSMA PRODUCT BAG',
