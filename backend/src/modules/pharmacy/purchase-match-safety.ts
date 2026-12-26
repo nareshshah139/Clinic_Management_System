@@ -93,18 +93,22 @@ function wordsWithoutCounterpart(bill: string[], saved: string[]): { bill: strin
 }
 
 const letters = (words: string[]) => words.join('').length;
+// A number that is not a pack or a count tells one product from another: AVST 3 is not AVST 4.
+const variantNumbers = (name: string) => normalizeProductSearch(withZero(name)).split(' ')
+  .filter((token, index, all) => /^\d+(\.\d+)?$/.test(token) && !['ml', 'g', 's'].includes(all[index + 1])).join();
+const namesBrand = (word: string, brand: string) => word === brand || (word.length > 3 && (sameWord(word, brand) || spelledAlike(word, brand)));
 
 export function namesCross(billName: string, product: { name: string; aliases?: string[] }, savedProducts: { name: string }[]): boolean {
   const bill = namingWords(billName);
   const against = (name: string) => wordsWithoutCounterpart(bill, namingWords(name));
   const own = against(product.name);
   // A saved name leads with its brand, and a bill may leave that off. The line then lacks that word alone, form words
-  // counting (a serum is not the cream), and adds at most one, which is not another saved brand. The saved name keeps two
-  // words or more without it, since a range name alone does not say which product.
+  // counting (a serum is not the cream), keeps its numbers, and adds at most one word, which is not another saved brand.
+  // The saved name keeps two words or more without it, since a range name alone does not say which product.
   const [brand, ...afterBrand] = namingWords(product.name);
   const savedBrands = savedProducts.flatMap(saved => namingWords(saved.name).slice(0, 1));
   const brandLeftOff = afterBrand.length >= 2 && own.unmatched.length === 1 && own.unmatched[0] === brand && own.bill.length <= 1
-    && !own.bill.some(word => savedBrands.some(other => sameWord(word, other)));
+    && !own.bill.some(word => savedBrands.some(other => namesBrand(word, other))) && variantNumbers(billName) === variantNumbers(product.name);
   return !brandLeftOff && own.bill.length > 0 && own.saved.length > 0 && (product.aliases || []).every(alias => {
     const left = against(alias);
     return left.bill.length > 0 && (left.saved.length > 0 || letters(left.bill) * 3 > letters(bill.filter(word => !isGenericWord(word))));

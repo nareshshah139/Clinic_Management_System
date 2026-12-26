@@ -2420,8 +2420,9 @@ export class PharmacyPurchaseInvoiceService {
    * alias lack, and the saved name has one the bill line lacks: that is another product of the same brand, left to
    * pick or create. The exception is a bill line that leaves off the saved product's brand: the saved name has two
    * or more words after its first, that first word is the only one of its words, forms included, that the line lacks,
-   * the line adds at most one distinguishing word, and no retrieved product's name starts with that added word. Two
-   * words are the same word when they are spelled alike in proportion to their length (under
+   * the two have the same numbers once packs and counts are set aside, the line adds at most one distinguishing word,
+   * and that word is not the first word of a retrieved product's name (equal, or for four letters or more spelled
+   * alike). Two words are the same word when they are spelled alike in proportion to their length (under
    * half of the longer word's letters differ, at most three edits, lengths within two letters, at least four letters), when one is the
    * other's stem or abbreviation, or when one word's letters are the other side's run of fragments ("SUN SCR EEN",
    * "NEWCREAM") and four fifths of them agree, or when a word is the other's vowel-less abbreviation, whichever
