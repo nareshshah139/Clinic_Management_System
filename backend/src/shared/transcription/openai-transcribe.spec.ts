@@ -200,12 +200,16 @@ describe('transcribeWithOpenAI against a local transcription endpoint', () => {
     expect(received).toHaveLength(0);
   });
 
-  it('maps a 4xx from OpenAI to 400 and a 5xx to 503', async () => {
-    respond = () => ({ status: 413, body: '{"error":"too large"}' });
+  it.each([400, 413, 415])('blames the recording with a 400 when OpenAI answers %i', async (status) => {
+    respond = () => ({ status, body: '{"error":{"message":"rejected"}}' });
     await expect(transcribeWithOpenAI(wav())).rejects.toMatchObject({
       status: 400, message: 'Speech transcription rejected the recording. Please retry with a shorter, clearer clip.',
     });
-    respond = () => ({ status: 502, body: 'bad gateway' });
+  });
+
+  // A bad or expired key, billing, quota and a missing model are the clinic's account, not the recording.
+  it.each([401, 403, 404, 429, 502])('503s as temporarily unavailable when OpenAI answers %i', async (status) => {
+    respond = () => ({ status, body: '{"error":{"message":"Incorrect API key provided"}}' });
     await expect(transcribeWithOpenAI(wav())).rejects.toMatchObject({
       status: 503, message: 'Speech transcription service is temporarily unavailable. Please try again.',
     });

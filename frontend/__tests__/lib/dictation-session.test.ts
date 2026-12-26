@@ -438,6 +438,25 @@ describe('startDictationSession over live transcription', () => {
   });
 });
 
+describe('a recorded dictation the server refuses', () => {
+  const REJECTED = 'Speech transcription rejected the recording. Please retry with a shorter, clearer clip.';
+  const body = (statusCode: number, message: string) => ({ statusCode, message, requestId: '00000000-0000-4000-8000-000000000000' });
+
+  it.each([
+    [400, body(400, REJECTED), REJECTED],
+    [500, body(500, 'Internal server error'), 'Server returned 500. Internal server error'],
+    [502, '<html><body>Bad Gateway</body></html>', 'Server returned 502.'],
+    [503, body(503, 'Speech transcription service is temporarily unavailable. Please try again.'), 'Speech transcription is temporarily unavailable. Try again shortly.'],
+  ])('shows a sentence, never the response body, for a %i', async (status, reply, description) => {
+    const h = harness({ rtc: false, upload: { status, body: reply } });
+    const session = await h.start();
+    session.stop();
+    await flush();
+
+    await expect(session.outcome).resolves.toEqual({ kind: 'error', title: 'Speech-to-text error', description });
+  });
+});
+
 describe('startDictationSession holds the microphone for one dictation at a time', () => {
   const BUSY = new MicUnavailableError('Another dictation is already running. Stop it first.', 'busy');
 
