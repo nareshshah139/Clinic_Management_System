@@ -680,6 +680,59 @@ describe('PharmacyPurchaseInvoiceService', () => {
     });
   });
 
+  describe('a bill line that leaves off the brand of the saved product', () => {
+    const suggest = async (productName: string, savedNames: string[]) => {
+      prisma.drug.findMany.mockResolvedValue(savedNames.map(name => completeDrug({ id: name, name, manufacturerName: 'Naos Skin Care India Pvt Ltd', packSizeLabel: '', dosageForm: null, strength: null, price: 100, type: 'cosmetic' })));
+      const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName, manufacturer: 'BIODER', packSize: '', packUnitType: '' }], branchId);
+      return result.matches[0];
+    };
+    const sebium = ['BIODERMA SEBIUM HYDRA CLEANSER', 'BIODERMA SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM HYDRA CREAM', 'BIODERMA SEBIUM GLOBAL'];
+
+    it.each([
+      ['SEBIUM GEL MOUSSANT NEW', 'BIODERMA SEBIUM GEL MOUSSANT', 'new'],
+      ['SEBIUM GEL MOUSSNT IMPORTED', 'BIODERMA SEBIUM GEL MOUSSANT', 'imported'],
+      ['SEBIUM HYDRA CRM SPECIAL', 'BIODERMA SEBIUM HYDRA CREAM', 'special'],
+      ['SEBIUM GEL MOUSSANT SPECIAL OFFER', 'BIODERMA SEBIUM GEL MOUSSANT', 'special, offer'],
+    ])('suggests its saved product for %s, still to be picked by the reviewer', async (billName, savedName, missing) => {
+      const match = await suggest(billName, sebium);
+      expect(match.candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ name: savedName }), confidence: 'LOW', mismatches: ['Product names differ', `Not on the saved product: ${missing}`] })]);
+      expect(match.recommendedAction).toBe('REVIEW_MATCHES');
+    });
+
+    it.each([
+      ['the same number as the saved name', 'AVST 3 MOISTURISER NEW', ['ENVIRON AVST 3 MOISTURISER'], 'ENVIRON AVST 3 MOISTURISER'],
+      ['a pack written after the name', 'SEBIUM GEL MOUSSANT NEW 200ML', sebium, 'BIODERMA SEBIUM GEL MOUSSANT'],
+      ['an added word that only begins another saved brand', 'SEBIUM GEL MOUSSANT NEW', [...sebium, 'NEWBORN BABY LOTION'], 'BIODERMA SEBIUM GEL MOUSSANT'],
+      ['a sale mark that another saved name carries only after a short first word', 'VOLUMISING SHAMPOO PUMP', ['DOVE VOLUMISING SHAMPOO', 'XL PUMP DISPENSER'], 'DOVE VOLUMISING SHAMPOO'],
+    ])('suggests the saved product for a line with %s', async (_why, billName, savedNames, savedName) => {
+      expect((await suggest(billName, savedNames)).candidates.map(candidate => candidate.drug.name)).toEqual([savedName]);
+    });
+
+    it.each([
+      ['another product of the brand', 'SEBIUM GEL MOUSSANT NEW', ['BIODERMA SEBIUM HYDRA CLEANSER']],
+      ['a serum where the cream is saved', 'SEBIUM HYDRA SERUM', ['BIODERMA SEBIUM HYDRA CREAM']],
+      ['a cleanser where the cream is saved', 'SEBIUM HYDRA CLEANSER', ['BIODERMA SEBIUM HYDRA CREAM']],
+      ['a line that adds two words', 'SEBIUM GLOBAL COVER FOUNDATION', ['BIODERMA SEBIUM GLOBAL']],
+      ['a saved range name that does not say which product', 'SEBIUM GEL MOUSSANT', ['BIODERMA SEBIUM']],
+      ['a line that prints another saved brand', 'BABY WASH CETAPHIL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+      ['a line that prints another saved brand, misread', 'BABY WASH CETAPHL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+      ['a line that prints another saved brand, badly misread', 'BABY WASH CETARL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+      ['a line with another number than the saved name', 'AVST 4 MOISTURISER NEW', ['ENVIRON AVST 3 MOISTURISER']],
+      ['a line that prints a brand with no saved product', 'BABY WASH SEBAMED', ['CETAPHIL BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+      ['a line that prints a brand with no saved product', 'SEBIUM GEL MOUSSANT SEBAMED', sebium],
+      ['a line that prints a brand with no saved product', 'SEBIUM HYDRA CREAM NEUTROGENA', sebium],
+      ['a line that prints a brand with no saved product', 'HYDRO BOOST WATER GEL ZYLORA', ['NEUTROGENA HYDRO BOOST WATER GEL']],
+      ['a line that prints a brand with no saved product, after a print mark', 'BABY WASH NEW AVEENO', ['CETAPHIL BABY WASH']],
+      ['a line that prints a saved brand spelled like a sale mark', 'VOLUMISING SHAMPOO PUMP', ['DOVE VOLUMISING SHAMPOO', 'PUMP SCALP THERAPY SHAMPOO']],
+      ['a line that adds a variant word', 'SEBIUM GEL MOUSSANT LITE', sebium],
+      ['a line that adds a word which can mean a bundle', 'SEBIUM GEL MOUSSANT COMBO', sebium],
+      ['a line that repeats part of a saved word', 'NIACINAMIDE FACE SERUM SER', ['MINIMALIST NIACINAMIDE FACE SERUM']],
+      ['a saved name with no brand and a line with another qualifier', 'SKIN CLEANSER DRY', ['OILY SKIN CLEANSER']],
+    ])('offers nothing for %s: %s', async (_why, billName, savedNames) => {
+      expect(await suggest(billName, savedNames)).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
+    });
+  });
+
   const sunscreen = () => completeDrug({ name: 'AKOSMA ECO-SCREEN SUNSCREEN', manufacturerName: 'Akosma', packSizeLabel: '50 ml', dosageForm: 'Gel', strength: null, price: 1099, type: 'cosmetic' });
   const freeLine = (productName: string) => ({ ...validDto().items[0], productName, manufacturer: '', packSize: 'NOS', packUnitType: 'Piece', quantityPurchased: 0, freeQuantity: 20, mrp: 0, purchaseRate: 1 });
   const learnedPick = { invoiceId: 'inv-1', slot: 's1', field: 'product', supplierGstin: '36ABCDE1234F1Z5', rawKey: 'akosma product bag|nos', rawValue: 'AKOSMA PRODUCT BAG',
