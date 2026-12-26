@@ -5,6 +5,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { assessCatalogue, catalogueFieldLabels, catalogueFingerprint, sameCatalogueRequest, type CatalogueAssessment, type CatalogueRequest, type CatalogueRow } from '@/lib/purchase-invoice-catalogue';
 import { PurchaseDocumentActions } from "@/components/inventory/PurchaseDocumentActions";
 import {
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -19,6 +20,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  ChevronDown,
   FileSearch,
   Plus,
   RefreshCw,
@@ -115,10 +117,12 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { LineCell, LineUnitCell, PurchaseLineViewToggle, usePurchaseLineView } from "./PurchaseLineTable";
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm, usePrompt } from "@/components/ui/confirm-dialog";
 import { NativeSelect } from '@/components/ui/native-select';
@@ -1270,6 +1274,8 @@ function PurchaseInvoiceEditor({
   const [showIntakeHome, setShowIntakeHome] = useState(false);
   const [manualEntry, setManualEntry] = useState(false);
   const [rowOpen, setRowOpen] = useState<Record<string, boolean>>({});
+  const [lineView, setLineView] = usePurchaseLineView();
+  const [detailsOpen, setDetailsOpen] = useState<Record<string, boolean>>({});
   const workbenchRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [reviewDate, setReviewDate] = useState(todayInput());
@@ -3858,6 +3864,162 @@ function PurchaseInvoiceEditor({
     setLines(result.rows); setBatchState({ kind: 'idle' });
     setNotice(`${result.reverted} shared values undone. ${result.kept} later corrections kept.`);
   };
+  /** Line pieces shared by the card and table views, so both show the same controls under the same ids. */
+  const lineGstZeroAsked = (index: number) => currentLineFlags[index].some(flag => /:gst-rate-(?:not-slab|missing)$/.test(purchaseReviewIssue(flag, index).key));
+  const lineGstZeroToggle = (line: LineForm, index: number, className = "col-span-2") => lineGstZeroAsked(index) && (
+  <label className={`${className} flex min-h-8 items-center gap-2 text-sm`}>
+    <input type="checkbox" aria-label={`Line ${index + 1}: this product is 0% GST`} checked={line.gstZeroConfirmed === "yes"} disabled={savedFormLocked || editsLocked}
+      onChange={event => updateLine(line.localId, "gstZeroConfirmed", event.target.checked ? "yes" : "")} />
+    This product is 0% GST
+  </label>
+);
+  const lineOtherDetailsAsked = (line: LineForm, index: number) => currentLineFlags[index].some(flag => ['manufacturer','hsnCode','oldMrp','specialDiscountPercent','schemeAmount'].includes(purchaseReviewIssue(flag, index).field || '')) || !line.hsnCode.trim() || validationErrors.some(message => message.startsWith(`Line ${index + 1}`));
+  const linePendingLearned = (line: LineForm) => readLearnedCorrections(line.learnedCorrections).filter(correction => !covered.learned.has(`${line.localId}:${correction.field}`));
+  const lineBatchSelect = (line: LineForm, index: number) => <input data-purchase-local-controls type="checkbox" aria-label={`Select line ${index + 1} for shared terms`} disabled={batchDisabled} checked={selectedRows.includes(line.localId)} onChange={event => selectBatchRows(event.target.checked ? [...currentSelectedRows, line.localId] : currentSelectedRows.filter(id => id !== line.localId))} />;
+  const lineNotes = (line: LineForm, index: number) => <>
+                                <AgreedTermHint term={agreedTerms.termFor(index)} line={line} />
+                                <PurchaseLearnedChips corrections={linePendingLearned(line)} label={`Line ${index + 1} learned corrections`} disabled={savedFormLocked || busy} onUndo={correction => undoLineLearning(line.localId, correction)} />
+  </>;
+  const lineOtherDetails = (line: LineForm, index: number) => {
+    const amounts = calculateLine(line);
+    return (
+                                <details className="border-t pt-2" open={lineOtherDetailsAsked(line, index) || undefined}>
+                                  <summary className="cursor-pointer py-1 text-sm font-medium">Other commercial details</summary>
+                                  <div className="mt-2 grid grid-cols-2 gap-3 xl:grid-cols-4">
+<Field id={`${line.localId}-manufacturer`} label="Manufacturer (optional)" value={line.manufacturer} onChange={event => updateLine(line.localId, "manufacturer", event.target.value)} />
+<Field id={`${line.localId}-hsn`} label="HSN" value={line.hsnCode} onChange={event => updateLine(line.localId, "hsnCode", event.target.value)} />
+<Field id={`${line.localId}-old-mrp`} label="Old MRP" value={line.oldMrp} type="number" min="0" step="0.01" onChange={event => updateLine(line.localId, "oldMrp", event.target.value)} />
+<Field id={`${line.localId}-special-discount`} label="Special %" value={line.specialDiscountPercent} type="number" min="0" step="0.01" onChange={event => updateLine(line.localId, "specialDiscountPercent", event.target.value)} />
+<Field id={`${line.localId}-scheme`} label="Scheme amount (₹)" value={line.schemeAmount} type="number" min="0" step="0.01" onChange={event => updateLine(line.localId, "schemeAmount", event.target.value)} />
+                                    <Field id={`${line.localId}-confidence`} label="OCR Confidence" type="number" value={line.ocrConfidence} readOnly placeholder="Manual entry" />
+                                    <ReadOnlyAmount label="Taxable" value={amounts.taxable} />
+                                    <ReadOnlyAmount label="GST" value={amounts.gst} />
+                                    <ReadOnlyAmount label="Effective Cost" value={numeric(line.quantityPurchased) + numeric(line.freeQuantity) > 0 ? money(amounts.taxable / (numeric(line.quantityPurchased) + numeric(line.freeQuantity))) : 0} />
+                                  </div>
+                                  <ReportedAmountsEditor id={`${line.localId}-reported`} values={Array.isArray(originalAmounts?.items) ? originalAmounts.items[index] : null} labels={reportedLineAmounts} disabled={savedFormLocked || editsLocked} onChange={(key, value) => updateReportedAmount(key, value, index)} />
+                                  {currentLineFlags[index].length > 0 && <details className="mt-2"><summary className="cursor-pointer text-sm">Advanced line OCR flags</summary><Label htmlFor={`${line.localId}-ocr-flags`}>OCR Flags</Label><Input id={`${line.localId}-ocr-flags`} value={currentLineFlags[index].join(', ')} onChange={event => updateLine(line.localId, 'ocrFlags', event.target.value)} /></details>}
+                                  <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => removeLine(line.localId)} disabled={lines.length === 1} aria-label={`Remove line ${index + 1}`}><Trash2 className="h-4 w-4" />Remove line</Button>
+                                </details>
+    );
+  };
+  /** In the table, a line's extra row opens by itself when something in it needs staff. */
+  const lineDetailsAsked = (line: LineForm, index: number) =>
+    lineGstZeroAsked(index) || lineOtherDetailsAsked(line, index) || linePendingLearned(line).length > 0 || !!agreedTerms.termFor(index);
+  const lineDetailsShown = (line: LineForm, index: number) => detailsOpen[line.localId] ?? lineDetailsAsked(line, index);
+  const setLineDetails = (localId: string, open: boolean) => setDetailsOpen(rows => rows[localId] === open ? rows : { ...rows, [localId]: open });
+  const tableTotals = lines.reduce((sum, line) => ({
+    paid: sum.paid + numeric(line.quantityPurchased),
+    free: sum.free + numeric(line.freeQuantity),
+    total: sum.total + calculateLine(line).total,
+  }), { paid: 0, free: 0, total: 0 });
+  const numberCell = (line: LineForm, index: number, field: keyof LineForm, suffix: string, label: string, step: string) => (
+    <TableCell className="p-1 align-top">
+      <LineCell id={`${line.localId}-${suffix}`} label={`Line ${index + 1} ${label}`} value={line[field] as string} type="number" min="0" step={step}
+        className="text-right" onChange={event => updateLine(line.localId, field, event.target.value)} />
+    </TableCell>
+  );
+  const lineTable = (
+    <Table data-own-cell-spacing aria-label="Products on this bill" className="table-fixed" style={{ width: `${LINE_TABLE_WIDTH}rem` }}>
+      <colgroup>{LINE_TABLE_COLUMNS.map(column => <col key={column.key} style={{ width: `${column.width}rem` }} />)}</colgroup>
+      <TableHeader>
+        <TableRow>
+          {LINE_TABLE_COLUMNS.map(column => (
+            <TableHead key={column.key} className={`px-1.5 ${column.numeric ? "text-right" : ""} ${lineTablePin(column.key, "bg-muted", "z-20")}`}>
+              {column.key === "more" ? <span className="sr-only">More details</span> : column.label}
+            </TableHead>
+          ))}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {lines.map((line, index) => {
+          const amounts = calculateLine(line);
+          const checksLeft = flagGroupsLeft(currentLineFlags[index], line.localId, index);
+          const needsYou = lineNeedsYou(line, index);
+          const detailsShown = lineDetailsShown(line, index);
+          const detailsId = `${line.localId}-details`;
+          const pin = (key: LineTableColumn) => lineTablePin(key, "bg-background", "z-[1]");
+          return (
+            <Fragment key={line.localId}>
+              <TableRow id={`${line.localId}-review`} tabIndex={-1} aria-label={`Product line ${index + 1}`} className="hover:bg-transparent">
+                <TableCell className={`p-1 align-top ${pin("number")} ${needsYou ? "border-l-4 border-l-warning" : "border-l-4 border-l-background"}`}>
+                  <span className="flex min-h-8 items-center gap-1.5 pl-1 font-medium">
+                    {batchOpen && lineBatchSelect(line, index)}
+                    {index + 1}
+                  </span>
+                </TableCell>
+                <TableCell className={`p-1 align-top ${pin("product")}`}>
+                  <LineCell id={`${line.localId}-product`} label={`Line ${index + 1} product`} value={line.productName} title={line.productName} placeholder="Product name" onChange={event => updateLine(line.localId, "productName", event.target.value)} />
+                </TableCell>
+                <TableCell className="p-1 align-top">
+                  <LineCell id={`${line.localId}-pack-size`} label={`Line ${index + 1} pack size`} value={line.packSize} onChange={event => updateLine(line.localId, "packSize", event.target.value)} />
+                </TableCell>
+                <TableCell className="p-1 align-top">
+                  <LineUnitCell id={`${line.localId}-unit`} label={`Line ${index + 1} stock unit`} value={line.packUnitType} locked={savedFormLocked} onChange={unit => updateLine(line.localId, "packUnitType", unit)} />
+                </TableCell>
+                <TableCell className="p-1 align-top">
+                  <LineCell id={`${line.localId}-batch`} label={`Line ${index + 1} batch`} value={line.batchNumber} title={line.batchNumber} onChange={event => updateLine(line.localId, "batchNumber", event.target.value)} />
+                </TableCell>
+                <TableCell className="p-1 align-top">
+                  <div className="flex items-start gap-1">
+                    <LineCell id={`${line.localId}-expiry-month`} label={`Line ${index + 1} expiry month`} cellClassName="w-11 shrink-0" value={line.expiryMonth} type="number" min="1" max="12" placeholder="MM" onChange={event => updateLine(line.localId, "expiryMonth", event.target.value)} />
+                    <span aria-hidden="true" className="pt-1.5 text-muted-foreground">/</span>
+                    <LineCell id={`${line.localId}-expiry-year`} label={`Line ${index + 1} expiry year`} cellClassName="min-w-0 flex-1" value={line.expiryYear} type="number" min="2020" max="2100" placeholder="YYYY" onChange={event => updateLine(line.localId, "expiryYear", event.target.value)} />
+                  </div>
+                </TableCell>
+                {numberCell(line, index, "quantityPurchased", "qty", "paid quantity", "1")}
+                {numberCell(line, index, "freeQuantity", "free-qty", "free quantity", "1")}
+                {numberCell(line, index, "purchaseRate", "rate", "rate", "0.01")}
+                {numberCell(line, index, "mrp", "mrp", "MRP", "0.01")}
+                {numberCell(line, index, "discountPercent", "discount", "discount %", "0.01")}
+                {numberCell(line, index, "cgstPercent", "cgst", "CGST %", "0.01")}
+                {numberCell(line, index, "sgstPercent", "sgst", "SGST %", "0.01")}
+                {numberCell(line, index, "igstPercent", "igst", "IGST %", "0.01")}
+                <TableCell className={`p-1 text-right align-top ${pin("total")}`}>
+                  <span className="flex min-h-8 items-center justify-end pr-1 font-semibold">{currency.format(amounts.total)}</span>
+                </TableCell>
+                <TableCell className={`p-1 align-top ${pin("checks")}`}>
+                  <span className="flex min-h-8 items-center">
+                    {checksLeft > 0
+                      ? <span className="font-medium text-destructive">{checksLeft} {checksLeft === 1 ? "check" : "checks"}</span>
+                      : <span className="text-muted-foreground">None</span>}
+                  </span>
+                </TableCell>
+                <TableCell className={`p-1 align-top ${pin("more")}`}>
+                  <Button type="button" size="icon" variant="ghost" className="h-8 w-8" aria-expanded={detailsShown} aria-controls={detailsId}
+                    aria-label={`${detailsShown ? "Hide" : "Show"} more details for line ${index + 1}`}
+                    onClick={() => setLineDetails(line.localId, !detailsShown)}>
+                    {detailsShown ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                  </Button>
+                </TableCell>
+              </TableRow>
+              <TableRow id={detailsId} hidden={!detailsShown} data-reveal-on-focus onFocus={() => setLineDetails(line.localId, true)} className="bg-muted/30 hover:bg-muted/30">
+                <TableCell colSpan={LINE_TABLE_COLUMNS.length} className="p-0">
+                  <div className="space-y-3 px-4 py-3 md:sticky md:left-0 md:max-w-4xl">
+                    {lineNotes(line, index)}
+                    {lineGstZeroToggle(line, index, "")}
+                    {lineOtherDetails(line, index)}
+                  </div>
+                </TableCell>
+              </TableRow>
+            </Fragment>
+          );
+        })}
+      </TableBody>
+      <TableFooter>
+        <TableRow>
+          <TableCell className={lineTablePin("number", "bg-muted", "z-[1]")} />
+          <TableCell className={`font-medium ${lineTablePin("product", "bg-muted", "z-[1]")}`}>{lines.length} {lines.length === 1 ? "product" : "products"}</TableCell>
+          <TableCell colSpan={4} />
+          <TableCell className="px-2 text-right font-medium">{tableTotals.paid}</TableCell>
+          <TableCell className="px-2 text-right font-medium">{tableTotals.free}</TableCell>
+          <TableCell colSpan={6} />
+          <TableCell className={`px-2 text-right font-semibold ${lineTablePin("total", "bg-muted", "z-[1]")}`}>{currency.format(tableTotals.total)}</TableCell>
+          <TableCell className={lineTablePin("checks", "bg-muted", "z-[1]")} />
+          <TableCell className={lineTablePin("more", "bg-muted", "z-[1]")} />
+        </TableRow>
+      </TableFooter>
+    </Table>
+  );
   const sharedTermsEditor = <details data-purchase-local-controls className="border-y py-2" open={batchOpen} onToggle={event => setBatchOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer py-1 text-sm font-medium">Apply GST or discount to selected rows</summary>
     <div className="space-y-3 py-3">
@@ -5168,8 +5330,9 @@ function PurchaseInvoiceEditor({
                     <section id="purchase-line-items" className="space-y-3">
                       <div className="flex items-center justify-between">
                         <h4 className="font-semibold">Products on this bill</h4>
-                        <div className="flex gap-2">
-                          {lines.some((line, index) => !rowShown(line, index)) && <Button variant="ghost" onClick={() => setRowOpen(Object.fromEntries(lines.map(line => [line.localId, true])))}>{lines.length === 1 ? "Show product" : `Show all ${lines.length} products`}</Button>}
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <PurchaseLineViewToggle view={lineView} onChange={setLineView} />
+                          {lineView === "cards" && lines.some((line, index) => !rowShown(line, index)) && <Button variant="ghost" onClick={() => setRowOpen(Object.fromEntries(lines.map(line => [line.localId, true])))}>{lines.length === 1 ? "Show product" : `Show all ${lines.length} products`}</Button>}
                           <Button variant="outline" onClick={addLine}>
                             <Plus className="h-4 w-4 mr-2" />
                             Add Line
@@ -5178,7 +5341,7 @@ function PurchaseInvoiceEditor({
                       </div>
 
                       {sharedTermsEditor}
-                      {lines.map((line, index) => {
+                      {lineView === "table" ? lineTable : lines.map((line, index) => {
                         const amounts = calculateLine(line);
                         return (
                           <section
@@ -5218,9 +5381,8 @@ function PurchaseInvoiceEditor({
                               </span>
                             </summary>
                                                           <div className="space-y-3 px-4 pb-4">
-                                <AgreedTermHint term={agreedTerms.termFor(index)} line={line} />
-                                <PurchaseLearnedChips corrections={readLearnedCorrections(line.learnedCorrections).filter(correction => !covered.learned.has(`${line.localId}:${correction.field}`))} label={`Line ${index + 1} learned corrections`} disabled={savedFormLocked || busy} onUndo={correction => undoLineLearning(line.localId, correction)} />
-                                {batchOpen && <label className="flex items-center gap-2 text-sm"><input data-purchase-local-controls type="checkbox" disabled={batchDisabled} checked={selectedRows.includes(line.localId)} onChange={event => selectBatchRows(event.target.checked ? [...currentSelectedRows, line.localId] : currentSelectedRows.filter(id => id !== line.localId))} />Select line {index + 1} for shared terms</label>}
+                                {lineNotes(line, index)}
+                                {batchOpen && <label className="flex items-center gap-2 text-sm">{lineBatchSelect(line, index)}Select line {index + 1} for shared terms</label>}
                                 <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
 <Field id={`${line.localId}-product`} label="Product" value={line.productName} className="col-span-2" onChange={event => updateLine(line.localId, "productName", event.target.value)} />
 <Field id={`${line.localId}-pack-size`} label="Pack Size" value={line.packSize} onChange={event => updateLine(line.localId, "packSize", event.target.value)} />
@@ -5236,31 +5398,9 @@ function PurchaseInvoiceEditor({
 <Field id={`${line.localId}-cgst`} label="CGST %" value={line.cgstPercent} type="number" min="0" step="0.01" onChange={event => updateLine(line.localId, "cgstPercent", event.target.value)} />
 <Field id={`${line.localId}-sgst`} label="SGST %" value={line.sgstPercent} type="number" min="0" step="0.01" onChange={event => updateLine(line.localId, "sgstPercent", event.target.value)} />
 <Field id={`${line.localId}-igst`} label="IGST %" value={line.igstPercent} type="number" min="0" step="0.01" onChange={event => updateLine(line.localId, "igstPercent", event.target.value)} />
-{currentLineFlags[index].some(flag => /:gst-rate-(?:not-slab|missing)$/.test(purchaseReviewIssue(flag, index).key)) && (
-  <label className="col-span-2 flex min-h-8 items-center gap-2 text-sm">
-    <input type="checkbox" aria-label={`Line ${index + 1}: this product is 0% GST`} checked={line.gstZeroConfirmed === "yes"} disabled={savedFormLocked || editsLocked}
-      onChange={event => updateLine(line.localId, "gstZeroConfirmed", event.target.checked ? "yes" : "")} />
-    This product is 0% GST
-  </label>
-)}
+{lineGstZeroToggle(line, index)}
                                 </div>
-                                <details className="border-t pt-2" open={currentLineFlags[index].some(flag => ['manufacturer','hsnCode','oldMrp','specialDiscountPercent','schemeAmount'].includes(purchaseReviewIssue(flag, index).field || '')) || !line.hsnCode.trim() || validationErrors.some(message => message.startsWith(`Line ${index + 1}`)) || undefined}>
-                                  <summary className="cursor-pointer py-1 text-sm font-medium">Other commercial details</summary>
-                                  <div className="mt-2 grid grid-cols-2 gap-3 xl:grid-cols-4">
-<Field id={`${line.localId}-manufacturer`} label="Manufacturer (optional)" value={line.manufacturer} onChange={event => updateLine(line.localId, "manufacturer", event.target.value)} />
-<Field id={`${line.localId}-hsn`} label="HSN" value={line.hsnCode} onChange={event => updateLine(line.localId, "hsnCode", event.target.value)} />
-<Field id={`${line.localId}-old-mrp`} label="Old MRP" value={line.oldMrp} type="number" min="0" step="0.01" onChange={event => updateLine(line.localId, "oldMrp", event.target.value)} />
-<Field id={`${line.localId}-special-discount`} label="Special %" value={line.specialDiscountPercent} type="number" min="0" step="0.01" onChange={event => updateLine(line.localId, "specialDiscountPercent", event.target.value)} />
-<Field id={`${line.localId}-scheme`} label="Scheme amount (₹)" value={line.schemeAmount} type="number" min="0" step="0.01" onChange={event => updateLine(line.localId, "schemeAmount", event.target.value)} />
-                                    <Field id={`${line.localId}-confidence`} label="OCR Confidence" type="number" value={line.ocrConfidence} readOnly placeholder="Manual entry" />
-                                    <ReadOnlyAmount label="Taxable" value={amounts.taxable} />
-                                    <ReadOnlyAmount label="GST" value={amounts.gst} />
-                                    <ReadOnlyAmount label="Effective Cost" value={numeric(line.quantityPurchased) + numeric(line.freeQuantity) > 0 ? money(amounts.taxable / (numeric(line.quantityPurchased) + numeric(line.freeQuantity))) : 0} />
-                                  </div>
-                                  <ReportedAmountsEditor id={`${line.localId}-reported`} values={Array.isArray(originalAmounts?.items) ? originalAmounts.items[index] : null} labels={reportedLineAmounts} disabled={savedFormLocked || editsLocked} onChange={(key, value) => updateReportedAmount(key, value, index)} />
-                                  {currentLineFlags[index].length > 0 && <details className="mt-2"><summary className="cursor-pointer text-sm">Advanced line OCR flags</summary><Label htmlFor={`${line.localId}-ocr-flags`}>OCR Flags</Label><Input id={`${line.localId}-ocr-flags`} value={currentLineFlags[index].join(', ')} onChange={event => updateLine(line.localId, 'ocrFlags', event.target.value)} /></details>}
-                                  <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => removeLine(line.localId)} disabled={lines.length === 1} aria-label={`Remove line ${index + 1}`}><Trash2 className="h-4 w-4" />Remove line</Button>
-                                </details>
+                                {lineOtherDetails(line, index)}
                               </div>
                             </details>
 </section>
@@ -5672,6 +5812,40 @@ type FieldProps = React.InputHTMLAttributes<HTMLInputElement> & {
   id: string;
   label: string;
 };
+
+type LineTableColumn = "number" | "product" | "pack" | "unit" | "batch" | "expiry" | "paid" | "free" | "rate" | "mrp" | "discount" | "cgst" | "sgst" | "igst" | "total" | "checks" | "more";
+/** Bill-line table columns, widths in rem. Fixed widths keep every value readable and the layout steady while staff type. */
+const LINE_TABLE_COLUMNS: { key: LineTableColumn; label: string; width: number; numeric?: boolean }[] = [
+  { key: "number", label: "#", width: 3 },
+  { key: "product", label: "Product", width: 14 },
+  { key: "pack", label: "Pack", width: 4.5 },
+  { key: "unit", label: "Unit", width: 7 },
+  { key: "batch", label: "Batch", width: 9 },
+  { key: "expiry", label: "Expiry", width: 8.5 },
+  { key: "paid", label: "Paid", width: 4.75, numeric: true },
+  { key: "free", label: "Free", width: 4.25, numeric: true },
+  { key: "rate", label: "Rate", width: 5.75, numeric: true },
+  { key: "mrp", label: "MRP", width: 5.75, numeric: true },
+  { key: "discount", label: "Disc %", width: 4.5, numeric: true },
+  { key: "cgst", label: "CGST %", width: 4.75, numeric: true },
+  { key: "sgst", label: "SGST %", width: 4.75, numeric: true },
+  { key: "igst", label: "IGST %", width: 4.75, numeric: true },
+  { key: "total", label: "Total", width: 7.5, numeric: true },
+  { key: "checks", label: "Checks", width: 5.5 },
+  { key: "more", label: "", width: 3 },
+];
+const LINE_TABLE_WIDTH = LINE_TABLE_COLUMNS.reduce((sum, column) => sum + column.width, 0);
+/**
+ * # and Product stay pinned on the left, Total, Checks and the details button on the right, so only the
+ * middle values scroll sideways. Phones pin nothing: pinned columns would cover the whole screen.
+ */
+function lineTablePin(key: LineTableColumn, background: string, layer: string) {
+  const left = { number: "md:left-0", product: "md:left-[3rem] md:border-r" } as Partial<Record<LineTableColumn, string>>;
+  const right = { more: "lg:right-0", checks: "lg:right-[3rem]", total: "lg:right-[8.5rem] lg:border-l" } as Partial<Record<LineTableColumn, string>>;
+  if (left[key]) return `md:sticky ${left[key]} ${layer} ${background}`;
+  if (right[key]) return `lg:sticky ${right[key]} ${layer} ${background}`;
+  return "";
+}
 
 function OriginalDocumentLink({ document }: { document: OriginalDocument }) {
   return (
