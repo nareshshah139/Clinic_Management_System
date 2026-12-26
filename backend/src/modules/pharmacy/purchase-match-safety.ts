@@ -109,7 +109,7 @@ export function namesCross(billName: string, product: { name: string; aliases?: 
   // counting (a serum is not the cream), keeps its numbers, and adds nothing but sale marks, so no other brand or variant.
   // The saved name keeps two words or more without it, since a range name alone does not say which product.
   const [brand, ...afterBrand] = namingWords(product.name);
-  const savedBrands = new Set(savedProducts.map(saved => namingWords(saved.name)[0]));
+  const savedBrands = new Set(savedProducts.map(saved => normalizeProductSearch(saved.name).split(' ')[0]));
   const brandLeftOff = afterBrand.length >= 2 && own.unmatched.length === 1 && own.unmatched[0] === brand
     && own.bill.every(word => saleMarks.has(word) && !savedBrands.has(word)) && variantNumbers(billName) === variantNumbers(product.name);
   return !brandLeftOff && own.bill.length > 0 && own.saved.length > 0 && (product.aliases || []).every(alias => {
