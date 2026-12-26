@@ -1283,6 +1283,7 @@ function PurchaseInvoiceEditor({
   const [importReceivedDate, setImportReceivedDate] = useState(todayInput());
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [csvRowNotes, setCsvRowNotes] = useState<{ sourceId: string | null; notes: string[] }>({ sourceId: null, notes: [] });
   const [error, setError] = useState<string | null>(null);
   const reviewHeader = useMemo(() => headerReviewValues(header, originalAmounts), [header, originalAmounts]);
   const currentHeaderFlags = useMemo(() => pendingPurchaseOcrFlags(splitFlags(headerFlags) || [], reviewHeader, checkedOcr.header), [headerFlags, reviewHeader, checkedOcr]);
@@ -1614,6 +1615,7 @@ function PurchaseInvoiceEditor({
   const restartWalkthrough = () => { setCheckCursor(null); setOffered(new Set()); };
 
   const resetDraft = () => {
+    setCsvRowNotes({ sourceId: null, notes: [] });
     setBatchState({ kind: 'idle' }); setSelectedRows([]); setBatchOpen(false); restartWalkthrough();
     invalidatePending();
     setCheckedOcr({});
@@ -3121,6 +3123,9 @@ function PurchaseInvoiceEditor({
       applyExtractedDraft(importedDraft.draft);
       setSourceDocument(importedDraft.sourceDocument || null);
       setAdditionalSourceIds(importedDraft.draft.sourceDocumentIds || []);
+      const checks = new Set<string>(importedDraft.draft.ocrFlags || []);
+      setCsvRowNotes({ sourceId: importedDraft.sourceDocument?.id ?? null,
+        notes: (importedDraft.issues || []).filter((issue: string) => !checks.has(issue)) });
       setNotice(
         "Imported draft ready for review. The original is saved.",
       );
@@ -3882,6 +3887,13 @@ function PurchaseInvoiceEditor({
       {batchState.kind === 'applied' && <Button type="button" variant="outline" disabled={batchDisabled || batchState.invoiceId !== editingId} onClick={undoShared}>Undo shared terms</Button>}
     </div>
   </details>;
+  /**
+   * @cc [owner:nareshshah139,label:product] purchase-csv-row-notes
+   * A CSV import's warnings that are not checks on the bill (a bad date on a later row, which the bill does
+   * not read, or a due date on a cash bill) MUST be shown beside the bill it was imported into, row by row, as
+   * a note. The note MUST NOT block saving, review or adding stock, and MUST NOT show on any other bill.
+   */
+  const shownCsvRowNotes = csvRowNotes.sourceId === (sourceDocument?.id ?? null) && !stockAdded ? csvRowNotes.notes : [];
   const step = nextStep({
     fixes: shownFixes.length, picked: appliedFixes(shownFixes, fixPicks).length, fixesSeen: shownFixes.every(fix => offered.has(`fix:${fix.id}`)),
     checks: checkStops.length, checksAhead: checkStops.some(stop => !offered.has(`check:${stop.id}`)), finalLabel: confirmLabel,
@@ -4366,6 +4378,13 @@ function PurchaseInvoiceEditor({
               )}
               {notice}
             </p>
+          )}
+          {shownCsvRowNotes.length > 0 && (
+            <div role="note" aria-labelledby="csv-row-notes-title" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950">
+              <p id="csv-row-notes-title" className="font-medium">CSV rows this bill doesn't use</p>
+              <p>This bill takes its dates from the first row. Check the file if these rows matter.</p>
+              <ul className="mt-1 list-disc pl-5">{shownCsvRowNotes.map(note => <li key={note}>{note}</li>)}</ul>
+            </div>
           )}
           {error && (error.startsWith("Could not copy.") || !recovery || !error.includes(recovery.message)) && (
             <Alert variant="destructive">
