@@ -722,6 +722,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
       ['a line that prints a brand with no saved product', 'SEBIUM HYDRA CREAM NEUTROGENA', sebium],
       ['a line that prints a brand with no saved product', 'HYDRO BOOST WATER GEL ZYLORA', ['NEUTROGENA HYDRO BOOST WATER GEL']],
       ['a line that prints a brand with no saved product, after a print mark', 'BABY WASH NEW AVEENO', ['CETAPHIL BABY WASH']],
+      ['a line that prints a saved brand spelled like a sale mark', 'VOLUMISING SHAMPOO PUMP', ['DOVE VOLUMISING SHAMPOO', 'PUMP SCALP THERAPY SHAMPOO']],
       ['a line that adds a variant word', 'SEBIUM GEL MOUSSANT LITE', sebium],
       ['a line that adds a word which can mean a bundle', 'SEBIUM GEL MOUSSANT COMBO', sebium],
       ['a line that repeats part of a saved word', 'NIACINAMIDE FACE SERUM SER', ['MINIMALIST NIACINAMIDE FACE SERUM']],
