@@ -48,6 +48,11 @@ function deferred<T>() {
 }
 
 describe('GlobalSearch keyboard', () => {
+  it('turns browser suggestions off on the search box', () => {
+    render(<GlobalSearch role="OWNER" />);
+    expect(screen.getByRole('combobox', BOX)).toHaveAttribute('autocomplete', 'off');
+  });
+
   it('lists results as options of an expanded combobox', async () => {
     const { box, list } = await typeQuery();
     expect(box).toHaveAttribute('aria-expanded', 'true');

@@ -9,6 +9,7 @@ export type PurchaseReviewIssue = {
   target?: string;
   lineIndex?: number;
   requiresUpload?: boolean;
+  needsEdit?: boolean;
   uploadLabel?: { text: string; accessibleName: string };
   category?: 'manual' | 'supplier' | 'product' | 'totals' | 'historical';
 };
@@ -99,6 +100,8 @@ export function splitFlags(value: string) {
   return flags.length ? flags : undefined;
 }
 
+const PACK_CONFLICT = /^(?:line \d+:?\s+)?printed pack\b.*\bconflicts? with\b.*\bproduct\b/i;
+
 const fields = [
   ['billType', 'bill type', 'bill-type', /bill.?type|cash or credit/i],
   ['distributorGstin', 'supplier GSTIN', 'distributor-gstin', /distributor.?gstin|supplier.*gstin/i],
@@ -107,7 +110,7 @@ const fields = [
   ['invoiceNumber', 'invoice number', 'invoice-number', /invoice.?number/i],
   ['goodsReceivedDate', 'goods received date', 'goods-date', /goods.?received/i],
   ['dueDate', 'due date', 'due-date', /due.?date/i],
-  ['netPayable', 'net payable', 'invoice-reported-netPayable', /independent_read_disagrees_net.?payable/i],
+  ['netPayable', 'net payable', 'invoice-reported-netPayable', /(?:independent_read_disagrees|missing)_net.?payable/i],
   ['invoiceDate', 'invoice date', 'invoice-date', /invoice.?date/i],
   ['manufacturer', 'manufacturer', 'manufacturer', /manufacturer/i],
   ['packUnitType', 'stock unit', 'unit', /pack.?unit.?type|stock unit/i],
@@ -120,6 +123,8 @@ const fields = [
   ['quantityPurchased', 'purchased quantity', 'qty', /quantity.?purchased/i],
   ['purchaseRate', 'purchase rate', 'rate', /purchase.?rate/i],
   ['mrp', 'MRP', 'mrp', /mrp/i],
+  ['packSize', 'pack size', 'pack-size', /^(?:uncertain[_\s-]+)?pack$/i],
+  ['packSize', 'pack size', 'pack-size', PACK_CONFLICT],
 ] as const;
 
 /**
@@ -177,6 +182,11 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
     return { ...base, key: `${index ?? 'header'}:${field}:learned`, field, label, target,
       message: `${prefix}Check the ${label}.`,
       help: `The ${subject} was corrected using earlier reviews of bills from this supplier. Compare it with the original invoice. Use Undo on the learned note to go back to what was read, or edit it, then confirm this check.` };
+  }
+  if (/missing_taxableAmount/i.test(body)) {
+    return { ...base, category: 'manual', key: `${index ?? 'header'}:taxable-not-read`, label: 'taxable amount', target: index === undefined ? 'purchase-totals' : 'purchase-line-items',
+      message: `${prefix}The taxable amount was not read from the bill.`,
+      help: 'Compare the quantity, rate, discount and GST % of each product with the original bill and correct anything wrong. Taxable and GST are worked out from them. Then confirm the invoice.' };
   }
   if (/gst_rate_inferred_from_bill_total/i.test(body)) {
     return { ...base, category: 'manual', key: `${index ?? 'header'}:gst-rate-inferred`, label: 'GST rates', target: 'purchase-line-items',
@@ -264,7 +274,7 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
     if (field === 'manufacturer') help = 'Manufacturer is optional. Compare it with the original and correct it if known, or leave it blank before confirming this check.';
     if (field === 'packUnitType') help = 'Enter the stock unit for the purchased pack, such as Bottle, Tube or Strip. Check the product packaging or saved product.';
     return { ...base, key: `${index ?? 'header'}:${field}:${missing ? 'missing' : 'check'}`,
-      field, label, target, message: prefix + message, help };
+      field, label, target, message: prefix + message, help, ...(PACK_CONFLICT.test(body) && { needsEdit: true }) };
   }
   if (/total|taxable|gst|discount|rounding|rate|quantit(?:y|ies)|scheme.?amount/i.test(body)) {
     return { ...base, category: 'totals', label: index === undefined ? 'invoice totals' : 'product amounts',

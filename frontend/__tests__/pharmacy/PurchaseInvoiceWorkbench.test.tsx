@@ -403,6 +403,22 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(api.patch).not.toHaveBeenCalled();
   });
 
+  it('tells staff without product-edit permission who must finish the saved product before stock can be added', async () => {
+    mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true, editProduct: false } as typeof mockPurchaseAccess;
+    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(cosgloMatches());
+    renderSavedInvoice(cosgloInvoice);
+    await screen.findByText('Missing composition, category, dosage form, strength.');
+    await waitFor(() => expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent(/^A colleague with product-edit permission must finish the saved product details before stock can be added\./));
+  });
+
+  it('keeps the plain product-check blocker when staff can edit the saved product themselves', async () => {
+    mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true, editProduct: true } as typeof mockPurchaseAccess;
+    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(cosgloMatches());
+    renderSavedInvoice(cosgloInvoice);
+    await screen.findByText('Missing composition, category, dosage form, strength.');
+    await waitFor(() => expect(document.getElementById('purchase-posting-guidance')).toHaveTextContent(/^Resolve the product checks before adding stock\./));
+  });
+
   it('checks catalogue readiness for review-only users without allowing edits', async () => {
     mockPurchaseAccess = { ...mockPurchaseAccess, create: false, review: true };
     api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(cosgloMatches());
@@ -1378,6 +1394,22 @@ describe('PurchaseInvoiceWorkbench', () => {
       expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
       expect(screen.getByDisplayValue('AZT2401')).toBeInTheDocument();
       await waitFor(() => expect(screen.queryByText('1 fix to apply')).not.toBeInTheDocument());
+      noInvoiceWrites();
+    });
+
+    it('keeps a printed-pack conflict on its line when only the bill pack is kept for the second read', async () => {
+      const conflict = 'printed pack 30GM conflicts with product 100ML';
+      renderSavedInvoice(flagged([conflict, 'independent_read_disagrees_packSize=50GM'], { item: { productName: 'LIQUONIS K LOTION 100ML', packSize: '30GM', packUnitType: 'Bottle' } }));
+      await editSelectedInvoice();
+      const panel = await fixes();
+      fireEvent.click(within(panel).getByRole('radio', { name: 'Bill: 30GM' }));
+      apply(panel, 1);
+      expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
+      expect(screen.getByLabelText('Pack Size')).toHaveValue('30GM');
+      const checks = await screen.findByRole('navigation', { name: 'Invoice checks' });
+      expect(checks).toHaveTextContent('1 check left');
+      fireEvent.click(await nextCheck());
+      expect(checks).toHaveTextContent('Check 1 of 1 · Line 1 pack size');
       noInvoiceWrites();
     });
 
@@ -3428,6 +3460,81 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(recovery.headerFlags).toBe('uncertain_distributorGstin');
     saveCurrentInvoice();
     await waitFor(() => expect(api.updatePharmacyPurchaseInvoiceDraft).toHaveBeenLastCalledWith('pinv-1', expect.objectContaining({ ocrFlags: ['uncertain_distributorGstin'] })));
+  });
+
+  it('counts an unresolved product check as a stop, so the bar agrees with the summary and can reach it', async () => {
+    api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue({ matches: [{ lineIndex: 0, ocr: {}, candidates: [], recommendedAction: 'REVIEW_MATCHES', catalogueResolution: { state: 'missing' } }] } as any);
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', items: [{ ...draftInvoice.items[0], ocrFlags: ['low_confidence_line'] }] } }} />);
+    await screen.findByDisplayValue('APX-001');
+    const checks = await screen.findByRole('navigation', { name: 'Invoice checks' });
+    expect(await within(await checklist()).findByText('2 checks left')).toBeInTheDocument();
+    await waitFor(() => expect(checks).toHaveTextContent('2 checks left'));
+    fireEvent.click(await nextCheck());
+    expect(checks).toHaveTextContent('Check 1 of 2 · Line 1 invoice details');
+    fireEvent.click(await nextCheck());
+    expect(checks).toHaveTextContent('Check 2 of 2 · Line 1 product');
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Invoice product checks' })).toHaveFocus());
+  });
+
+  it('lets staff settle a scanned line check that the bill\'s printed pack disagrees with the product, by correcting the pack size', async () => {
+    const item = { ...draftInvoice.items[0], productName: 'LIQUONIS K LOTION 100ML', packSize: '30GM', packUnitType: 'Bottle', ocrFlags: ['printed pack 30GM conflicts with product 100ML'] };
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', items: [item] } }} />);
+    await screen.findByDisplayValue('APX-001');
+    const checks = await screen.findByRole('navigation', { name: 'Invoice checks' });
+    expect(checks).toHaveTextContent('1 check left');
+    fireEvent.click(await nextCheck());
+    expect(checks).toHaveTextContent('Check 1 of 1 · Line 1 pack size');
+    expect(screen.queryByText(/Resolve the upload or unsupported invoice checks/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Pack Size')).toHaveValue('30GM');
+    fireEvent.change(screen.getByLabelText('Pack Size'), { target: { value: '100ML' } });
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Invoice checks' })).not.toBeInTheDocument());
+    expect(await reviewConfirmation()).toBeEnabled();
+  });
+
+  it('settles the check worded as the reporter typed it, with the line number and no colon, when the pack size is corrected', async () => {
+    const item = { ...draftInvoice.items[0], productName: 'LIQUONIS K LOTION 100ML', packSize: '30GM', packUnitType: 'Bottle', ocrFlags: ['LINE 3 PRINTED PACK 30GRAMS CONFLICTS WITH PRODUCT 100ML'] };
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', items: [item] } }} />);
+    await screen.findByDisplayValue('APX-001');
+    const checks = await screen.findByRole('navigation', { name: 'Invoice checks' });
+    fireEvent.click(await nextCheck());
+    expect(checks).toHaveTextContent('Check 1 of 1 · Line 1 pack size');
+    fireEvent.change(screen.getByLabelText('Pack Size'), { target: { value: '100ML' } });
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Invoice checks' })).not.toBeInTheDocument());
+    expect(await reviewConfirmation()).toBeEnabled();
+  });
+
+  it('lets staff settle that line check with the final confirmation when the bill really prints that pack', async () => {
+    const item = { ...draftInvoice.items[0], productName: 'LIQUONIS K LOTION 100ML', packSize: '30GM', packUnitType: 'Bottle', ocrFlags: ['printed pack 30GM conflicts with product 100ML'] };
+    api.reviewPharmacyPurchaseInvoice.mockResolvedValue({ ...draftInvoice, status: 'REVIEWED' });
+    api.commitPharmacyPurchaseInvoiceStock.mockResolvedValue({ ...draftInvoice, status: 'STOCK_COMMITTED', stockCommittedAt: '2026-11-26T00:00:00Z' });
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', items: [item] } }} />);
+    await screen.findByDisplayValue('APX-001');
+    fireEvent.click(await reviewConfirmation());
+    await waitFor(() => expect(api.createPharmacyPurchaseInvoiceDraft).toHaveBeenCalledTimes(1));
+    const saved = api.createPharmacyPurchaseInvoiceDraft.mock.calls[0][0] as { items: { packSize: string; ocrFlags?: string[] }[] };
+    expect(saved.items[0]).toMatchObject({ packSize: '30GM' });
+    expect(saved.items[0].ocrFlags ?? []).toEqual([]);
+  });
+
+  it('keeps a check on the quantity purchased in packs on the quantity, which a pack size edit does not settle', async () => {
+    const item = { ...draftInvoice.items[0], ocrFlags: ['quantity purchased in packs is uncertain'] };
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', items: [item] } }} />);
+    await screen.findByDisplayValue('APX-001');
+    const checks = await screen.findByRole('navigation', { name: 'Invoice checks' });
+    fireEvent.click(await nextCheck());
+    expect(checks).toHaveTextContent('Check 1 of 1 · Line 1 purchased quantity');
+    fireEvent.change(screen.getByLabelText('Pack Size'), { target: { value: 'Strip of 10' } });
+    expect(screen.getByRole('navigation', { name: 'Invoice checks' })).toHaveTextContent('Line 1 purchased quantity');
+    fireEvent.change(screen.getByLabelText('Paid Qty'), { target: { value: '2' } });
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Invoice checks' })).not.toBeInTheDocument());
+  });
+
+  it.each(['paid quantity in packs uncertain', 'packs received exceed quantity', 'rate per pack uncertain'])('keeps the unprefixed amounts check %p a stop that confirming cannot clear', async flag => {
+    const item = { ...draftInvoice.items[0], ocrFlags: [flag] };
+    render(<PurchaseInvoiceWorkbench importedDraft={{ draft: { ...draftInvoice, invoiceDate: '2026-05-01', goodsReceivedDate: '2026-05-02', items: [item] } }} />);
+    await screen.findByDisplayValue('APX-001');
+    expect(await screen.findByText(/Resolve the upload or unsupported invoice checks/)).toBeInTheDocument();
+    await expectFinalBlocked();
   });
 
   it('settles the supplier GSTIN and invoice number checks when each is corrected in a scanned draft', async () => {

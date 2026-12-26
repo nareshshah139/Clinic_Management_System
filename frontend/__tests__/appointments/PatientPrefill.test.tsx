@@ -45,3 +45,8 @@ it('does not replace a newer selection when the chart lookup finishes late', asy
   await act(async () => finish({ id: 'patient-1', name: 'Old choice' }));
   expect(result.current.patient).toEqual({ id: 'patient-2', name: 'New choice' });
 });
+
+it('turns browser suggestions off on the patient search', async () => {
+  render(<AppointmentsCalendar />);
+  expect(await screen.findByRole('textbox', { name: 'Patient' })).toHaveAttribute('autocomplete', 'off');
+});

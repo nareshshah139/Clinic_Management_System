@@ -228,3 +228,9 @@ describe('document header and ids', () => {
     if (!write) expect(handoff).toHaveAttribute('readonly');
   });
 });
+
+it('turns browser suggestions off on the batch search', async () => {
+  serve(saved('COUNTER_SALE'));
+  mount('COUNTER_SALE');
+  expect(await screen.findByLabelText('Add a batch')).toHaveAttribute('autocomplete', 'off');
+});

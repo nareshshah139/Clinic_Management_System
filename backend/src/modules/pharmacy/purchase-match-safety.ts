@@ -1,4 +1,4 @@
-import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, ocrWordMatches, productStrengthConflict, productVariantConflict, searchPackKey } from '../../shared/search/product-search';
+import { matchProductSearch, normalizeProductSearch, ocrProductSearchQuery, ocrWordMatches, productEditDistance, productStrengthConflict, productVariantConflict, searchPackKey } from '../../shared/search/product-search';
 import { purchaseNameKey } from './purchase-invoice-identity';
 import { purchaseProductKind } from './purchase-product-catalog';
 
@@ -16,10 +16,90 @@ const noiseAbbreviations = new Set('syp syr susp oint ointm crm soln drp drps lo
 const isNoiseWord = (word: string) => [word, word.replace(/s$/, '')].some(form =>
   noiseAbbreviations.has(form) || (form.length >= 3 && noiseWords.some(noise => noise.startsWith(form))));
 
+// searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
+const withZero = (value: string) => value.normalize('NFKC').replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');
+const standaloneMeasure = /(?<![\p{L}\p{N}.]|[/+]\s*)(\d+(?:\.\d+)?|\.\d+)(?:\s*-\s*|\s*)(\p{L}+)(?![\p{L}\p{N}]|\s*[/+])/gu;
+
+// A weight or volume pack that a name carries ("COSGLO NEW 30GM CREAM" on a 30 Gm line) is the pack, not part of the name, when it stands alone: "10 MG/5 ML", ".5 ML", "2.5 ML" and "OMEGA3 ML" are not a 5 ml pack. A count is left in: it may be a strength.
+function withoutLinePack(name: string, packSize?: string): string {
+  const [amount, unit, ...rest] = normalizeProductSearch(withZero(packSize || '')).split(' ');
+  if (!amount || !['g', 'ml'].includes(unit) || rest.length) return name;
+  const text = name.normalize('NFKC');
+  const pack = [...text.matchAll(standaloneMeasure)].find(([, number, word]) => Number(number) === Number(amount) && normalizeProductSearch(word) === unit);
+  return pack ? `${text.slice(0, pack.index)} ${text.slice(pack.index + pack[0].length)}` : name;
+}
+
 function unplacedBillWords(billName: string, savedName: string): string[] {
   const saved = normalizeProductSearch(savedName).split(' ');
   return [...new Set(normalizeProductSearch(billName).split(' '))].filter(word => /\p{L}/u.test(word) && word.length >= 3
     && !isNoiseWord(word) && !saved.some(target => ocrWordMatches(word, target)));
+}
+
+const formSpellings = new Map([['baume', 'balm'], ['creme', 'cream']]);
+const formRoot = (word: string) => (formSpellings.get(word) ?? word).replace(/z/g, 's').replace(/(?:ation|ing|ers?|s)$/, '');
+const sharedPrefix = (a: string, b: string) => {
+  let length = 0;
+  while (length < Math.min(a.length, b.length) && a[length] === b[length]) length++;
+  return length;
+};
+const similarity = (a: string, b: string) => 1 - productEditDistance(a, b) / Math.max(a.length, b.length);
+const stemGap = 2;
+const joinedFit = 0.8;
+const mostEdits = 3;
+const spelledAlike = (a: string, b: string, joined = false) => Math.min(a.length, b.length) >= 4 && Math.abs(a.length - b.length) <= stemGap
+  && productEditDistance(a, b) <= mostEdits && similarity(a, b) >= (joined ? joinedFit : sharedPrefix(a, b) >= 3 ? 0.5 : 0.6);
+const sameWord = (billWord: string, savedWord: string) => (ocrWordMatches(billWord, savedWord) && billWord.length - savedWord.length <= stemGap)
+  || (!billWord.startsWith(savedWord) && ocrWordMatches(savedWord, billWord))
+  || (formRoot(billWord).length >= 4 && formRoot(billWord) === formRoot(savedWord));
+const isGenericWord = (word: string) => isNoiseWord(word) || noiseWords.includes(formSpellings.get(word) ?? '') || (word.length >= 5 && noiseWords.some(noise => noise.length >= 5 && ocrWordMatches(word, noise)));
+const namingWords = (name: string) => normalizeProductSearch(name).split(' ').filter(word => /\p{L}/u.test(word) && word.length >= 3);
+
+type Claim = { bill: number[]; saved: number[]; weight: number };
+
+const joinsWithForm = (joined: string, run: string[]) => {
+  const head = run.length > 1 && isGenericWord(run[run.length - 1]) ? run.slice(0, -1) : run;
+  return Array.from({ length: Math.max(0, joined.length - 5) }, (_, k) => k + 3).some(at => isGenericWord(joined.slice(at))
+    && (head.length === 1 ? sameWord(joined.slice(0, at), head[0]) || spelledAlike(joined.slice(0, at), head[0]) : spelledAlike(joined.slice(0, at), head.join(''), true)));
+};
+
+function wordsWithoutCounterpart(bill: string[], saved: string[]): { bill: string[]; saved: string[] } {
+  const open = { bill: new Set(bill.keys()), saved: new Set(saved.keys()) };
+  bill.forEach((word, index) => {
+    const same = [...open.saved].find(at => saved[at] === word);
+    if (same !== undefined) open.saved.delete(same);
+    if (saved.includes(word)) open.bill.delete(index);
+  });
+  const runs = (words: string[], side: Set<number>) => words.flatMap((_, start) => words.slice(start).map((__, length) => Array.from({ length: length + 1 }, (___, k) => start + k)))
+    .filter(run => run.every(index => side.has(index)));
+  const text = (words: string[], run: number[]) => run.map(index => words[index]).join('');
+  const claimOf = (billRun: number[], savedRun: number[]): Claim | null => {
+    const [x, y] = [text(bill, billRun), text(saved, savedRun)];
+    const single = billRun.length === 1 && savedRun.length === 1;
+    if (!single && billRun.length > 1 && savedRun.length > 1 && x !== y) return null;
+    const withForm = (billRun.length === 1 && joinsWithForm(x, savedRun.map(index => saved[index]))) || (savedRun.length === 1 && joinsWithForm(y, billRun.map(index => bill[index])));
+    const toForm = single && isGenericWord(x) !== isGenericWord(y) && sharedPrefix(x, y) < (x.length === y.length ? 2 : 3);
+    const fit = single && sameWord(x, y) ? 1 : !toForm && spelledAlike(x, y, !single) ? similarity(x, y) : withForm ? 1 : 0;
+    return fit ? { bill: billRun, saved: savedRun, weight: fit * (x.length + y.length) } : null;
+  };
+  for (let claims: Claim[] = []; (claims = runs(bill, open.bill).flatMap(billRun => runs(saved, open.saved).map(savedRun => claimOf(billRun, savedRun)).filter((claim): claim is Claim => !!claim))).length;) {
+    const best = claims.reduce((a, b) => (b.weight > a.weight ? b : a));
+    best.bill.forEach(index => open.bill.delete(index));
+    best.saved.forEach(index => open.saved.delete(index));
+  }
+  const left = (words: string[], side: Set<number>) => [...side].map(index => words[index]).filter(word => !isGenericWord(word));
+  return { bill: left(bill, open.bill), saved: left(saved, open.saved) };
+}
+
+const letters = (words: string[]) => words.join('').length;
+
+export function namesCross(billName: string, product: { name: string; aliases?: string[] }): boolean {
+  const bill = namingWords(billName);
+  const against = (name: string) => wordsWithoutCounterpart(bill, namingWords(name));
+  const own = against(product.name);
+  return own.bill.length > 0 && own.saved.length > 0 && (product.aliases || []).every(alias => {
+    const left = against(alias);
+    return left.bill.length > 0 && (left.saved.length > 0 || letters(left.bill) * 3 > letters(bill.filter(word => !isGenericWord(word))));
+  });
 }
 
 /**
@@ -46,14 +126,16 @@ export function purchaseMatchMismatches(line: PurchaseLineIdentity, product: Sav
   const reasons: string[] = [];
   const query = ocrProductSearchQuery(line.productName).query;
   // The same name, or the same words once case, punctuation and tab/tablet-style synonyms are ignored.
-  const namesDiffer = purchaseNameKey(query) !== purchaseNameKey(product.name) && normalizeProductSearch(query) !== normalizeProductSearch(product.name);
+  const differ = (billName: string, savedName: string) => {
+    const [bill, saved] = [withZero(billName), withZero(savedName)];
+    return purchaseNameKey(bill) !== purchaseNameKey(saved) && normalizeProductSearch(bill) !== normalizeProductSearch(saved);
+  };
+  const namesDiffer = differ(query, product.name) && differ(withoutLinePack(query, line.packSize), withoutLinePack(product.name, line.packSize));
   if (namesDiffer) reasons.push('Product names differ');
   if (namesDiffer && productVariantConflict(query, [product.name])) reasons.push('Product variants differ');
   if (namesDiffer && line.productKind && line.productKind !== purchaseProductKind(product.type)) reasons.push('Product kinds differ');
   const unplaced = namesDiffer ? unplacedBillWords(query, product.name) : [];
   if (unplaced.length) reasons.push(`Not on the saved product: ${unplaced.join(', ')}`);
-  // searchPackKey drops a leading decimal point (".5" reads as "5"). Fold compatibility characters first, then give a point that follows no digit its zero.
-  const withZero = (value: string) => value.normalize('NFKC').replace(/(?<!\p{Nd})\.(?=\p{Nd})/gu, '0.');
   const pack = searchPackKey(withZero(line.packSize || '')), savedPack = searchPackKey(withZero(product.packSizeLabel || ''));
   // searchPackKey reads only ASCII digits. When both packs are written and one has a digit from another script left after folding, they are the same pack only as the same text, ignoring case and spacing.
   const packText = (value: string | null | undefined) => (value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();

@@ -5111,7 +5111,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
               <div className="opacity-100">
                 <label className="text-xs text-muted-foreground flex items-center gap-1">Diagnosis{language !== 'EN' && (<Languages className="h-3 w-3 text-info-text" aria-label="Translated on print" />)}</label>
                 <div className="relative diag-autocomplete">
-                  <Input key="diagnosis" id="visit-diagnosis" aria-label="Diagnosis" placeholder="e.g., Acne vulgaris" value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} onFocus={() => setDiagnosisFieldFocused(true)} onBlur={() => setDiagnosisFieldFocused(false)} />
+                  <Input key="diagnosis" id="visit-diagnosis" autoComplete="off" aria-label="Diagnosis" placeholder="e.g., Acne vulgaris" value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} onFocus={() => setDiagnosisFieldFocused(true)} onBlur={() => setDiagnosisFieldFocused(false)} />
                   {diagnosisFieldFocused && diagOptions.length > 0 && (
                     <ul aria-label="Diagnosis suggestions" className="absolute z-10 mt-1 w-full bg-white border rounded-md shadow-sm max-h-48 overflow-auto" onMouseDown={(e) => e.preventDefault()}>
                       {diagOptions.map((opt) => (
@@ -5630,6 +5630,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
                               <Input 
                                 ref={(el) => { inputRefs.current[idx] = el; }}
                                 id={`rx-row-${idx}-drug`}
+                                autoComplete="off"
                                 value={it.drugName} 
                                 onChange={(e) => {
                                   const val = e.target.value;
@@ -5928,7 +5929,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
                     <label className="text-sm text-foreground flex items-center gap-1">Follow-up Instructions{language !== 'EN' && (<Languages className="h-3.5 w-3.5 text-info-text" aria-label="Translated on print" />)}</label>
-                    <Input key="followup-instructions" id="visit-followup-instructions" aria-label="Follow-up instructions" placeholder="e.g., Review in 4 weeks" value={followUpInstructions} onChange={(e) => { recordHistory('followUp'); setFollowUpInstructions(e.target.value); }} onBlur={(e) => pushRecent('followUp', e.target.value)} />
+                    <Input key="followup-instructions" id="visit-followup-instructions" aria-label="Follow-up instructions" autoComplete="off" placeholder="e.g., Review in 4 weeks" value={followUpInstructions} onChange={(e) => { recordHistory('followUp'); setFollowUpInstructions(e.target.value); }} onBlur={(e) => pushRecent('followUp', e.target.value)} />
                     {followUpSuggestions.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-2">
                         {followUpSuggestions.map((suggestion) => (
@@ -6952,6 +6953,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
                   <label className="text-sm text-foreground">Add Medicine</label>
                   <Input 
                     key="newtpl-drug-search"
+                    autoComplete="off"
                     placeholder="Search drug name or brand (min 2 chars)" 
                     value={newTplDrugQuery}
                     onChange={(e) => setNewTplDrugQuery(e.target.value)}

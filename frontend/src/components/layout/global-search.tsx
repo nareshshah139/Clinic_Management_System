@@ -213,6 +213,7 @@ export function GlobalSearch({ role, className, autoFocus, onNavigate }: { role?
           ref={inputRef}
           type="text"
           role="combobox"
+          autoComplete="off"
           aria-keyshortcuts="/"
           aria-label="Search patients, appointments, doctors"
           aria-autocomplete="list"

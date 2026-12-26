@@ -33,9 +33,9 @@ export function withoutLearnedCheck(checked: CheckedByScope, scope: string, fiel
   return { ...checked, [scope]: rest };
 }
 
-function settle(rawFlags: string, values: Record<string, string>, checked: PurchaseCheckedFields | undefined, lineIndex: number | undefined, fields: readonly string[]) {
+function settle(rawFlags: string, values: Record<string, string>, checked: PurchaseCheckedFields | undefined, lineIndex: number | undefined, changed: readonly string[], confirmed: readonly string[]) {
   let review = { flags: pendingPurchaseOcrFlags(splitFlags(rawFlags) || [], values, checked, lineIndex), checked: checked ?? {} };
-  for (const field of new Set(fields)) review = confirmPurchaseChecks(review.flags, values, review.checked, lineIndex, field);
+  for (const field of new Set([...changed, ...confirmed])) review = confirmPurchaseChecks(review.flags, values, review.checked, lineIndex, field, changed.includes(field));
   return review;
 }
 
@@ -74,7 +74,7 @@ export function applyFixPlan(form: FixedForm, plan: FixPlan, undos: FixPlan['und
   const headerKeys = (Object.keys(plan.header) as (keyof HeaderForm)[]).filter(key => plan.header[key] !== header[key]);
   const nextHeader = { ...header, ...plan.header } as HeaderForm;
   const headerReview = settle(headerFlags, headerReviewValues(nextHeader, amounts), checked.header, undefined,
-    [...headerKeys, ...Object.keys(plan.amounts), ...plan.confirms.filter(confirm => confirm.scope === 'header').map(confirm => confirm.field)]);
+    [...headerKeys, ...Object.keys(plan.amounts)], plan.confirms.filter(confirm => confirm.scope === 'header').map(confirm => confirm.field));
   checked = { ...checked, header: headerReview.checked };
 
   const lines = form.lines.map((original, index) => {
@@ -91,7 +91,7 @@ export function applyFixPlan(form: FixedForm, plan: FixPlan, undos: FixPlan['und
     const keys = patch ? (Object.keys(patch) as LineField[]).filter(key => patch[key] !== line[key]) : [];
     if (keys.some(key => PRODUCT_KEYS.includes(key))) clearMatches = true;
     const next = withoutStaleScanUnit(line, { ...line, ...patch, ...(keys.some(key => PRODUCT_KEYS.includes(key)) ? { recordPackOnProduct: undefined } : {}) });
-    const review = settle(next.ocrFlags, next, checked[next.localId], index, [...keys, ...confirms]);
+    const review = settle(next.ocrFlags, next, checked[next.localId], index, keys, confirms);
     checked = { ...checked, [next.localId]: review.checked };
     return { ...next, ocrFlags: review.flags.join(', ') };
   });

@@ -80,6 +80,7 @@ import { purchaseRecovery, purchaseRecoveryTarget, purchaseDifferences, isPurcha
 import { useDashboardUser } from "@/components/layout/dashboard-user-context";
 import {
   preserveInvoiceTotals,
+  amountsAsRead,
   headerReviewValues,
   reportedAmountErrors,
   reportedHeaderAmounts,
@@ -1337,7 +1338,7 @@ function PurchaseInvoiceEditor({
         setWorkflowReceiptId(saved.workflowReceiptId || "");
         setServerDraft(saved.serverDraft || null);
         draftRequestKey.current = saved.draftRequestKey || "";
-        setOriginalAmounts(saved.originalAmounts || null);
+        setOriginalAmounts(amountsAsRead(saved.originalAmounts || null));
         setSourceDocument(saved.sourceDocument || null);
         setHeaderFlags((splitFlags(saved.headerFlags || "") || []).join(", "));
         setOcrSummary(saved.ocrSummary || null);
@@ -1665,7 +1666,7 @@ function PurchaseInvoiceEditor({
     setShowIntakeHome(false);
     setManualReviewCandidateId(null);
     setActiveInvoice(null);
-    setOriginalAmounts(draft as Record<string, unknown>);
+    setOriginalAmounts(amountsAsRead(draft as Record<string, unknown>));
     setEditingId(null);
     setDraftServerRevision(null);
     setRevisionConflict(null);
@@ -2561,7 +2562,7 @@ function PurchaseInvoiceEditor({
         setLines(confirmed.lines);
         setCheckedOcr(confirmed.checks);
       }
-      setOriginalAmounts(created as unknown as Record<string, unknown>);
+      setOriginalAmounts(amountsAsRead(created as unknown as Record<string, unknown>));
       setSourceDocument(created.documents?.[0] || sourceDocument);
       void loadUnlinkedUploads();
       setNotice(
@@ -2821,7 +2822,7 @@ function PurchaseInvoiceEditor({
     setEditingId(p.editingId || null);
     setHeaderFlags(p.headerFlags || "");
     setOcrSummary(p.ocrSummary || null);
-    setOriginalAmounts(p.originalAmounts || null);
+    setOriginalAmounts(amountsAsRead(p.originalAmounts || null));
     setSourceDocument(p.sourceDocument || null);
     setWorkflowReceiptId(p.workflowReceiptId || "");
     setAdditionalSourceIds(p.additionalSourceIds || saved.documentIds || []);
@@ -3495,7 +3496,7 @@ function PurchaseInvoiceEditor({
       </div>
       <PurchaseSuggestedFixes fixes={shownFixes} picks={fixPicks} disabled={busy || masterRefreshing || masterConfirming !== null}
         onPick={(fix, index) => setFixPicks(current => pickFix(current, fix, index))} onApply={() => void applySuggestedFixes(shownFixes)} onEdit={focusPurchaseField} />
-      {catalogueChecks > 0 && <section aria-label="Invoice product checks" className="space-y-3 rounded-md border border-warning-border bg-warning-soft/40 p-4 text-sm">
+      {catalogueChecks > 0 && <section id="purchase-product-checks" aria-label="Invoice product checks" className="space-y-3 rounded-md border border-warning-border bg-warning-soft/40 p-4 text-sm">
         <h5 className="font-semibold">{catalogue.state === 'pending' ? 'Checking invoice products…' : 'Products need attention'}</h5>
         {catalogue.state === 'failed' && <p role="alert">{catalogue.productSaved ? 'Product details saved. Invoice check could not finish. Retry the check without saving again.' : 'Invoice products could not be checked. Retry the check before final review.'}</p>}
         {uncoveredBlockers.map(row => <div key={row.localId} className="space-y-2">
@@ -3617,6 +3618,10 @@ function PurchaseInvoiceEditor({
     ? purchaseCheckStops(currentHeaderFlags, lines.map((line, index) => ({ localId: line.localId, flags: currentLineFlags[index] })), [
       ...correctionIssues.filter(issue => issue.lineIndex === undefined && issue.key !== `header:${STALE_LINE_ISSUES.toLowerCase()}`),
       ...uniquePurchaseReviewIssues([...missingStockFields, ...validateDraft(header, lines), ...draftWarnings(lines)]),
+      ...(catalogueChecks > 0 && catalogue.state === 'assessed' ? uncoveredBlockers.map(row => ({
+        key: `${row.lineIndex}:product-check`, lineIndex: row.lineIndex, label: 'product', target: 'purchase-product-checks',
+        message: 'Check the saved product.', help: 'Resolve the product checks before adding stock.',
+      })) : []),
     ])
     : [];
   const checkStops = allCheckStops.filter(stop => !covered.fields.has(stop.id));
@@ -3817,7 +3822,9 @@ function PurchaseInvoiceEditor({
         : !access.review || !access.create
           ? "Confirming this invoice requires create and review permissions."
           : !catalogueReady
-            ? "Resolve the product checks before adding stock."
+            ? !access.editProduct && catalogueBlockers.length > 0 && catalogueBlockers.every(row => row.resolution.state === 'incomplete')
+              ? "A colleague with product-edit permission must finish the saved product details before stock can be added."
+              : "Resolve the product checks before adding stock."
             : invalidReviewValues.length > 0
               ? invalidReviewValues[0]
               : hardOcrFlags.length > 0

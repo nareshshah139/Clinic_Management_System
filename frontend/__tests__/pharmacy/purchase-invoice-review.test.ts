@@ -155,3 +155,37 @@ it('keeps a wrong document distinct from missing pages and names the correct rep
   expect(purchaseReviewIssue('OCR: missing_pages').message).toBe('The complete invoice could not be verified.');
   expect(purchaseReviewIssue('OCR: missing_pages').help).toContain('every invoice page');
 });
+
+describe('a pack mentioned in a check', () => {
+  const routeOf = (flag: string) => { const issue = purchaseReviewIssue(flag, 2); return issue.field ?? issue.category ?? 'unknown'; };
+
+  it.each([
+    'printed pack 30GM conflicts with product 100ML', 'Line 3: printed pack 30GM conflicts with product 100ML', 'uncertain_pack', 'pack',
+    'LINE 3 PRINTED PACK 30GRAMS CONFLICTS WITH PRODUCT 100ML', 'Line 3 printed pack 30GM conflicts with product 100ML',
+  ])('sends %p to the pack size', flag => {
+    expect(purchaseReviewIssue(flag, 2)).toMatchObject({ field: 'packSize', target: 'pack-size', lineIndex: 2, message: 'Line 3: Check pack size.' });
+  });
+
+  const ROUTES: [string, string[]][] = [
+    ['packSize', ['uncertain_packSize', 'uncertain_pack_size', 'pack-size', 'Pack Size unreadable', "pack size 10'S conflicts with product name", 'pack/size', 'pack size missing', 'independent_read_disagrees_packSize']],
+    ['packUnitType', ['uncertain_packUnitType', 'stock unit uncertain']],
+    ['quantityPurchased', ['quantity purchased in packs is uncertain', 'pack count differs from quantity purchased', 'independent_read_disagrees_quantityPurchased', 'uncertain_quantityPurchased']],
+    ['batchNumber', ['pack, batch unreadable', 'pack uncertain; batch unclear', 'uncertain_batchNumber']],
+    ['mrp', ['pack mrp differs', 'mrp for pack uncertain', 'uncertain_mrp']],
+    ['purchaseRate', ['purchase rate per pack', 'uncertain_purchaseRate']],
+    ['hsnCode', ['hsn uncertain for pack']],
+    ['freeQuantity', ['free quantity packs']],
+    ['productName', ['independent_read_disagrees_productName']],
+    ['product', ['product pack mismatch with master record', 'Confirm the product master record; pack differs', 'pack differs from saved product master']],
+    ['totals', ['pack quantity uncertain', 'paid quantity in packs uncertain', 'rate per pack uncertain', 'total packs', 'packs received exceed quantity']],
+    ['unknown', [
+      'pack unit uncertain', 'pack unit is Bottle but product is a strip', 'free packs uncertain', 'number of packs unclear', 'packing', 'packing slip', 'package damaged',
+      'packaging', 'pack of 10 strips vs 15', 'unpacked', 'backpack', 'repack', 'repacked', 'pack30', '30 pack', 'packs', 'Packs', 'pack.', 'pack:', '(pack)',
+      'pack_conflict', 'uncertain_pack_count', 'pack count uncertain', 'cold pack required', 'missing_pack', 'pack is missing',
+    ]],
+  ];
+
+  it.each(ROUTES.flatMap(([route, flags]) => flags.map(flag => [flag, route])))('keeps routing %p to %s', (flag, route) => {
+    expect(routeOf(flag)).toBe(route);
+  });
+});
