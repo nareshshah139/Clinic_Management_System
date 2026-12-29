@@ -34,6 +34,17 @@ async function completeWith(reviewAppointment: unknown) {
   return mockToast.mock.calls.at(-1)![0];
 }
 
+it('completes a visit whose review date was saved as a timestamp on the clinic day of that instant', async () => {
+  localStorage.clear();
+  (apiClient.get as jest.Mock).mockResolvedValue({ id: 'v', patientId: 'p', complaints: [], history: {}, plan: { followUpDate: '2026-12-20T19:00:00.000Z' }, exam: {} });
+  (apiClient.completeVisit as jest.Mock).mockResolvedValue({ id: 'v', status: 'COMPLETED', version: 2 });
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v" userRole="ADMIN" />);
+  await flush();
+  fireEvent.click(screen.getByRole('button', { name: 'Record complaint and one medicine' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Complete Visit' })); });
+  expect(apiClient.completeVisit).toHaveBeenCalledWith('v', expect.objectContaining({ followUpDate: '2026-12-21' }), expect.anything());
+});
+
 const link = (date: string) => `/dashboard/appointments?date=${date}&doctorId=d&patientId=p`;
 
 it.each([
