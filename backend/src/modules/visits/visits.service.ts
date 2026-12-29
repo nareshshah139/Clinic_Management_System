@@ -13,6 +13,20 @@ import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 
 /**
+ * @cc [owner:nareshshah139,label:product] review-date-not-past
+ * Starting, saving and completing a visit MUST refuse a review date before the clinic day (Asia/Kolkata) and write
+ * nothing. Today and later days MUST be accepted. The review date already saved on the visit MUST stay accepted when
+ * it is sent again, so an old visit can still be saved and completed.
+ */
+function refusePastReviewDate(requested: string | null | undefined, saved: Date | null = null) {
+  if (!requested) return;
+  const day = clinicDay(new Date(requested));
+  if (day < clinicDay(new Date()) && !(saved && clinicDay(saved) === day)) {
+    throw new BadRequestException('Review Date cannot be before today. Pick today or a later date.');
+  }
+}
+
+/**
  * @cc [owner:nareshshah139,label:product;security] active-visit-reads
  * Normal visit reads, history, personal-history carry-forward, statistics and
  * attachment reads MUST exclude deletedAt records and remain branch scoped.
@@ -117,6 +131,7 @@ export class VisitsService {
     if (!Array.isArray(complaints)) {
       throw new BadRequestException('Complaints must be an array');
     }
+    refusePastReviewDate(treatmentPlan?.followUpDate);
 
     const patient = await this.prisma.patient.findFirst({
       where: { id: patientId, branchId },
@@ -562,6 +577,7 @@ export class VisitsService {
 
     if (updateVisitDto.treatmentPlan === null) updateData.followUp = null;
     if (updateVisitDto.treatmentPlan?.followUpDate !== undefined) {
+      refusePastReviewDate(updateVisitDto.treatmentPlan.followUpDate, visit.followUp);
       updateData.followUp = updateVisitDto.treatmentPlan.followUpDate ? new Date(updateVisitDto.treatmentPlan.followUpDate) : null;
     }
 
@@ -626,6 +642,7 @@ export class VisitsService {
       if (input.version !== undefined && input.version !== visit.version) {
         throw new ConflictException('Visit changed; reload before completing');
       }
+      refusePastReviewDate(input.followUpDate, visit.followUp);
       const plan = mergeClinicalData(visit.plan, {
         ...(input.finalNotes !== undefined ? { finalNotes: input.finalNotes } : {}),
         ...(input.followUpInstructions !== undefined ? { followUpInstructions: input.followUpInstructions } : {}),
