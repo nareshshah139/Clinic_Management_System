@@ -56,6 +56,7 @@ import { handleUnauthorizedRedirect } from '@/lib/authRedirect';
 import { compactClinicalPatch, mergeClinicalPatch, stableStringify, useClinicalState, acknowledgedVisitVersion } from '@/lib/clinical-patch';
 import { usePatientHistory, loadPatientHistory as fetchPatientHistory, visitEntries } from './usePatientHistory';
 import { encounterTime } from '@/lib/patient-history';
+import { clinicToday } from '@/components/pharmacy/pharmacy-report-model';
 import PatientHistoryVisitCard from '@/components/visits/PatientHistoryVisitCard';
 import PrescriptionBuilder, { type ConsultationSummary } from '@/components/visits/PrescriptionBuilder';
 import { useUnreviewedCarryPrompt, type PendingCarry } from '@/components/visits/LastVisitCarry';
@@ -1389,7 +1390,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
           const planObj = typeof res?.plan === 'object' ? res.plan : (res?.plan ? JSON.parse(res.plan) : {});
           if (planObj?.notes && !plan) hydratePlan(String(planObj.notes));
           const derm = planObj?.dermatology || {};
-          if (planObj?.followUpDate && !reviewDate) hydrateReviewDate(String(planObj.followUpDate).slice(0, 10));
+          if (planObj?.followUpDate && !reviewDate) hydrateReviewDate(clinicToday(new Date(planObj.followUpDate)));
           if (derm?.labResults && !Object.keys(labResults).length) hydrateLabResults(derm.labResults);
           if (Array.isArray(derm?.investigations) && labSelections.length === 0) hydrateLabSelections(derm.investigations);
           if (derm?.procedures && Array.isArray(derm.procedures) && derm.procedures.length && !procType) {
