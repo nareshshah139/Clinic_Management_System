@@ -17,7 +17,7 @@ function database(fail = false) {
   db.$transaction = jest.fn(async (callback: any) => { const draft = structuredClone(committed); const result = await callback(client(draft)); committed = draft; return result; });
   return { db, state: () => committed };
 }
-const payload = { patientId: 'p', doctorId: 'd', visitId: 'v', items: [{ drugName: 'Synthetic', dosage: 1, dosageUnit: 'TABLET', frequency: 'DAILY', duration: 1, durationUnit: 'DAYS' }], clinicalData: { history: { triggers: 'New trigger' }, examination: { dermatology: { skinType: 'III' } }, diagnosis: [{ diagnosis: 'Recorded diagnosis' }], treatmentPlan: { investigations: ['Investigation'], followUpDate: '2026-10-01' } } };
+const payload = { patientId: 'p', doctorId: 'd', visitId: 'v', items: [{ drugName: 'Synthetic', dosage: 1, dosageUnit: 'TABLET', frequency: 'DAILY', duration: 1, durationUnit: 'DAYS' }], clinicalData: { history: { triggers: 'New trigger' }, examination: { dermatology: { skinType: 'III' } }, diagnosis: [{ diagnosis: 'Recorded diagnosis' }], treatmentPlan: { investigations: ['Investigation'], followUpDate: '2099-10-01' } } };
 
 describe('Prescription clinical transaction', () => {
   it('saves a manually entered medicine with a dose pattern and no numeric dosage', async () => {
@@ -46,7 +46,7 @@ describe('Prescription clinical transaction', () => {
     expect(JSON.parse(state().visit.history)).toEqual({ pastHistory: 'Preserve existing', triggers: 'New trigger' });
     expect(JSON.parse(state().visit.exam)).toEqual({ dermatology: { morphology: ['Keep morphology'], skinType: 'III' } });
     expect(JSON.parse(state().visit.plan)).toMatchObject({ dermatology: { labResults: { CBC: 'Keep result' } }, investigations: ['Investigation'] });
-    expect(state().visit.followUp).toEqual(new Date('2026-10-01'));
+    expect(state().visit.followUp).toEqual(new Date('2099-10-01'));
   });
   it('rolls back the clinical update if prescription insertion fails', async () => {
     const { db, state } = database(true);
@@ -99,7 +99,7 @@ describe('Saved clinical details in history', () => {
       complaints: [{ complaint: 'First complaint' }, { complaint: 'Second complaint' }],
       history: { pastHistory: 'Detailed past history', personalHistory: 'Diet, sleep, habits, occupation and products', medicationHistory: 'Prior medicines', menstrualHistory: 'Recorded detail', triggers: 'New trigger', priorTreatments: 'Prior treatment' },
       examination: { generalAppearance: 'Observed finding', dermatology: { skinType: 'III', morphology: ['Finding'] } },
-      treatmentPlan: { investigations: ['Investigation'], finalNotes: 'Final detail', followUpDate: '2026-10-01', dermatology: { medicationPlan: [{ drugName: 'Draft medicine' }] } },
+      treatmentPlan: { investigations: ['Investigation'], finalNotes: 'Final detail', followUpDate: '2099-10-01', dermatology: { medicationPlan: [{ drugName: 'Draft medicine' }] } },
       scribeJson: { customSections: [{ title: 'Additional note', content: 'Full custom detail' }] },
     } };
     const input = await new ValidationPipe({ transform: true, whitelist: true }).transform(full, { type: 'body', metatype: CreatePrescriptionDto });

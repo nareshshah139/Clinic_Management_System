@@ -22,7 +22,7 @@ beforeEach(() => {
   (apiClient.getVisits as jest.Mock).mockResolvedValue({ visits: [] });
   (apiClient.updateVisit as jest.Mock).mockResolvedValue({ id: 'v', version: 1 });
 });
-afterEach(() => { jest.useRealTimers(); });
+afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); });
 
 async function completeWith(reviewAppointment: unknown) {
   (apiClient.completeVisit as jest.Mock).mockResolvedValue({ id: 'v', status: 'COMPLETED', version: 2, reviewAppointment });
@@ -33,6 +33,24 @@ async function completeWith(reviewAppointment: unknown) {
   expect(apiClient.completeVisit).toHaveBeenCalledWith('v', expect.objectContaining({ followUpDate: '2026-11-21' }), expect.anything());
   return mockToast.mock.calls.at(-1)![0];
 }
+
+it.each([
+  ['ISO', false],
+  ['slashed', true],
+])('completes a visit saved with a review timestamp on its clinic day, in a browser whose en-CA dates are %s', async (_shape, slashed) => {
+  if (slashed) {
+    const Format = Intl.DateTimeFormat;
+    jest.spyOn(Intl, 'DateTimeFormat').mockImplementation(((locale?: string, options?: Intl.DateTimeFormatOptions) => new Format(locale === 'en-CA' ? 'en-US' : locale, options)) as never);
+  }
+  localStorage.clear();
+  (apiClient.get as jest.Mock).mockResolvedValue({ id: 'v', patientId: 'p', complaints: [], history: {}, plan: { followUpDate: '2026-12-20T19:00:00.000Z' }, exam: {} });
+  (apiClient.completeVisit as jest.Mock).mockResolvedValue({ id: 'v', status: 'COMPLETED', version: 2 });
+  render(<MedicalVisitForm patientId="p" doctorId="d" initialVisitId="v" userRole="ADMIN" />);
+  await flush();
+  fireEvent.click(screen.getByRole('button', { name: 'Record complaint and one medicine' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Complete Visit' })); });
+  expect(apiClient.completeVisit).toHaveBeenCalledWith('v', expect.objectContaining({ followUpDate: '2026-12-21' }), expect.anything());
+});
 
 const link = (date: string) => `/dashboard/appointments?date=${date}&doctorId=d&patientId=p`;
 

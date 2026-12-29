@@ -29,7 +29,7 @@ import { newRequestId } from '@/lib/api-diagnostics';
 import { track } from '@/lib/analytics';
 import { ManageClinicInvestigations, hasInvestigation, mergeInvestigationOptions, sameInvestigation, tidyInvestigationName, useClinicInvestigations, type ClinicInvestigation } from './ClinicInvestigations';
 import { handleUnauthorizedRedirect } from '@/lib/authRedirect';
-import { getErrorMessage } from '@/lib/utils';
+import { getErrorMessage, getISTDateString } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { ensureGlobalPrintStyles } from '@/lib/printStyles';
 import { inferTimingFromDosePattern, PERIODIC_FREQUENCY_OPTIONS, getAllFrequencyOptions, addCustomFrequency, getTimingOptionsForFrequency, TIMING_OPTIONS, getAllTimingOptions, addCustomTiming, getAllDosePatternOptions, addCustomDosePattern, getAllDurationUnitOptions, addCustomDurationUnit } from '@/lib/frequency';
@@ -54,6 +54,7 @@ import { pdfFileName } from '@/lib/pdf-file-name';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { findLastVisit, type LastVisit } from '@/lib/last-visit';
 import { CarriedForwardNotice, LastVisitOffer, plural, visitSource, type PendingCarry } from './LastVisitCarry';
+import { addDays } from '@/lib/date-ranges';
 // ID format validation is relaxed; backend accepts string IDs (cuid/uuid/custom)
 
 const rx = rxLayout.prescription;
@@ -1238,6 +1239,8 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     if (!reviewDate) return '';
     return displayUtcDate(reviewDate, reviewDate);
   }, [reviewDate]);
+  const earliestReviewDate = getISTDateString();
+  const reviewDatePassed = !readOnly && !!reviewDate && reviewDate < earliestReviewDate;
   const patientGender = useMemo(() => {
     const gender = String(visitData?.patient?.gender || patientData?.gender || '');
     return gender ? gender.charAt(0).toUpperCase() + gender.slice(1).toLowerCase() : '';
@@ -1972,15 +1975,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     reviewDate: String(snapshot.reviewDate || '').trim(),
   }), []);
 
-  const formatSuggestedReviewDate = useCallback((days: number | null) => {
-    if (!days || days <= 0) return '';
-    const next = new Date();
-    next.setDate(next.getDate() + days);
-    const year = next.getFullYear();
-    const month = String(next.getMonth() + 1).padStart(2, '0');
-    const day = String(next.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  }, []);
+  const formatSuggestedReviewDate = useCallback((days: number | null) => (days && days > 0 ? addDays(getISTDateString(), days) : ''), []);
 
   const findLastPrescription = (visits: any[]): LastPrescription | null => {
     const sorted = [...visits].sort((a, b) => encounterTime(b) - encounterTime(a));
@@ -5955,8 +5950,10 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
                           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 opacity-100">
               <div className="md:col-span-1">
                 <label className="text-sm text-foreground">Review Date</label>
-                <Input aria-label="Review date" type="date" value={reviewDate || ''} onChange={(e) => onChangeReviewDate?.(e.target.value)} />
-                <p className="mt-1 text-xs text-muted-foreground">When you complete the visit, the first free slot that day is booked.</p>
+                <Input aria-label="Review date" type="date" min={earliestReviewDate} aria-invalid={reviewDatePassed} aria-describedby="review-date-help" value={reviewDate || ''} onChange={(e) => onChangeReviewDate?.(e.target.value)} />
+                <p id="review-date-help" className={`mt-1 text-xs ${reviewDatePassed ? 'text-destructive' : 'text-muted-foreground'}`}>
+                  {reviewDatePassed ? 'This date has passed. Pick today or a later date.' : 'When you complete the visit, the first free slot that day is booked.'}
+                </p>
                 {reviewDateShortcutDays.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-2">
                     {reviewDateShortcutDays.map((days) => (
