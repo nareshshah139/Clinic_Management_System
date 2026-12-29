@@ -29,7 +29,7 @@ import { newRequestId } from '@/lib/api-diagnostics';
 import { track } from '@/lib/analytics';
 import { ManageClinicInvestigations, hasInvestigation, mergeInvestigationOptions, sameInvestigation, tidyInvestigationName, useClinicInvestigations, type ClinicInvestigation } from './ClinicInvestigations';
 import { handleUnauthorizedRedirect } from '@/lib/authRedirect';
-import { getErrorMessage } from '@/lib/utils';
+import { getErrorMessage, getISTDateString } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { ensureGlobalPrintStyles } from '@/lib/printStyles';
 import { inferTimingFromDosePattern, PERIODIC_FREQUENCY_OPTIONS, getAllFrequencyOptions, addCustomFrequency, getTimingOptionsForFrequency, TIMING_OPTIONS, getAllTimingOptions, addCustomTiming, getAllDosePatternOptions, addCustomDosePattern, getAllDurationUnitOptions, addCustomDurationUnit } from '@/lib/frequency';
@@ -55,7 +55,6 @@ import { useConfirm } from '@/components/ui/confirm-dialog';
 import { findLastVisit, type LastVisit } from '@/lib/last-visit';
 import { CarriedForwardNotice, LastVisitOffer, plural, visitSource, type PendingCarry } from './LastVisitCarry';
 import { addDays } from '@/lib/date-ranges';
-import { clinicToday } from '@/components/pharmacy/pharmacy-report-model';
 // ID format validation is relaxed; backend accepts string IDs (cuid/uuid/custom)
 
 const rx = rxLayout.prescription;
@@ -1240,7 +1239,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     if (!reviewDate) return '';
     return displayUtcDate(reviewDate, reviewDate);
   }, [reviewDate]);
-  const earliestReviewDate = clinicToday();
+  const earliestReviewDate = getISTDateString();
   const reviewDatePassed = !readOnly && !!reviewDate && reviewDate < earliestReviewDate;
   const patientGender = useMemo(() => {
     const gender = String(visitData?.patient?.gender || patientData?.gender || '');
@@ -1976,7 +1975,7 @@ function PrescriptionBuilder({ consultationType, teleVideoConsent, patientId, vi
     reviewDate: String(snapshot.reviewDate || '').trim(),
   }), []);
 
-  const formatSuggestedReviewDate = useCallback((days: number | null) => (days && days > 0 ? addDays(clinicToday(), days) : ''), []);
+  const formatSuggestedReviewDate = useCallback((days: number | null) => (days && days > 0 ? addDays(getISTDateString(), days) : ''), []);
 
   const findLastPrescription = (visits: any[]): LastPrescription | null => {
     const sorted = [...visits].sort((a, b) => encounterTime(b) - encounterTime(a));
