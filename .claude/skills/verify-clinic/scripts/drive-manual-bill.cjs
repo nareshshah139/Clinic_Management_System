@@ -11,7 +11,7 @@ const SUPPLIER = { name: "Shree Laxmi Vitality Pharma", gstin: "27AABCS1234F1ZR"
 const tag = Date.now().toString(36).toUpperCase();
 const cream = `Verify Barrier Cream ${tag}`;
 const tablet = `Verify Cetirizine 10 ${tag}`;
-const line = (o) => ({ pack: "100 g", unit: "Tube", expM: "8", expY: "2028", free: "0", hsn: "3304", kind: "Cosmetic / skin care", ...o });
+const line = (o) => ({ pack: "100 g", unit: "Bottle/Tube", expM: "8", expY: "2028", free: "0", hsn: "3304", kind: "Cosmetic / skin care", ...o });
 
 const RUNS = {
   new: { label: "new product, desktop", viewport: DESKTOP, bill: `VER/${tag}/1`, lines: [line({ product: cream, batch: `BC${tag}A`, qty: "10", free: "2", rate: "320", mrp: "450" })] },

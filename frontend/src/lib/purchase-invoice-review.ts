@@ -276,7 +276,7 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
     if (field === 'billType') help = 'APPROVAL BILLS does not establish payment terms. Confirm the agreed terms, choose Cash or Credit, and enter a due date for Credit.';
     if (field === 'distributorGstin') help = 'Check the supplier GSTIN character by character against the original and the saved supplier. Do not use the buyer GSTIN.';
     if (field === 'manufacturer') help = 'Manufacturer is optional. Compare it with the original and correct it if known, or leave it blank before confirming this check.';
-    if (field === 'packUnitType') help = 'Enter the stock unit for the purchased pack, such as Bottle, Tube or Strip. Check the product packaging or saved product.';
+    if (field === 'packUnitType') help = 'Choose Strip, or Bottle/Tube for anything dispensed as a single unit. Check the product packaging or saved product.';
     return { ...base, key: `${index ?? 'header'}:${field}:${missing ? 'missing' : 'check'}`,
       field, label, target, message: prefix + message, help, ...(PACK_CONFLICT.test(body) && { needsEdit: true }) };
   }

@@ -19,7 +19,14 @@ const ALIASES = new Map<string, StockUnit>([
   ['syrup', 'BOTTLES'], ['syrups', 'BOTTLES'], ['syp', 'BOTTLES'], ['btl', 'BOTTLES'], ['btls', 'BOTTLES'], ['bottle(s)', 'BOTTLES'],
   ['tablet', 'PIECES'], ['tablets', 'PIECES'], ['capsule', 'PIECES'], ['capsules', 'PIECES'],
   ['unit', 'PIECES'], ['units', 'PIECES'],
+  ['bottle/tube', 'BOTTLES'],
 ]);
+
+/** What staff pick from. The kinds above stay stored, because a dose is counted differently for some of them. */
+export const STOCK_UNIT_CHOICES = [
+  { value: 'Strip', label: 'Strip' },
+  { value: 'Bottle', label: 'Bottle/Tube' },
+] as const;
 
 export function stockUnitFor(text?: string | null): StockUnit | undefined {
   return ALIASES.get(String(text ?? '').trim().toLowerCase());
@@ -28,4 +35,20 @@ export function stockUnitFor(text?: string | null): StockUnit | undefined {
 export function stockUnitLabel(text?: string | null) {
   const stored = stockUnitFor(text);
   return STOCK_UNITS.find((unit) => unit.stored === stored)?.label;
+}
+
+export function stockUnitChoice(text?: string | null) {
+  const stored = stockUnitFor(text);
+  return stored && STOCK_UNIT_CHOICES[stored === 'STRIPS' ? 0 : 1];
+}
+
+/**
+ * @cc [owner:nareshshah139,label:product;calculation] strip-or-single-stock-unit
+ * A stock unit is a strip or one single unit. Every kind other than Strip (Bottle, Tube, Pack, Piece and the
+ * rest) MUST compare as the same unit wherever two quantities of one batch or document are checked against each
+ * other, and Strip MUST NOT compare equal to any of them. Comparing MUST NOT rewrite a saved batch's kind.
+ */
+export function sameStockUnit(a?: string | null, b?: string | null) {
+  const choice = stockUnitChoice(a);
+  return choice ? choice === stockUnitChoice(b) : a === b;
 }

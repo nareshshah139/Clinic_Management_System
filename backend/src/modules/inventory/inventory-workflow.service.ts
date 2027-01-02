@@ -32,6 +32,7 @@ import {
   writeStockMovement,
 } from './inventory-stock';
 import { clinicDay, clinicDayOf, isCalendarDay } from '../pharmacy/register-utils';
+import { sameStockUnit } from '../../common/stock-unit';
 import { EVERY_ALLOCATION, creditBalance } from '../pharmacy/supplier-credit-balance';
 import {
   CREDIT_NOTE_NUMBER_MAX,
@@ -560,7 +561,7 @@ export class InventoryWorkflowService {
           throw new BadRequestException(
             `Line ${index + 1}: inventory batch not found in this branch`,
           );
-        if (line.unit && item && line.unit !== item.unit)
+        if (line.unit && item && !sameStockUnit(line.unit, item.unit))
           throw new BadRequestException(
             `Line ${index + 1}: quantity must use the batch stock unit ${item.unit}`,
           );
@@ -2696,7 +2697,7 @@ export class InventoryWorkflowService {
         if (
           !source ||
           source.name.toLowerCase() !== line.name.toLowerCase() ||
-          source.unit !== line.unit
+          !sameStockUnit(source.unit, line.unit)
         )
           throw new BadRequestException(
             'Select the matching purchase-order line and stock unit for each received batch',

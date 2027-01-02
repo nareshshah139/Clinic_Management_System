@@ -28,6 +28,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { plural } from '@/lib/labels';
+import { stockUnitChoice } from '@/lib/stock-unit';
 
 type AnalyticsTotals = {
   invoiceCount: number;
@@ -428,7 +429,7 @@ export function DistributorAnalytics() {
                     <div className="font-medium">{row.productName}</div>
                     <div className="text-xs text-muted-foreground">
                       {row.manufacturer || "Manufacturer not recorded"} ·{" "}
-                      {row.packSize} · {row.packUnitType || "Unit unverified"} ·
+                      {row.packSize} · {stockUnitChoice(row.packUnitType)?.label || row.packUnitType || "Unit unverified"} ·
                       HSN {row.hsnCode}
                     </div>
                   </TableCell>
@@ -492,7 +493,7 @@ export function DistributorAnalytics() {
                     <div className="text-xs text-muted-foreground">
                       {alert.manufacturer || "Manufacturer not recorded"} ·{" "}
                       {alert.packSize} ·{" "}
-                      {alert.packUnitType || "Unit unverified"}
+                      {stockUnitChoice(alert.packUnitType)?.label || alert.packUnitType || "Unit unverified"}
                     </div>
                   </TableCell>
                   <TableCell>{alert.distributorName}</TableCell>

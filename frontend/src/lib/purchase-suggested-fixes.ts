@@ -4,7 +4,7 @@ import type { HeaderField, HeaderForm, LineField, LineForm, MasterCandidate, Mas
 import type { ReportedAmountKey, reportedLineAmounts } from './purchase-invoice-totals';
 import { HEADER_SOURCE_IDS, LINE_SOURCE_IDS } from './purchase-invoice-source';
 import { gstinFormatOk, gstinLookAlike, gstinOf, gstinValid } from './gstin';
-import { STOCK_UNITS, stockUnitFor } from './stock-unit';
+import { STOCK_UNITS, stockUnitChoice, stockUnitFor } from './stock-unit';
 import { isLearnedFlag, learnedFormKey, readLearnedCorrections, type LearnedCorrection } from './purchase-learning';
 
 export type FixSource = 'bill' | 'second read' | 'learned' | 'first read' | 'saved supplier' | 'saved product' | 'calculated' | 'invoice date' | 'today' | 'new supplier' | 'check digit' | 'pack' | 'scan' | 'credit' | 'cash' | 'same state' | 'other state';
@@ -393,7 +393,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     });
   });
 
-  const unitless = new Map<string, { source: 'scan' | 'pack'; unit: string; picked: boolean; indexes: number[] }>();
+  const unitless = new Map<string, { source: 'scan' | 'pack'; label: string; picked: boolean; units: { index: number; unit: string }[] }>();
   lines.forEach(({ line, flags }, index) => {
     if (stockUnitFor(line.packUnitType) || claimed.has(`${line.localId}:packUnitType`)) return;
     if (['productName', 'packSize'].some(field => secondReads(flags).has(field))) return;
@@ -404,17 +404,19 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     if (!unit) return;
     const source = scanned ? 'scan' : 'pack';
     const picked = source === 'scan' && printed.size < 2;
-    const key = `${source}:${unit}${picked ? '' : ':open'}`;
-    const group = unitless.get(key) ?? { source, unit, picked, indexes: [] };
-    unitless.set(key, { ...group, indexes: [...group.indexes, index] });
+    const { label } = stockUnitChoice(unit)!;
+    const key = `${source}:${label}${picked ? '' : ':open'}`;
+    const group = unitless.get(key) ?? { source, label, picked, units: [] };
+    unitless.set(key, { ...group, units: [...group.units, { index, unit }] });
   });
-  for (const [key, { source, unit, picked, indexes }] of unitless) {
+  for (const [key, { source, label, picked, units }] of unitless) {
+    const indexes = units.map(({ index }) => index);
     const ids = indexes.map(index => lines[index].line.localId);
     ids.forEach(id => claim(`${id}:packUnitType`));
     perLine[indexes[0]].push({
       id: `lines:packUnitType:${key}`, where: lineSpan(indexes), what: 'Stock unit', notes: [], preselect: picked ? 0 : null,
       covers: ids.map(id => `${id}:packUnitType`),
-      choices: [{ source, text: unit, patch: { target: 'lines', values: Object.fromEntries(ids.map(id => [id, { packUnitType: unit }])) } }],
+      choices: [{ source, text: label, patch: { target: 'lines', values: Object.fromEntries(units.map(({ unit }, at) => [ids[at], { packUnitType: unit }])) } }],
       target: `${ids[0]}-${LINE_SOURCE_IDS.packUnitType}`,
     });
   }

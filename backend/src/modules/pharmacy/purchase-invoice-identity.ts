@@ -25,7 +25,7 @@ export function batchUnitLabel(declared: string, existing?: string | null): stri
   return existing && stockUnitFor(existing) === stockUnitFor(declared) ? existing : label;
 }
 
-type UnitLabelSource = { id: string; packUnit: string | null; status: string; createdAt: Date };
+export type UnitLabelSource = { id: string; packUnit: string | null; status: string; createdAt: Date };
 
 export function siblingUnitLabel(declared: string, batches: UnitLabelSource[]): string | undefined {
   const stored = stockUnitFor(declared);

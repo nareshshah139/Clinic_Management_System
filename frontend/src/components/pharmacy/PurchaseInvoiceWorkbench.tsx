@@ -122,7 +122,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm, usePrompt } from "@/components/ui/confirm-dialog";
 import { NativeSelect } from '@/components/ui/native-select';
-import { STOCK_UNITS, stockUnitFor, stockUnitLabel } from '@/lib/stock-unit';
+import { STOCK_UNIT_CHOICES, stockUnitChoice, stockUnitFor } from '@/lib/stock-unit';
 import type { BillType, HeaderForm, LineForm, MasterCandidate, MasterDrug, MasterMatch, SourceType } from '@/lib/purchase-invoice-types';
 
 type PurchaseStatus =
@@ -3801,7 +3801,7 @@ function PurchaseInvoiceEditor({
         <h4 className="font-semibold">These look like different products</h4>
         {pendingMismatch.reference && <p className="break-all text-sm">Reference: {pendingMismatch.reference}</p>}
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="rounded-md border p-3"><strong>Invoice product</strong><p>{pendingMismatch.line.productName}</p><p>Pack: {pendingMismatch.line.packSize} · {pendingMismatch.line.packUnitType}</p><p>Kind: {pendingMismatch.line.productKind || 'Not recorded'}</p><p>Manufacturer: {pendingMismatch.line.manufacturer || 'Not recorded'}</p></div>
+          <div className="rounded-md border p-3"><strong>Invoice product</strong><p>{pendingMismatch.line.productName}</p><p>Pack: {pendingMismatch.line.packSize} · {stockUnitChoice(pendingMismatch.line.packUnitType)?.label ?? pendingMismatch.line.packUnitType}</p><p>Kind: {pendingMismatch.line.productKind || 'Not recorded'}</p><p>Manufacturer: {pendingMismatch.line.manufacturer || 'Not recorded'}</p></div>
           <div className="rounded-md border p-3"><strong>Saved product</strong><p>{pendingMismatch.candidate.drug.name}</p><p>Pack: {pendingMismatch.candidate.drug.packSizeLabel || 'Not recorded'}</p><p>Kind: {pendingMismatch.candidate.drug.productKind || pendingMismatch.candidate.drug.type || 'Not recorded'}</p><p>Manufacturer: {pendingMismatch.candidate.drug.manufacturerName || 'Not recorded'}</p><p>Composition: {pendingMismatch.candidate.drug.composition1 || 'Not recorded'}</p><p>Strength: {pendingMismatch.candidate.drug.strength || 'Not recorded'}</p><p>Form: {pendingMismatch.candidate.drug.dosageForm || 'Not recorded'}</p></div>
         </div>
         <ul className="list-disc pl-5 text-sm">{pendingMismatch.mismatches.map(message => <li key={message}>{message}</li>)}</ul>
@@ -5798,14 +5798,14 @@ function StockUnitField({ id, value, locked, onChange }: { id: string; value: st
       ) : (
         <NativeSelect
           id={id}
-          value={stockUnitLabel(value) ?? ""}
+          value={stockUnitChoice(value)?.value ?? ""}
           onChange={event => onChange(event.target.value)}
           aria-invalid={tone === "error" || undefined}
           aria-describedby={tone ? `${id}-review-state` : undefined}
           className={className}
         >
           <option value="">Choose a unit</option>
-          {STOCK_UNITS.map(unit => <option key={unit.stored} value={unit.label}>{unit.label}</option>)}
+          {STOCK_UNIT_CHOICES.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
         </NativeSelect>
       )}
     </div>
