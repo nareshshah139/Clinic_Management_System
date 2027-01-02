@@ -10,6 +10,8 @@ const lineKey = (line: Line) => JSON.stringify([
 
 const gstRate = (line: Line) => (line.cgstPercent || 0) + (line.sgstPercent || 0) + (line.igstPercent || 0);
 
+const readValue = (read: unknown, value: unknown) => read === null || read === undefined || read === '' ? undefined : value;
+
 // A narrower copy leaves columns out, so only a value the read left empty counts as "not printed here".
 // A printed zero is a value: free goods can repeat a paid line with a 0.00 amount.
 const printedValues = (line: Line, row: any) => [
@@ -21,9 +23,13 @@ const printedValues = (line: Line, row: any) => [
   [row?.taxableAmount ?? row?.taxableValue, line.taxableAmount],
   [row?.gstPercent ?? row?.cgstPercent ?? row?.sgstPercent ?? row?.igstPercent, gstRate(line)],
   [row?.cgstPercent ?? row?.sgstPercent ?? row?.igstPercent, `${line.cgstPercent}/${line.sgstPercent}/${line.igstPercent}`],
-  [row?.gstAmount ?? row?.taxAmount, line.gstAmount],
-  [row?.lineTotal ?? row?.totalAmount ?? row?.amount, line.lineTotal],
-].map(([read, value]) => read === null || read === undefined || read === '' ? undefined : value);
+].map(([read, value]) => readValue(read, value));
+
+// The read may calculate these two when a copy does not print them, so they only have to agree within rounding.
+const roundedAmounts = (line: Line, row: any) => [
+  readValue(row?.gstAmount ?? row?.taxAmount, line.gstAmount),
+  readValue(row?.lineTotal ?? row?.totalAmount ?? row?.amount, line.lineTotal),
+] as (number | undefined)[];
 
 /**
  * The rows to keep when every line of a read appears the same number of times, two or more: for each
@@ -31,17 +37,22 @@ const printedValues = (line: Line, row: any) => [
  * when the rows are not such repeats, including when two of them print different values.
  * `rows` are the read's own rows, in the same order as the normalized `lines`.
  */
-export function repeatedLineSets(lines: Line[], rows: unknown[]) {
+export function repeatedLineSets(lines: Line[], rows: unknown[], within: (expected: number, actual: number) => boolean) {
   const groups = new Map<string, number[]>();
   lines.forEach((line, index) => groups.set(lineKey(line), [...(groups.get(lineKey(line)) || []), index]));
   const sets = [...groups.values()];
   const copies = sets[0]?.length ?? 0;
   if (copies < 2 || sets.some(set => set.length !== copies)) return;
   const values = lines.map((line, index) => printedValues(line, rows[index]));
+  const amounts = lines.map((line, index) => roundedAmounts(line, rows[index]));
   const disagree = sets.some(set => values[set[0]].some((_, field) =>
-    new Set(set.map(index => values[index][field]).filter(value => value !== undefined)).size > 1));
+    new Set(set.map(index => values[index][field]).filter(value => value !== undefined)).size > 1) ||
+    amounts[set[0]].some((_, field) => {
+      const read = set.map(index => amounts[index][field]).filter(value => value !== undefined);
+      return read.length > 1 && !within(Math.max(...read), Math.min(...read));
+    }));
   if (disagree) return;
-  const printed = (index: number) => values[index].filter(value => value !== undefined).length;
+  const printed = (index: number) => [...values[index], ...amounts[index]].filter(value => value !== undefined).length;
   return {
     copies,
     rows: sets.map(set => ({
