@@ -47,6 +47,8 @@ interface PatientFormState {
   emergencyContact?: string;
   referralSource?: string;
   referralDoctorName?: string;
+  /** The name Edit opened with. An unchanged name is not sent, so it cannot overwrite a newer one. */
+  loadedReferralDoctorName?: string;
   consultationType?: 'ONLINE' | 'OFFLINE';
   patientType?: 'WALKIN' | 'NON_WALKIN';
   walkinDoctorId?: string;
@@ -463,6 +465,7 @@ export default function PatientsManagement() {
       
       const name = `${form.firstName} ${form.lastName}`.trim();
       const parsedAge = form.age ? parseInt(form.age, 10) : undefined;
+      const doctorName = form.referralDoctorName?.trim() ?? '';
       const payload = {
         abhaId: form.abhaId || undefined,
         name: name || form.firstName || form.lastName,
@@ -475,7 +478,7 @@ export default function PatientsManagement() {
         address: form.address || undefined,
         emergencyContact: form.emergencyContact || undefined,
         referralSource: form.referralSource || undefined,
-        ...(form.referralSource === 'DOCTOR' ? { referralDoctorName: form.referralDoctorName?.trim() ?? '' } : {}),
+        ...(form.referralSource === 'DOCTOR' && doctorName !== (form.loadedReferralDoctorName ?? '') ? { referralDoctorName: doctorName } : {}),
         consultationType: form.consultationType || undefined,
         ...(form.primaryDoctorId !== undefined ? { primaryDoctorId: form.primaryDoctorId || null } : {}),
       };
@@ -595,6 +598,7 @@ export default function PatientsManagement() {
       emergencyContact: p.emergencyContact || '',
       referralSource: p.referralSource || '',
       referralDoctorName: p.referralDoctorName || '',
+      loadedReferralDoctorName: p.referralDoctorName || '',
       consultationType: (p as any).consultationType === 'ONLINE' ? 'ONLINE' : 'OFFLINE',
       patientType: 'NON_WALKIN',
       walkinDoctorId: '',
