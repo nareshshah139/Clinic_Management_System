@@ -20,6 +20,9 @@ const printedValues = (line: Line, row: any) => [
   [row?.specialDiscountPercent, line.specialDiscountPercent],
   [row?.taxableAmount ?? row?.taxableValue, line.taxableAmount],
   [row?.gstPercent ?? row?.cgstPercent ?? row?.sgstPercent ?? row?.igstPercent, gstRate(line)],
+  [row?.cgstPercent ?? row?.sgstPercent ?? row?.igstPercent, `${line.cgstPercent}/${line.sgstPercent}/${line.igstPercent}`],
+  [row?.gstAmount ?? row?.taxAmount, line.gstAmount],
+  [row?.lineTotal ?? row?.totalAmount ?? row?.amount, line.lineTotal],
 ].map(([read, value]) => read === null || read === undefined || read === '' ? undefined : value);
 
 /**
@@ -55,14 +58,16 @@ const taxableOf = (line: Line) => line.taxableAmount || line.quantityPurchased *
  * @cc [owner:nareshshah139,label:product] purchase-ocr-one-copy-per-bill
  * Rows that repeat line for line MUST be reduced to one set only when a printed taxable or net total
  * equals that one set and neither printed total equals all the repeats. Totals that cover every row,
- * or that settle nothing, MUST leave every row in place.
+ * or that settle nothing, MUST leave every row in place. So MUST a discount or adjustment below the
+ * rows, which can bring a total down to one of two genuine rows.
  */
 export function totalsCoverOneSet(
   lines: Line[],
   copies: number,
-  bill: { taxableAmount?: number; netPayable?: number; charges: number },
+  bill: { taxableAmount?: number; netPayable?: number; charges: number; adjustments: (number | undefined)[] },
   within: (expected: number, actual: number) => boolean,
 ) {
+  if (bill.adjustments.some(Boolean)) return false;
   const taxable = lines.reduce((sum, line) => sum + taxableOf(line), 0);
   const total = lines.reduce((sum, line) => sum + (line.lineTotal || taxableOf(line) * (1 + gstRate(line) / 100)), 0);
   const covers = (sets: number) =>

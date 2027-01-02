@@ -783,7 +783,7 @@ export class PharmacyPurchaseInvoiceService {
         document.imageDataUrls,
       );
       const secondRead = this.parseJsonObject(verificationText);
-      draft = verifyPurchaseRead(draft, this.copyIgnored(raw) ? this.onlyOneCopy(secondRead) : secondRead);
+      draft = verifyPurchaseRead(draft, this.copyIgnored(raw) ? this.onlyOneCopy(secondRead, draft.items.length) : secondRead);
     } catch (error) {
       this.logger.warn(`Purchase OCR independent read unavailable: ${error instanceof Error ? error.message : 'unknown error'}`);
       draft.ocrFlags = [...(draft.ocrFlags || []), 'independent_read_unavailable_review_critical_fields'];
@@ -2712,6 +2712,8 @@ export class PharmacyPurchaseInvoiceService {
       taxableAmount: this.optionalMoney(raw.taxableAmount),
       netPayable: this.optionalMoney(raw.netPayable ?? raw.totalAmount),
       charges: (this.optionalMoney(raw.tcsAmount) ?? 0) + (this.optionalMoney(raw.rounding) ?? 0),
+      adjustments: [raw.tradeDiscount, raw.specialDiscount, raw.cashDiscount, raw.damageAdjustment, raw.visibilityAmount, raw.creditDebitAdjustment]
+        .map(value => this.optionalMoney(value)),
     }, (expected, actual) => this.withinTolerance(expected, actual))) return raw;
     return {
       ...raw,
@@ -2724,11 +2726,11 @@ export class PharmacyPurchaseInvoiceService {
     return this.stringArray(raw?.ocrFlags).includes(REPEATED_COPY_FLAG);
   }
 
-  // The second read is compared row by row, so it has to drop the same repeats as the first.
-  private onlyOneCopy(read: any) {
-    if (!Array.isArray(read?.items)) return read;
+  // The second read is compared row by row. Drop its repeats only when that lines it up with the draft.
+  private onlyOneCopy(read: any, kept: number) {
+    if (!Array.isArray(read?.items) || read.items.length <= kept) return read;
     const repeated = repeatedLineSets(read.items.map((item: any, index: number) => this.normalizeExtractedPurchaseLine(item, index + 1)), read.items);
-    return repeated ? { ...read, items: repeated.rows.map(({ index }) => read.items[index]) } : read;
+    return repeated?.rows.length === kept ? { ...read, items: repeated.rows.map(({ index }) => read.items[index]) } : read;
   }
 
   private parseJsonObject(content: string): any {

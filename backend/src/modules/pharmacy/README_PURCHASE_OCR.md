@@ -49,8 +49,8 @@ These changes require a backend deployment, with no database migration.
 A file can hold an original beside an office or duplicate copy, on one page or on several.
 The prompts tell every read to transcribe one copy. If a read still lists each copy,
 `purchase-invoice-copies.ts` keeps one row per line only when every line repeats the same number
-of times with no disagreeing printed value, and a printed taxable or net total equals one set of
-rows and not all of them. The bill then carries `duplicate_invoice_copy_ignored`, which staff
+of times with no disagreeing printed value, no discount or adjustment is printed below the rows,
+and a printed taxable or net total equals one set of rows and not all of them. The bill then carries `duplicate_invoice_copy_ignored`, which staff
 confirm after comparing with the original. In every other case all rows stay, for example the same
 product in two batches, or identical rows that the printed totals cover.
 
