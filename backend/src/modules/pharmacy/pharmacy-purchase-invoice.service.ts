@@ -13,6 +13,7 @@ import { compactNameMatches, sameNameDifferences } from './purchase-name-lookup'
 import { gstinCheckDigitHolds } from './gstin-check-digit';
 import { AppliedLesson, applyLessonsToDraft, buildOcrRead, buildOutcomeExamples, CatalogueChange, CatalogueDrug, LearningExampleRow, lessonLookupKeys, Origin, pickOcrRead, productRawKey, PurchaseOcrRead, trustedLessonsEnabled } from './purchase-learning';
 import { forgetPurchaseLesson, LearnedBoosts, listPurchaseLessons, loadPurchaseLearnedAliases, loadPurchaseLessons, purchaseLearningMetrics, recordPurchaseOutcome } from './purchase-learning.repository';
+import { locatedRowsForKeptLines, REPEATED_COPY_FLAG, repeatedLineSets, totalsCoverOneSet } from './purchase-invoice-copies';
 import { PURCHASE_INVOICE_EXTRACTION_PROMPT, PURCHASE_INVOICE_VERIFICATION_PROMPT, PURCHASE_INVOICE_SOURCE_PROMPT, PURCHASE_INVOICE_OCR_PROMPT_VERSION } from './purchase-invoice-ocr.prompts';
 import {
   BadRequestException,
@@ -751,7 +752,7 @@ export class PharmacyPurchaseInvoiceService {
     const startedAt = Date.now();
     const document = await this.buildOcrImageDataUrls(file);
     const { model, reasoningEffort } = purchaseOcrCodexConfig();
-    const rawPromise = this.extractPurchaseInvoiceJson(document.imageDataUrls);
+    const rawPromise = this.extractPurchaseInvoiceJson(document.imageDataUrls).then(raw => this.keepOneInvoiceCopy(raw));
     const sizes = Promise.all(document.imageDataUrls.map(async url => {
       const metadata = await sharp(Buffer.from(url.split(',')[1], 'base64')).metadata();
       return { width: metadata.width!, height: metadata.height! };
@@ -766,7 +767,7 @@ export class PharmacyPurchaseInvoiceService {
       }
     });
     const sourcePromise = Promise.all([rawPromise, locations, sizes]).then(([raw, located, pageSizes]) => {
-        const map = alignPurchaseSource(raw, located, pageSizes);
+        const map = alignPurchaseSource(raw, this.copyIgnored(raw) ? locatedRowsForKeptLines(located, raw.items) : located, pageSizes);
         return Object.keys(map.headers).length || map.rows.some(row => Object.keys(row.regions).length) ? map : undefined;
       })
       .catch(error => {
@@ -781,7 +782,8 @@ export class PharmacyPurchaseInvoiceService {
         PURCHASE_INVOICE_VERIFICATION_PROMPT,
         document.imageDataUrls,
       );
-      draft = verifyPurchaseRead(draft, this.parseJsonObject(verificationText));
+      const secondRead = this.parseJsonObject(verificationText);
+      draft = verifyPurchaseRead(draft, this.copyIgnored(raw) ? this.onlyOneCopy(secondRead) : secondRead);
     } catch (error) {
       this.logger.warn(`Purchase OCR independent read unavailable: ${error instanceof Error ? error.message : 'unknown error'}`);
       draft.ocrFlags = [...(draft.ocrFlags || []), 'independent_read_unavailable_review_critical_fields'];
@@ -2700,6 +2702,33 @@ export class PharmacyPurchaseInvoiceService {
         'Invoice OCR returned an unreadable result. Try another scan or enter the bill manually.',
       );
     }
+  }
+
+  /** Removes the extra rows a read lists when its file holds the same bill printed more than once. */
+  private keepOneInvoiceCopy(raw: Record<string, any>): Record<string, any> {
+    const lines = raw.items.map((item: any, index: number) => this.normalizeExtractedPurchaseLine(item, index + 1));
+    const repeated = repeatedLineSets(lines, raw.items);
+    if (!repeated || !totalsCoverOneSet(repeated.rows.map(row => lines[row.index]), repeated.copies, {
+      taxableAmount: this.optionalMoney(raw.taxableAmount),
+      netPayable: this.optionalMoney(raw.netPayable ?? raw.totalAmount),
+      charges: (this.optionalMoney(raw.tcsAmount) ?? 0) + (this.optionalMoney(raw.rounding) ?? 0),
+    }, (expected, actual) => this.withinTolerance(expected, actual))) return raw;
+    return {
+      ...raw,
+      items: repeated.rows.map(({ index, serialNumber }) => ({ ...raw.items[index], serialNumber })),
+      ocrFlags: [...this.stringArray(raw.ocrFlags), REPEATED_COPY_FLAG],
+    };
+  }
+
+  private copyIgnored(raw: Record<string, any>) {
+    return this.stringArray(raw?.ocrFlags).includes(REPEATED_COPY_FLAG);
+  }
+
+  // The second read is compared row by row, so it has to drop the same repeats as the first.
+  private onlyOneCopy(read: any) {
+    if (!Array.isArray(read?.items)) return read;
+    const repeated = repeatedLineSets(read.items.map((item: any, index: number) => this.normalizeExtractedPurchaseLine(item, index + 1)), read.items);
+    return repeated ? { ...read, items: repeated.rows.map(({ index }) => read.items[index]) } : read;
   }
 
   private parseJsonObject(content: string): any {

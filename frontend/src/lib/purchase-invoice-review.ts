@@ -42,7 +42,6 @@ export const TYPING_TARGET = 'input, textarea, select, [contenteditable]:not([co
 function reachPurchaseElement(target: HTMLElement) {
   for (let parent: HTMLElement | null = target; parent; parent = parent.parentElement) {
     if (parent instanceof HTMLDetailsElement) parent.open = true;
-    if (parent.hidden && 'revealOnFocus' in parent.dataset) parent.hidden = false;
   }
   if (!target.matches('input, select, textarea, button, a, [tabindex]')) target.tabIndex = -1;
   target.focus({ preventScroll: true });
@@ -187,6 +186,11 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
     return { ...base, category: 'manual', key: `${index ?? 'header'}:taxable-not-read`, label: 'taxable amount', target: index === undefined ? 'purchase-totals' : 'purchase-line-items',
       message: `${prefix}The taxable amount was not read from the bill.`,
       help: 'Compare the quantity, rate, discount and GST % of each product with the original bill and correct anything wrong. Taxable and GST are worked out from them. Then confirm the invoice.' };
+  }
+  if (/duplicate_invoice_copy_ignored/i.test(body)) {
+    return { ...base, category: 'manual', key: `${index ?? 'header'}:repeated-copy`, label: 'repeated bill copy', target: 'purchase-line-items',
+      message: `${prefix}This file shows the same bill more than once. Only one copy was entered.`,
+      help: 'Check the products and quantities against the bill. If the bill itself lists a product twice, add the line. Then confirm the invoice.' };
   }
   if (/gst_rate_inferred_from_bill_total/i.test(body)) {
     return { ...base, category: 'manual', key: `${index ?? 'header'}:gst-rate-inferred`, label: 'GST rates', target: 'purchase-line-items',
