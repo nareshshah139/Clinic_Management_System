@@ -34,7 +34,7 @@ import type { Express } from 'express';
 import { permissionGrants, userGrants } from '../../shared/access/permission-grants';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { readPackMultiplier } from '../../shared/pack-size';
-import { STOCK_UNITS, stockUnitFor } from '../../common/stock-unit';
+import { STOCK_UNITS, stockUnitFor, stockUnitLabel } from '../../common/stock-unit';
 import { clinicDayOf, clinicDayRange, clinicDayStart } from './register-utils';
 import { STANDARD_GST_SLABS } from './gst-slabs';
 import {
@@ -110,6 +110,7 @@ type MasterMatchDrug = {
 };
 
 const PURCHASE_SUPPLIER = { id: true, name: true, gstNumber: true, creditDays: true, updatedAt: true } as const;
+const STOCK_UNIT_CONFLICT_ADVICE = 'If it does not, or that unit is wrong, do not add stock; report it. If the review is already saved, reopen it first.';
 
 @Injectable()
 export class PharmacyPurchaseInvoiceService {
@@ -1480,8 +1481,17 @@ export class PharmacyPurchaseInvoiceService {
       throw new BadRequestException({ code: 'PURCHASE_REVIEW_REQUIRED', message: lineIssues.map(issue => issue.message).join('; '), issues: lineIssues });
     }
 
-    for (const item of invoice.items) {
-      await this.resolvePurchaseLineDrug(prismaAny, item, branchId);
+    const lines: { item: any; drugId: string }[] = [];
+    for (const item of [...invoice.items].sort((a: any, b: any) => a.lineNumber - b.lineNumber)) {
+      lines.push({ item, drugId: (await this.resolvePurchaseLineDrug(prismaAny, item, branchId)).id });
+    }
+
+    // A bill against an inward challan adds no stock; its units are compared with the challan below.
+    const conflicts = invoice.workflowReceiptId ? [] : await this.batchUnitConflicts(prismaAny, lines, branchId);
+    if (conflicts.length) {
+      throw new BadRequestException({ code: 'PURCHASE_REVIEW_REQUIRED',
+        message: `${conflicts.map(conflict => conflict.message).join(' ')} ${STOCK_UNIT_CONFLICT_ADVICE}`,
+        issues: conflicts.map(({ lineNumber, message }) => ({ lineNumber, field: 'packUnitType', message: `${message} ${STOCK_UNIT_CONFLICT_ADVICE}` })) });
     }
 
     await this.validateLinkedReceipt(prismaAny, invoice);
@@ -2178,37 +2188,11 @@ export class PharmacyPurchaseInvoiceService {
         this.money(item.igstPercent),
     );
 
-    const candidateBatches = await tx.inventoryItem.findMany({
-      where: {
-        branchId,
-        batchNumber: item.batchNumber.trim(),
-        drugs: {
-          some: {
-            id: drug.id,
-          },
-        },
-      },
-      select: {
-        id: true,
-        currentStock: true,
-        minStockLevel: true,
-        reorderLevel: true,
-        expiryDate: true,
-        mrp: true,
-        status: true,
-        metadata: true,
-        unit: true,
-        packUnit: true,
-      },
-    });
-
-    const existingBatch = candidateBatches.find((candidate: any) =>
-      this.isSamePurchaseBatch(candidate, item, expiryDate),
-    );
+    const existingBatch = await this.savedPurchaseBatch(tx, drug.id, branchId, item);
 
     if (existingBatch) {
       if (existingBatch.unit !== this.mapUnitType(item.packUnitType, item.packSize)) {
-        throw new BadRequestException(`${this.lineLabel(item)}: the saved batch stock unit differs from the invoice. Correct the declared unit before posting.`);
+        throw new BadRequestException(`${this.stockUnitConflict(item, existingBatch.unit)} ${STOCK_UNIT_CONFLICT_ADVICE}`);
       }
       if (existingBatch.status !== 'ACTIVE') {
         throw new BadRequestException(
@@ -2292,6 +2276,65 @@ export class PharmacyPurchaseInvoiceService {
         },
       },
     });
+  }
+
+  /** The saved batch a purchase line adds to. Review and posting read it here, so they agree. */
+  private async savedPurchaseBatch(tx: any, drugId: string, branchId: string, item: any) {
+    const candidates = await tx.inventoryItem.findMany({
+      where: {
+        branchId,
+        batchNumber: item.batchNumber.trim(),
+        drugs: {
+          some: {
+            id: drugId,
+          },
+        },
+      },
+      select: {
+        id: true,
+        currentStock: true,
+        minStockLevel: true,
+        reorderLevel: true,
+        expiryDate: true,
+        mrp: true,
+        status: true,
+        metadata: true,
+        unit: true,
+        packUnit: true,
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    const expiryDate = this.getExpiryDate(item);
+    return candidates.find((candidate: any) => this.isSamePurchaseBatch(candidate, item, expiryDate));
+  }
+
+  /** Lines whose batch is counted in another unit, in saved stock or on an earlier line of this bill. */
+  private async batchUnitConflicts(tx: any, lines: { item: any; drugId: string }[], branchId: string) {
+    const conflicts: { lineNumber: number; message: string }[] = [];
+    const billed = new Map<string, { lineNumber: number; unit: string }>();
+    for (const { item, drugId } of lines) {
+      const unit = this.mapUnitType(item.packUnitType, item.packSize);
+      const saved = await this.savedPurchaseBatch(tx, drugId, branchId, item);
+      const key = JSON.stringify([drugId, item.batchNumber.trim(), this.getExpiryDate(item).getTime(), this.money(item.mrp)]);
+      const earlier = billed.get(key);
+      if (saved && saved.unit !== unit) {
+        conflicts.push({ lineNumber: item.lineNumber, message: this.stockUnitConflict(item, saved.unit) });
+      } else if (!saved && earlier && earlier.unit !== unit) {
+        conflicts.push({ lineNumber: item.lineNumber, message: this.stockUnitConflict(item, earlier.unit, earlier.lineNumber) });
+      }
+      if (!earlier) billed.set(key, { lineNumber: item.lineNumber, unit });
+    }
+    return conflicts;
+  }
+
+  private stockUnitConflict(item: any, otherUnit: string, otherLine?: number): string {
+    const batch = item.batchNumber.trim();
+    const other = stockUnitLabel(otherUnit) ?? otherUnit;
+    const own = stockUnitLabel(this.mapUnitType(item.packUnitType, item.packSize));
+    const difference = otherLine === undefined
+      ? `batch ${batch} is already in stock counted as ${other}, but this line says ${own}`
+      : `batch ${batch} is ${other} on line ${otherLine} but ${own} on this line`;
+    return `${this.lineLabel(item)}: ${difference}. Change line ${item.lineNumber}'s stock unit to ${other} if its quantity counts the same packs.`;
   }
 
   private async createPurchaseStockTransaction(
