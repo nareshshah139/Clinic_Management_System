@@ -607,23 +607,23 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
 
   describe('a stock unit is a strip or one single unit, whatever its container is called (#403)', () => {
     const PACK = '60 ML';
-    const newProduct = async () => {
+    const newProduct = async (packSize = PACK) => {
       const name = `Synthetic Lotion ${randomUUID()}`;
-      await prisma.drug.create({ data: { branchId, name, manufacturerName: 'Synthetic Pharma', packSizeLabel: PACK, price: 150,
+      await prisma.drug.create({ data: { branchId, name, manufacturerName: 'Synthetic Pharma', packSizeLabel: packSize, price: 150,
         composition1: 'Synthetic', category: 'Topical', dosageForm: 'Lotion', strength: '1%' } });
       return name;
     };
-    const bill = (productName: string, packUnitType: string, batchNumber: string) => service.createDraft({ ...draft, invoiceNumber: randomUUID(),
-      items: [{ ...draft.items[0], productName, manufacturer: 'Synthetic Pharma', packSize: PACK, packUnitType, batchNumber }] }, branchId, userId);
+    const bill = (productName: string, packUnitType: string, batchNumber: string, packSize = PACK) => service.createDraft({ ...draft, invoiceNumber: randomUUID(),
+      items: [{ ...draft.items[0], productName, manufacturer: 'Synthetic Pharma', packSize, packUnitType, batchNumber }] }, branchId, userId);
     const review = (invoice: { id: string; updatedAt: Date }) =>
       service.markReviewed(invoice.id, { expectedUpdatedAt: invoice.updatedAt.toISOString() }, branchId, userId);
-    const post = async (productName: string, packUnitType: string, batchNumber: string) => {
-      const invoice = await bill(productName, packUnitType, batchNumber);
+    const post = async (productName: string, packUnitType: string, batchNumber: string, packSize = PACK) => {
+      const invoice = await bill(productName, packUnitType, batchNumber, packSize);
       await review(invoice);
       expect((await service.commitStock(invoice.id, branchId, userId)).status).toBe('STOCK_COMMITTED');
     };
     const batches = (batchNumber: string) => prisma.inventoryItem.findMany({ where: { batchNumber },
-      select: { id: true, unit: true, packUnit: true, currentStock: true } });
+      select: { id: true, unit: true, packSize: true, packUnit: true, currentStock: true } });
 
     it.each(['Bottle', 'Bottle/Tube', 'Tube', 'Piece', 'Vial'])('adds a bill line counted as %s to the batch already saved as Pack', async (spelling) => {
       const [name, batchNumber] = [await newProduct(), randomUUID()];
@@ -665,6 +665,23 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
       await prisma.inventoryItem.updateMany({ where: { batchNumber: first }, data: { packSize: 10 } });
       await post(name, 'Bottle', second);
       expect(await batches(second)).toEqual([expect.objectContaining({ unit: 'BOTTLES', packUnit: 'Bottle' })]);
+    });
+
+    it.each(['1x10 tablets', '10 tablets'])('keeps a Pack of %s as a Pack beside a batch counted in loose pieces, so a pack is not counted as one dose', async (pack) => {
+      const [name, first, second] = [await newProduct(pack), randomUUID(), randomUUID()];
+      await post(name, 'Piece', first, pack);
+      await post(name, 'Pack', second, pack);
+      expect(await batches(second)).toEqual([expect.objectContaining({ unit: 'PACKS', packSize: 10, packUnit: 'Pack' })]);
+    });
+
+    it('counts a restock like the inactive batch it replaces, so a prescription linked to that batch finds it', async () => {
+      const [name, first, second] = [await newProduct(), randomUUID(), randomUUID()];
+      await post(name, 'Tube', first);
+      await prisma.inventoryItem.updateMany({ where: { batchNumber: first }, data: { status: 'INACTIVE' } });
+      await post(name, 'Bottle/Tube', second);
+      expect(await batches(second)).toEqual([expect.objectContaining({ unit: 'TUBES', packUnit: 'Tube' })]);
+      const resolved = await resolvePrescriptionInventory(prisma, { drugName: name, inventoryItemId: (await batches(first))[0].id }, branchId);
+      expect(resolved!.batches.map((row: any) => row.batchNumber)).toEqual([second]);
     });
 
     it('bills a Bottle line against an inward challan of a batch saved as Pack', async () => {

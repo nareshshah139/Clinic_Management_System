@@ -41,16 +41,18 @@ describe('one single unit across inventory documents', () => {
     await (service as any).updateOrderReceipt(tx, actor, 'po');
   };
 
-  it('receives a Bottle batch against a purchase order line raised for a Pack batch', async () => {
-    await expect(receive('PACKS', 'BOTTLES')).resolves.toBeUndefined();
+  // An order line records no pack size, and a Box can hold many of what a Vial counts.
+  it.each([['BOXES', 'VIALS'], ['PACKS', 'STRIPS']])('does not fill a purchase order line of %s with %s', async (ordered, received) => {
+    await expect(receive(ordered, received)).rejects.toThrow('Select the matching purchase-order line and stock unit');
   });
 
-  it('does not receive a Strip batch against a purchase order line raised for a single unit', async () => {
-    await expect(receive('PACKS', 'STRIPS')).rejects.toThrow('Select the matching purchase-order line and stock unit');
+  it('receives a batch counted as the order line is', async () => {
+    await expect(receive('PACKS', 'PACKS')).resolves.toBeUndefined();
   });
 
-  it('ranks supplier prices for a single-unit batch against any single-unit purchase, not against strips', async () => {
-    const history = ['Pack', 'Bottle', 'Strip'].map((packUnitType, index) => ({ purchaseInvoiceId: `p${index}`, packUnitType,
+  it('compares supplier prices across single units only where the pack is one thing to dispense', async () => {
+    const history = [['Pack', '60 ML'], ['Bottle', '10 capsules'], ['Strip', '60 ML'], ['Box', '10 vials']].map(([packUnitType, packSize], index) => ({
+      purchaseInvoiceId: `p${index}`, packUnitType, packSize,
       purchaseInvoice: { supplierId: 's1', invoiceNumber: `N${index}`, invoiceDate: new Date('2026-01-01') } }));
     const prisma: any = {
       inventoryItem: { findFirst: async () => batch('b1', 'BOTTLES') },
@@ -59,6 +61,6 @@ describe('one single unit across inventory documents', () => {
     };
     const service = new InventoryReplenishmentService(prisma, { authorize: async () => undefined } as any);
     const { suggestions } = await service.supplierSuggestions(actor as any, 'b1');
-    expect(suggestions[0].history.map((row: any) => [row.unit, row.comparable])).toEqual([['Pack', true], ['Bottle', true], ['Strip', false]]);
+    expect(suggestions[0].history.map((row: any) => [row.unit, row.comparable])).toEqual([['Pack', true], ['Bottle', true], ['Strip', false], ['Box', false]]);
   });
 });
