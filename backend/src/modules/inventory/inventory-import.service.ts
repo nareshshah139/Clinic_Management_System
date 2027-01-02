@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../shared/database/prisma.service';
 import { readPackMultiplier } from '../../shared/pack-size';
+import { sameStockUnit } from '../../common/stock-unit';
 import {
   excelSerialToDate,
   readXlsxRows,
@@ -887,7 +888,7 @@ export class InventoryImportService {
         throw new BadRequestException(
           'This batch already exists. Opening import cannot reset its stock; use a reviewed count or linked correction.',
         );
-      if (existingInventory.unit !== row.unit)
+      if (!sameStockUnit(existingInventory.unit, row.unit))
         throw new BadRequestException(
           'Existing batch stock unit differs; reconcile pack units before import.',
         );
@@ -925,7 +926,7 @@ export class InventoryImportService {
         subCategory: row.category,
         manufacturer: row.manufacturer,
         supplier: row.supplier,
-        unit: row.unit,
+        unit: existingInventory.unit,
         packSize: existingInventory.packSize,
         packUnit: existingInventory.packUnit,
         minStockLevel: row.minStockLevel,

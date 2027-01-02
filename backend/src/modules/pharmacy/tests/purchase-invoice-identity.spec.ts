@@ -181,6 +181,8 @@ describe('Purchase identity and access', () => {
     expect(canonicalPurchasePack("10'S")).toBe(canonicalPurchasePack('10 TABLETS'));
     expect(canonicalPurchasePack('30ML')).not.toBe(canonicalPurchasePack('30G'));
     expect(canonicalPurchasePack('10X10')).not.toBe(canonicalPurchasePack("10'S"));
+    for (const starred of ['1*60ML', '1 × 60 ml']) expect(canonicalPurchasePack(starred)).toBe(canonicalPurchasePack('60ML'));
+    expect(canonicalPurchasePack('2*60ML')).not.toBe(canonicalPurchasePack('60ML'));
   });
 
   it.each([['20', 'GM', '20 GM'], ['20', 'Gms', '20 Gms'], ['30', 'ML', '30 ML'], ['30ML', 'Bottle', '30ML'], ['20', 'Strip', '20'], ['  10 tablets ', 'Strip', '10 tablets'], ['50 g', 'GM', '50 g']])('writes a saved pack label for bill pack %p and unit %p that reads as the bill does', (size, unit, label) => {

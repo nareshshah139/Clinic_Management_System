@@ -25,7 +25,7 @@ export function batchUnitLabel(declared: string, existing?: string | null): stri
   return existing && stockUnitFor(existing) === stockUnitFor(declared) ? existing : label;
 }
 
-type UnitLabelSource = { id: string; packUnit: string | null; status: string; createdAt: Date };
+export type UnitLabelSource = { id: string; packUnit: string | null; status: string; createdAt: Date };
 
 export function siblingUnitLabel(declared: string, batches: UnitLabelSource[]): string | undefined {
   const stored = stockUnitFor(declared);
@@ -40,7 +40,7 @@ export function siblingUnitLabel(declared: string, batches: UnitLabelSource[]): 
 export function canonicalPurchasePack(size: string, unit = ''): string {
   let value = size.toUpperCase().replace(/\s+/g, '').replace(/GRAMS?|GMS?/g, 'G').replace(/MILLILIT(?:RE|ER)S?/g, 'ML');
   if (/^\d+(\.\d+)?$/.test(value) && isPackContentUnit(unit)) value += unit.toUpperCase().replace(/GMS?/, 'G');
-  return value.replace(/^(STRIPOF|PACKOF)/, '').replace(/^1X/, '').replace(/('S|S|TABLETS?|CAPSULES?)$/, '');
+  return value.replace(/^(STRIPOF|PACKOF)/, '').replace(/^1[X×*]/, '').replace(/('S|S|TABLETS?|CAPSULES?)$/, '');
 }
 
 export function purchasePackLabel(size: string, unit = ''): string {

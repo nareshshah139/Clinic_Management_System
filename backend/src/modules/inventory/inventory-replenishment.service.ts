@@ -5,6 +5,8 @@ import { InventoryWorkflowService } from './inventory-workflow.service';
 import { INVENTORY_APPROVERS, WorkflowActor } from './inventory-workflow.types';
 import { jsonObject, money, movementDelta, stockStatus } from './inventory-stock';
 import { clinicDay } from '../pharmacy/register-utils';
+import { sameStockUnit, stockUnitFor } from '../../common/stock-unit';
+import { holdsOneItem } from '../../shared/pack-size';
 
 const MODEL = 'observed-demand-cover-v2';
 const DAY = 86400000;
@@ -229,7 +231,7 @@ export class InventoryReplenishmentService {
       availability: 'Active saved suppliers; live supplier stock availability is not connected', suggestions: suppliers.map(supplier => {
         const records = history.filter(h => h.purchaseInvoice.supplierId === supplier.id || h.purchaseInvoice.distributorGstin === supplier.gstNumber).map(h => ({ invoiceId: h.purchaseInvoiceId, reference: h.purchaseInvoice.invoiceNumber,
           date: h.purchaseInvoice.invoiceDate, quantity: h.quantityPurchased, freeQuantity: h.freeQuantity, purchaseRate: h.purchaseRate, unit: h.packUnitType, pack: h.packSize,
-          comparable: h.packUnitType === item.unit, priceBasis: 'Printed purchase rate per invoice unit, excluding GST; discounts and free goods shown separately', discountPercent: h.discountPercent }));
+          comparable: stockUnitFor(h.packUnitType) === item.unit || (sameStockUnit(h.packUnitType, item.unit) && holdsOneItem(h.packSize ?? '')), priceBasis: 'Printed purchase rate per invoice unit, excluding GST; discounts and free goods shown separately', discountPercent: h.discountPercent }));
         return { id: supplier.id, name: supplier.name, gstNumber: supplier.gstNumber, email: supplier.email, chosen: supplier.id === chosenId, history: records, available: true };
       }) };
   }

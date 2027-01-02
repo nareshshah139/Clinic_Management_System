@@ -55,10 +55,15 @@ describe('stock unit of a saved product the bill names without one', () => {
     expect(item.packUnitType).toBe('Piece');
   });
 
+  it('takes Bottle/Tube when its batches are counted under different single-unit names', async () => {
+    const { item } = await enriched([batch('PACKS'), batch('PIECES', 'OLD-2')]);
+    expect(item).toMatchObject({ packUnitType: 'Bottle', ocrFlags: [] });
+  });
+
   it.each([
     ['no stock yet', []],
-    ['batches stocked in different units, none of them this one', [batch('PACKS'), batch('PIECES', 'OLD-2')]],
-    ['the same batch number at another expiry or MRP, beside a differing batch', [batch('PACKS', 'LC-42'), batch('PIECES', 'OLD-2')]],
+    ['batches stocked both as strips and as single units, none of them this one', [batch('STRIPS'), batch('PIECES', 'OLD-2')]],
+    ['the same batch number at another expiry or MRP, beside a differing batch', [batch('STRIPS', 'LC-42'), batch('PIECES', 'OLD-2')]],
   ])('leaves the unit for review, never Pack or the scan judgement, with %s', async (_case, batches) => {
     const { item } = await enriched(batches);
     expect(item).toMatchObject({ packUnitType: '', manufacturer: 'Example Pharma', ocrFlags: ['missing_packUnitType'] });

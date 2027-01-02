@@ -126,6 +126,22 @@ databaseTests('Opening import recovery with PostgreSQL', () => {
     expect(await db.stockTransaction.count({ where: { branchId } })).toBe(2);
   });
 
+  it('updates a batch saved as Pack from a sheet that reads as Bottle, keeping its unit, and still refuses strips', async () => {
+    const sheet = (pack: string, description: string) => workbook([
+      ['Drug name', 'Current stock', 'Batch', 'Pack size', 'Description'],
+      ['Single unit row', 6, 'SU-1', pack, description],
+    ]);
+    await service.importStarterExcel(await sheet('100 ml', 'First'), branchId, userId);
+    await db.inventoryItem.updateMany({ where: { branchId }, data: { unit: 'PACKS' } });
+
+    expect(await service.importStarterExcel(await sheet('100 ml', 'Second'), branchId, userId)).toMatchObject({ updated: 1, skipped: 0, errors: [] });
+    const strips = await service.importStarterExcel(await sheet('100 tablets', 'Third'), branchId, userId);
+    expect(strips).toMatchObject({ updated: 0, skipped: 1 });
+    expect(JSON.stringify(strips.errors)).toContain('Existing batch stock unit differs');
+    expect(await db.inventoryItem.findMany({ where: { branchId }, select: { unit: true, currentStock: true, description: true } }))
+      .toEqual([{ unit: 'PACKS', currentStock: 6, description: 'Second' }]);
+  });
+
   it('deduplicates concurrent retries of the same failed row', async () => {
     const save = (service as any).upsertImportRow.bind(service);
     const fault = jest
