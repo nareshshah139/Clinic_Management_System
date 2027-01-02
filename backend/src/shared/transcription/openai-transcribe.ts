@@ -209,7 +209,8 @@ async function requestTranscription(apiKey: string, audio: Upload): Promise<Open
       `transcription OpenAI error: status=${resp.status} model=${transcribeModel} ` +
         `file=${audio.filename} error=${errText.slice(0, 300)}`,
     );
-    if (resp.status >= 400 && resp.status < 500) {
+    // Only these are about the audio. A 401, 403, 404 or 429 is the key, billing, quota or model, which recording again cannot fix.
+    if ([400, 413, 415].includes(resp.status)) {
       throw new BadRequestException('Speech transcription rejected the recording. Please retry with a shorter, clearer clip.');
     }
     throw new ServiceUnavailableException('Speech transcription service is temporarily unavailable. Please try again.');

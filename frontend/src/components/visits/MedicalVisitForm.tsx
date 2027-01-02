@@ -63,7 +63,7 @@ import type { ExtraVitalsPatch } from '@/lib/voice-fill-visit';
 import { COMPLETION_RULE, canCompleteVisit, completionSteps } from '@/lib/visit-completion';
 import type VisitPhotosPanel from '@/components/visits/VisitPhotos';
 import type { Patient, VisitStatus, VisitDetails, VisitPatientSummary, VisitSummary } from '@/lib/types';
-import { getErrorMessage } from '@/lib/utils';
+import { getErrorMessage, getISTDateString } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import Link from 'next/link';
 import { ToastAction } from '@/components/ui/toast';
@@ -1389,7 +1389,7 @@ function MedicalVisitFormEditor({ patientId, doctorId, doctorName, userRole = 'D
           const planObj = typeof res?.plan === 'object' ? res.plan : (res?.plan ? JSON.parse(res.plan) : {});
           if (planObj?.notes && !plan) hydratePlan(String(planObj.notes));
           const derm = planObj?.dermatology || {};
-          if (planObj?.followUpDate && !reviewDate) hydrateReviewDate(String(planObj.followUpDate).slice(0, 10));
+          if (planObj?.followUpDate && !reviewDate) hydrateReviewDate(getISTDateString(new Date(planObj.followUpDate)));
           if (derm?.labResults && !Object.keys(labResults).length) hydrateLabResults(derm.labResults);
           if (Array.isArray(derm?.investigations) && labSelections.length === 0) hydrateLabSelections(derm.investigations);
           if (derm?.procedures && Array.isArray(derm.procedures) && derm.procedures.length && !procType) {

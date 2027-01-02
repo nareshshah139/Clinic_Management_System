@@ -11,6 +11,11 @@ const product = { id: 'abzorb', name: 'Abzorb 1% Cream', manufacturerName: 'Sun 
 describe('PurchaseManualMatchSearch', () => {
   beforeEach(() => { get.mockReset(); post.mockReset(); });
 
+  it('turns browser suggestions off on the product search', () => {
+    render(<PurchaseManualMatchSearch lineNumber={1} disabled={false} onSelect={jest.fn()} />);
+    expect(screen.getByLabelText('Search saved products')).toHaveAttribute('autocomplete', 'off');
+  });
+
   it('records the product staff match as a recent pick, once they choose it', async () => {
     get.mockResolvedValue([product]);
     const onSelect = jest.fn();

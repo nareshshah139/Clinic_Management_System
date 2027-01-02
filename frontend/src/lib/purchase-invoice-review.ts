@@ -9,6 +9,7 @@ export type PurchaseReviewIssue = {
   target?: string;
   lineIndex?: number;
   requiresUpload?: boolean;
+  needsEdit?: boolean;
   uploadLabel?: { text: string; accessibleName: string };
   category?: 'manual' | 'supplier' | 'product' | 'totals' | 'historical';
 };
@@ -36,6 +37,17 @@ export function purchaseCheckStops(headerFlags: string[], rows: readonly { local
   return [...stops.values()];
 }
 
+export const TYPING_TARGET = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"], [role="listbox"], [role="menu"]';
+
+function reachPurchaseElement(target: HTMLElement) {
+  for (let parent: HTMLElement | null = target; parent; parent = parent.parentElement) {
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+  }
+  if (!target.matches('input, select, textarea, button, a, [tabindex]')) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+}
+
 /**
  * @cc [owner:nareshshah139,label:accessibility] purchase-correction-target-visible
  * Jumping to a correction MUST open enclosing disclosures and focus the field or section.
@@ -43,14 +55,30 @@ export function purchaseCheckStops(headerFlags: string[], rows: readonly { local
  */
 export function focusPurchaseField(id: string) {
   const target = document.getElementById(id);
+  if (target) reachPurchaseElement(target);
+}
+
+/**
+ * @cc [owner:nareshshah139,label:accessibility] purchase-check-stop-ring
+ * Every field a check can reach from the keyboard MUST sit inside an element with this class, so the
+ * label stop that `focusPurchaseCheckStop` focuses shows a visible ring around the label and its field.
+ */
+export const CHECK_STOP_RING = "rounded-md [&_label:focus]:outline-none has-[label:focus]:outline-2 has-[label:focus]:outline-offset-4 has-[label:focus]:outline-info";
+
+/**
+ * @cc [owner:nareshshah139,label:accessibility] purchase-check-stop-never-editable
+ * Reaching a check from the keyboard MUST open enclosing disclosures and focus a non-editable stop:
+ * the field's own label when the target is an editable control, the target itself otherwise. It MUST
+ * NOT put the caret in a field, so a key pressed straight after cannot type into it. Enter or Tab on
+ * that label MUST move focus to its field, even when a source link sits between them; when the field
+ * is disabled, Tab MUST move on as usual instead of keeping focus on the label. Missing targets
+ * MUST remain a no-op and MUST NOT change invoice data.
+ */
+export function focusPurchaseCheckStop(id: string) {
+  const target = document.getElementById(id);
   if (!target) return;
-  for (let parent: HTMLElement | null = target; parent; parent = parent.parentElement) {
-    if (parent instanceof HTMLDetailsElement) parent.open = true;
-    if (parent.hidden && 'revealOnFocus' in parent.dataset) parent.hidden = false;
-  }
-  if (!target.matches('input, select, textarea, button, a, [tabindex]')) target.tabIndex = -1;
-  target.focus({ preventScroll: true });
-  target.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+  if (!target.matches(TYPING_TARGET)) return reachPurchaseElement(target);
+  reachPurchaseElement((target as HTMLInputElement).labels?.[0] ?? target.parentElement ?? target);
 }
 
 const SECOND_READ_VALUE = /(independent_read_disagrees_\w+)=[\w.!~*'()%-]*/gi;
@@ -71,6 +99,8 @@ export function splitFlags(value: string) {
   return flags.length ? flags : undefined;
 }
 
+const PACK_CONFLICT = /^(?:line \d+:?\s+)?printed pack\b.*\bconflicts? with\b.*\bproduct\b/i;
+
 const fields = [
   ['billType', 'bill type', 'bill-type', /bill.?type|cash or credit/i],
   ['distributorGstin', 'supplier GSTIN', 'distributor-gstin', /distributor.?gstin|supplier.*gstin/i],
@@ -79,7 +109,7 @@ const fields = [
   ['invoiceNumber', 'invoice number', 'invoice-number', /invoice.?number/i],
   ['goodsReceivedDate', 'goods received date', 'goods-date', /goods.?received/i],
   ['dueDate', 'due date', 'due-date', /due.?date/i],
-  ['netPayable', 'net payable', 'invoice-reported-netPayable', /independent_read_disagrees_net.?payable/i],
+  ['netPayable', 'net payable', 'invoice-reported-netPayable', /(?:independent_read_disagrees|missing)_net.?payable/i],
   ['invoiceDate', 'invoice date', 'invoice-date', /invoice.?date/i],
   ['manufacturer', 'manufacturer', 'manufacturer', /manufacturer/i],
   ['packUnitType', 'stock unit', 'unit', /pack.?unit.?type|stock unit/i],
@@ -92,6 +122,8 @@ const fields = [
   ['quantityPurchased', 'purchased quantity', 'qty', /quantity.?purchased/i],
   ['purchaseRate', 'purchase rate', 'rate', /purchase.?rate/i],
   ['mrp', 'MRP', 'mrp', /mrp/i],
+  ['packSize', 'pack size', 'pack-size', /^(?:uncertain[_\s-]+)?pack$/i],
+  ['packSize', 'pack size', 'pack-size', PACK_CONFLICT],
 ] as const;
 
 /**
@@ -149,6 +181,16 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
     return { ...base, key: `${index ?? 'header'}:${field}:learned`, field, label, target,
       message: `${prefix}Check the ${label}.`,
       help: `The ${subject} was corrected using earlier reviews of bills from this supplier. Compare it with the original invoice. Use Undo on the learned note to go back to what was read, or edit it, then confirm this check.` };
+  }
+  if (/missing_taxableAmount/i.test(body)) {
+    return { ...base, category: 'manual', key: `${index ?? 'header'}:taxable-not-read`, label: 'taxable amount', target: index === undefined ? 'purchase-totals' : 'purchase-line-items',
+      message: `${prefix}The taxable amount was not read from the bill.`,
+      help: 'Compare the quantity, rate, discount and GST % of each product with the original bill and correct anything wrong. Taxable and GST are worked out from them. Then confirm the invoice.' };
+  }
+  if (/duplicate_invoice_copy_ignored/i.test(body)) {
+    return { ...base, category: 'manual', key: `${index ?? 'header'}:repeated-copy`, label: 'repeated bill copy', target: 'purchase-line-items',
+      message: `${prefix}This file shows the same bill more than once. Only one copy was entered.`,
+      help: 'Check the products and quantities against the bill. If the bill itself lists a product twice, add the line. Then confirm the invoice.' };
   }
   if (/gst_rate_inferred_from_bill_total/i.test(body)) {
     return { ...base, category: 'manual', key: `${index ?? 'header'}:gst-rate-inferred`, label: 'GST rates', target: 'purchase-line-items',
@@ -236,7 +278,7 @@ export function purchaseReviewIssue(raw: string, lineIndex?: number): PurchaseRe
     if (field === 'manufacturer') help = 'Manufacturer is optional. Compare it with the original and correct it if known, or leave it blank before confirming this check.';
     if (field === 'packUnitType') help = 'Enter the stock unit for the purchased pack, such as Bottle, Tube or Strip. Check the product packaging or saved product.';
     return { ...base, key: `${index ?? 'header'}:${field}:${missing ? 'missing' : 'check'}`,
-      field, label, target, message: prefix + message, help };
+      field, label, target, message: prefix + message, help, ...(PACK_CONFLICT.test(body) && { needsEdit: true }) };
   }
   if (/total|taxable|gst|discount|rounding|rate|quantit(?:y|ies)|scheme.?amount/i.test(body)) {
     return { ...base, category: 'totals', label: index === undefined ? 'invoice totals' : 'product amounts',

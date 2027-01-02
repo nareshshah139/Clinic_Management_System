@@ -5,6 +5,7 @@ import {
   IsInt,
   Min,
   Max,
+  MaxLength,
   Matches,
 } from 'class-validator';
 
@@ -66,7 +67,12 @@ export class CreatePatientDto {
 
   @IsOptional()
   @IsString()
-  referralSource?: string; // Instagram/Twitter/Google/Doctor/Friends & Family
+  referralSource?: string; // INSTAGRAM/TWITTER/GOOGLE/CHATGPT/DOCTOR/FRIENDS_FAMILY/OTHER
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  referralDoctorName?: string;
 
   // New optional demographics/contact fields
   @IsOptional()

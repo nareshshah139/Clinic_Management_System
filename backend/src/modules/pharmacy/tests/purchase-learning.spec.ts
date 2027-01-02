@@ -270,6 +270,31 @@ describe('Purchase OCR learning', () => {
   });
 });
 
+describe('a learned product whose saved name lacks words of the line', () => {
+  const eco: LearningDrug = { ...dolo, name: 'Dolo Eco Sunscreen' };
+  const bag = line({ productName: 'DOLO PRODUCT BAG' });
+
+  it('does not fit, even with the pack, maker and form of the line', () => {
+    expect(learnedProductFits(bag, eco, 'branch-1')).toBe(false);
+    expect(learnedProductFits(line({ productName: 'DOLO SOAP' }), eco, 'branch-1')).toBe(false);
+    expect(learnedProductFits(line(), dolo, 'branch-1')).toBe(true);
+    // A piece count on the line is a count, not a word the saved name lacks (a saved dose still reads the bare 15 as a number, as before).
+    const plain: LearningDrug = { ...dolo, name: 'Dolo 650 Tablet', strength: null };
+    expect(learnedProductFits(line({ productName: 'DOLO 650 TAB 15 PCS' }), plain, 'branch-1')).toBe(true);
+    expect(learnedProductFits(line({ productName: 'DOLO 650 TAB 15 PCS SAMPLE' }), plain, 'branch-1')).toBe(false);
+  });
+
+  it('leaves the line as read when the lesson was picked on two invoices', () => {
+    const rawKey = lessonLookupKeys(draft([bag]))[0];
+    const picks = [1, 2].map(n => example({ invoiceId: `inv-${n}`, rawKey, rawValue: bag.productName, finalValue: eco.name, committedAt: at(n), identitySnapshot: drugIdentity(eco) }));
+    const lessons = deriveLessons(picks, new Map([[eco.id, eco]]));
+    expect(lessons.find(lesson => lesson.supplierGstin === GSTIN)).toMatchObject({ tier: 'APPLY', drugId: eco.id });
+    const result = applyLessonsToDraft(draft([bag]), lessons, new Map([[eco.id, eco]]), { branchId: 'branch-1', trustedEnabled: true });
+    expect(result.draft.items[0]).toEqual(bag);
+    expect(result.applied).toEqual([]);
+  });
+});
+
 describe('a learned product with a pack written in another script', () => {
   const saved = { ...dolo, packSizeLabel: '१२ mL' };
 

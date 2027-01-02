@@ -97,6 +97,13 @@ describe('billingSummary', () => {
     });
   });
 
+  it('is Paid at ₹0 with nothing to act on for a bill at no charge', () => {
+    expect(billingSummary(AppointmentStatus.COMPLETED, 'COMPLETED', [invoice('x', 0, 0)])).toEqual({
+      state: 'PAID', total: 0, received: 0, due: 0, attention: false,
+      invoices: [{ id: 'x', invoiceNo: 'INV-x', total: 0, received: 0, due: 0 }],
+    });
+  });
+
   it('sums two bills for one appointment', () => {
     expect(billingSummary(AppointmentStatus.COMPLETED, 'COMPLETED', [invoice('x', 500, 500), invoice('y', 1200.5, 1000.25)])).toMatchObject({
       state: 'DUE', total: 1700.5, received: 1500.25, due: 200.25, attention: true,

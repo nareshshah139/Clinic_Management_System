@@ -86,6 +86,31 @@ databaseTests('Clinic payments on PostgreSQL', () => {
     expect(await takings()).toEqual([800, 800, 800, 500, [['CASH', 500], ['UPI', 300], ['CARD', 0]]]);
   });
 
+  it('keeps a bill at no charge settled, takes no payment on it, and adds ₹0 to the revenue report and Daily Collection', async () => {
+    const day = clinicDay(new Date());
+    const window = { startDate: new Date(Date.now() - 3_600_000).toISOString(), endDate: new Date(Date.now() + 3_600_000).toISOString() };
+    const finite = (value: unknown): boolean =>
+      typeof value === 'number' ? Number.isFinite(value) : value && typeof value === 'object' ? Object.values(value).every(finite) : true;
+    const read = async () => {
+      const report = await revenue.generateRevenueReport(window as any, 'branch');
+      const clinic = (await pharmacyReports.dailyCollection(day, { branchId: 'branch', id: 'doc', role: 'DOCTOR' })).clinic!;
+      return { report, clinic, summary: await billing.getPaymentSummary({} as any, 'branch') };
+    };
+    const before = await read();
+
+    const free = await bill(0);
+    expect(await money(free.id)).toEqual({ received: 0, balance: 0, payments: [] });
+    await expect(pay(free.id, 100)).rejects.toMatchObject({ status: 400 });
+    expect(await money(free.id)).toEqual({ received: 0, balance: 0, payments: [] });
+
+    const after = await read();
+    expect(finite(after.report) && finite(after.clinic) && finite(after.summary)).toBe(true);
+    expect(after.report.totalRevenue).toBe(before.report.totalRevenue);
+    expect(after.summary.totalAmount).toBe(before.summary.totalAmount);
+    expect([after.clinic.billCount - before.clinic.billCount, after.clinic.billed, after.clinic.dueAtDayEnd, after.clinic.net]).toEqual([1, before.clinic.billed, before.clinic.dueAtDayEnd, before.clinic.net]);
+    expect((await register.receipt(free.id, 'branch')).bill).toMatchObject({ amount: 0, paid: 0, due: 0, status: 'PAID' });
+  });
+
   it('records cash taken at the desk as completed, so the bill is paid', async () => {
     const invoice = await bill(500);
     const payment = await pay(invoice.id, 500);

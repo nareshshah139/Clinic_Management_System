@@ -29,6 +29,7 @@ const PATIENT_LIST_SELECT = {
   city: true,
   state: true,
   referralSource: true,
+  referralDoctorName: true,
   consultationType: true,
   createdAt: true,
   updatedAt: true,
@@ -45,6 +46,9 @@ const PATIENT_EXPORT_LIMIT = 10000;
  * permissions, or private account metadata.
  */
 const portalUserSelect = { id: true, firstName: true, lastName: true, email: true, phone: true, role: true, status: true } as const;
+
+const referringDoctor = (source: string | null | undefined, name: string | null | undefined): string | null =>
+  source === 'DOCTOR' ? name?.trim() || null : null;
 
 @Injectable()
 export class PatientsService {
@@ -63,7 +67,7 @@ export class PatientsService {
   /**
    * Generate a unique patientCode with collision retries.
    */
-  private async createPatientWithCode(tx: Prisma.TransactionClient, data: Omit<CreatePatientDto, 'dob' | 'age'> & { branchId: string; dob?: Date | null; age?: number | null }) {
+  private async createPatientWithCode(tx: Prisma.TransactionClient, data: Omit<CreatePatientDto, 'dob' | 'age' | 'referralDoctorName'> & { branchId: string; dob?: Date | null; age?: number | null; referralDoctorName?: string | null }) {
     const maxAttempts = 5;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const code = generatePatientCode();
@@ -129,7 +133,7 @@ export class PatientsService {
    */
   async create(createPatientDto: CreatePatientDto, branchId: string, creator?: { id: string; role: string }) {
     const normalizedPhone = this.normalizePhone(createPatientDto.phone);
-    const { dob: dobStr, age, primaryDoctorId: requestedDoctorId, ...rest } = createPatientDto;
+    const { dob: dobStr, age, primaryDoctorId: requestedDoctorId, referralDoctorName, ...rest } = createPatientDto;
     const primaryDoctorId = await this.resolvePrimaryDoctor(
       requestedDoctorId !== undefined ? requestedDoctorId : creator?.role === 'DOCTOR' ? creator.id : null, branchId);
 
@@ -158,6 +162,7 @@ export class PatientsService {
         dob,
         age: resolvedAge,
         primaryDoctorId,
+        referralDoctorName: referringDoctor(rest.referralSource, referralDoctorName),
       });
     });
   }
@@ -439,6 +444,7 @@ export class PatientsService {
         primaryDoctorId: true,
         primaryDoctor: { select: { id: true, firstName: true, lastName: true } },
         referralSource: true,
+        referralDoctorName: true,
         secondaryPhone: true,
         maritalStatus: true,
         bloodGroup: true,
@@ -511,10 +517,16 @@ export class PatientsService {
   }
 
   async update(id: string, updatePatientDto: UpdatePatientDto, branchId: string) {
-    await this.findOne(id, branchId);
+    const current = await this.findOne(id, branchId);
 
-    const { dob, age, phone, primaryDoctorId, ...rest } = updatePatientDto as any;
+    const { dob, age, phone, primaryDoctorId, referralDoctorName, ...rest } = updatePatientDto as any;
     const updateData: any = { ...rest };
+    if (rest.referralSource !== undefined || referralDoctorName !== undefined) {
+      updateData.referralDoctorName = referringDoctor(
+        rest.referralSource === undefined ? current.referralSource : rest.referralSource,
+        referralDoctorName === undefined ? current.referralDoctorName : referralDoctorName,
+      );
+    }
     if (primaryDoctorId !== undefined) {
       updateData.primaryDoctorId = await this.resolvePrimaryDoctor(primaryDoctorId, branchId);
     }

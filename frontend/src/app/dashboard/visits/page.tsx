@@ -856,6 +856,7 @@ function VisitsPageInner() {
                 <div className="relative">
                   <input id="visit-landing-patient"
                     role="combobox"
+                    autoComplete="off"
                     aria-autocomplete="list"
                     aria-expanded={showPatientMenu}
                     aria-controls="visit-landing-patient-options"

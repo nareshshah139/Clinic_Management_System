@@ -33,12 +33,32 @@ export function withoutLearnedCheck(checked: CheckedByScope, scope: string, fiel
   return { ...checked, [scope]: rest };
 }
 
-function settle(rawFlags: string, values: Record<string, string>, checked: PurchaseCheckedFields | undefined, lineIndex: number | undefined, fields: readonly string[]) {
+function settle(rawFlags: string, values: Record<string, string>, checked: PurchaseCheckedFields | undefined, lineIndex: number | undefined, changed: readonly string[], confirmed: readonly string[]) {
   let review = { flags: pendingPurchaseOcrFlags(splitFlags(rawFlags) || [], values, checked, lineIndex), checked: checked ?? {} };
-  for (const field of new Set(fields)) review = confirmPurchaseChecks(review.flags, values, review.checked, lineIndex, field);
+  for (const field of new Set([...changed, ...confirmed])) review = confirmPurchaseChecks(review.flags, values, review.checked, lineIndex, field, changed.includes(field));
   return review;
 }
 
+function withReportedAmounts(amounts: FixedForm['amounts'], lines: readonly LineForm[], plan: FixPlan) {
+  const reportedLines = Object.entries(plan.reportedLines);
+  if (!amounts || (!Object.keys(plan.amounts).length && !reportedLines.length)) return amounts;
+  const next: Record<string, unknown> = { ...amounts, ...plan.amounts };
+  if (reportedLines.length && Array.isArray(amounts.items)) {
+    const items = [...amounts.items];
+    for (const [localId, values] of reportedLines) {
+      const index = lines.findIndex(line => line.localId === localId);
+      if (items[index]) items[index] = { ...items[index], ...values };
+    }
+    next.items = items;
+  }
+  return next;
+}
+
+/**
+ * @cc [owner:nareshshah139,label:product] fix-apply-reported-amounts
+ * A reported-amount patch MUST change only the named reported amounts, and those of the named lines at their current
+ * position, MUST NOT change form values outside its own patch, and MUST NOT save the invoice or add stock.
+ */
 export function applyFixPlan(form: FixedForm, plan: FixPlan, undos: FixPlan['undos'], matched: (line: LineForm, index: number) => LineForm) {
   let { header, headerFlags, headerLearned, checked } = form;
   let clearMatches = false;
@@ -50,11 +70,11 @@ export function applyFixPlan(form: FixedForm, plan: FixPlan, undos: FixPlan['und
     checked = withoutLearnedCheck(checked, 'header', correction.field);
   }
 
-  const amounts = form.amounts && Object.keys(plan.amounts).length ? { ...form.amounts, ...plan.amounts } : form.amounts;
+  const amounts = withReportedAmounts(form.amounts, form.lines, plan);
   const headerKeys = (Object.keys(plan.header) as (keyof HeaderForm)[]).filter(key => plan.header[key] !== header[key]);
   const nextHeader = { ...header, ...plan.header } as HeaderForm;
   const headerReview = settle(headerFlags, headerReviewValues(nextHeader, amounts), checked.header, undefined,
-    [...headerKeys, ...Object.keys(plan.amounts), ...plan.confirms.filter(confirm => confirm.scope === 'header').map(confirm => confirm.field)]);
+    [...headerKeys, ...Object.keys(plan.amounts)], plan.confirms.filter(confirm => confirm.scope === 'header').map(confirm => confirm.field));
   checked = { ...checked, header: headerReview.checked };
 
   const lines = form.lines.map((original, index) => {
@@ -71,7 +91,7 @@ export function applyFixPlan(form: FixedForm, plan: FixPlan, undos: FixPlan['und
     const keys = patch ? (Object.keys(patch) as LineField[]).filter(key => patch[key] !== line[key]) : [];
     if (keys.some(key => PRODUCT_KEYS.includes(key))) clearMatches = true;
     const next = withoutStaleScanUnit(line, { ...line, ...patch, ...(keys.some(key => PRODUCT_KEYS.includes(key)) ? { recordPackOnProduct: undefined } : {}) });
-    const review = settle(next.ocrFlags, next, checked[next.localId], index, [...keys, ...confirms]);
+    const review = settle(next.ocrFlags, next, checked[next.localId], index, keys, confirms);
     checked = { ...checked, [next.localId]: review.checked };
     return { ...next, ocrFlags: review.flags.join(', ') };
   });

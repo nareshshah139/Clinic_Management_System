@@ -211,7 +211,7 @@ export function PharmacyPackageCreator({ onCreated, onCancel }: PharmacyPackageC
         <Label htmlFor="pkg-drug-search">Add drugs</Label>
         <div className="relative">
           <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input id="pkg-drug-search" className="pl-8" placeholder="Search drugs by name or ingredient..." value={drugQuery} onChange={(e) => setDrugQuery(e.target.value)} />
+          <Input id="pkg-drug-search" autoComplete="off" className="pl-8" placeholder="Search drugs by name or ingredient..." value={drugQuery} onChange={(e) => setDrugQuery(e.target.value)} />
         </div>
         {drugResults.length > 0 && (
           <div className="max-h-48 overflow-auto border rounded-md p-2">

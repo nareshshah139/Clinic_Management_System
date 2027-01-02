@@ -62,6 +62,7 @@ describe('TradeTermsWorkspace product search', () => {
     render(<TradeTermsWorkspace />);
     await userEvent.click(await screen.findByRole('button', { name: /Apex Pharma.*36ABCDE1234F1Z5/ }));
     await userEvent.click(await screen.findByRole('button', { name: 'Add terms' }));
+    expect(screen.getByLabelText('Find product')).toHaveAttribute('autocomplete', 'off');
     await userEvent.type(screen.getByLabelText('Find product'), 'dolo');
     const matches = await screen.findByRole('list', { name: 'Matching products' });
     await userEvent.click(within(matches).getByRole('button', { name: 'Add' }));

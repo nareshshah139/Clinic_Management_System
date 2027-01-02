@@ -178,6 +178,7 @@ export function StartCountDialog({ anchor, onClose, onStarted }: { anchor: HTMLE
             id={id}
             ref={searchRef}
             type="search"
+            autoComplete="off"
             value={search}
             placeholder="Item name, batch, or rack"
             onChange={(event) => setSearch(event.target.value)}

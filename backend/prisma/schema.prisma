@@ -367,6 +367,7 @@ model Patient {
   allergies        String?
   photoUrl         String?
   referralSource   String?
+  referralDoctorName String?
   secondaryPhone   String?
   maritalStatus    String?
   bloodGroup       String?

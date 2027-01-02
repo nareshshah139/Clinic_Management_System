@@ -46,3 +46,4 @@ Preconditions:
 - The panel's Edit link moves focus to the field. It does not apply anything.
 - Use a fresh tag per run: the bill number and batches embed it, and a supplier GSTIN plus bill number pair posts only once per schema.
 - The worktree needs `shared-types/dist` (build with `tsc -p shared-types/tsconfig.json`) and a complete `frontend/node_modules`. Without them the launch reports "Frontend readiness timed out" and every page answers 500; read `output/stack/verify-clinic-<name>/frontend.log`.
+- The pinned **Invoice actions** bar has one main button that names the next step: `Apply n fixes`, `Go to suggested fixes`, `Next check · n left`, then the final label. It offers the fixes and each open check once, and it sets `aria-disabled` for 700 ms after it changes, which Playwright waits out. Look for the final label by name only once nothing is left to apply or visit, and prove a double click by clicking whatever now holds `[data-purchase-next-step]`.

@@ -15,6 +15,28 @@ export function purchaseCatalogIssues(drug: { type?: string | null; composition1
   return fields.filter(field => !hasCatalogValue(drug[field]));
 }
 
+const FIELD_NAMES: Record<string, string> = { composition1: 'composition', dosageForm: 'dosage form' };
+export const purchaseFieldNames = (fields: readonly string[]) => fields.map(field => FIELD_NAMES[field] || field).join(', ');
+
+const KIND_CATEGORY = { COSMETIC: 'Cosmetic', CONSUMABLE: 'Consumable' } as const;
+
+/**
+ * @cc [owner:nareshshah139,label:security;product] purchase-unrecorded-kind
+ * A saved product's kind is open to invoice staff only while none was recorded: its type MUST still be
+ * the catalogue default, it MUST NOT be marked prescription-only and it MUST record no composition,
+ * since a composition can mean a real medicine whatever else is missing. Changing any other product
+ * MUST need product-edit permission.
+ */
+export function purchaseKindCanBeSet(drug: Parameters<typeof purchaseCatalogIssues>[0] & { composition2?: string | null; requiresPrescription?: boolean | null }) {
+  return ['', 'allopathy'].includes(drug.type?.trim().toLowerCase() || '')
+    && drug.requiresPrescription !== true
+    && ![drug.composition1, drug.composition2].some(hasCatalogValue);
+}
+
+export function purchaseKindData(kind: keyof typeof KIND_CATEGORY, category?: string | null) {
+  return { type: kind.toLowerCase(), ...(hasCatalogValue(category) ? {} : { category: KIND_CATEGORY[kind] }) };
+}
+
 export function purchaseCatalogData(catalog?: PurchaseProductCatalogDto) {
   if (!catalog || !['MEDICINE', 'COSMETIC', 'CONSUMABLE'].includes(catalog.productKind)) {
     throw new BadRequestException('Choose the product kind before saving a new product.');
@@ -22,7 +44,7 @@ export function purchaseCatalogData(catalog?: PurchaseProductCatalogDto) {
   const medicine = catalog.productKind === 'MEDICINE';
   const data = {
     type: medicine ? 'allopathy' : catalog.productKind === 'COSMETIC' ? 'cosmetic' : 'consumable',
-    category: catalog.category?.trim() || (medicine ? null : catalog.productKind === 'COSMETIC' ? 'Cosmetic' : 'Consumable'),
+    category: catalog.category?.trim() || (catalog.productKind === 'MEDICINE' ? null : KIND_CATEGORY[catalog.productKind]),
     composition1: catalog.composition1?.trim() || null,
     dosageForm: catalog.dosageForm?.trim() || null,
     strength: catalog.strength?.trim() || null,
@@ -33,7 +55,7 @@ export function purchaseCatalogData(catalog?: PurchaseProductCatalogDto) {
   for (const field of ['composition1', 'dosageForm', 'strength'] as const) {
     if (!medicine && data[field] && !hasCatalogValue(data[field])) missing.push(field);
   }
-  if (missing.length) throw new BadRequestException(`Enter verified product details for ${[...new Set(missing)].join(', ')}. Leave unknown optional fields blank; do not enter placeholders.`);
+  if (missing.length) throw new BadRequestException(`Enter verified product details for ${purchaseFieldNames([...new Set(missing)])}. Leave unknown optional fields blank; do not enter placeholders.`);
   return data;
 }
 

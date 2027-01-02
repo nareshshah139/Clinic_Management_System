@@ -35,6 +35,21 @@ describe('the bill chip on an appointment row', () => {
     ]);
   });
 
+  it('names a bill at no charge as such, never as Paid, and keeps the bill count', () => {
+    const free = (invoices: ReturnType<typeof invoice>[]) => billingChip({ state: 'PAID', total: 0, received: 0, due: 0, attention: false, invoices }, 'REVIEW');
+    expect(free([invoice('INV-0', 0, 0)])).toEqual({
+      steps: [
+        { from: 'phone', text: '₹✓' },
+        { from: 'narrow', text: 'No charge' },
+        { from: 'desk', text: '₹0 · No charge' },
+      ],
+      text: '₹0 · No charge',
+      tone: 'paid',
+      label: 'Review bill: ₹0, no charge',
+    });
+    expect(free([invoice('INV-0', 0, 0), invoice('INV-1', 0, 0)]).text).toBe('₹0 · No charge · 2 bills');
+  });
+
   it('says Not billed at every width but a phone, where only a finished visit is flagged', () => {
     expect([
       billingChip({ state: 'NOT_BILLED', total: 0, received: 0, due: 0, attention: true, invoices: [] }, 'PROCEDURE'),

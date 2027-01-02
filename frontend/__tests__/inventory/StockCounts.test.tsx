@@ -292,6 +292,7 @@ describe('on-demand count picker', () => {
     document.body.appendChild(anchor);
     render(<StartCountDialog anchor={anchor} onClose={jest.fn()} onStarted={onStarted} />);
     const dialog = await screen.findByRole('dialog', { name: 'Count an item or a shelf' });
+    expect(within(dialog).getByLabelText('Find a batch')).toHaveAttribute('autocomplete', 'off');
     fireEvent.change(within(dialog).getByPlaceholderText('Item name, batch, or rack'), { target: { value: 'isot' } });
     expect(await within(dialog).findByText('Showing 1 of 27. Type more of the name or batch to narrow it down.')).toBeInTheDocument();
     expect(within(dialog).getByText('Location not recorded ·', { exact: false })).toHaveTextContent('Location not recorded · 0 strips in stock');

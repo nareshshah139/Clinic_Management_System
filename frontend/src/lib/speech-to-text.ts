@@ -45,8 +45,17 @@ export function appendSpeechToText(current: string, next: string): string {
   return base ? `${base} ${addition}` : addition;
 }
 
-export function formatSpeechToTextError(status: number, detail?: string): string {
-  const summary = normalizeSpeechText(detail).slice(0, 140);
+export function serverMessage(detail: string): string {
+  try {
+    const message = JSON.parse(detail)?.message;
+    return typeof message === 'string' ? message.slice(0, 140) : '';
+  } catch {
+    return '';
+  }
+}
+
+export function formatSpeechToTextError(status: number, detail = ''): string {
+  const summary = serverMessage(detail);
 
   switch (status) {
     case 400:

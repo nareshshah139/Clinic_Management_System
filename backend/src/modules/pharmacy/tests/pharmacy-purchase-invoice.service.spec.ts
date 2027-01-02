@@ -85,7 +85,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
         create: jest.fn(),
       },
       inventoryItem: {
-        findMany: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn(),
         update: jest.fn(),
       },
@@ -314,6 +314,16 @@ describe('PharmacyPurchaseInvoiceService', () => {
         }),
       }),
     );
+  });
+
+  it('accepts a difference of exactly Rs 1.00 in whole paise, where the rupee amounts differ by a little more as floats', async () => {
+    const dto = { ...validDto(), grossAmount: 15.1, tradeDiscount: 0, taxableAmount: 15.1, totalCgst: 0, totalSgst: 0, totalGst: 0, netPayable: 16.1 };
+    dto.items = [{ ...dto.items[0], quantityPurchased: 1, freeQuantity: 0, purchaseRate: 15.1, taxableAmount: 15.1, cgstPercent: 0, sgstPercent: 0, gstAmount: 0, lineTotal: 15.1 }];
+    expect(16.1 - 15.1).toBeGreaterThan(1);
+    prisma.pharmacyPurchaseInvoice.create.mockImplementation(({ data }: any) => ({ id: 'purchase-1', ...data, items: [] }));
+    const saved = await service.createDraft(dto, branchId, userId);
+    expect(saved.reconciliationIssues).toEqual([]);
+    expect(saved.status).toBe('DRAFT');
   });
 
   it('flags reconciliation mismatches before review', async () => {
@@ -650,6 +660,176 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(result.matches[0].candidates[0].score).toBeLessThan(65);
   });
 
+  describe('a saved product that lacks a distinctive word of the bill line', () => {
+    const naos = 'Naos Skin Care India Pvt Ltd';
+    const cleanser = (dosageForm: string | null = null) => completeDrug({ id: 'cleanser', name: 'BIODERMA SEBIUM HYDRA CLEANSER', manufacturerName: naos, packSizeLabel: '200 Ml', dosageForm, strength: null, price: 1350, type: 'cosmetic' });
+    const moisturiser = () => completeDrug({ id: 'moisturiser', name: 'BIODERMA SEBIUM HYDRA MOISTURISER', manufacturerName: naos, packSizeLabel: '40 Ml', dosageForm: 'Cream', strength: null, price: 1250, type: 'cosmetic' });
+    const billLine = (productName: string, packSize: string) => ({ ...validDto().items[0], productName, manufacturer: 'BIODER', packSize, packUnitType: '', mrp: 1250 });
+
+    it.each([null, 'Gel'])('offers no saved product for SEBIUM GEL MOUSSANT when only the hydra cleanser is saved (dosage form %p)', async (dosageForm) => {
+      prisma.drug.findMany.mockResolvedValue([cleanser(dosageForm)]);
+      const result = await service.suggestMasterMatches([billLine('SEBIUM GEL MOUSSANT', '200 Ml')], branchId);
+      expect(result.matches[0]).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW', matchLabel: 'Not in inventory' });
+    });
+
+    it('offers the hydra moisturiser for SEBIUM HYDRA CREAM and nothing for SEBIUM GEL MOUSSANT on the same bill', async () => {
+      prisma.drug.findMany.mockResolvedValue([cleanser(), moisturiser()]);
+      const result = await service.suggestMasterMatches([billLine('SEBIUM HYDRA CREAM', '40 Ml'), billLine('SEBIUM GEL MOUSSANT', '200 Ml')], branchId);
+      expect(result.matches[0].candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ id: 'moisturiser' }), mismatches: ['Product names differ'] })]);
+      expect(result.matches[1]).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
+    });
+  });
+
+  describe('a bill line that leaves off the brand of the saved product', () => {
+    const suggest = async (productName: string, savedNames: string[]) => {
+      prisma.drug.findMany.mockResolvedValue(savedNames.map(name => completeDrug({ id: name, name, manufacturerName: 'Naos Skin Care India Pvt Ltd', packSizeLabel: '', dosageForm: null, strength: null, price: 100, type: 'cosmetic' })));
+      const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName, manufacturer: 'BIODER', packSize: '', packUnitType: '' }], branchId);
+      return result.matches[0];
+    };
+    const sebium = ['BIODERMA SEBIUM HYDRA CLEANSER', 'BIODERMA SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM HYDRA CREAM', 'BIODERMA SEBIUM GLOBAL'];
+
+    it.each([
+      ['SEBIUM GEL MOUSSANT NEW', 'BIODERMA SEBIUM GEL MOUSSANT', 'new'],
+      ['SEBIUM GEL MOUSSNT IMPORTED', 'BIODERMA SEBIUM GEL MOUSSANT', 'imported'],
+      ['SEBIUM HYDRA CRM SPECIAL', 'BIODERMA SEBIUM HYDRA CREAM', 'special'],
+      ['SEBIUM GEL MOUSSANT SPECIAL OFFER', 'BIODERMA SEBIUM GEL MOUSSANT', 'special, offer'],
+    ])('suggests its saved product for %s, still to be picked by the reviewer', async (billName, savedName, missing) => {
+      const match = await suggest(billName, sebium);
+      expect(match.candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ name: savedName }), confidence: 'LOW', mismatches: ['Product names differ', `Not on the saved product: ${missing}`] })]);
+      expect(match.recommendedAction).toBe('REVIEW_MATCHES');
+    });
+
+    it.each([
+      ['the same number as the saved name', 'AVST 3 MOISTURISER NEW', ['ENVIRON AVST 3 MOISTURISER'], 'ENVIRON AVST 3 MOISTURISER'],
+      ['a pack written after the name', 'SEBIUM GEL MOUSSANT NEW 200ML', sebium, 'BIODERMA SEBIUM GEL MOUSSANT'],
+      ['an added word that only begins another saved brand', 'SEBIUM GEL MOUSSANT NEW', [...sebium, 'NEWBORN BABY LOTION'], 'BIODERMA SEBIUM GEL MOUSSANT'],
+      ['a sale mark that another saved name carries only after a short first word', 'VOLUMISING SHAMPOO PUMP', ['DOVE VOLUMISING SHAMPOO', 'XL PUMP DISPENSER'], 'DOVE VOLUMISING SHAMPOO'],
+    ])('suggests the saved product for a line with %s', async (_why, billName, savedNames, savedName) => {
+      expect((await suggest(billName, savedNames)).candidates.map(candidate => candidate.drug.name)).toEqual([savedName]);
+    });
+
+    it.each([
+      ['another product of the brand', 'SEBIUM GEL MOUSSANT NEW', ['BIODERMA SEBIUM HYDRA CLEANSER']],
+      ['a serum where the cream is saved', 'SEBIUM HYDRA SERUM', ['BIODERMA SEBIUM HYDRA CREAM']],
+      ['a cleanser where the cream is saved', 'SEBIUM HYDRA CLEANSER', ['BIODERMA SEBIUM HYDRA CREAM']],
+      ['a line that adds two words', 'SEBIUM GLOBAL COVER FOUNDATION', ['BIODERMA SEBIUM GLOBAL']],
+      ['a saved range name that does not say which product', 'SEBIUM GEL MOUSSANT', ['BIODERMA SEBIUM']],
+      ['a line that prints another saved brand', 'BABY WASH CETAPHIL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+      ['a line that prints another saved brand, misread', 'BABY WASH CETAPHL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+      ['a line that prints another saved brand, badly misread', 'BABY WASH CETARL', ['AVEENO BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+      ['a line with another number than the saved name', 'AVST 4 MOISTURISER NEW', ['ENVIRON AVST 3 MOISTURISER']],
+      ['a line that prints a brand with no saved product', 'BABY WASH SEBAMED', ['CETAPHIL BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER']],
+      ['a line that prints a brand with no saved product', 'SEBIUM GEL MOUSSANT SEBAMED', sebium],
+      ['a line that prints a brand with no saved product', 'SEBIUM HYDRA CREAM NEUTROGENA', sebium],
+      ['a line that prints a brand with no saved product', 'HYDRO BOOST WATER GEL ZYLORA', ['NEUTROGENA HYDRO BOOST WATER GEL']],
+      ['a line that prints a brand with no saved product, after a print mark', 'BABY WASH NEW AVEENO', ['CETAPHIL BABY WASH']],
+      ['a line that prints a saved brand spelled like a sale mark', 'VOLUMISING SHAMPOO PUMP', ['DOVE VOLUMISING SHAMPOO', 'PUMP SCALP THERAPY SHAMPOO']],
+      ['a line that adds a variant word', 'SEBIUM GEL MOUSSANT LITE', sebium],
+      ['a line that adds a word which can mean a bundle', 'SEBIUM GEL MOUSSANT COMBO', sebium],
+      ['a line that repeats part of a saved word', 'NIACINAMIDE FACE SERUM SER', ['MINIMALIST NIACINAMIDE FACE SERUM']],
+      ['a saved name with no brand and a line with another qualifier', 'SKIN CLEANSER DRY', ['OILY SKIN CLEANSER']],
+    ])('offers nothing for %s: %s', async (_why, billName, savedNames) => {
+      expect(await suggest(billName, savedNames)).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
+    });
+  });
+
+  const sunscreen = () => completeDrug({ name: 'AKOSMA ECO-SCREEN SUNSCREEN', manufacturerName: 'Akosma', packSizeLabel: '50 ml', dosageForm: 'Gel', strength: null, price: 1099, type: 'cosmetic' });
+  const freeLine = (productName: string) => ({ ...validDto().items[0], productName, manufacturer: '', packSize: 'NOS', packUnitType: 'Piece', quantityPurchased: 0, freeQuantity: 20, mrp: 0, purchaseRate: 1 });
+  const learnedPick = { invoiceId: 'inv-1', slot: 's1', field: 'product', supplierGstin: '36ABCDE1234F1Z5', rawKey: 'akosma product bag|nos', rawValue: 'AKOSMA PRODUCT BAG',
+    finalValue: 'AKOSMA ECO-SCREEN SUNSCREEN', drugId: 'drug-1', provenance: 'HUMAN_CORRECTED', origin: 'HUMAN_REVIEW', identitySnapshot: null, revokedAt: null, committedAt: new Date('2026-12-01T00:00:00Z') };
+
+  it.each([
+    'AKOSMA PROMO TOTE BAG',
+    'AKOSMA AKOSMA PRODUCT BAG',
+    'AKOSMA SOAP',
+    'AKOSMA CASE',
+    'AKOSMA SACHET',
+  ])('offers no saved product that lacks a distinctive word of the bill line (%s), leaving the line to pick or create', async (productName) => {
+    prisma.drug.findMany.mockResolvedValue([sunscreen()]);
+    const result = await service.suggestMasterMatches([freeLine(productName)], branchId);
+    expect(result.matches[0]).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW', matchLabel: 'Not in inventory' });
+  });
+
+  describe('a saved product that is the same name written another way, or the bill line without a descriptor', () => {
+    const saved = (name: string, packSizeLabel: string, overrides: any = {}) => completeDrug({ id: 'saved', name, manufacturerName: '', packSizeLabel, dosageForm: null, strength: null, price: 100, type: 'cosmetic', ...overrides });
+    const suggest = async (productName: string, packSize: string, drug: any) => {
+      prisma.drug.findMany.mockResolvedValue([drug]);
+      const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName, manufacturer: '', packSize, packUnitType: '' }], branchId, '36ABCDE1234F1Z5');
+      return result.matches[0];
+    };
+    const differs = 'Product names differ';
+
+    it.each([
+      ['joined words', 'COSGLO NEWCREAM 30GM', '30 Gm', 'COSGLO NEW CREAM', '30 Gm', []],
+      ['a name split in the wrong place', 'SEBA MEDCLEANSING BAR', '100 Gm', 'SEBAMED CLEANSING BAR', '100 Gm', []],
+      ['spacing that moves letters across several words', 'DERMA FEEL S UNS CREEN GEL', '50 Gm', 'DERMA FEEL SUNSCREEN GEL', '50 Gm', []],
+      ['a typo of a generic word', 'SEBIUM HYDRA CRAEM', '40 Ml', 'BIODERMA SEBIUM HYDRA MOISTURISER', '40 Ml', [differs, 'Not on the saved product: craem']],
+      ['baume for balm', 'ATODERM INTENSIVE BAUME', '500 Ml', 'BIODERMA ATODERM INTENSIVE BALM', '500 Ml', [differs, 'Not on the saved product: baume']],
+      ['moisturiser for moisturising', 'CETAPHIL MOISTURISER', '100 Ml', 'CETAPHIL MOISTURISING LOTION', '100 Ml', [differs, 'Not on the saved product: moisturiser']],
+      ['moisturiser for moisturising, no bill pack', 'ENVIRON AVST 3 MOISTURISER', '', 'ENVIRON AVST 3 MOISTURISING CREAM', '50 Ml', [differs, 'Not on the saved product: moisturiser']],
+      ['cleansing for cleanser', 'SEBIUM HYDRA CLEANSING', '40 Ml', 'BIODERMA SEBIUM HYDRA CLEANSER', '40 Ml', [differs, 'Not on the saved product: cleansing']],
+      ['joined words and one more descriptor', 'COSGLO NEWCREAM ADVANCED 30GM', '30 Gm', 'COSGLO NEW CREAM', '30 Gm', [differs, 'Not on the saved product: newcream, advanced']],
+      ['a split name and one more descriptor', 'SEBA MED CLEANSING BAR ADVANCED', '100 Gm', 'SEBAMED CLEANSING BAR', '100 Gm', [differs, 'Not on the saved product: med, advanced']],
+    ])('still suggests the saved product for %s, with the same warnings as before', async (_why, billName, billPack, savedName, savedPack, mismatches) => {
+      const match = await suggest(billName, billPack, saved(savedName, savedPack));
+      expect(match.candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ id: 'saved' }), sameName: false, mismatches })]);
+      expect(match.recommendedAction).toBe('REVIEW_MATCHES');
+    });
+
+    it.each([
+      ['COSGLO NEW 30GM CREAM', '30 Gm', 'COSGLO CREAM', '30 Gm', 'new'],
+      ['BETADINE ANTISEPTIC SOLN', '100 Ml', 'BETADINE 5% SOLUTION', '100 Ml', 'antiseptic'],
+      ['NEUTROGENA OIL FREE ACNE WASH', '175 Ml', 'NEUTROGENA ACNE WASH', '175 Ml', 'oil, free'],
+      ['CETAPHIL MOISTURISER FOR DRY SKIN', '100 Ml', 'CETAPHIL MOISTURISER', '100 Ml', 'for, dry, skin'],
+    ])('suggests the saved product that is the bill line %p without a descriptor, and names the descriptor', async (billName, billPack, savedName, savedPack, missing) => {
+      const match = await suggest(billName, billPack, saved(savedName, savedPack));
+      expect(match.candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ id: 'saved' }), mismatches: [differs, `Not on the saved product: ${missing}`] })]);
+    });
+
+    it.each([
+      ['reviewed name', () => prisma.inventoryItem.findMany.mockResolvedValue([{ name: 'SEBIUM GEL MOUSSANT', metadata: JSON.stringify({ nameNormalization: { version: 1, aliases: [] } }), drugs: [{ id: 'saved', branchId }] }])],
+      ['learned from one earlier pick', () => { prisma.pharmacyPurchaseLearningExample = { findMany: jest.fn().mockResolvedValue([{ ...learnedPick, rawKey: 'sebium gel moussant|200ML', rawValue: 'SEBIUM GEL MOUSSANT', finalValue: 'BIODERMA SEBIUM HYDRA CLEANSER', drugId: 'saved' }]) }; }],
+    ])('suggests a saved product that is known by the bill name as its %s, though its own name lacks a word of it', async (_source, arrange) => {
+      arrange();
+      const match = await suggest('SEBIUM GEL MOUSSANT 200ML', '200 Ml', saved('BIODERMA SEBIUM HYDRA CLEANSER', ''));
+      expect(match.candidates).toEqual([expect.objectContaining({ drug: expect.objectContaining({ id: 'saved' }) })]);
+    });
+
+    it('offers nothing for SEBIUM GEL MOUSSANT when the saved product is only known by the shorter name SEBIUM GEL', async () => {
+      prisma.inventoryItem.findMany.mockResolvedValue([{ name: 'SEBIUM GEL', metadata: JSON.stringify({ nameNormalization: { version: 1, aliases: [] } }), drugs: [{ id: 'saved', branchId }] }]);
+      const match = await suggest('SEBIUM GEL MOUSSANT', '200 Ml', saved('BIODERMA SEBIUM HYDRA CLEANSER', '200 Ml'));
+      expect(match).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
+    });
+
+    it.each([
+      ['CETAPHIL BABY WASH', 'CETAPHIL GENTLE SKIN CLEANSER'],
+      ['SEBIUM GEL MOUSSNT', 'BIODERMA SEBIUM HYDRA CLEANSER'],
+      ['SEBIUM GEL MOUSSANT', 'BIODERMA SEBIUM'],
+    ])('still offers nothing for %s against %s, which each name a word the other lacks', async (billName, savedName) => {
+      const match = await suggest(billName, '200 Ml', saved(savedName, '200 Ml'));
+      expect(match).toMatchObject({ candidates: [], recommendedAction: 'CREATE_NEW' });
+    });
+  });
+
+  it.each([
+    ['reviewed name', () => prisma.inventoryItem.findMany.mockResolvedValue([{ name: 'AKOSMA PRODUCT BAG', metadata: JSON.stringify({ nameNormalization: { version: 1, aliases: [] } }), drugs: [{ id: 'drug-1', branchId }] }])],
+    ['learned from one earlier pick', () => { prisma.pharmacyPurchaseLearningExample = { findMany: jest.fn().mockResolvedValue([learnedPick]) }; }],
+  ])('says which bill words the saved product lacks when the bill name is its %s', async (_source, arrange) => {
+    arrange();
+    prisma.drug.findMany.mockResolvedValue([sunscreen()]);
+    const result = await service.suggestMasterMatches([freeLine('AKOSMA PRODUCT BAG')], branchId, '36ABCDE1234F1Z5');
+    expect(result.matches[0].candidates[0]).toMatchObject({
+      drug: expect.objectContaining({ name: 'AKOSMA ECO-SCREEN SUNSCREEN' }), sameName: false, searchMatch: expect.objectContaining({ kind: 'alias' }),
+      mismatches: ['Product names differ', 'Not on the saved product: product, bag'], differences: [],
+    });
+  });
+
+  it('adds no difference to a suggestion that matches more than the brand name', async () => {
+    prisma.drug.findMany.mockResolvedValue([completeDrug({ name: 'Cetaphil Gentle Skin Cleanser', manufacturerName: 'Galderma', packSizeLabel: '125 ml', dosageForm: 'Lotion', strength: null, price: 699, type: 'cosmetic' })]);
+    const result = await service.suggestMasterMatches([{ ...validDto().items[0], productName: 'CETAPHIL GNTL SKN CLNSR 125ML 1S', manufacturer: 'Galderma', packSize: '125 ml', mrp: 699 }], branchId);
+    expect(result.matches[0].candidates[0]).toMatchObject({ confidence: 'LOW', differences: [] });
+  });
+
   it('CR-15: rejects Moisturex to Abzorb confirmation before any catalogue or stock writes', async () => {
     prisma.drug.findFirst.mockResolvedValue(completeDrug({ name: 'Abzorb 1% Cream', packSizeLabel: 'tube of 15 gm Cream', type: 'allopathy', dosageForm: 'Cream', strength: '1%' }));
     prisma.drug.update.mockResolvedValue(completeDrug({ name: 'Abzorb 1% Cream' }));
@@ -678,7 +858,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     const audit = prisma.auditLog.create.mock.calls[0][0].data;
     expect(audit).toMatchObject({ entity: 'PurchaseProductMatch', userId, action: 'MATCH_CONFIRMED' });
     expect(JSON.parse(audit.oldValues)).toEqual({ branchId, item });
-    expect(JSON.parse(audit.newValues)).toMatchObject({ mismatchAcknowledged: true, nameEvidence: false, mismatches: ['Product names differ', 'Product kinds differ', 'Pack sizes or types differ'] });
+    expect(JSON.parse(audit.newValues)).toMatchObject({ mismatchAcknowledged: true, nameEvidence: false, mismatches: ['Product names differ', 'Product kinds differ', 'Not on the saved product: moisturex, hydra', 'Pack sizes or types differ'] });
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
     expect(prisma.inventoryItem.update).not.toHaveBeenCalled();
   });
@@ -1505,10 +1685,52 @@ describe('PharmacyPurchaseInvoiceService', () => {
       expiryDate: new Date(2027, 11, 31, 23, 59, 59, 999), mrp: 78,
     }]);
 
-    await expect(service.commitStock('purchase-1', branchId, userId)).rejects.toThrow('saved batch stock unit differs');
+    await expect(service.commitStock('purchase-1', branchId, userId)).rejects.toThrow('batch AZT2401 is already in stock counted as Bottle, but this line says Pack');
     expect(prisma.inventoryItem.create).not.toHaveBeenCalled();
     expect(prisma.inventoryItem.update).not.toHaveBeenCalled();
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
+  });
+
+  describe('a line counted in another stock unit than the batch it would add to (#395)', () => {
+    const savedBatch = (unit: string, overrides: any = {}) => ({ id: 'saved-batch', currentStock: 9, unit, status: 'ACTIVE',
+      expiryDate: new Date(2027, 11, 31, 23, 59, 59, 999), mrp: 78, ...overrides });
+    const review = async (units: string[], saved: any[]) => {
+      const line = reviewedInvoice().items[0];
+      const draft = reviewedInvoice({ status: 'DRAFT', items: units.map((packUnitType, index) => ({ ...line, id: `item-${index + 1}`, lineNumber: index + 1, packUnitType })) });
+      prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue(draft);
+      prisma.pharmacyPurchaseInvoice.update.mockImplementation(({ data }: any) => ({ ...draft, ...data }));
+      prisma.drug.findMany.mockResolvedValue([completeDrug()]);
+      prisma.inventoryItem.findMany.mockResolvedValue(saved);
+      return service.markReviewed('purchase-1', { expectedUpdatedAt }, branchId, userId);
+    };
+    const refusal = async (units: string[], saved: any[]) => {
+      const failure = await review(units, saved).catch(error => error);
+      expect(failure).toBeInstanceOf(BadRequestException);
+      expect(prisma.pharmacyPurchaseInvoice.update).not.toHaveBeenCalled();
+      return failure.getResponse();
+    };
+
+    const advice = 'If it does not, or that unit is wrong, do not add stock; report it. If the review is already saved, reopen it first.';
+
+    it('stops review, naming every such line, both units and what to change', async () => {
+      const response = await refusal(['Tube', 'Tube'], [savedBatch('BOTTLES')]);
+      const facts = [1, 2].map(line => `Line ${line}: batch AZT2401 is already in stock counted as Bottle, but this line says Tube. Change line ${line}'s stock unit to Bottle if its quantity counts the same packs.`);
+      expect(response).toMatchObject({ code: 'PURCHASE_REVIEW_REQUIRED', message: `${facts.join(' ')} ${advice}` });
+      expect(response.issues).toEqual(facts.map((fact, index) => ({ lineNumber: index + 1, field: 'packUnitType', message: `${fact} ${advice}` })));
+    });
+
+    it('stops review when two lines of one new batch use different units', async () => {
+      const response = await refusal(['Tube', 'Bottle'], []);
+      expect(response.issues).toEqual([{ lineNumber: 2, field: 'packUnitType',
+        message: `Line 2: batch AZT2401 is Tube on line 1 but Bottle on this line. Change line 2's stock unit to Tube if its quantity counts the same packs. ${advice}` }]);
+    });
+
+    it.each([
+      ['the saved batch uses the same unit', 'TUBES', {}],
+      ['the saved stock is another batch by MRP', 'BOTTLES', { mrp: 90 }],
+    ])('reviews when %s', async (_case, unit, overrides) => {
+      expect((await review(['Tube'], [savedBatch(unit, overrides)])).status).toBe('REVIEWED');
+    });
   });
 
   it('returns an already committed purchase invoice without mutating stock again', async () => {

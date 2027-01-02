@@ -5,7 +5,7 @@ export type CatalogueField = keyof typeof catalogueFieldLabels;
 export type CatalogueProduct = {
   id: string; name: string; price: number; manufacturerName: string; packSizeLabel: string;
   type?: string; productKind?: 'MEDICINE' | 'COSMETIC' | 'CONSUMABLE';
-  requiresPrescription?: boolean | null; catalogIssues?: string[];
+  requiresPrescription?: boolean | null; catalogIssues?: string[]; canSetKind?: boolean;
   composition1?: string | null; category?: string | null; dosageForm?: string | null; strength?: string | null;
 };
 export type CatalogueResolution =

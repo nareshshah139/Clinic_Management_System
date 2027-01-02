@@ -64,6 +64,16 @@ describe('VisitsPage', () => {
     HTMLElement.prototype.scrollIntoView = scrollIntoView;
   });
 
+  it('turns browser suggestions off on the patient search', async () => {
+    jest.mocked(apiClient.getPatients).mockResolvedValue({ data: [{ id: 'patient-123', name: 'Patient' }] } as any);
+    jest.mocked(apiClient.get).mockImplementation(async (path: string) => {
+      if (path === '/auth/me') return { id: 'doctor-1', role: 'DOCTOR' } as any;
+      return { users: [{ id: 'doctor-1', firstName: 'First', lastName: 'Doctor' }], pagination: { totalPages: 1 } } as any;
+    });
+    render(<VisitsPage />, { wrapper: LayoutSession });
+    expect(await screen.findByRole('combobox', { name: 'Patient' })).toHaveAttribute('autocomplete', 'off');
+  });
+
   describe('attributed doctor', () => {
     const doctors = [
       { id: 'doctor-1', firstName: 'First', lastName: 'Doctor' },

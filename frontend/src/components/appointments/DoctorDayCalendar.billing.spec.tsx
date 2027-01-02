@@ -301,6 +301,63 @@ describe('DoctorDayCalendar billing on each row', () => {
     expect(stableToast).toHaveBeenCalledWith({ variant: 'success', title: 'Bill INV-7 created' });
   });
 
+  it('creates a bill at no charge for a courtesy visit, with nothing taken and no payment call', async () => {
+    renderDay([row('a2', '09:15-09:30', 'Ravi Kumar', { status: 'COMPLETED', billType: 'REVIEW', fee: 800, billing: bill('NOT_BILLED', 0, 0, true) })]);
+    api.createInvoice.mockResolvedValue({ id: 'cinv0', invoiceNo: 'INV-0' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Review bill: not billed yet, visit finished' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Bill for Ravi Kumar' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Fee' }), { target: { value: '0' } });
+    expect(within(dialog).getByRole('textbox', { name: 'Paid now' })).toHaveValue('0');
+    expect(within(dialog).queryByText(/above 0/)).toBeNull();
+    expect(within(dialog).queryByRole('radiogroup', { name: 'Payment mode' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create bill' }));
+
+    await waitFor(() => expect(api.createInvoice).toHaveBeenCalledWith({
+      patientId: 'p-a2',
+      appointmentId: 'a2',
+      items: [{ name: 'Review consultation', description: 'Review consultation', quantity: 1, unitPrice: 0, gstRate: 0, discount: 0 }],
+    }));
+    expect(api.processPayment).not.toHaveBeenCalled();
+    expect(stableToast).toHaveBeenCalledWith({ variant: 'success', title: 'Bill INV-0 created' });
+  });
+
+  it('refuses a payment against a bill at no charge without calling the server', async () => {
+    renderDay([row('a2', '09:15-09:30', 'Ravi Kumar', { status: 'COMPLETED', billType: 'REVIEW', fee: 800, billing: bill('NOT_BILLED', 0, 0, true) })]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review bill: not billed yet, visit finished' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Bill for Ravi Kumar' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Fee' }), { target: { value: '0' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Paid now' }), { target: { value: '100' } });
+    expect(within(dialog).getByText('A bill at no charge takes no payment. Set Paid now to 0.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Create bill' })).toBeDisabled();
+    expect(api.createInvoice).not.toHaveBeenCalled();
+    expect(api.processPayment).not.toHaveBeenCalled();
+  });
+
+  it('shows a bill at no charge on the row and reopens it with nothing due and no way to take payment', async () => {
+    const free = { state: 'PAID', total: 0, received: 0, due: 0, attention: false, invoices: [{ id: 'cinv0', invoiceNo: 'INV-0', total: 0, received: 0, due: 0 }] };
+    renderDay([row('a2', '09:15-09:30', 'Ravi Kumar', { status: 'COMPLETED', billType: 'REVIEW', billing: free })]);
+    api.getInvoiceById.mockResolvedValue({
+      id: 'cinv0', invoiceNo: 'INV-0', total: 0, received: 0, balance: 0,
+      items: [{ id: 'i0', name: 'Review consultation', qty: 1, total: 0 }],
+      payments: [],
+    });
+
+    const chip = await screen.findByRole('button', { name: 'Review bill: ₹0, no charge' });
+    expect(within(chip).getByText('₹0 · No charge')).toBeInTheDocument();
+    expect(chip).not.toHaveAttribute('data-attention');
+    expect(screen.queryByText('Not billed')).toBeNull();
+
+    fireEvent.click(chip);
+    const dialog = await screen.findByRole('dialog', { name: 'Bill for Ravi Kumar' });
+    const section = await within(dialog).findByRole('region', { name: 'Bill INV-0' });
+    expect(section).toHaveTextContent('No charge');
+    expect(section).not.toHaveTextContent('Paid');
+    expect(section).toHaveTextContent('Total₹0Received₹0Due₹0');
+    expect(within(dialog).queryByRole('textbox', { name: 'Amount received' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: /Record/ })).toBeNull();
+  });
+
   it('leaves the fee empty and says so when the bill type has no fee, and only offers the fee list to a user who may edit it', async () => {
     const lakshmi = row('a3', '09:30-09:45', 'Lakshmi Devi', { status: 'COMPLETED', billType: 'PROCEDURE', visitType: 'PROCEDURE', fee: null, billing: bill('NOT_BILLED', 0, 0, false) });
     renderDay([lakshmi]);

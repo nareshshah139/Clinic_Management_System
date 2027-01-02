@@ -8,7 +8,7 @@ import { PurchaseSourceCrop } from './PurchaseSourceCrop';
 const SOURCE_LABEL: Record<FixSource, string> = {
   bill: 'Bill', 'second read': 'Second read', learned: 'Learned', 'first read': 'First read', 'saved supplier': 'Saved supplier',
   'saved product': 'Saved product', calculated: 'Calculated', 'invoice date': 'Invoice date', today: 'Today', 'new supplier': 'New supplier',
-  'check digit': 'Check digit', pack: 'Pack', scan: 'Scan', credit: 'Credit', cash: 'Cash',
+  'check digit': 'Check digit', pack: 'Pack', scan: 'Scan', credit: 'Credit', cash: 'Cash', 'same state': 'Same state', 'other state': 'Other state',
 };
 
 const spansLines = (fix: SuggestedFix) => fix.choices.some(({ patch }) => patch?.target === 'lines' && Object.keys(patch.values).length > 1);
@@ -41,7 +41,7 @@ export function PurchaseSuggestedFixes({ fixes, picks, disabled, onPick, onApply
   if (!fixes.length) return null;
   const count = appliedFixes(fixes, picks).length;
   return <section data-purchase-local-controls aria-label="Suggested fixes" className="space-y-3 rounded-md border bg-background p-3">
-    <h6 className="font-semibold">Suggested fixes</h6>
+    <h6 id="purchase-suggested-fixes-heading" className="font-semibold">Suggested fixes</h6>
     <ul className="space-y-3">
       {fixes.map(fix => {
         const picked = pickedIndex(fix, picks);

@@ -76,8 +76,10 @@ export function pendingPurchaseOcrFlags(flags: string[], values: Record<string, 
  * @cc [owner:nareshshah139,label:product] explicit-current-value-review
  * A correction or final review may settle known, valid field uncertainty and recognized manual
  * OCR confidence checks. Upload, catalogue, historical and unknown checks remain unresolved.
+ * A conflict between the printed pack and the product is settled by a changed Pack Size or the
+ * final review, never by confirming the current value unchanged.
  */
-export function confirmPurchaseChecks(flags: string[], values: Record<string, string>, checked: PurchaseCheckedFields = {}, lineIndex?: number, editedField?: string) {
+export function confirmPurchaseChecks(flags: string[], values: Record<string, string>, checked: PurchaseCheckedFields = {}, lineIndex?: number, editedField?: string, valueChanged = true) {
   const remaining: string[] = [];
   const next = { ...checked };
   for (const flag of flags) {
@@ -86,7 +88,7 @@ export function confirmPurchaseChecks(flags: string[], values: Record<string, st
       (issue.field === 'expiryMonth' && editedField === 'expiryYear') ||
       (issue.field === 'billType' && editedField === 'dueDate');
     const confirmable = (issue.field || issue.category === 'manual' || /independent_read_disagrees_row_count/i.test(flag)) &&
-      !issue.requiresUpload && !purchaseCheckInvalid(issue, values) && matchesEdit;
+      !issue.requiresUpload && !purchaseCheckInvalid(issue, values) && matchesEdit && (valueChanged || !issue.needsEdit);
     if (!confirmable) { remaining.push(flag); continue; }
     const key = issue.field || issue.key;
     const previous = next[key];
