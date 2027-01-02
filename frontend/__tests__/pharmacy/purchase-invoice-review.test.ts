@@ -156,6 +156,15 @@ it('keeps a wrong document distinct from missing pages and names the correct rep
   expect(purchaseReviewIssue('OCR: missing_pages').help).toContain('every invoice page');
 });
 
+describe('a scanned file with a repeated copy of the bill', () => {
+  it('says in plain words that only one copy was entered, and can be confirmed after comparing', () => {
+    const issue = purchaseReviewIssue('duplicate_invoice_copy_ignored');
+    expect(issue).toMatchObject({ category: 'manual', label: 'repeated bill copy', target: 'purchase-line-items',
+      message: 'This file shows the same bill more than once. Only one copy was entered.' });
+    expect(issue.help).toMatch(/add the line/);
+  });
+});
+
 describe('a pack mentioned in a check', () => {
   const routeOf = (flag: string) => { const issue = purchaseReviewIssue(flag, 2); return issue.field ?? issue.category ?? 'unknown'; };
 
