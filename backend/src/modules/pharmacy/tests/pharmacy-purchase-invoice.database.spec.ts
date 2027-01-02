@@ -674,6 +674,86 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
       expect(await batches(second)).toEqual([expect.objectContaining({ unit: 'PACKS', packSize: 10, packUnit: 'Pack' })]);
     });
 
+    it.each(['Pack', 'Vial'].flatMap((saved) => ['10 tablets', '40 mg', '1x1', "10's", '100 ml'].map((pack) => [saved, pack])))(
+      'keeps a Bottle/Tube restock of a %s product of %s one product at the counter', async (saved, pack) => {
+        const [name, first, second] = [await newProduct(pack), randomUUID(), randomUUID()];
+        await post(name, saved, first, pack);
+        const [before] = await batches(first);
+        await post(name, 'Bottle', second, pack);
+
+        expect(await batches(first)).toEqual([before]);
+        expect(await batches(second)).toEqual([expect.objectContaining({ unit: before.unit, packSize: before.packSize, packUnit: before.packUnit })]);
+        for (const prescribed of [{ drugName: name }, { drugName: name, inventoryItemId: before.id }]) {
+          const resolved = await resolvePrescriptionInventory(prisma, prescribed, branchId);
+          expect(resolved?.batches.map((row: any) => row.batchNumber).sort()).toEqual([first, second].sort());
+        }
+      });
+
+    // Loose pieces are counted below the pack, so borrowing them would count a whole pack as one dose.
+    it.each(['1x10 tablets', '10 tablets', "10's"])('does not count a Bottle/Tube pack of %s as one loose piece', async (pack) => {
+      const [name, first, second] = [await newProduct(pack), randomUUID(), randomUUID()];
+      await post(name, 'Piece', first, pack);
+      await post(name, 'Bottle', second, pack);
+      expect(await batches(second)).toEqual([expect.objectContaining({ unit: 'BOTTLES', packUnit: 'Bottle' })]);
+    });
+
+    it.each(['1x1', '100 ml'])('counts a Bottle/Tube pack of %s as the pieces it is already stocked in', async (pack) => {
+      const [name, first, second] = [await newProduct(pack), randomUUID(), randomUUID()];
+      await post(name, 'Piece', first, pack);
+      await post(name, 'Bottle', second, pack);
+      expect(await batches(second)).toEqual([expect.objectContaining({ unit: 'PIECES', packUnit: 'Piece' })]);
+    });
+
+    const repack = (name: string, packSizeLabel: string) => prisma.drug.updateMany({ where: { branchId, name }, data: { packSizeLabel } });
+    const stock = async (batchNumber: string) => (await batches(batchNumber)).map((row) => row.currentStock);
+
+    it.each([
+      ['Box', '10 vials', 'Vial', '10 vials', 'this line says Vial'],
+      ['Pack', '10 tablets', 'Piece', '10 tablets', 'this line says Piece'],
+      ['Box', '10 vials', 'Vial', '1 vial', 'this line\'s pack is "1 vial"'],
+      ['Box', '10 vials', 'Bottle', '1x15gm', 'this line\'s pack is "1x15gm"'],
+      ['Pack', '10 tablets', 'Bottle', '15 tablets', 'this line\'s pack is "15 tablets"'],
+      ['Strip', '10 tablets', 'Strip', '15 tablets', 'this line\'s pack is "15 tablets"'],
+    ])('does not add to a %s batch of %s from a %s line of %s, which holds another number of doses', async (saved, pack, incoming, otherPack, says) => {
+      const [name, batchNumber] = [await newProduct(pack), randomUUID()];
+      await post(name, saved, batchNumber, pack);
+      await repack(name, otherPack);
+      await expect(review(await bill(name, incoming, batchNumber, otherPack))).rejects.toThrow(says);
+      expect(await stock(batchNumber)).toEqual([12]);
+    });
+
+    it.each([
+      ['Box', '10 vials', 'Bottle', '10 vials'],
+      ['Box', '10 vials', 'Pack', '10 vials'],
+      ['Box', '1 vial', 'Vial', '1 vial'],
+      ['Strip', '10 tablets', 'Strip', '1x10'],
+    ])('still adds to a %s batch of %s from a %s line of %s', async (saved, pack, incoming, otherPack) => {
+      const [name, batchNumber] = [await newProduct(pack), randomUUID()];
+      await post(name, saved, batchNumber, pack);
+      await post(name, incoming, batchNumber, otherPack);
+      expect(await stock(batchNumber)).toEqual([24]);
+    });
+
+    it('stops at posting a reviewed line whose batch was since stocked in packs of several', async () => {
+      const [name, batchNumber] = [await newProduct('10 vials'), randomUUID()];
+      const loose = await bill(name, 'Vial', batchNumber, '10 vials');
+      await review(loose);
+      await post(name, 'Box', batchNumber, '10 vials');
+      await expect(service.commitStock(loose.id, branchId, userId)).rejects.toThrow('batch ' + batchNumber + ' is already in stock');
+      expect(await stock(batchNumber)).toEqual([12]);
+    });
+
+    it('stops at review a bill that puts one batch on a Box line and on a Vial line', async () => {
+      const [name, batchNumber] = [await newProduct('10 vials'), randomUUID()];
+      const line = { ...draft.items[0], productName: name, manufacturer: 'Synthetic Pharma', packSize: '10 vials', batchNumber };
+      const twice = { ...draft, invoiceNumber: randomUUID(), items: [{ ...line, packUnitType: 'Box' }, { ...line, packUnitType: 'Vial' }] };
+      for (const field of ['grossAmount', 'taxableAmount', 'totalCgst', 'totalSgst', 'totalGst', 'netPayable']) twice[field] = draft[field] * 2;
+      await expect(review(await service.createDraft(twice, branchId, userId))).rejects.toMatchObject({
+        response: { issues: [expect.objectContaining({ lineNumber: 2, message: expect.stringContaining('on line 1') })] },
+      });
+      expect(await stock(batchNumber)).toEqual([]);
+    });
+
     it('counts a restock like the inactive batch it replaces, so a prescription linked to that batch finds it', async () => {
       const [name, first, second] = [await newProduct(), randomUUID(), randomUUID()];
       await post(name, 'Tube', first);
