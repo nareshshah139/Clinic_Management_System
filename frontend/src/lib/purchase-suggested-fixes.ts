@@ -242,6 +242,13 @@ const SUPPLIER_FIX = 'header:supplier';
 const NEW_SUPPLIER_FIX = 'header:new-supplier';
 const GSTIN_CHECK_FIX = 'header:gstin-check';
 
+/** What the saved product says differently from a bill line, for the reviewer to read before confirming it. */
+export function candidateDifferences(billMaker: string, candidate: MasterCandidate): string[] {
+  const maker = candidate.drug.manufacturerName || '';
+  const makerDiffers = !!billMaker.trim() && !!maker && nameSimilarity(billMaker, maker) < SUPPLIER_NAME_THRESHOLD;
+  return [...new Set([...(candidate.mismatches || []), ...(candidate.differences || []), ...(makerDiffers ? [`Maker differs: ${billMaker.trim()} on the bill, ${maker} saved`] : [])])];
+}
+
 /**
  * @cc [owner:nareshshah139,label:product] purchase-suggested-fix-safety
  * A suggested fix MUST start picked only for a spelling-only product match, a learned product or supplier name at
@@ -292,9 +299,7 @@ export function suggestedFixes(input: SuggestedFixInput): SuggestedFix[] {
     const candidate = match?.candidates[0];
     if (!match || !candidate) continue;
     claim(...PRODUCT_FIELDS.map(field => `${line.localId}:${field}`));
-    const maker = candidate.drug.manufacturerName || '';
-    const makerDiffers = !!line.manufacturer.trim() && !!maker && nameSimilarity(line.manufacturer, maker) < SUPPLIER_NAME_THRESHOLD;
-    const differences = [...new Set([...(candidate.mismatches || []), ...(candidate.differences || []), ...(makerDiffers ? [`Maker differs: ${line.manufacturer.trim()} on the bill, ${maker} saved`] : [])])];
+    const differences = candidateDifferences(line.manufacturer, candidate);
     const spellingOnly = differences.every(difference => difference === 'Product names differ');
     const product = [candidate.drug.name, candidate.drug.packSizeLabel, candidate.drug.manufacturerName].filter(Boolean).join(' · ');
     perLine[row.lineIndex].push({

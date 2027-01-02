@@ -1796,7 +1796,7 @@ describe('PurchaseInvoiceWorkbench', () => {
         const bill = (...packs: string[]) => ({ ...draftInvoice, items: packs.map((packSize, index) => ({ ...draftInvoice.items[0], ...printed, packSize, id: `item-${index}`, lineNumber: index + 1, batchNumber: `B${index}` })) });
         const card = (line: number) => section().getByText(new RegExp(`^Line ${line}:`)).closest('.rounded-md.border') as HTMLElement;
         const matchLineOne = async () => {
-          fireEvent.change(within(screen.getByRole('region', { name: 'Manual product matching for line 1' })).getByLabelText('Search saved products'), { target: { value: 'Sunveil' } });
+          fireEvent.change(within(await screen.findByRole('region', { name: 'Manual product matching for line 1' })).getByLabelText('Search saved products'), { target: { value: 'Sunveil' } });
           fireEvent.click(await screen.findByRole('button', { name: `Match ${saved.name}` }));
           await waitFor(() => expect(within(card(1)).getByText(`Matched ${saved.name}`)).toBeInTheDocument());
         };

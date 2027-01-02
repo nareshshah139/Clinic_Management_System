@@ -49,7 +49,7 @@ import { PurchaseLearnedChips } from "./PurchaseLearnedChip";
 import { parseLearnedCorrections, readLearnedCorrections, serializeLearnedCorrections, undoLearnedCorrection, flagsAfterUndo, undoConflicts, type LearnedCorrection } from "@/lib/purchase-learning";
 import { applyFixPlan, withoutLearnedCheck, withoutStaleScanUnit } from "./purchase-fix-apply";
 import { PurchaseScanProgress } from "./PurchaseScanProgress";
-import { appliedFixes, fixCoverage, pickFix, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
+import { appliedFixes, candidateDifferences, fixCoverage, pickFix, planFixes, suggestedFixes, type FixPicks, type SuggestedFix } from "@/lib/purchase-suggested-fixes";
 import { nextStep } from "@/lib/purchase-next-step";
 import { resolvedServerIssues } from "@/lib/purchase-current-issues";
 
@@ -286,7 +286,12 @@ type MasterStatus = {
   action: "MATCH_EXISTING" | "CREATE_NEW";
   drug: MasterDrug;
   message?: string;
+  billed: string;
 };
+
+/** A line's product as the bill prints it, so lines printed the same can be offered the same saved product. */
+const billedProduct = (line: LineForm) => JSON.stringify([line.productName, line.manufacturer, line.packSize]
+  .map(value => value.replace(/\s+/g, "").toLowerCase()));
 
 type LineAmounts = {
   gross: number;
@@ -986,7 +991,11 @@ export function PurchaseInvoiceWorkbench({
  * @cc [owner:nareshshah139,label:product] purchase-match-labels-and-fallback
  * Authorized editors with catalogue support MUST see Not in inventory, Create new item and
  * manual search when no candidate exists or the response recommends CREATE_NEW; such responses
- * MUST NOT expose a suggested saved product or Confirm Match button. Suggestions MUST use plain
+ * MUST NOT expose a suggested saved product or Confirm Match button. The one exception: a line with
+ * no exact saved product, printed with the same bill name, maker and pack (spacing and case aside)
+ * as a line the reviewer matched or created, MUST instead be offered that product, naming that line.
+ * A card MUST offer its suggestion even when the Suggested fixes panel also lists it, with what
+ * differs from the bill. Suggestions MUST use plain
  * identity labels rather than numeric confidence. Editing a name or pack, or removing a line,
  * MUST discard previous suggested and confirmed mappings before they can be reused.
  */
@@ -1897,6 +1906,7 @@ function PurchaseInvoiceEditor({
           action: response.action,
           drug: response.drug,
           message: response.message,
+          billed: billedProduct(line),
         },
       }));
       setNotice(
@@ -1967,7 +1977,7 @@ function PurchaseInvoiceEditor({
         if (plan.header.goodsReceivedDate) setReviewDate(plan.header.goodsReceivedDate);
         setMasterMatches(current => fixed.clearMatches ? [] : current);
         setMasterStatuses(current => fixed.clearMatches ? {} : { ...current, ...Object.fromEntries([...confirmed].map(([lineIndex, response]) =>
-          [lineIndex, { action: response.action, drug: response.drug, message: response.message }])) });
+          [lineIndex, { action: response.action, drug: response.drug, message: response.message, billed: billedProduct(lines[lineIndex]) }])) });
       }
       const done = plan.count - failures.length;
       if (done > 0) setNotice(`${done} ${done === 1 ? "fix" : "fixes"} applied. Stock has not changed.`);
@@ -5020,8 +5030,12 @@ function PurchaseInvoiceEditor({
                               const status = masterStatuses[match.lineIndex];
                               const confirmMatchKey = `${match.lineIndex}:MATCH_EXISTING`;
                               const exactProduct = match.catalogueResolution && 'product' in match.catalogueResolution ? match.catalogueResolution.product : undefined;
-                              const offered = covered.productLines.has(match.lineIndex);
-                              const savedProduct = offered ? undefined : exactProduct || status?.drug || best?.drug;
+                              const twin = status || exactProduct || !line ? undefined
+                                : Object.entries(masterStatuses).find(([, other]) => other.billed === billedProduct(line));
+                              const suggestion: MasterCandidate | undefined = twin
+                                ? match.candidates.find(candidate => candidate.drug.id === twin[1].drug.id) || { drug: twin[1].drug, score: 0, confidence: "LOW" }
+                                : best;
+                              const savedProduct = exactProduct || status?.drug || suggestion?.drug;
                               return (
                                 <div
                                   key={`${match.lineIndex}-${fieldValue(match.ocr?.productName)}`}
@@ -5040,9 +5054,9 @@ function PurchaseInvoiceEditor({
                                         {masterActionLabel(status.action)}{" "}
                                         {status.drug.name}
                                       </ReviewStatus>
-                                    ) : best && offered ? null : best ? (
+                                    ) : suggestion ? (
                                       <ReviewStatus tone="warning">
-                                        {match.matchLabel || "Possible match"} · confirm
+                                        {twin ? `Same as line ${Number(twin[0]) + 1}` : match.matchLabel || "Possible match"} · confirm
                                       </ReviewStatus>
                                     ) : (
                                       <Badge variant="outline">
@@ -5056,9 +5070,10 @@ function PurchaseInvoiceEditor({
                                       <p className="font-medium">
                                         {[savedProduct.name, savedProduct.packSizeLabel, savedProduct.manufacturerName].filter(Boolean).join(" · ")}
                                       </p>
-                                      {best?.reasons?.length ? (
+                                      {suggestion && candidateDifferences(line?.manufacturer || "", suggestion).map(difference => <p key={difference} className="mt-1">{difference}</p>)}
+                                      {suggestion?.reasons?.length ? (
                                         <div className="mt-3 flex flex-wrap gap-2">
-                                          {best.reasons.map((reason) => (
+                                          {suggestion.reasons.map((reason) => (
                                             <Badge key={reason} variant="outline">
                                               {reason}
                                             </Badge>
@@ -5068,7 +5083,7 @@ function PurchaseInvoiceEditor({
                                     </div>
                                   )}
 
-                                  {best && !status && !offered && (
+                                  {suggestion && !status && (
                                     <div className="mt-3 flex flex-col gap-2 md:flex-row md:justify-end">
                                       <Button
                                         type="button"
@@ -5077,7 +5092,7 @@ function PurchaseInvoiceEditor({
                                           confirmMasterLine(
                                             match,
                                             "MATCH_EXISTING",
-                                            best,
+                                            suggestion,
                                           )
                                         }
                                         disabled={
