@@ -1824,6 +1824,29 @@ describe('PurchaseInvoiceWorkbench', () => {
           expect(api.confirmPharmacyPurchaseMaster).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'MATCH_EXISTING', drugId: 'veil', item: expect.objectContaining({ ...printed, batchNumber: 'B2' }) }));
         });
 
+        it('leaves no panel row offering another product to a line whose card offers the reviewer\'s own pick', async () => {
+          const other = { ...saved, id: 'clear', name: 'Sunveil XR Fluid Clear' };
+          api.suggestPharmacyPurchaseMasterMatches.mockImplementation(async ({ items }: any) => ({ matches: items.map((item: any, lineIndex: number) => ({ lineIndex, ocr: item, candidates: [{ drug: other, score: 70, confidence: 'MEDIUM', mismatches: [], differences: [] }], recommendedAction: 'REVIEW_MATCHES',
+            catalogueResolution: item.productName === saved.name ? { state: 'ready', product: saved } : { state: 'missing' } })) }));
+          renderSavedInvoice(bill('40ML', '40ML')); await editSelectedInvoice();
+          await waitFor(async () => expect(within(await panel()).getAllByText(/→ Sunveil XR Fluid Clear/)).toHaveLength(2));
+          await matchLineOne();
+          // Line 2 is now listed as a product to check, on its own card, instead of as a fix to apply.
+          await waitFor(() => expect(within(screen.getByRole('region', { name: 'Invoice product checks' })).getByText('Line 2 · SNVL XR TI')).toBeInTheDocument());
+          expect(within(card(2)).getByText('Same as line 1 · confirm')).toBeInTheDocument();
+          expect(screen.queryByRole('region', { name: 'Suggested fixes' })).not.toBeInTheDocument();
+        });
+
+        it('stops offering it once the maker on the matched line is corrected', async () => {
+          renderSavedInvoice(bill('40ML', '40ML')); await editSelectedInvoice();
+          await matchLineOne();
+          expect(within(card(2)).getByText('Same as line 1 · confirm')).toBeInTheDocument();
+          showAllProducts();
+          fireEvent.change(within(screen.getByRole('region', { name: 'Product line 1' })).getByLabelText('Manufacturer (optional)'), { target: { value: 'Another Maker' } });
+          await waitFor(() => expect(within(card(2)).getByText('Not in inventory')).toBeInTheDocument());
+          expect(within(card(2)).queryByText(/Same as line/)).not.toBeInTheDocument();
+        });
+
         it('does not offer it to a line with another pack', async () => {
           renderSavedInvoice(bill('40ML', '200ML')); await editSelectedInvoice();
           await matchLineOne();
