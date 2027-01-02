@@ -995,7 +995,8 @@ export function PurchaseInvoiceWorkbench({
  * no exact saved product, printed with the same bill name, maker and pack (spacing and case aside)
  * as a line the reviewer matched or created, MUST instead be offered that product, naming that line.
  * A card MUST offer its suggestion even when the Suggested fixes panel also lists it, with what
- * differs from the bill. Suggestions MUST use plain
+ * differs from the bill; the panel MUST NOT offer another product for a line offered the reviewer's
+ * own pick. Editing a matched line's maker MUST end that offer. Suggestions MUST use plain
  * identity labels rather than numeric confidence. Editing a name or pack, or removing a line,
  * MUST discard previous suggested and confirmed mappings before they can be reused.
  */
@@ -1517,6 +1518,8 @@ function PurchaseInvoiceEditor({
     const index = lines.findIndex(line => line.localId === localId);
     const line = lines[index];
     if (!line) return;
+    // A corrected maker ends the offer of this line's product to lines printed as it was.
+    if (key === "manufacturer") setMasterStatuses(current => current[index] ? { ...current, [index]: { ...current[index], billed: "" } } : current);
     const next = withoutStaleScanUnit(line, { ...line, [key]: value,
       ...(["productName", "manufacturer", "packSize", "packUnitType"].includes(key) ? { recordPackOnProduct: undefined } : {}),
       // A 0% confirmation is for the rates it was given with; a rate edit needs a fresh one.
@@ -3331,10 +3334,18 @@ function PurchaseInvoiceEditor({
     (!stockAdded && !["REVIEWED", "CANCELLED"].includes(activeInvoice.status));
   const editingChecks =
     !savedFormLocked && (!activeInvoice || editingSelectedInvoice);
+  /** The matched or created line printed the same as this unmatched one, as [line index, status]. */
+  const sameBillLine = (lineIndex: number) => {
+    const line = lines[lineIndex];
+    return masterStatuses[lineIndex] || !line ? undefined
+      : Object.entries(masterStatuses).find(([, other]) => other.billed === billedProduct(line));
+  };
   const shownFixes = editingChecks && access.create && !draftWriteBlocked && !stockStatusUnknown
     ? suggestedFixes({
       header, headerFlags: currentHeaderFlags, headerLearned, lines: lines.map((line, index) => ({ line, flags: currentLineFlags[index] })),
-      printedAmounts: originalAmounts, totals, catalogue: catalogueRows, masterMatches, matchedLines: new Set(Object.keys(masterStatuses).map(Number)),
+      printedAmounts: originalAmounts, totals, catalogue: catalogueRows, masterMatches, matchedLines: new Set([...Object.keys(masterStatuses).map(Number),
+        // No row may offer a product other than the reviewer's own pick for the same print.
+        ...masterMatches.filter(match => { const twin = sameBillLine(match.lineIndex); return twin && twin[1].drug.id !== match.candidates[0]?.drug.id; }).map(match => match.lineIndex)]),
       suppliers: supplierDirectory.loaded && !supplierDirectory.loading && !supplierDirectory.loadError ? supplierDirectory.suppliers : null,
       canSaveSupplier: !!access.saveSupplier, today: todayInput(),
     })
@@ -5030,8 +5041,7 @@ function PurchaseInvoiceEditor({
                               const status = masterStatuses[match.lineIndex];
                               const confirmMatchKey = `${match.lineIndex}:MATCH_EXISTING`;
                               const exactProduct = match.catalogueResolution && 'product' in match.catalogueResolution ? match.catalogueResolution.product : undefined;
-                              const twin = status || exactProduct || !line ? undefined
-                                : Object.entries(masterStatuses).find(([, other]) => other.billed === billedProduct(line));
+                              const twin = exactProduct ? undefined : sameBillLine(match.lineIndex);
                               const suggestion: MasterCandidate | undefined = twin
                                 ? match.candidates.find(candidate => candidate.drug.id === twin[1].drug.id) || { drug: twin[1].drug, score: 0, confidence: "LOW" }
                                 : best;
