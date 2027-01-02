@@ -45,7 +45,7 @@ describe('A scanned file that holds more than one printed copy of a bill', () =>
   };
 
   it('enters the line once, from the fullest copy, and says a copy was ignored', async () => {
-    const { draft } = await scan(bill([officeRow, row({ serialNumber: 2 })]), [row()]);
+    const { draft } = await scan(bill([officeRow, row({ serialNumber: 2 })], { cashDiscount: 0 }), [row()]);
 
     expect(draft.items).toHaveLength(1);
     expect(draft.items[0]).toMatchObject({ serialNumber: 1, quantityPurchased: 10, hsnCode: '33059011', purchaseRate: 500, taxableAmount: 5000, ocrFlags: [] });
@@ -92,6 +92,15 @@ describe('A scanned file that holds more than one printed copy of a bill', () =>
     expect(sourceMap!.rows.map(line => line.regions.productName)).toEqual([[1, 10, 10, 200, 40], [1, 10, 60, 200, 90]]);
   });
 
+  it('checks both identical rows of one copy against a second read that agrees', async () => {
+    const twice = bill([row(), row({ serialNumber: 2 })], { taxableAmount: 10000, netPayable: 11800, ocrFlags: [COPY_FLAG] });
+
+    const { draft } = await scan(twice);
+
+    expect(draft.items.map(item => item.ocrFlags)).toEqual([[], []]);
+    expect(draft.ocrFlags).toEqual([COPY_FLAG]);
+  });
+
   const both = { taxableAmount: 10000, totalGst: 1800, netPayable: 11800 };
   it.each([
     ['the same product arrives in two batches', [row(), row({ batchNumber: 'SYN0003' })], both],
@@ -100,6 +109,11 @@ describe('A scanned file that holds more than one printed copy of a bill', () =>
     ['the two rows print different rates', [row(), row({ purchaseRate: 450, taxableAmount: 4500 })], {}],
     ['only one of two products is repeated', [row(), row(), row({ batchNumber: 'SYN0002' })], {}],
     ['the second row prints a zero amount, as free goods do', [row(), row({ taxableAmount: 0 })], {}],
+    ['a discount below the rows brings the payable down to one of them', [row(), row()], { taxableAmount: null, cashDiscount: 5900 }],
+    ['a discount below the rows brings the subtotal down to one of them', [row(), row()], { tradeDiscount: 5000 }],
+    ['the two rows print different GST amounts', [row({ gstAmount: 900 }), row({ gstAmount: 600 })], {}],
+    ['the two rows print different line totals', [row({ lineTotal: 5900 }), row({ lineTotal: 5600 })], {}],
+    ['the two rows split GST differently', [row({ gstPercent: null, cgstPercent: 9, sgstPercent: 9 }), row({ gstPercent: null, igstPercent: 18 })], {}],
   ] as const)('keeps every row when %s', async (_, items, totals) => {
     const { draft } = await scan(bill([...items], totals));
 
