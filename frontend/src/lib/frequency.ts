@@ -190,13 +190,17 @@ export const DOSE_PATTERN_OPTIONS = [
   'prn',
 ] as const;
 
+const SLOT_PATTERN = /^\d+(?:\s*-\s*\d+)+$/;
+
 /**
- * @cc [owner:nareshshah139,label:safety;target] unknown-dose-text-never-becomes-a-frequency
+ * @cc [owner:nareshshah139,label:safety] unknown-dose-text-never-becomes-a-frequency
  * Known codes (od, qd, hs, bd, bid, tid, qid, qNh, prn and the spelled-out forms) MUST map to their
  * exact frequency regardless of case and outer spacing, and blank or all-zero input MUST return null.
- * Text that is neither a known code nor an N-N-N slot pattern (tds, sos, q3h, every 5 hours, 1.5-0-1)
- * MUST return null so the doctor picks the frequency. This is a target obligation, not a pass claim:
- * any unknown text containing digits is counted as slots (q3h gives ONCE_DAILY).
+ * A slot pattern is two or more hyphen-separated whole numbers (1-0, 1-0-1, 1-1-1-1); its non-zero
+ * slots are the doses a day, and more than four MUST return null because no frequency fits. Text that
+ * is neither a known code nor a slot pattern (tds, sos, q3h, every 5 hours, 1.5-0-1) MUST return
+ * null so the doctor picks the frequency. Prescription screens MUST read a dose pattern
+ * through this function and not through their own parser.
  */
 export function inferFrequencyFromDosePattern(pattern: string): FrequencyOption | null {
   const raw = (pattern || '').trim().toLowerCase();
@@ -226,43 +230,31 @@ export function inferFrequencyFromDosePattern(pattern: string): FrequencyOption 
   };
   if (map[raw]) return map[raw];
 
-  const tokens = raw.split(/[^0-9]+/).filter(Boolean);
-  if (tokens.length > 0) {
-    const doses = tokens
-      .map((t) => Number(t))
-      .filter((n) => !Number.isNaN(n) && Number.isFinite(n));
-    if (doses.length > 0) {
-      const total = doses.reduce((a, b) => a + (b > 0 ? 1 : 0), 0);
-      if (total <= 0) return null;
-      if (total === 1) return 'ONCE_DAILY';
-      if (total === 2) return 'TWICE_DAILY';
-      if (total === 3) return 'THREE_TIMES_DAILY';
-      return 'FOUR_TIMES_DAILY';
-    }
-  }
+  if (!SLOT_PATTERN.test(raw)) return null;
+  const doses = raw.split('-').filter((slot) => Number(slot) > 0).length;
+  if (doses === 0) return null;
+  if (doses === 1) return 'ONCE_DAILY';
+  if (doses === 2) return 'TWICE_DAILY';
+  if (doses === 3) return 'THREE_TIMES_DAILY';
+  if (doses === 4) return 'FOUR_TIMES_DAILY';
   return null;
 }
 
 /**
  * @cc [owner:nareshshah139,label:safety] timing-inferred-only-from-single-slot-patterns
- * Timing MUST be inferred only when the first three numbers of the pattern have exactly one slot
- * non-zero (morning gives AM, afternoon or evening gives PM); every other input MUST return null
- * so a multi-dose or unrecognised pattern never gets a single-period timing.
+ * Timing MUST be inferred only from an N-N-N slot pattern whose first three slots have exactly one
+ * non-zero (morning gives AM, afternoon or evening gives PM); every other input, including prose
+ * that merely contains digits, MUST return null so it never gets a single-period timing.
  */
 export function inferTimingFromDosePattern(pattern: string): string | null {
-  const raw = (pattern || '').trim().toLowerCase();
-  if (!raw) return null;
-
-  // Try to infer AM/PM from simple 3-part patterns
-  const tokens = raw.split(/[^0-9]+/).filter(Boolean);
-  if (tokens.length >= 3) {
-    const [m, a, e] = tokens.slice(0, 3).map((t) => Number(t));
-    if (Number.isFinite(m) && Number.isFinite(a) && Number.isFinite(e)) {
-      if ((m > 0) && a === 0 && e === 0) return 'AM';
-      if (m === 0 && (a > 0) && e === 0) return 'PM';
-      if (m === 0 && a === 0 && (e > 0)) return 'PM';
-    }
-  }
+  const raw = (pattern || '').trim();
+  if (!SLOT_PATTERN.test(raw)) return null;
+  const slots = raw.split('-').map(Number);
+  if (slots.length < 3) return null;
+  const [m, a, e] = slots;
+  if (m > 0 && a === 0 && e === 0) return 'AM';
+  if (m === 0 && a > 0 && e === 0) return 'PM';
+  if (m === 0 && a === 0 && e > 0) return 'PM';
   return null;
 }
 

@@ -221,6 +221,7 @@ describe('VisitsService', () => {
           id: createVisitDto.doctorId,
           branchId: mockBranchId,
           role: 'DOCTOR',
+          isActive: true,
         },
       });
       expect(prismaMock.appointment.update).toHaveBeenCalledWith({

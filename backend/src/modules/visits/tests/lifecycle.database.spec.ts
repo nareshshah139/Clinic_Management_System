@@ -403,6 +403,13 @@ databaseTests('Visit and prescription lifecycle against PostgreSQL', () => {
     expect((await visits.listAttachments(v.id, branchId)).visitVersion).toBe(3);
   });
 
+  it('serves a visit photo only to the branch that owns the visit', async () => {
+    const v = await visit();
+    const added = await visits.createVisitAttachment(v.id, branchId, { preferredExt: 'png', contentType: 'image/png', buffer: Buffer.from('SYNTHETIC') });
+    await expect(visits.getVisitAttachmentBinary(v.id, added.id, otherBranchId)).rejects.toThrow('Attachment not found');
+    expect((await visits.getVisitAttachmentBinary(v.id, added.id, branchId)).data.toString()).toBe('SYNTHETIC');
+  });
+
   it('authorizes every draft operation against the authenticated branch', async () => {
     const file = await draft(foreignPatient.id, otherBranchId);
     await expect(draft(foreignPatient.id, branchId)).rejects.toThrow('Patient not found in this branch');
