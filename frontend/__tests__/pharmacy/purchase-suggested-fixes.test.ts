@@ -544,18 +544,21 @@ describe('suggested fixes: stock unit', () => {
     const cream = { productName: 'MAXRICH YU CREAM', packSize: '100 G' };
     const fix = only(unitFixes(cream, cream, cream, cream));
     expect(fix).toMatchObject({ where: 'Lines 1–4', preselect: null, target: 'line-0-unit', covers: ['line-0:packUnitType', 'line-1:packUnitType', 'line-2:packUnitType', 'line-3:packUnitType'] });
-    expect(fix.choices.map(choice => choice.text)).toEqual(['Tube']);
+    expect(fix.choices.map(choice => choice.text)).toEqual(['Bottle/Tube']);
     expect(planFixes(appliedFixes([fix], pickFix({}, fix, 0))).lines).toEqual({
       'line-0': { packUnitType: 'Tube' }, 'line-1': { packUnitType: 'Tube' }, 'line-2': { packUnitType: 'Tube' }, 'line-3': { packUnitType: 'Tube' },
     });
   });
 
+  // The line keeps the kind that was read (it decides how a dose is counted); staff see one of the two choices.
   it.each([
     ['REGA-NP SERUM', '30ML', 'Bottle'], ['Azithral 500', '3S', 'Strip'], ['Dolo 650 Tablet', '15', 'Strip'], ['Calamine Lotion', '100 ml', 'Bottle'],
     ['Sunscreen SPF 50', '50 GM', 'Tube'], ['Kojic Acid', '15g', 'Tube'], ['Clobetasol', '30 GMS', 'Tube'], ['Minoxidil 5%', '60 MLS', 'Bottle'],
     ['Kojic Soap', '75 G', 'Piece'], ['Gel Face Wash', '100 ML', 'Bottle'], ['Hydrocortisone Cream', '15 G', 'Tube'],
   ])('reads %s %s as %s', (productName, packSize, unit) => {
-    expect(only(unitFixes({ productName, packSize })).choices[0].text).toBe(unit);
+    const fix = only(unitFixes({ productName, packSize }));
+    expect(fix.choices[0].text).toBe(unit === 'Strip' ? 'Strip' : 'Bottle/Tube');
+    expect(planFixes(appliedFixes([fix], pickFix({}, fix, 0))).lines).toEqual({ 'line-0': { packUnitType: unit } });
   });
 
   it.each([
@@ -564,7 +567,7 @@ describe('suggested fixes: stock unit', () => {
     expect(unitFixes({ productName, packSize })).toEqual([]);
   });
 
-  it('picks the unit the scan judged most likely, which staff can untick or change', () => {
+  it('groups the lines that read as Bottle/Tube into one fix, each line keeping the kind that was read', () => {
     const fixes = unitFixes(
       { productName: 'Moisturising Cream', packSize: '100 ML', likelyPackUnitType: 'Bottle' },
       { productName: 'Ceftriaxone Injection', packSize: '1 G', likelyPackUnitType: 'Vial' },
@@ -572,17 +575,18 @@ describe('suggested fixes: stock unit', () => {
       { productName: 'Hydrocortisone Cream', packSize: '15 G' },
     );
     expect(fixes.map(fix => [fix.where, fix.choices[0].source, fix.choices[0].text, fix.preselect])).toEqual([
-      ['Lines 1, 3', 'scan', 'Bottle', 0], ['Line 2', 'scan', 'Vial', 0], ['Line 4', 'pack', 'Tube', null],
+      ['Lines 1–3', 'scan', 'Bottle/Tube', 0], ['Line 4', 'pack', 'Bottle/Tube', null],
     ]);
-    expect(planFixes(appliedFixes([fixes[0]], pickFix({}, fixes[0], 0))).lines).toEqual({ 'line-0': { packUnitType: 'Bottle' }, 'line-2': { packUnitType: 'Bottle' } });
+    expect(planFixes(appliedFixes([fixes[0]], pickFix({}, fixes[0], 0))).lines).toEqual({ 'line-0': { packUnitType: 'Bottle' }, 'line-1': { packUnitType: 'Vial' }, 'line-2': { packUnitType: 'Bottle' } });
   });
 
   it.each([
     ['Ceftriaxone Injection', '1 VIAL', '', 'Ampoule', 'Vial'], ['Minoxidil 5%', 'BOTTLE 60 ML', '', 'Tube', 'Bottle'],
     ['Dolo 650 Tablet', '15', 'TAB', 'Strip', 'Strip'],
   ])('lets %s %s %s on the bill outrank the scan judgement', (productName, packSize, packUnitType, likelyPackUnitType, unit) => {
-    expect(unitFixes({ productName, packSize, packUnitType, likelyPackUnitType }).map(fix => [fix.choices[0].source, fix.choices[0].text, fix.preselect]))
-      .toEqual([['pack', unit, null]]);
+    const [fix] = unitFixes({ productName, packSize, packUnitType, likelyPackUnitType });
+    expect([fix.choices[0].source, fix.preselect]).toEqual(['pack', null]);
+    expect(planFixes(appliedFixes([fix], pickFix({}, fix, 0))).lines).toEqual({ 'line-0': { packUnitType: unit } });
   });
 
   it('ticks the scan judgement when the printed package word agrees', () => {
@@ -591,7 +595,7 @@ describe('suggested fixes: stock unit', () => {
 
   it.each([['BOX OF 10 VIALS', 'Box'], ['KIT OF 1 VIAL AND 1 SYRINGE', 'Vial']])('offers the scan judgement unticked when %s names more than one package', (packSize, likelyPackUnitType) => {
     expect(unitFixes({ productName: 'Ceftriaxone Injection', packSize, likelyPackUnitType }).map(fix => [fix.choices[0].source, fix.choices[0].text, fix.preselect]))
-      .toEqual([['scan', likelyPackUnitType, null]]);
+      .toEqual([['scan', 'Bottle/Tube', null]]);
   });
 
   it('infers no unit from a pack size that names an outer and an inner package', () => {
@@ -630,7 +634,7 @@ describe('suggested fixes: stock unit', () => {
 
   it('splits lines by unit and leaves injections and known units alone', () => {
     const fixes = unitFixes({ productName: 'REGA-NP SERUM', packSize: '30ML' }, { productName: 'Ceftriaxone Injection', packSize: '1 G' }, { productName: 'Hydrocortisone Cream', packSize: '15 G' }, { productName: 'Dolo 650 Tablet', packSize: '15', packUnitType: 'Strip' });
-    expect(fixes.map(fix => [fix.where, fix.choices[0].text])).toEqual([['Line 1', 'Bottle'], ['Line 3', 'Tube']]);
+    expect(fixes.map(fix => [fix.where, fix.choices[0].text])).toEqual([['Lines 1, 3', 'Bottle/Tube']]);
   });
 });
 
@@ -733,7 +737,9 @@ describe('suggested fixes: evidence that keeps a row unpicked', () => {
     ['Hand Sanitizer Gel', '100 ML Bottle', 'Bottle'], ['Clobetasol Cream', '1 Tube of 30 G', 'Tube'],
   ])('takes the unit printed in the pack of %s over the product-name hint', (productName, packSize, unit) => {
     const fixes = suggestedFixes(input({ lines: [{ line: line({ productName, packSize, packUnitType: '' }), flags: [] }] }));
-    expect(only(fixes).choices[0].text).toBe(unit);
+    const fix = only(fixes);
+    expect(fix.choices[0].text).toBe('Bottle/Tube');
+    expect(Object.values(planFixes(appliedFixes([fix], pickFix({}, fix, 0))).lines)).toEqual([{ packUnitType: unit }]);
   });
 
   it('suggests no unit when the product name and pack point to different units', () => {

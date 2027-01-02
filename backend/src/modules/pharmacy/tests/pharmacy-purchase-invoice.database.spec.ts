@@ -605,6 +605,83 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     });
   });
 
+  describe('a stock unit is a strip or one single unit, whatever its container is called (#403)', () => {
+    const PACK = '60 ML';
+    const newProduct = async () => {
+      const name = `Synthetic Lotion ${randomUUID()}`;
+      await prisma.drug.create({ data: { branchId, name, manufacturerName: 'Synthetic Pharma', packSizeLabel: PACK, price: 150,
+        composition1: 'Synthetic', category: 'Topical', dosageForm: 'Lotion', strength: '1%' } });
+      return name;
+    };
+    const bill = (productName: string, packUnitType: string, batchNumber: string) => service.createDraft({ ...draft, invoiceNumber: randomUUID(),
+      items: [{ ...draft.items[0], productName, manufacturer: 'Synthetic Pharma', packSize: PACK, packUnitType, batchNumber }] }, branchId, userId);
+    const review = (invoice: { id: string; updatedAt: Date }) =>
+      service.markReviewed(invoice.id, { expectedUpdatedAt: invoice.updatedAt.toISOString() }, branchId, userId);
+    const post = async (productName: string, packUnitType: string, batchNumber: string) => {
+      const invoice = await bill(productName, packUnitType, batchNumber);
+      await review(invoice);
+      expect((await service.commitStock(invoice.id, branchId, userId)).status).toBe('STOCK_COMMITTED');
+    };
+    const batches = (batchNumber: string) => prisma.inventoryItem.findMany({ where: { batchNumber },
+      select: { id: true, unit: true, packUnit: true, currentStock: true } });
+
+    it.each(['Bottle', 'Bottle/Tube', 'Tube', 'Piece', 'Vial'])('adds a bill line counted as %s to the batch already saved as Pack', async (spelling) => {
+      const [name, batchNumber] = [await newProduct(), randomUUID()];
+      await post(name, 'Pack', batchNumber);
+      await post(name, spelling, batchNumber);
+      expect(await batches(batchNumber)).toEqual([expect.objectContaining({ unit: 'PACKS', packUnit: 'Pack', currentStock: 24 })]);
+    });
+
+    it.each([['Bottle', 'BOTTLES'], ['Tube', 'TUBES'], ['Piece', 'PIECES']])('adds a Pack line to the batch already saved as %s', async (saved, unit) => {
+      const [name, batchNumber] = [await newProduct(), randomUUID()];
+      await post(name, saved, batchNumber);
+      await post(name, 'Pack', batchNumber);
+      expect(await batches(batchNumber)).toEqual([expect.objectContaining({ unit, packUnit: saved, currentStock: 24 })]);
+    });
+
+    it.each([['Strip', 'Bottle', 'Strip', 'Bottle/Tube'], ['Pack', 'Strip', 'Bottle/Tube', 'Strip']])(
+      'still stops a batch saved as %s from receiving a %s line, and leaves its stock alone', async (saved, incoming, counted, says) => {
+        const [name, batchNumber] = [await newProduct(), randomUUID()];
+        await post(name, saved, batchNumber);
+        await expect(review(await bill(name, incoming, batchNumber))).rejects.toThrow(`already in stock counted as ${counted}, but this line says ${says}.`);
+        expect(await batches(batchNumber)).toEqual([expect.objectContaining({ currentStock: 12 })]);
+      });
+
+    it('counts a new batch the way its product is already stocked, so the counter still sees one product', async () => {
+      const [name, first, second, strips] = [await newProduct(), randomUUID(), randomUUID(), randomUUID()];
+      await post(name, 'Pack', first);
+      await post(name, 'Bottle', second);
+      await post(name, 'Strip', strips);
+
+      expect(await batches(second)).toEqual([expect.objectContaining({ unit: 'PACKS', packUnit: 'Pack' })]);
+      expect(await batches(strips)).toEqual([expect.objectContaining({ unit: 'STRIPS', packUnit: 'Strip' })]);
+      const resolved = await resolvePrescriptionInventory(prisma, { drugName: name, inventoryItemId: (await batches(first))[0].id }, branchId);
+      expect(resolved!.batches.map((row: any) => row.batchNumber).sort()).toEqual([first, second].sort());
+    });
+
+    it('does not borrow the unit of a batch that holds a different number of pieces', async () => {
+      const [name, first, second] = [await newProduct(), randomUUID(), randomUUID()];
+      await post(name, 'Box', first);
+      await prisma.inventoryItem.updateMany({ where: { batchNumber: first }, data: { packSize: 10 } });
+      await post(name, 'Bottle', second);
+      expect(await batches(second)).toEqual([expect.objectContaining({ unit: 'BOTTLES', packUnit: 'Bottle' })]);
+    });
+
+    it('bills a Bottle line against an inward challan of a batch saved as Pack', async () => {
+      const [name, batchNumber] = [await newProduct(), randomUUID()];
+      await post(name, 'Pack', batchNumber);
+      const [{ id: inventoryId }] = await batches(batchNumber);
+      const receipt = await prisma.inventoryWorkflowDocument.create({ data: { branchId, kind: 'INWARD_CHALLAN', status: 'POSTED',
+        reference: randomUUID(), requestKey: randomUUID(), createdBy: userId, supplierGstin: draft.distributorGstin,
+        payload: { lines: [{ id: randomUUID(), inventoryId, name, batchNumber, quantity: 10, freeQuantity: 2 }] } } });
+      const invoice = await service.createDraft({ ...draft, invoiceNumber: randomUUID(), workflowReceiptId: receipt.id,
+        items: [{ ...draft.items[0], productName: name, manufacturer: 'Synthetic Pharma', packSize: PACK, packUnitType: 'Bottle', batchNumber }] }, branchId, userId);
+      await review(invoice);
+      expect((await service.commitStock(invoice.id, branchId, userId)).status).toBe('STOCK_COMMITTED');
+      expect(await batches(batchNumber)).toEqual([expect.objectContaining({ unit: 'PACKS', currentStock: 12 })]);
+    });
+  });
+
   it('rolls back review and inventory writes if the stock transaction fails', async () => {
     const result = await service.importFromDocument(upload, branchId, 'missing-synthetic-user', '2026-01-02');
     expect(result.automation.status).toBe('SAVED_FOR_REVIEW');

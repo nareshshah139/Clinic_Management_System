@@ -584,10 +584,10 @@ describe('PurchaseInvoiceWorkbench', () => {
     await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenCalledTimes(1));
     const typed = ['Product', 'Pack Size', 'Stock unit', 'Batch', 'Paid Qty', 'Rate', 'MRP', 'Distributor', 'GSTIN', 'Invoice No.'];
     for (const label of typed) expect(screen.getByLabelText(label)).toBeEnabled();
-    fireEvent.change(screen.getByLabelText('Stock unit'), { target: { value: 'Tube' } });
+    fireEvent.change(screen.getByLabelText('Stock unit'), { target: { value: 'Bottle' } });
     await waitFor(() => expect(api.suggestPharmacyPurchaseMasterMatches).toHaveBeenCalledTimes(2));
     for (const label of typed) expect(screen.getByLabelText(label)).toBeEnabled();
-    expect(screen.getByLabelText('Stock unit')).toHaveValue('Tube');
+    expect(screen.getByLabelText('Stock unit')).toHaveValue('Bottle');
     expect(screen.getByRole('button', { name: 'Confirm reviewed values & add stock' })).toBeDisabled();
   });
 
@@ -596,7 +596,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       items: [{ ...draftInvoice.items[0], packUnitType: '', ocrFlags: ['missing_packUnitType'] }] };
     renderSavedInvoice(flagged);
     const unit = await screen.findByRole('combobox', { name: 'Stock unit' });
-    expect(within(unit).getAllByRole('option').map(option => option.textContent)).toEqual(expect.arrayContaining(['Strip', 'Bottle', 'Tube']));
+    expect(within(unit).getAllByRole('option').map(option => option.textContent)).toEqual(['Choose a unit', 'Strip', 'Bottle/Tube']);
     expect(unit).toHaveValue('');
     const status = () => document.getElementById(unit.getAttribute('aria-describedby') || 'none');
     expect(status()?.textContent).not.toBe('Verified');
@@ -605,10 +605,10 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(status()).toHaveTextContent('Verified');
   });
 
-  it.each([['STRIPS', 'Strip'], ['bottles', 'Bottle'], ['Tablet', 'Piece']])('shows the unit read from the invoice as %p already selected as %p', async (read, shown) => {
+  it.each([['STRIPS', 'Strip'], ['bottles', 'Bottle/Tube'], ['TUBES', 'Bottle/Tube'], ['Pack', 'Bottle/Tube'], ['Vial', 'Bottle/Tube'], ['Tablet', 'Bottle/Tube']])('shows the unit read from the invoice as %p already selected as %p', async (read, shown) => {
     renderSavedInvoice({ ...draftInvoice, items: [{ ...draftInvoice.items[0], packUnitType: read }] });
     fireEvent.click(await screen.findByRole('button', { name: 'Show product' }));
-    expect(screen.getByRole('combobox', { name: 'Stock unit' })).toHaveValue(shown);
+    expect((screen.getByRole('combobox', { name: 'Stock unit' }) as HTMLSelectElement).selectedOptions[0]).toHaveTextContent(shown);
   });
 
   it('shows a unit read from the invoice that is not a stock unit as a missing choice, never as Verified', async () => {
@@ -626,7 +626,7 @@ describe('PurchaseInvoiceWorkbench', () => {
       items: [{ ...draftInvoice.items[0], packUnitType: 'Strip', ocrFlags: ['uncertain_packUnitType'] }] });
     const unit = await screen.findByRole('combobox', { name: 'Stock unit' });
     const status = () => document.getElementById(unit.getAttribute('aria-describedby') || 'none');
-    await user.selectOptions(unit, 'Tube');
+    await user.selectOptions(unit, 'Bottle/Tube');
     expect(status()).toHaveTextContent('Verified');
     await user.selectOptions(unit, 'Choose a unit');
     expect(unit).toHaveValue('');
@@ -634,12 +634,11 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(status()).toHaveTextContent('Needs correction');
   });
 
-  it.each([['ML', 'ML'], ['b', 'b'], ['syrup', 'Bottle'], ['STRIPS', 'Strip']])('shows the stored unit %p of a stock-added bill read-only as %p', async (stored, shown) => {
+  it.each([['ML', 'ML'], ['b', 'b'], ['syrup', 'Bottle/Tube'], ['PACKS', 'Bottle/Tube'], ['STRIPS', 'Strip']])('shows the stored unit %p of a stock-added bill read-only as %p', async (stored, shown) => {
     renderSavedInvoice({ ...draftInvoice, status: 'STOCK_COMMITTED', stockCommittedAt: '2026-11-03T00:00:00Z', items: [{ ...draftInvoice.items[0], packUnitType: stored }] });
     await screen.findByRole('status', { name: 'Stock status' });
     const unit = screen.getByLabelText('Stock unit');
     expect(unit).toBeDisabled();
-    expect(unit).toHaveValue(shown);
     expect(unit.tagName === 'SELECT' ? (unit as HTMLSelectElement).selectedOptions[0].textContent : (unit as HTMLInputElement).value).toBe(shown);
   });
 
@@ -660,7 +659,7 @@ describe('PurchaseInvoiceWorkbench', () => {
     renderSavedInvoice(invoice);
     await editSelectedInvoice();
     const panel = screen.getByRole('region', { name: 'Suggested fixes' });
-    expect(within(panel).getByRole('checkbox', { name: 'Bottle' })).toBeChecked();
+    expect(within(panel).getByRole('checkbox', { name: 'Bottle/Tube' })).toBeChecked();
     fireEvent.click(await within(panel).findByRole('button', { name: 'Apply 1 fix' }));
     expect(await screen.findByText('1 fix applied. Stock has not changed.')).toBeInTheDocument();
     expect(screen.getByLabelText('Stock unit')).toHaveValue('Bottle');
@@ -674,9 +673,9 @@ describe('PurchaseInvoiceWorkbench', () => {
     renderSavedInvoice(invoice);
     await editSelectedInvoice();
     const panel = screen.getByRole('region', { name: 'Suggested fixes' });
-    expect(within(panel).getByRole('checkbox', { name: 'Bottle' })).toBeChecked();
+    expect(within(panel).getByRole('checkbox', { name: 'Bottle/Tube' })).toBeChecked();
     fireEvent.change(screen.getByLabelText('Pack Size'), { target: { value: '1 Jar' } });
-    await waitFor(() => expect(within(panel).getByRole('checkbox', { name: 'Bottle' })).not.toBeChecked());
+    await waitFor(() => expect(within(panel).getByRole('checkbox', { name: 'Bottle/Tube' })).not.toBeChecked());
     expect(screen.getByLabelText('Stock unit')).toHaveValue('');
   });
 

@@ -180,7 +180,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
     prisma.pharmacyPurchaseInvoice.create.mockImplementation(({ data }: any) => ({ id: 'purchase-1', ...data, items: [] }));
     const saved = await service.createDraft(dto, branchId, userId);
     expect(saved.status).toBe('RECONCILIATION_FAILED');
-    expect(saved.reconciliationIssues).toEqual([expect.stringMatching(/^Line 1: packUnitType must be a stock unit: Strip, Bottle, Tube/)]);
+    expect(saved.reconciliationIssues).toEqual(['Line 1: packUnitType must be a stock unit: Strip or Bottle/Tube']);
     prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue({ ...saved, updatedAt });
     await expect(service.markReviewed(saved.id, { expectedUpdatedAt }, branchId, userId)).rejects.toThrow();
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
@@ -1674,9 +1674,9 @@ describe('PharmacyPurchaseInvoiceService', () => {
     expect(prisma.inventoryItem.update.mock.calls[0][0].data.packUnit).toBe(label);
   });
 
-  it('rejects a historical batch with a different declared unit instead of relabelling or adding stock', async () => {
+  it('rejects a strip line for a batch counted as single units instead of relabelling or adding stock', async () => {
     const invoice = reviewedInvoice();
-    Object.assign(invoice.items[0], { packUnitType: 'Pack', packSize: '30ML' });
+    Object.assign(invoice.items[0], { packUnitType: 'Strip', packSize: '30ML' });
     prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue(invoice);
     prisma.pharmacyPurchaseInvoice.updateMany.mockResolvedValue({ count: 1 });
     prisma.drug.findMany.mockResolvedValue([{ ...completeDrug(), packSizeLabel: '30ML' }]);
@@ -1685,7 +1685,7 @@ describe('PharmacyPurchaseInvoiceService', () => {
       expiryDate: new Date(2027, 11, 31, 23, 59, 59, 999), mrp: 78,
     }]);
 
-    await expect(service.commitStock('purchase-1', branchId, userId)).rejects.toThrow('batch AZT2401 is already in stock counted as Bottle, but this line says Pack');
+    await expect(service.commitStock('purchase-1', branchId, userId)).rejects.toThrow('batch AZT2401 is already in stock counted as Bottle/Tube, but this line says Strip');
     expect(prisma.inventoryItem.create).not.toHaveBeenCalled();
     expect(prisma.inventoryItem.update).not.toHaveBeenCalled();
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
@@ -1713,23 +1713,25 @@ describe('PharmacyPurchaseInvoiceService', () => {
     const advice = 'If it does not, or that unit is wrong, do not add stock; report it. If the review is already saved, reopen it first.';
 
     it('stops review, naming every such line, both units and what to change', async () => {
-      const response = await refusal(['Tube', 'Tube'], [savedBatch('BOTTLES')]);
-      const facts = [1, 2].map(line => `Line ${line}: batch AZT2401 is already in stock counted as Bottle, but this line says Tube. Change line ${line}'s stock unit to Bottle if its quantity counts the same packs.`);
+      const response = await refusal(['Strip', 'Strip'], [savedBatch('BOTTLES')]);
+      const facts = [1, 2].map(line => `Line ${line}: batch AZT2401 is already in stock counted as Bottle/Tube, but this line says Strip. Change line ${line}'s stock unit to Bottle/Tube if that is what its quantity counts.`);
       expect(response).toMatchObject({ code: 'PURCHASE_REVIEW_REQUIRED', message: `${facts.join(' ')} ${advice}` });
       expect(response.issues).toEqual(facts.map((fact, index) => ({ lineNumber: index + 1, field: 'packUnitType', message: `${fact} ${advice}` })));
     });
 
     it('stops review when two lines of one new batch use different units', async () => {
-      const response = await refusal(['Tube', 'Bottle'], []);
+      const response = await refusal(['Tube', 'Strip'], []);
       expect(response.issues).toEqual([{ lineNumber: 2, field: 'packUnitType',
-        message: `Line 2: batch AZT2401 is Tube on line 1 but Bottle on this line. Change line 2's stock unit to Tube if its quantity counts the same packs. ${advice}` }]);
+        message: `Line 2: batch AZT2401 is Bottle/Tube on line 1 but Strip on this line. Change line 2's stock unit to Bottle/Tube if that is what its quantity counts. ${advice}` }]);
     });
 
     it.each([
-      ['the saved batch uses the same unit', 'TUBES', {}],
-      ['the saved stock is another batch by MRP', 'BOTTLES', { mrp: 90 }],
-    ])('reviews when %s', async (_case, unit, overrides) => {
-      expect((await review(['Tube'], [savedBatch(unit, overrides)])).status).toBe('REVIEWED');
+      ['the saved batch uses the same unit', ['Tube'], 'TUBES', {}],
+      ['the saved batch is another single unit', ['Tube'], 'PACKS', {}],
+      ['two lines of one new batch name different single units', ['Tube', 'Bottle'], undefined, {}],
+      ['the saved stock is another batch by MRP', ['Strip'], 'BOTTLES', { mrp: 90 }],
+    ])('reviews when %s', async (_case, units, unit, overrides) => {
+      expect((await review(units, unit ? [savedBatch(unit, overrides)] : [])).status).toBe('REVIEWED');
     });
   });
 
@@ -1873,6 +1875,22 @@ describe('PharmacyPurchaseInvoiceService', () => {
         dropPercent: 8,
       }),
     ]);
+  });
+
+  it('compares purchases billed in different single units as one unit, and keeps strips apart', async () => {
+    const line = { ...analyticsInvoice().items[0], packSize: '60 ML' };
+    const report = async (units: string[]) => {
+      const invoices = units.map((packUnitType, index) => analyticsInvoice({ id: `purchase-${index}`, invoiceNumber: `SINGLE-${index}`, items: [{ ...line, id: `line-${index}`, packUnitType }] }));
+      prisma.pharmacyPurchaseInvoice.findMany.mockResolvedValue(invoices);
+      prisma.inventoryItem.findMany.mockResolvedValue([{ id: 'inventory-analytics', drugs: [{ id: 'master-one' }] }]);
+      prisma.auditLog.findMany.mockResolvedValue([]);
+      return service.getDistributorAnalytics({}, branchId);
+    };
+
+    const singles = await report(['Pack', 'Bottle', 'Tube']);
+    expect(singles.totals).toMatchObject({ compatibleUnitBasis: true, effectiveUnitCost: 50 });
+    expect(singles.products).toHaveLength(1);
+    expect((await report(['Pack', 'Strip'])).totals).toMatchObject({ compatibleUnitBasis: false, effectiveUnitCost: null });
   });
 
   it('keeps the complete filtered ranking and separates product masters and declared pack units', async () => {
