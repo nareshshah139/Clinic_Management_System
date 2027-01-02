@@ -2448,7 +2448,8 @@ describe('PurchaseInvoiceWorkbench', () => {
     await act(async () => { fireEvent.click(extractButton); });
     const rows = container.querySelectorAll<HTMLDetailsElement>('details[id$="-review"]');
     expect(rows).toHaveLength(20);
-    rows.forEach(row => expect(row.closest('section')).not.toBeVisible());
+    rows.forEach(row => expect(row).not.toBeVisible());
+    for (const number of [1, 20]) expect(screen.getByText(new RegExp(`^${number}\\.`), { selector: 'strong' })).toBeVisible();
     // Select the batch inputs directly; scanning every label is slow in JSDOM.
     const batchInputs = container.querySelectorAll<HTMLInputElement>('input[id$="-batch"]');
     expect(batchInputs).toHaveLength(20);
@@ -3168,12 +3169,33 @@ describe('PurchaseInvoiceWorkbench', () => {
     expect(within(checklist).getByRole('link', { name: 'Edit line 2 stock unit' })).toBeVisible();
     const [first, second] = screen.getAllByLabelText('Product');
     expect(first).not.toBeVisible();
-    expect(screen.queryByRole('region', { name: 'Product line 1' })).not.toBeInTheDocument();
+    const firstRow = screen.getByRole('region', { name: 'Product line 1' });
+    expect(within(firstRow).getByText(/^1\./)).toBeVisible();
     expect(second).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Show all 2 products' }));
     expect(first).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Show all 2 products' })).not.toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Stock status' })).toHaveTextContent('Stock not added');
+  });
+
+  it('keeps a product line listed under its number after the reviewer closes it', async () => {
+    const invoice = { ...draftInvoice, status: 'OCR_REVIEW_REQUIRED', unresolvedOcrFlags: 1, items: [
+      { ...draftInvoice.items[0], packUnitType: '', ocrFlags: ['missing_packUnitType'] },
+      { ...draftInvoice.items[0], id: 'line-2', lineNumber: 2, productName: 'Ceftriaxone Injection' }] };
+    api.getPharmacyPurchaseInvoices.mockResolvedValue({ data: [invoice] });
+    renderSavedInvoice(invoice);
+    await editSelectedInvoice();
+    const row = screen.getByRole('region', { name: 'Product line 1' });
+    const [product] = screen.getAllByLabelText('Product');
+    expect(product).toBeVisible();
+
+    const disclosure = row.querySelector('details')!;
+    disclosure.open = false;
+    fireEvent(disclosure, new Event('toggle'));
+
+    expect(product).not.toBeVisible();
+    expect(screen.getByRole('region', { name: 'Product line 1' })).toBe(row);
+    expect(within(row).getByText(/^1\./)).toBeVisible();
   });
 
   it('restores manual review after reopening an invoice held only by supplier matching and OCR confidence', async () => {

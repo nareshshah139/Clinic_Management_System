@@ -5217,8 +5217,6 @@ function PurchaseInvoiceEditor({
                             key={line.localId}
                             className="rounded-lg border"
                             aria-label={`Product line ${index + 1}`}
-                            hidden={!rowShown(line, index)}
-                            data-reveal-on-focus
                           >
                             <details id={`${line.localId}-review`} open={rowShown(line, index)} onToggle={event => { const open = event.currentTarget.open; setRowOpen(rows => rows[line.localId] === open ? rows : { ...rows, [line.localId]: open }); }}>
                             <summary className="cursor-pointer list-none p-4">
