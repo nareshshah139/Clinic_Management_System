@@ -2707,15 +2707,14 @@ export class PharmacyPurchaseInvoiceService {
   /** Removes the extra rows a read lists when its file holds the same bill printed more than once. */
   private keepOneInvoiceCopy(raw: Record<string, any>): Record<string, any> {
     const lines = raw.items.map((item: any, index: number) => this.normalizeExtractedPurchaseLine(item, index + 1));
-    const within = (expected: number, actual: number) => this.withinTolerance(expected, actual);
-    const repeated = repeatedLineSets(lines, raw.items, within);
+    const repeated = repeatedLineSets(lines, raw.items);
     if (!repeated || !totalsCoverOneSet(repeated.rows.map(row => lines[row.index]), repeated.copies, {
       taxableAmount: this.optionalMoney(raw.taxableAmount),
       netPayable: this.optionalMoney(raw.netPayable ?? raw.totalAmount),
       charges: (this.optionalMoney(raw.tcsAmount) ?? 0) + (this.optionalMoney(raw.rounding) ?? 0),
       adjustments: [raw.tradeDiscount, raw.specialDiscount, raw.cashDiscount, raw.damageAdjustment, raw.visibilityAmount, raw.creditDebitAdjustment]
         .map(value => this.optionalMoney(value)),
-    }, within)) return raw;
+    }, (expected, actual) => this.withinTolerance(expected, actual))) return raw;
     return {
       ...raw,
       items: repeated.rows.map(({ index, serialNumber }) => ({ ...raw.items[index], serialNumber })),
@@ -2730,8 +2729,7 @@ export class PharmacyPurchaseInvoiceService {
   // The second read is compared row by row. Drop its repeats only when that lines it up with the draft.
   private onlyOneCopy(read: any, kept: number) {
     if (!Array.isArray(read?.items) || read.items.length <= kept) return read;
-    const repeated = repeatedLineSets(read.items.map((item: any, index: number) => this.normalizeExtractedPurchaseLine(item, index + 1)), read.items,
-      (expected, actual) => this.withinTolerance(expected, actual));
+    const repeated = repeatedLineSets(read.items.map((item: any, index: number) => this.normalizeExtractedPurchaseLine(item, index + 1)), read.items);
     return repeated?.rows.length === kept ? { ...read, items: repeated.rows.map(({ index }) => read.items[index]) } : read;
   }
 

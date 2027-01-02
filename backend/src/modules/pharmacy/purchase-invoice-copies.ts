@@ -25,7 +25,7 @@ const printedValues = (line: Line, row: any) => [
   [row?.cgstPercent ?? row?.sgstPercent ?? row?.igstPercent, `${line.cgstPercent}/${line.sgstPercent}/${line.igstPercent}`],
 ].map(([read, value]) => readValue(read, value));
 
-// The read may calculate these two when a copy does not print them, so they only have to agree within rounding.
+// The read may calculate these two when a copy does not print them, so they may differ by one paisa of GST rounding.
 const roundedAmounts = (line: Line, row: any) => [
   readValue(row?.gstAmount ?? row?.taxAmount, line.gstAmount),
   readValue(row?.lineTotal ?? row?.totalAmount ?? row?.amount, line.lineTotal),
@@ -37,7 +37,7 @@ const roundedAmounts = (line: Line, row: any) => [
  * when the rows are not such repeats, including when two of them print different values.
  * `rows` are the read's own rows, in the same order as the normalized `lines`.
  */
-export function repeatedLineSets(lines: Line[], rows: unknown[], within: (expected: number, actual: number) => boolean) {
+export function repeatedLineSets(lines: Line[], rows: unknown[]) {
   const groups = new Map<string, number[]>();
   lines.forEach((line, index) => groups.set(lineKey(line), [...(groups.get(lineKey(line)) || []), index]));
   const sets = [...groups.values()];
@@ -49,7 +49,7 @@ export function repeatedLineSets(lines: Line[], rows: unknown[], within: (expect
     new Set(set.map(index => values[index][field]).filter(value => value !== undefined)).size > 1) ||
     amounts[set[0]].some((_, field) => {
       const read = set.map(index => amounts[index][field]).filter(value => value !== undefined);
-      return read.length > 1 && !within(Math.max(...read), Math.min(...read));
+      return read.length > 1 && Math.round((Math.max(...read) - Math.min(...read)) * 100) > 1;
     }));
   if (disagree) return;
   const printed = (index: number) => [...values[index], ...amounts[index]].filter(value => value !== undefined).length;
