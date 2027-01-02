@@ -77,6 +77,12 @@ describe('parseVoiceFillOutput', () => {
     expect(parse(inventory, { form: 'TABLET', unit: 'CRATES' })).toEqual({ form: 'TABLET' });
   });
 
+  it('takes ChatGPT as a referral source and a referring doctor\'s name', () => {
+    expect(parse(intake, { referralSource: 'CHATGPT' })).toEqual({ referralSource: 'CHATGPT' });
+    expect(parse(intake, { referralSource: 'DOCTOR', referralDoctorName: 'Dr. Anil Mehta' }))
+      .toEqual({ referralSource: 'DOCTOR', referralDoctorName: 'Dr. Anil Mehta' });
+  });
+
   it('keeps false booleans', () => {
     expect(parse(consultation, { familyHistoryDiabetes: false, familyHistoryThyroid: 'yes' })).toEqual({ familyHistoryDiabetes: false });
   });
@@ -163,7 +169,7 @@ describe('buildVoiceFillSchema', () => {
   it('requires every key, forbids extras and makes each type nullable', () => {
     const schema = buildVoiceFillSchema(intake) as any;
     expect(schema.required).toEqual(['firstName', 'lastName', 'age', 'gender', 'phone', 'email', 'address', 'emergencyContact',
-      'abhaId', 'consultationType', 'referralSource', 'patientType']);
+      'abhaId', 'consultationType', 'referralSource', 'referralDoctorName', 'patientType']);
     expect(schema.additionalProperties).toBe(false);
     expect(schema.properties.age).toEqual({ type: ['integer', 'null'] });
     expect(schema.properties.firstName).toEqual({ type: ['string', 'null'] });

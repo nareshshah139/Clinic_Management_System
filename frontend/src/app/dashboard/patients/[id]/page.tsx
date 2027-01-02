@@ -253,7 +253,7 @@ export default function PatientDetailsPage() {
             <div className="space-y-1">
               <div className="text-muted-foreground">Next appointment</div>
               <div className="font-medium text-foreground">{nextAppointmentLabel}</div>
-              <div className="text-muted-foreground">{patient.referralSource ? `Referral: ${patient.referralSource}` : ''}</div>
+              <div className="text-muted-foreground">{patient.referralSource ? `Referral: ${[enumLabel('referralSource', patient.referralSource), patient.referralDoctorName].filter(Boolean).join(' · ')}` : ''}</div>
             </div>
           </CardContent>
         </Card>

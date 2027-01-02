@@ -19,6 +19,7 @@ describe('PatientDeduplicationService', () => {
     allergies: null,
     photoUrl: null,
     referralSource: null,
+    referralDoctorName: null,
     secondaryPhone: null,
     maritalStatus: null,
     bloodGroup: null,

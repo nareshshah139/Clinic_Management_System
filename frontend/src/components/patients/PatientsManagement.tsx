@@ -20,7 +20,7 @@ import { csvCell } from '@/lib/csv-cell';
 import { can } from '@/lib/role-capabilities';
 import { useOptionalDashboardUser } from '@/components/layout/dashboard-user-context';
 import { formatPatientName, filterRoomsByVisitType, calculateAge } from '@/lib/utils';
-import { enumLabel } from '@/lib/labels';
+import { enumLabel, REFERRAL_SOURCE_OPTIONS } from '@/lib/labels';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useToast } from '@/hooks/use-toast';
 import { useOverbookConfirm } from '@/components/appointments/useOverbookConfirm';
@@ -46,6 +46,9 @@ interface PatientFormState {
   address?: string;
   emergencyContact?: string;
   referralSource?: string;
+  referralDoctorName?: string;
+  /** The name Edit opened with. An unchanged name is not sent, so it cannot overwrite a newer one. */
+  loadedReferralDoctorName?: string;
   consultationType?: 'ONLINE' | 'OFFLINE';
   patientType?: 'WALKIN' | 'NON_WALKIN';
   walkinDoctorId?: string;
@@ -75,6 +78,7 @@ const PATIENT_VOICE_IDS: Record<keyof PatientVoiceState, string> = {
   abhaId: 'abhaId',
   consultationType: 'consultationType',
   referralSource: 'referralSource',
+  referralDoctorName: 'referralDoctorName',
   patientType: 'patientType',
 };
 const REQUIRED_PATIENT_FIELDS = ['firstName', 'gender', 'phone'] as const;
@@ -116,6 +120,7 @@ function patientsFrom(payload: unknown): Patient[] {
       city: bp.city || undefined,
       state: bp.state || undefined,
       referralSource: bp.referralSource || undefined,
+      referralDoctorName: bp.referralDoctorName || undefined,
       emergencyContact: bp.emergencyContact || undefined,
       portalUserId: bp.portalUserId || undefined,
       lastVisitDate: bp.lastVisitAt || undefined,
@@ -196,6 +201,7 @@ export default function PatientsManagement() {
     address: '',
     emergencyContact: '',
     referralSource: '',
+    referralDoctorName: '',
     consultationType: 'OFFLINE',
     patientType: 'NON_WALKIN',
     walkinDoctorId: '',
@@ -408,6 +414,7 @@ export default function PatientsManagement() {
       address: '',
       emergencyContact: '',
       referralSource: '',
+      referralDoctorName: '',
       consultationType: 'OFFLINE',
       patientType: 'NON_WALKIN',
       walkinDoctorId: '',
@@ -458,6 +465,7 @@ export default function PatientsManagement() {
       
       const name = `${form.firstName} ${form.lastName}`.trim();
       const parsedAge = form.age ? parseInt(form.age, 10) : undefined;
+      const doctorName = form.referralDoctorName?.trim() ?? '';
       const payload = {
         abhaId: form.abhaId || undefined,
         name: name || form.firstName || form.lastName,
@@ -470,6 +478,7 @@ export default function PatientsManagement() {
         address: form.address || undefined,
         emergencyContact: form.emergencyContact || undefined,
         referralSource: form.referralSource || undefined,
+        ...(form.referralSource === 'DOCTOR' && doctorName !== (form.loadedReferralDoctorName ?? '') ? { referralDoctorName: doctorName } : {}),
         consultationType: form.consultationType || undefined,
         ...(form.primaryDoctorId !== undefined ? { primaryDoctorId: form.primaryDoctorId || null } : {}),
       };
@@ -588,6 +597,8 @@ export default function PatientsManagement() {
       address: p.address || '',
       emergencyContact: p.emergencyContact || '',
       referralSource: p.referralSource || '',
+      referralDoctorName: p.referralDoctorName || '',
+      loadedReferralDoctorName: p.referralDoctorName || '',
       consultationType: (p as any).consultationType === 'ONLINE' ? 'ONLINE' : 'OFFLINE',
       patientType: 'NON_WALKIN',
       walkinDoctorId: '',
@@ -843,15 +854,18 @@ export default function PatientsManagement() {
                     <SelectValue placeholder="Select source" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="INSTAGRAM">Instagram</SelectItem>
-                    <SelectItem value="TWITTER">Twitter</SelectItem>
-                    <SelectItem value="GOOGLE">Google</SelectItem>
-                    <SelectItem value="DOCTOR">Doctor</SelectItem>
-                    <SelectItem value="FRIENDS_FAMILY">Friends & Family</SelectItem>
-                    <SelectItem value="OTHER">Other</SelectItem>
+                    {REFERRAL_SOURCE_OPTIONS.map(([value, label]) => (
+                      <SelectItem key={value} value={value}>{label}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
+              {form.referralSource === 'DOCTOR' && (
+                <div className="md:col-span-2">
+                  <Label htmlFor="referralDoctorName">Referring doctor's name</Label>
+                  <Input id="referralDoctorName" maxLength={120} value={form.referralDoctorName || ''} onChange={(e) => setForm({ ...form, referralDoctorName: e.target.value })} />
+                </div>
+              )}
               {/* Optional Walk-in booking */}
               <div>
                 <Label id="patientType-label" htmlFor="patientType">Patient Type</Label>

@@ -151,6 +151,7 @@ export interface Patient {
   city?: string;
   state?: string;
   referralSource?: string;
+  referralDoctorName?: string;
   emergencyContact?: string;
   createdAt: string;
   updatedAt: string;
@@ -246,6 +247,7 @@ export interface BackendPatientRow {
   city?: string | null;
   state?: string | null;
   referralSource?: string | null;
+  referralDoctorName?: string | null;
   consultationType?: string | null;
   portalUserId?: string | null;
   lastVisitAt?: string | null;
