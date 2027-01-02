@@ -12,6 +12,7 @@ export interface PatientVoiceState {
   abhaId: string;
   consultationType: string;
   referralSource: string;
+  referralDoctorName: string;
   patientType: string;
 }
 
@@ -29,6 +30,7 @@ const PATIENT_FIELDS: Record<PatientVoiceKey, Omit<StateFieldSpec, 'elementId'>>
   abhaId: { label: 'ABHA ID', kind: 'text' },
   consultationType: { label: 'Consultation type', kind: 'text' },
   referralSource: { label: 'Referral source', kind: 'text' },
+  referralDoctorName: { label: 'Referring doctor name', kind: 'text' },
   patientType: { label: 'Patient type', kind: 'text' },
 };
 
