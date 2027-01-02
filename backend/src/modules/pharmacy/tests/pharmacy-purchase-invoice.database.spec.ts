@@ -764,6 +764,127 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
       expect(resolved!.batches.map((row: any) => row.batchNumber)).toEqual([second]);
     });
 
+    it.each(['1X60ML', '1*60ML', '1 x 60 ml', '60 ML', '60ml'])('adds a Bottle/Tube line of %s to the Pack batch saved from 60 ML', async (pack) => {
+      const [name, batchNumber] = [await newProduct(), randomUUID()];
+      await post(name, 'Pack', batchNumber);
+      await repack(name, pack);
+      await post(name, 'Bottle/Tube', batchNumber, pack);
+      expect(await stock(batchNumber)).toEqual([24]);
+    });
+
+    it.each(['1X30GM', '30GM', '30 g'])('adds a Bottle/Tube line of %s to the Pack batch saved from 30GM', async (pack) => {
+      const [name, batchNumber] = [await newProduct('30GM'), randomUUID()];
+      await post(name, 'Pack', batchNumber, '30GM');
+      await repack(name, pack);
+      await post(name, 'Bottle/Tube', batchNumber, pack);
+      expect(await stock(batchNumber)).toEqual([24]);
+    });
+
+    it.each(['Bottle/Tube', 'Pack'].flatMap((unit) => ['2X60ML', '1X100ML'].map((pack) => [unit, pack])))(
+      'does not add to a Pack batch of 60 ML from a %s line of %s', async (unit, pack) => {
+        const [name, batchNumber] = [await newProduct(), randomUUID()];
+        await post(name, 'Pack', batchNumber);
+        await repack(name, pack);
+        await expect(review(await bill(name, unit, batchNumber, pack))).rejects.toThrow(`this line's pack is "${pack}"`);
+        expect(await stock(batchNumber)).toEqual([12]);
+      });
+
+    // A batch keeps one number. The data below is what earlier code saved, set directly.
+    const records = (batchNumber: string, packSize: number | null) => prisma.inventoryItem.updateMany({ where: { batchNumber }, data: { packSize } });
+
+    it.each([[null, '60ML'], [null, '1X60ML'], [1, '60ML'], [1, '1X60ML'], [1, '40 mg']])(
+      'adds to a Pack batch that records %s from a line of %s, which names no other count', async (saved, pack) => {
+        const [name, batchNumber] = [await newProduct(pack), randomUUID()];
+        await post(name, 'Pack', batchNumber, pack);
+        await records(batchNumber, saved);
+        await post(name, 'Pack', batchNumber, pack);
+        await post(name, 'Bottle/Tube', batchNumber, pack);
+        expect(await stock(batchNumber)).toEqual([36]);
+      });
+
+    it.each(['10 tablets', '10x2ml'])('does not add a Pack line of %s to a Pack batch that records one thing', async (pack) => {
+      const [name, batchNumber] = [await newProduct('1'), randomUUID()];
+      await post(name, 'Pack', batchNumber, '1');
+      await repack(name, pack);
+      await expect(review(await bill(name, 'Pack', batchNumber, pack))).rejects.toThrow('with a pack size of 1');
+      expect(await stock(batchNumber)).toEqual([12]);
+    });
+
+    it.each(['10x2ml', '2ml', '10 vials'])('does not add a Vial line of %s to a Box batch that records no count', async (pack) => {
+      const [name, batchNumber] = [await newProduct('10x2ml'), randomUUID()];
+      await post(name, 'Box', batchNumber, '10x2ml');
+      await repack(name, pack);
+      await expect(review(await bill(name, 'Vial', batchNumber, pack))).rejects.toThrow('this line says Vial, a single item');
+      expect(await stock(batchNumber)).toEqual([12]);
+    });
+
+    it.each(['Box', 'Pack', 'Bottle/Tube'])('adds a %s line of 10x2ml to a Box batch that records no count', async (unit) => {
+      const [name, batchNumber] = [await newProduct('10x2ml'), randomUUID()];
+      await post(name, 'Box', batchNumber, '10x2ml');
+      await post(name, unit, batchNumber, '10x2ml');
+      expect(await stock(batchNumber)).toEqual([24]);
+    });
+
+    it.each(['10x2ml', '10 vials'])('does not add a Vial line of %s to a Pack batch that records no count', async (pack) => {
+      const [name, batchNumber] = [await newProduct(pack), randomUUID()];
+      await post(name, 'Pack', batchNumber, pack);
+      await records(batchNumber, null);
+      await expect(review(await bill(name, 'Vial', batchNumber, pack))).rejects.toThrow('this line says Vial, a single item');
+      expect(await stock(batchNumber)).toEqual([12]);
+    });
+
+    it('adds a Vial line of one 60 ml item to a Pack batch that records no count', async () => {
+      const [name, batchNumber] = [await newProduct('1X60ML'), randomUUID()];
+      await post(name, 'Pack', batchNumber, '1X60ML');
+      await records(batchNumber, null);
+      await post(name, 'Vial', batchNumber, '1X60ML');
+      expect(await stock(batchNumber)).toEqual([24]);
+    });
+
+    it('stops at review a bill that puts one batch of 10x2ml on a Box line and on a Vial line', async () => {
+      const [name, batchNumber] = [await newProduct('10x2ml'), randomUUID()];
+      const line = { ...draft.items[0], productName: name, manufacturer: 'Synthetic Pharma', packSize: '10x2ml', batchNumber };
+      const twice = { ...draft, invoiceNumber: randomUUID(), items: [{ ...line, packUnitType: 'Box' }, { ...line, packUnitType: 'Vial' }] };
+      for (const field of ['grossAmount', 'taxableAmount', 'totalCgst', 'totalSgst', 'totalGst', 'netPayable']) twice[field] = draft[field] * 2;
+      await expect(review(await service.createDraft(twice, branchId, userId))).rejects.toThrow('on line 1');
+      expect(await stock(batchNumber)).toEqual([]);
+    });
+
+    it.each([10, 500])('adds a strip line of 500MG 10TAB to a strip batch that records %s', async (saved) => {
+      const [name, batchNumber] = [await newProduct('10 tablets'), randomUUID()];
+      await post(name, 'Strip', batchNumber, '10 tablets');
+      await records(batchNumber, saved);
+      await repack(name, '500MG 10TAB');
+      await post(name, 'Strip', batchNumber, '500MG 10TAB');
+      expect(await stock(batchNumber)).toEqual([24]);
+    });
+
+    it.each([['Strip', '500MG 10TAB', 10], ['Pack', '1X60ML', 60], ['Bottle/Tube', '1*30GM', 30]])(
+      'records a new %s batch from %s with a pack size of %s', async (unit, pack, size) => {
+        const [name, batchNumber] = [await newProduct(pack), randomUUID()];
+        await post(name, unit, batchNumber, pack);
+        expect(await batches(batchNumber)).toEqual([expect.objectContaining({ packSize: size })]);
+      });
+
+    it.each(['1X60ML', '1*60ML', '1 x 60 ml'])('joins a %s Bottle/Tube restock to the product stocked as Pack 60 ML', async (pack) => {
+      const [name, first, second] = [await newProduct(), randomUUID(), randomUUID()];
+      await post(name, 'Pack', first);
+      await repack(name, pack);
+      await post(name, 'Bottle/Tube', second, pack);
+      expect(await batches(second)).toEqual([expect.objectContaining({ unit: 'PACKS', packSize: 60, packUnit: 'Pack' })]);
+      const resolved = await resolvePrescriptionInventory(prisma, { drugName: name, inventoryItemId: (await batches(first))[0].id }, branchId);
+      expect(resolved!.batches.map((row: any) => row.batchNumber).sort()).toEqual([first, second].sort());
+    });
+
+    it.each([['Bottle', 'BOTTLES', 1], ['Pack', 'PACKS', null]])(
+      'still joins a 1X60ML restock to a %s batch saved as %s with a pack size of %s', async (saved, unit, size) => {
+        const [name, first, second] = [await newProduct('1X60ML'), randomUUID(), randomUUID()];
+        await post(name, saved, first, '1X60ML');
+        await records(first, size);
+        await post(name, 'Bottle/Tube', second, '1X60ML');
+        expect(await batches(second)).toEqual([expect.objectContaining({ unit, packSize: size })]);
+      });
+
     it('bills a Bottle line against an inward challan of a batch saved as Pack', async () => {
       const [name, batchNumber] = [await newProduct(), randomUUID()];
       await post(name, 'Pack', batchNumber);

@@ -51,7 +51,7 @@ describe('one single unit across inventory documents', () => {
   });
 
   it('compares supplier prices across single units only where the pack is one thing to dispense', async () => {
-    const history = [['Pack', '60 ML'], ['Bottle', '10 capsules'], ['Strip', '60 ML'], ['Box', '10 vials']].map(([packUnitType, packSize], index) => ({
+    const history = [['Pack', '60 ML'], ['Bottle', '10 capsules'], ['Strip', '60 ML'], ['Box', '10 vials'], ['Pack', '1X60ML']].map(([packUnitType, packSize], index) => ({
       purchaseInvoiceId: `p${index}`, packUnitType, packSize,
       purchaseInvoice: { supplierId: 's1', invoiceNumber: `N${index}`, invoiceDate: new Date('2026-01-01') } }));
     const prisma: any = {
@@ -61,6 +61,6 @@ describe('one single unit across inventory documents', () => {
     };
     const service = new InventoryReplenishmentService(prisma, { authorize: async () => undefined } as any);
     const { suggestions } = await service.supplierSuggestions(actor as any, 'b1');
-    expect(suggestions[0].history.map((row: any) => [row.unit, row.comparable])).toEqual([['Pack', true], ['Bottle', true], ['Strip', false], ['Box', false]]);
+    expect(suggestions[0].history.map((row: any) => [row.unit, row.comparable])).toEqual([['Pack', true], ['Bottle', true], ['Strip', false], ['Box', false], ['Pack', true]]);
   });
 });
