@@ -13,7 +13,7 @@ jest.mock('next/navigation', () => ({
 }));
 const mockToast = jest.fn();
 jest.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mockToast }) }));
-jest.mock('@/lib/api', () => ({ apiClient: { getPatients: jest.fn(), getUsers: jest.fn().mockResolvedValue({ users: [] }), getRooms: jest.fn().mockResolvedValue([]), createPatient: jest.fn(), unlinkPortalUser: jest.fn() } }));
+jest.mock('@/lib/api', () => ({ apiClient: { getPatients: jest.fn(), getUsers: jest.fn().mockResolvedValue({ users: [] }), getRooms: jest.fn().mockResolvedValue([]), createPatient: jest.fn(), getPatient: jest.fn().mockResolvedValue(null), updatePatient: jest.fn().mockResolvedValue({}), unlinkPortalUser: jest.fn() } }));
 
 const PATIENTS = [
   { id: 'p-ananya', patientCode: 'ES93U', name: 'Ananya Reddy', gender: 'FEMALE', age: 28, phone: '9848010000', abhaId: '12345678901234', referralSource: 'Instagram', consultationType: 'OFFLINE', lastVisitAt: '2026-11-10T06:00:00.000Z', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' },
@@ -291,5 +291,84 @@ describe('PatientsManagement table', () => {
     mockSearchParams.current = new URLSearchParams('search=Karthik');
     rerender(<PatientsManagement />);
     await waitFor(() => expect((apiClient.getPatients as jest.Mock).mock.calls.at(-1)[0]).toMatchObject({ search: 'Karthik', page: 1 }));
+  });
+});
+
+describe('PatientsManagement referral source', () => {
+  beforeAll(() => {
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.scrollIntoView = () => undefined;
+  });
+  beforeEach(() => {
+    mockSearchParams.current = new URLSearchParams();
+    (apiClient.createPatient as jest.Mock).mockReset().mockResolvedValue({ id: 'p-new' });
+    (apiClient.updatePatient as jest.Mock).mockClear();
+    (apiClient.getPatients as jest.Mock).mockReset().mockResolvedValue({ data: PATIENTS, meta: { page: 1, limit: 20, total: 2, totalPages: 1 } });
+  });
+
+  const choose = async (dialog: HTMLElement, field: string, option: string) => {
+    fireEvent.keyDown(within(dialog).getByRole('combobox', { name: field }), { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: option }));
+  };
+  const source = 'How did the patient hear about us?';
+  const doctorName = { name: "Referring doctor's name" };
+
+  const startNewPatient = async () => {
+    render(<PatientsManagement />);
+    await screen.findByRole('link', { name: 'Ananya Reddy' });
+    await userEvent.click(screen.getByRole('button', { name: 'New Patient' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'First Name' }), 'Meera');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Phone' }), '9848012345');
+    await choose(dialog, 'Gender', 'Female');
+    return dialog;
+  };
+  const create = async (dialog: HTMLElement) => {
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(apiClient.createPatient).toHaveBeenCalledTimes(1));
+    return (apiClient.createPatient as jest.Mock).mock.calls[0][0];
+  };
+
+  it('offers ChatGPT among the referral sources', async () => {
+    const dialog = await startNewPatient();
+    fireEvent.keyDown(within(dialog).getByRole('combobox', { name: source }), { key: 'ArrowDown' });
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent))
+      .toEqual(['Instagram', 'Twitter', 'Google', 'ChatGPT', 'Doctor', 'Friends & Family', 'Other']);
+  });
+
+  it("asks for the referring doctor's name when Doctor is chosen and saves it with the new patient", async () => {
+    const dialog = await startNewPatient();
+    expect(within(dialog).queryByRole('textbox', doctorName)).not.toBeInTheDocument();
+    await choose(dialog, source, 'Doctor');
+    await userEvent.type(within(dialog).getByRole('textbox', doctorName), 'Dr. Anil Mehta');
+    expect(await create(dialog)).toMatchObject({ referralSource: 'DOCTOR', referralDoctorName: 'Dr. Anil Mehta' });
+  });
+
+  it('drops the box and the typed name when the source changes away from Doctor', async () => {
+    const dialog = await startNewPatient();
+    await choose(dialog, source, 'Doctor');
+    await userEvent.type(within(dialog).getByRole('textbox', doctorName), 'Dr. Anil Mehta');
+    await choose(dialog, source, 'ChatGPT');
+    expect(within(dialog).queryByRole('textbox', doctorName)).not.toBeInTheDocument();
+    const payload = await create(dialog);
+    expect(payload.referralSource).toBe('CHATGPT');
+    expect(payload).not.toHaveProperty('referralDoctorName');
+  });
+
+  it("shows the saved doctor's name in Edit Patient and saves a correction", async () => {
+    const referred = { ...PATIENTS[0], referralSource: 'DOCTOR', referralDoctorName: 'Dr. Rao' };
+    (apiClient.getPatients as jest.Mock).mockResolvedValue({ data: [referred], meta: { page: 1, limit: 20, total: 1, totalPages: 1 } });
+    render(<PatientsManagement />);
+    await screen.findByRole('link', { name: 'Ananya Reddy' });
+    await userEvent.click(screen.getByRole('button', { name: 'More actions for Ananya Reddy' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+
+    const input = within(screen.getByRole('dialog')).getByRole('textbox', doctorName);
+    expect(input).toHaveValue('Dr. Rao');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'Dr. Sen');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => expect(apiClient.updatePatient).toHaveBeenCalledWith('p-ananya', expect.objectContaining({ referralSource: 'DOCTOR', referralDoctorName: 'Dr. Sen' })));
   });
 });
