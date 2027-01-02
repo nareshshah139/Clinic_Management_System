@@ -53,6 +53,16 @@ describe('A scanned file that holds more than one printed copy of a bill', () =>
     expect(draft.netPayable).toBe(5900);
   });
 
+  it('treats a calculated GST amount and line total a paisa off the printed ones as the same line', async () => {
+    const calculated = { ...officeRow, gstAmount: 899.99, lineTotal: 5899.99 };
+
+    const { draft } = await scan(bill([calculated, row({ gstAmount: 900, lineTotal: 5900 })]), [row()]);
+
+    expect(draft.items).toHaveLength(1);
+    expect(draft.items[0]).toMatchObject({ gstAmount: 900, lineTotal: 5900 });
+    expect(draft.ocrFlags).toEqual([COPY_FLAG]);
+  });
+
   it('does not report a row disagreement when the second read also lists every copy', async () => {
     const { draft } = await scan(bill([officeRow, row()]), [officeRow, row()]);
 
