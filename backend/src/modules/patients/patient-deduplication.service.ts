@@ -353,6 +353,9 @@ export class PatientDeduplicationService {
     this.assignIfMissing(patch, 'emergencyContact', canonical.emergencyContact, duplicate.emergencyContact);
     this.assignIfMissing(patch, 'photoUrl', canonical.photoUrl, duplicate.photoUrl);
     this.assignIfMissing(patch, 'referralSource', canonical.referralSource, duplicate.referralSource);
+    if (duplicate.referralSource === 'DOCTOR' && (canonical.referralSource === 'DOCTOR' || !this.hasText(canonical.referralSource))) {
+      this.assignIfMissing(patch, 'referralDoctorName', canonical.referralDoctorName, duplicate.referralDoctorName);
+    }
     this.assignIfMissing(patch, 'secondaryPhone', canonical.secondaryPhone, duplicate.secondaryPhone);
     this.assignIfMissing(patch, 'maritalStatus', canonical.maritalStatus, duplicate.maritalStatus);
     this.assignIfMissing(patch, 'bloodGroup', canonical.bloodGroup, duplicate.bloodGroup);

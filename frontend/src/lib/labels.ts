@@ -1,4 +1,4 @@
-export type LabelKind = 'gender' | 'role' | 'visitType' | 'appointmentAction' | 'itemType';
+export type LabelKind = 'gender' | 'role' | 'visitType' | 'appointmentAction' | 'itemType' | 'referralSource';
 
 const labels: Record<LabelKind, Readonly<Record<string, string>>> = {
   gender: { MALE: 'Male', M: 'Male', FEMALE: 'Female', F: 'Female', OTHER: 'Other', O: 'Other' },
@@ -9,7 +9,13 @@ const labels: Record<LabelKind, Readonly<Record<string, string>>> = {
   visitType: { OPD: 'OPD', TELEMED: 'Telemedicine', TELEMEDICINE: 'Telemedicine', PROCEDURE: 'Procedure' },
   appointmentAction: { DETAILS: 'Details', RESCHEDULE: 'Reschedule', START_VISIT: 'Start visit', CONTINUE_VISIT: 'Continue visit' },
   itemType: { DRUG: 'Medicine', PACKAGE: 'Package' },
+  referralSource: {
+    INSTAGRAM: 'Instagram', TWITTER: 'Twitter', GOOGLE: 'Google', CHATGPT: 'ChatGPT', DOCTOR: 'Doctor',
+    FRIENDS_FAMILY: 'Friends & Family', OTHER: 'Other',
+  },
 };
+
+export const REFERRAL_SOURCE_OPTIONS = Object.entries(labels.referralSource);
 
 export const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
