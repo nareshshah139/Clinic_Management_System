@@ -1739,17 +1739,17 @@ describe('PurchaseInvoiceWorkbench', () => {
 
       beforeEach(() => { mockPurchaseAccess = { ...mockPurchaseAccess, catalogDetails: true } as typeof mockPurchaseAccess; });
 
-      it('drops the product check box, the candidate and Confirm Match for a line with a row, and starts the section closed', async () => {
+      it('drops the product check box for a line with a row, keeps the suggestion on its own card, and starts the section closed', async () => {
         api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(matches([[near], 'missing']));
         renderSavedInvoice(linesOf('REGA NP SERUM')); await editSelectedInvoice();
         const fixes = await panel();
         expect(within(fixes).getByText('REGA NP SERUM → REGA-NP SERUM PLUS · 60 ml · Rega Pharma')).toBeVisible();
         expect(screen.queryByRole('region', { name: 'Invoice product checks' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Retry product check' })).not.toBeInTheDocument();
-        expect(section().queryByRole('button', { name: 'Confirm Match' })).not.toBeInTheDocument();
-        expect(section().queryByText('part of the name matches')).not.toBeInTheDocument();
-        expect(section().queryByText(/Possible match/)).not.toBeInTheDocument();
-        expect(section().queryByText(/REGA-NP SERUM PLUS/)).not.toBeInTheDocument();
+        expect(section().getByRole('button', { name: 'Confirm Match' })).toBeInTheDocument();
+        expect(section().getByText(/Possible match/)).toBeInTheDocument();
+        expect(section().getByText('REGA-NP SERUM PLUS · 60 ml · Rega Pharma')).toBeInTheDocument();
+        expect(section().queryByText('Not in inventory')).not.toBeInTheDocument();
         expect(section().getByText('Line 1: REGA NP SERUM')).toBeInTheDocument();
         expect(section().getByLabelText('Search saved products')).toBeInTheDocument();
         expect(section().getByText('Create new item', { selector: 'summary' })).toBeInTheDocument();
@@ -1766,7 +1766,7 @@ describe('PurchaseInvoiceWorkbench', () => {
         expect(screen.getByLabelText('Search saved products')).toHaveFocus();
       });
 
-      it('keeps a product with no row in the check box and in the open section, with its candidate and Confirm Match', async () => {
+      it('keeps a product with no row in the check box and in the open section', async () => {
         api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(matches([[near], 'missing'], [[], 'missing'], [[near], 'ambiguous']));
         renderSavedInvoice(linesOf('REGA NP SERUM', 'UNKNOWN CREAM', 'REGA NP SERUM B')); await editSelectedInvoice();
         await panel();
@@ -1778,9 +1778,68 @@ describe('PurchaseInvoiceWorkbench', () => {
         expect(box.getByText('More than one saved product matches. Ask a catalogue editor to resolve the duplicates.')).toBeVisible();
         expect(box.getByRole('button', { name: 'Retry product check' })).toBeEnabled();
         expect(detailsOf().open).toBe(true);
-        expect(section().getAllByRole('button', { name: 'Confirm Match' })).toHaveLength(1);
+        expect(section().getAllByRole('button', { name: 'Confirm Match' })).toHaveLength(2);
         expect(section().getAllByLabelText('Search saved products')).toHaveLength(3);
         await expectFinalBlocked();
+      });
+
+      it('says on the card what differs from the bill before the reviewer confirms it there', async () => {
+        api.suggestPharmacyPurchaseMasterMatches.mockResolvedValue(matches([[{ ...near, differences: ['Maker: bill REGA, saved Rega Pharma'] }], 'missing']));
+        renderSavedInvoice(linesOf('REGA NP SERUM')); await editSelectedInvoice();
+        await panel();
+        expect(section().getByText('Maker: bill REGA, saved Rega Pharma')).toBeInTheDocument();
+      });
+
+      describe('lines printed the same as one already matched', () => {
+        const saved = { id: 'veil', name: 'Sunveil XR Fluid Tinted', manufacturerName: 'Novaderm Laboratories', packSizeLabel: '40 ml', productKind: 'COSMETIC', type: 'cosmetic', price: 120 };
+        const printed = { productName: 'SNVL XR TI', manufacturer: 'NOVAD', packSize: '40ML' };
+        const bill = (...packs: string[]) => ({ ...draftInvoice, items: packs.map((packSize, index) => ({ ...draftInvoice.items[0], ...printed, packSize, id: `item-${index}`, lineNumber: index + 1, batchNumber: `B${index}` })) });
+        const card = (line: number) => section().getByText(new RegExp(`^Line ${line}:`)).closest('.rounded-md.border') as HTMLElement;
+        const matchLineOne = async () => {
+          fireEvent.change(within(screen.getByRole('region', { name: 'Manual product matching for line 1' })).getByLabelText('Search saved products'), { target: { value: 'Sunveil' } });
+          fireEvent.click(await screen.findByRole('button', { name: `Match ${saved.name}` }));
+          await waitFor(() => expect(within(card(1)).getByText(`Matched ${saved.name}`)).toBeInTheDocument());
+        };
+
+        beforeEach(() => {
+          api.get.mockImplementation(async (url: string) => (url === '/pharmacy/purchase-invoices/master-products' ? [saved] : []) as never);
+          // The name on the bill is too far from the saved one for the server to suggest it.
+          api.suggestPharmacyPurchaseMasterMatches.mockImplementation(async ({ items }: any) => ({ matches: items.map((item: any, lineIndex: number) => ({ lineIndex, ocr: item, candidates: [], recommendedAction: 'CREATE_NEW', matchLabel: 'Not in inventory',
+            catalogueResolution: item.productName === saved.name ? { state: 'ready', product: saved } : { state: 'missing' } })) }));
+          api.confirmPharmacyPurchaseMaster.mockResolvedValue({ action: 'MATCH_EXISTING', drug: saved, message: 'Matched', linePatch: { productName: saved.name, manufacturer: saved.manufacturerName, packSize: saved.packSizeLabel } } as never);
+        });
+
+        it('offers that product on their cards, and confirms it for the line pressed', async () => {
+          renderSavedInvoice(bill('40ML', '40ML', '40ML')); await editSelectedInvoice();
+          await matchLineOne();
+          for (const line of [2, 3]) {
+            expect(within(card(line)).getByText('Same as line 1 · confirm')).toBeInTheDocument();
+            expect(within(card(line)).getByText(`${saved.name} · 40 ml · Novaderm Laboratories`)).toBeInTheDocument();
+            expect(within(card(line)).queryByText('Not in inventory')).not.toBeInTheDocument();
+          }
+          expect(api.confirmPharmacyPurchaseMaster).toHaveBeenCalledTimes(1);
+          await waitFor(() => expect(within(card(3)).getByRole('button', { name: 'Confirm Match' })).toBeEnabled());
+          fireEvent.click(within(card(3)).getByRole('button', { name: 'Confirm Match' }));
+          await waitFor(() => expect(within(card(3)).getByText(`Matched ${saved.name}`)).toBeInTheDocument());
+          expect(api.confirmPharmacyPurchaseMaster).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'MATCH_EXISTING', drugId: 'veil', item: expect.objectContaining({ ...printed, batchNumber: 'B2' }) }));
+        });
+
+        it('does not offer it to a line with another pack', async () => {
+          renderSavedInvoice(bill('40ML', '200ML')); await editSelectedInvoice();
+          await matchLineOne();
+          expect(within(card(2)).getByText('Not in inventory')).toBeInTheDocument();
+          expect(within(card(2)).queryByRole('button', { name: 'Confirm Match' })).not.toBeInTheDocument();
+        });
+
+        it('stops offering it once a name on the bill is edited', async () => {
+          renderSavedInvoice(bill('40ML', '40ML')); await editSelectedInvoice();
+          await matchLineOne();
+          expect(within(card(2)).getByText('Same as line 1 · confirm')).toBeInTheDocument();
+          showAllProducts();
+          fireEvent.change(screen.getAllByLabelText('Product')[1], { target: { value: 'SNVL XR CLEAR' } });
+          await waitFor(() => expect(within(card(2)).getByText('Not in inventory')).toBeInTheDocument());
+          expect(within(card(2)).queryByText(/Same as line/)).not.toBeInTheDocument();
+        });
       });
 
       it('keeps Retry out of a box that holds only missing products', async () => {
