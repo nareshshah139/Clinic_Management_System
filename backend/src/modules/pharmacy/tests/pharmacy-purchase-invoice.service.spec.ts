@@ -1685,10 +1685,52 @@ describe('PharmacyPurchaseInvoiceService', () => {
       expiryDate: new Date(2027, 11, 31, 23, 59, 59, 999), mrp: 78,
     }]);
 
-    await expect(service.commitStock('purchase-1', branchId, userId)).rejects.toThrow('saved batch stock unit differs');
+    await expect(service.commitStock('purchase-1', branchId, userId)).rejects.toThrow('batch AZT2401 is already in stock counted as Bottle, but this line says Pack');
     expect(prisma.inventoryItem.create).not.toHaveBeenCalled();
     expect(prisma.inventoryItem.update).not.toHaveBeenCalled();
     expect(prisma.stockTransaction.create).not.toHaveBeenCalled();
+  });
+
+  describe('a line counted in another stock unit than the batch it would add to (#395)', () => {
+    const savedBatch = (unit: string, overrides: any = {}) => ({ id: 'saved-batch', currentStock: 9, unit, status: 'ACTIVE',
+      expiryDate: new Date(2027, 11, 31, 23, 59, 59, 999), mrp: 78, ...overrides });
+    const review = async (units: string[], saved: any[]) => {
+      const line = reviewedInvoice().items[0];
+      const draft = reviewedInvoice({ status: 'DRAFT', items: units.map((packUnitType, index) => ({ ...line, id: `item-${index + 1}`, lineNumber: index + 1, packUnitType })) });
+      prisma.pharmacyPurchaseInvoice.findFirst.mockResolvedValue(draft);
+      prisma.pharmacyPurchaseInvoice.update.mockImplementation(({ data }: any) => ({ ...draft, ...data }));
+      prisma.drug.findMany.mockResolvedValue([completeDrug()]);
+      prisma.inventoryItem.findMany.mockResolvedValue(saved);
+      return service.markReviewed('purchase-1', { expectedUpdatedAt }, branchId, userId);
+    };
+    const refusal = async (units: string[], saved: any[]) => {
+      const failure = await review(units, saved).catch(error => error);
+      expect(failure).toBeInstanceOf(BadRequestException);
+      expect(prisma.pharmacyPurchaseInvoice.update).not.toHaveBeenCalled();
+      return failure.getResponse();
+    };
+
+    const advice = 'If it does not, or that unit is wrong, do not add stock; report it. If the review is already saved, reopen it first.';
+
+    it('stops review, naming every such line, both units and what to change', async () => {
+      const response = await refusal(['Tube', 'Tube'], [savedBatch('BOTTLES')]);
+      const facts = [1, 2].map(line => `Line ${line}: batch AZT2401 is already in stock counted as Bottle, but this line says Tube. Change line ${line}'s stock unit to Bottle if its quantity counts the same packs.`);
+      expect(response).toMatchObject({ code: 'PURCHASE_REVIEW_REQUIRED', message: `${facts.join(' ')} ${advice}` });
+      expect(response.issues).toEqual(facts.map((fact, index) => ({ lineNumber: index + 1, field: 'packUnitType', message: `${fact} ${advice}` })));
+    });
+
+    it('stops review when two lines of one new batch use different units', async () => {
+      const response = await refusal(['Tube', 'Bottle'], []);
+      expect(response.issues).toEqual([{ lineNumber: 2, field: 'packUnitType',
+        message: `Line 2: batch AZT2401 is Tube on line 1 but Bottle on this line. Change line 2's stock unit to Tube if its quantity counts the same packs. ${advice}` }]);
+    });
+
+    it.each([
+      ['the saved batch uses the same unit', 'TUBES', {}],
+      ['the saved stock is another batch by MRP', 'BOTTLES', { mrp: 90 }],
+    ])('reviews when %s', async (_case, unit, overrides) => {
+      expect((await review(['Tube'], [savedBatch(unit, overrides)])).status).toBe('REVIEWED');
+    });
   });
 
   it('returns an already committed purchase invoice without mutating stock again', async () => {
