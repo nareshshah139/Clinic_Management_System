@@ -44,9 +44,10 @@ export function stockUnitChoice(text?: string | null) {
 
 /**
  * @cc [owner:nareshshah139,label:product;calculation] strip-or-single-stock-unit
- * A stock unit is a strip or one single unit. Every kind other than Strip (Bottle, Tube, Pack, Piece and the
- * rest) MUST compare as the same unit wherever two quantities of one batch or document are checked against each
- * other, and Strip MUST NOT compare equal to any of them. Comparing MUST NOT rewrite a saved batch's kind.
+ * A stock unit is a strip or one single unit. Where a line is checked against the batch it adds to or draws from,
+ * every kind other than Strip (Bottle, Tube, Pack, Piece and the rest) MUST compare as the same unit and Strip MUST
+ * NOT compare equal to any of them. Comparing MUST NOT rewrite a saved batch's kind. This alone MUST NOT add up
+ * quantities of different batches, because a Box may hold many of what a Vial counts.
  */
 export function sameStockUnit(a?: string | null, b?: string | null) {
   const choice = stockUnitChoice(a);

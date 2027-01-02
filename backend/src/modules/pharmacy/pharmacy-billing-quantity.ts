@@ -94,6 +94,10 @@ export const doseTolerance = 1e-9;
 
 const MEASURED_SELLING_UNITS = new Set(measuredSellingUnits);
 const PACK_SELLING_UNITS = new Set(packSellingUnits);
+
+/** How sellingUnitValue counts one stock unit of this kind. */
+export const doseRule = (unit: string) =>
+  PACK_SELLING_UNITS.has(unit) ? 'pack' : MEASURED_SELLING_UNITS.has(unit) ? 'measured' : 'each';
 const MEASURED_PACK_UNITS = new Set(measuredPackUnits);
 const MEASURED_DOSAGE_UNITS = new Set(measuredDosageUnits);
 const MEASURED_NAME_WORDS = new Set(measuredNameWords);

@@ -2697,7 +2697,7 @@ export class InventoryWorkflowService {
         if (
           !source ||
           source.name.toLowerCase() !== line.name.toLowerCase() ||
-          !sameStockUnit(source.unit, line.unit)
+          source.unit !== line.unit
         )
           throw new BadRequestException(
             'Select the matching purchase-order line and stock unit for each received batch',

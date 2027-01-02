@@ -23,3 +23,11 @@ export function readPackMultiplier(label: string, stockUnit: string): { unitsPer
   if (moreParts || (word && MEASURE_WORDS.has(word.toLowerCase()))) return { unitsPerStockUnit: undefined };
   return { unitsPerStockUnit: unitsFor(Number(packs), Number(units)) || undefined };
 }
+
+/** Whether one stock unit of this pack is one thing to dispense: one measured amount such as "60 ml", or a count of one. */
+export function holdsOneItem(label: string): boolean {
+  const [first, ...more] = [...label.matchAll(/(\d+(?:\.\d+)?)\s*([a-z]*)/gi)];
+  if (!first) return true;
+  const [, amount, word] = first;
+  return !more.length && (Number(amount) === 1 || MEASURE_WORDS.has(word.toLowerCase()));
+}

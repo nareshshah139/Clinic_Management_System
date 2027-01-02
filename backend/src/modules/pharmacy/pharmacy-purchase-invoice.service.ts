@@ -34,7 +34,8 @@ import sharp from 'sharp';
 import type { Express } from 'express';
 import { permissionGrants, userGrants } from '../../shared/access/permission-grants';
 import { PrismaService } from '../../shared/database/prisma.service';
-import { readPackMultiplier } from '../../shared/pack-size';
+import { holdsOneItem, readPackMultiplier } from '../../shared/pack-size';
+import { doseRule } from './pharmacy-billing-quantity';
 import { STOCK_UNITS, STOCK_UNIT_CHOICES, sameStockUnit, stockUnitChoice, stockUnitFor, stockUnitLabel } from '../../common/stock-unit';
 import { clinicDayOf, clinicDayRange, clinicDayStart } from './register-utils';
 import { STANDARD_GST_SLABS } from './gst-slabs';
@@ -2277,8 +2278,8 @@ export class PharmacyPurchaseInvoiceService {
   }
 
   /**
-   * A new batch takes the single unit its product is already stocked in when that holds as many pieces, because the
-   * counter treats two unit kinds of one product as two products.
+   * A new batch takes the single unit its product is already stocked in, because the counter treats two unit kinds of
+   * one product as two products. It keeps its own where borrowing would change how many doses one stock unit covers.
    */
   private async newBatchUnit(tx: any, drugId: string, branchId: string, item: any) {
     const declared = this.mapUnitType(item.packUnitType, item.packSize);
@@ -2286,10 +2287,14 @@ export class PharmacyPurchaseInvoiceService {
       where: { branchId, drugs: { some: { id: drugId } } },
       select: { id: true, unit: true, packSize: true, packUnit: true, status: true, createdAt: true },
     });
-    const active = batches.filter(batch => batch.status === 'ACTIVE');
-    const [kin] = active.some(batch => batch.unit === declared) ? [] : active
-      .filter(batch => sameStockUnit(batch.unit, declared) && batch.packSize === (this.extractPackSize(item.packSize, batch.unit) ?? null))
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
+    const sizeAs = (unit: string) => this.extractPackSize(item.packSize, unit) ?? null;
+    const alike = batches.filter(batch => sameStockUnit(batch.unit, declared)
+      && batch.packSize === sizeAs(batch.unit) && batch.packSize === sizeAs(declared)
+      && (holdsOneItem(item.packSize ?? '') || doseRule(batch.unit) === doseRule(declared)));
+    const active = alike.filter(batch => batch.status === 'ACTIVE');
+    const pool = active.length ? active : alike;
+    const [kin] = pool.some(batch => batch.unit === declared) ? []
+      : pool.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
     const unit = kin?.unit ?? declared;
     return {
       unit,
@@ -2483,9 +2488,9 @@ export class PharmacyPurchaseInvoiceService {
    * A recognized explicit stock unit MUST determine the inventory unit before pack-size
    * inference. Pack contents such as ML or GM MUST NOT override Pack, Tube, Vial, Box,
    * or another declared unit, except that a new batch takes the single unit its product is
-   * already stocked in. Mapping MUST NOT rescale paid/free quantities or rewrite
-   * historical batches; a strip line for a single-unit batch, or the reverse, remains a
-   * blocking error.
+   * already stocked in when one stock unit covers as many doses either way. Mapping MUST NOT
+   * rescale paid/free quantities or rewrite historical batches; a strip line for a
+   * single-unit batch, or the reverse, remains a blocking error.
    */
   private mapUnitType(packUnitType?: string, packSize?: string): string {
     const declared = stockUnitFor(packUnitType);
