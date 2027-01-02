@@ -355,6 +355,35 @@ describe('PatientsManagement referral source', () => {
     expect(payload).not.toHaveProperty('referralDoctorName');
   });
 
+  const editReferred = async (referralDoctorName?: string) => {
+    const referred = { ...PATIENTS[0], referralSource: 'DOCTOR', referralDoctorName };
+    (apiClient.getPatients as jest.Mock).mockResolvedValue({ data: [referred], meta: { page: 1, limit: 20, total: 1, totalPages: 1 } });
+    render(<PatientsManagement />);
+    await screen.findByRole('link', { name: 'Ananya Reddy' });
+    await userEvent.click(screen.getByRole('button', { name: 'More actions for Ananya Reddy' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    return screen.getByRole('dialog');
+  };
+  const save = async (dialog: HTMLElement) => {
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(apiClient.updatePatient).toHaveBeenCalledTimes(1));
+    return (apiClient.updatePatient as jest.Mock).mock.calls[0][1];
+  };
+
+  it.each([undefined, 'Dr. Rao'])('leaves an untouched doctor name (%s) out of an edit, so it cannot overwrite a newer one', async (name) => {
+    const dialog = await editReferred(name);
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Address' }), 'Synthetic road');
+    const payload = await save(dialog);
+    expect(payload).toMatchObject({ referralSource: 'DOCTOR', address: 'Synthetic road' });
+    expect(payload).not.toHaveProperty('referralDoctorName');
+  });
+
+  it('sends an empty name when staff clear the saved one', async () => {
+    const dialog = await editReferred('Dr. Rao');
+    await userEvent.clear(within(dialog).getByRole('textbox', doctorName));
+    expect(await save(dialog)).toMatchObject({ referralDoctorName: '' });
+  });
+
   it("shows the saved doctor's name in Edit Patient and saves a correction", async () => {
     const referred = { ...PATIENTS[0], referralSource: 'DOCTOR', referralDoctorName: 'Dr. Rao' };
     (apiClient.getPatients as jest.Mock).mockResolvedValue({ data: [referred], meta: { page: 1, limit: 20, total: 1, totalPages: 1 } });
