@@ -767,15 +767,13 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     it.each(['1X60ML', '1*60ML', '1 x 60 ml', '60 ML', '60ml'])('adds a Bottle/Tube line of %s to the Pack batch saved from 60 ML', async (pack) => {
       const [name, batchNumber] = [await newProduct(), randomUUID()];
       await post(name, 'Pack', batchNumber);
-      await repack(name, pack);
       await post(name, 'Bottle/Tube', batchNumber, pack);
       expect(await stock(batchNumber)).toEqual([24]);
     });
 
-    it.each(['1X30GM', '30GM', '30 g'])('adds a Bottle/Tube line of %s to the Pack batch saved from 30GM', async (pack) => {
+    it.each(['1X30GM', '1*30GM', '30GM', '30 g'])('adds a Bottle/Tube line of %s to the Pack batch saved from 30GM', async (pack) => {
       const [name, batchNumber] = [await newProduct('30GM'), randomUUID()];
       await post(name, 'Pack', batchNumber, '30GM');
-      await repack(name, pack);
       await post(name, 'Bottle/Tube', batchNumber, pack);
       expect(await stock(batchNumber)).toEqual([24]);
     });
@@ -862,7 +860,6 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     it.each(['1X60ML', '1*60ML', '1 x 60 ml'])('joins a %s Bottle/Tube restock to the product stocked as Pack 60 ML', async (pack) => {
       const [name, first, second] = [await newProduct(), randomUUID(), randomUUID()];
       await post(name, 'Pack', first);
-      await repack(name, pack);
       await post(name, 'Bottle/Tube', second, pack);
       expect(await batches(second)).toEqual([expect.objectContaining({ unit: 'PACKS', packSize: 60, packUnit: 'Pack' })]);
       const resolved = await resolvePrescriptionInventory(prisma, { drugName: name, inventoryItemId: (await batches(first))[0].id }, branchId);
