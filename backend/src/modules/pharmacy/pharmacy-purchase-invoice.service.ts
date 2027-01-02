@@ -34,7 +34,7 @@ import sharp from 'sharp';
 import type { Express } from 'express';
 import { permissionGrants, userGrants } from '../../shared/access/permission-grants';
 import { PrismaService } from '../../shared/database/prisma.service';
-import { holdsOneItem, namesOnePiece, readPackMultiplier } from '../../shared/pack-size';
+import { fitsSavedPack, holdsOneItem, namesOnePiece, recordedPackSize, recordsPackSize } from '../../shared/pack-size';
 import { doseRule } from './pharmacy-billing-quantity';
 import { STOCK_UNITS, STOCK_UNIT_CHOICES, sameStockUnit, stockUnitChoice, stockUnitFor, stockUnitLabel } from '../../common/stock-unit';
 import { clinicDayOf, clinicDayRange, clinicDayStart } from './register-utils';
@@ -2280,8 +2280,10 @@ export class PharmacyPurchaseInvoiceService {
 
   /**
    * @cc [owner:nareshshah139,label:product;calculation] new-batch-joins-stocked-unit
-   * The counter treats two unit kinds of one product as two products, so a new batch MUST take the single unit its
-   * product is already stocked in when the line's pack reads as that stock's pack size and either rule holds.
+   * The counter treats two unit kinds or pack sizes of one product as two products, so a new batch MUST take the single
+   * unit and pack size its product is already stocked in when that stock records the size the line's pack names
+   * (recordsPackSize) and either rule holds. With nothing to join it records the number read from the line
+   * (recordedPackSize). A stock that records no size is joined only by a pack that gives no such number.
    * A Bottle line, which is what Bottle/Tube stores, names no way of counting a dose: the batch is counted like the
    * stock beside it, measured packs such as "100 ml" included. A loose Piece is counted below its pack, so it MUST
    * be taken only where the pack names no more than one piece.
@@ -2294,21 +2296,23 @@ export class PharmacyPurchaseInvoiceService {
       where: { branchId, drugs: { some: { id: drugId } } },
       select: { id: true, unit: true, packSize: true, packUnit: true, status: true, createdAt: true },
     });
-    const sizeAs = (unit: string) => this.extractPackSize(item.packSize, unit) ?? null;
-    const countsAs = (unit: string) => declared === 'BOTTLES'
-      ? unit !== 'PIECES' || namesOnePiece(item.packSize ?? '')
-      : sizeAs(unit) === sizeAs(declared) && (holdsOneItem(item.packSize ?? '') || doseRule(unit) === doseRule(declared));
+    const label: string = item.packSize ?? '';
+    const records = (size: number | null, unit: string) => size === null
+      ? recordedPackSize(label, unit) === undefined
+      : recordsPackSize(label, size, unit);
+    const countsAs = ({ unit, packSize }: (typeof batches)[number]) => declared === 'BOTTLES'
+      ? unit !== 'PIECES' || namesOnePiece(label)
+      : records(packSize, declared) && (holdsOneItem(label) || doseRule(unit) === doseRule(declared));
     const alike = batches.filter(batch => sameStockUnit(batch.unit, declared)
-      && batch.packSize === sizeAs(batch.unit) && countsAs(batch.unit));
+      && records(batch.packSize, batch.unit) && countsAs(batch));
     const active = alike.filter(batch => batch.status === 'ACTIVE');
-    const pool = active.length ? active : alike;
-    const [kin] = pool.some(batch => batch.unit === declared) ? []
-      : pool.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
+    const [kin] = (active.length ? active : alike).sort((a, b) => Number(b.unit === declared) - Number(a.unit === declared)
+      || b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
     const unit = kin?.unit ?? declared;
     return {
       unit,
-      packSize: this.extractPackSize(item.packSize, unit),
-      packUnit: kin ? kin.packUnit
+      packSize: kin ? kin.packSize ?? undefined : recordedPackSize(label, unit),
+      packUnit: kin && kin.unit !== declared ? kin.packUnit
         : batchUnitLabel(item.packUnitType, siblingUnitLabel(item.packUnitType, batches.filter(batch => batch.unit === declared))),
     };
   }
@@ -2363,27 +2367,33 @@ export class PharmacyPurchaseInvoiceService {
   /**
    * @cc [owner:nareshshah139,label:product;calculation] batch-line-counts-same-doses
    * A line MUST NOT add to a batch across Strip and single unit. A Strip, Box or Pack batch counts its pack size as
-   * doses, so where it records one, a line MUST NOT add to it when the line's pack reads as another size under the
-   * batch's unit, or when the line names one container other than Bottle/Tube (Vial, Tube, Piece and the rest) for a
-   * pack that holds several things. A pack that gives no size counts as another size only for a line of another unit.
-   * Review and posting MUST both apply this.
+   * doses. A line MUST NOT add to it when the line's pack disagrees with the size the batch records (fitsSavedPack),
+   * or when the line names one container other than Bottle/Tube (Vial, Tube, Piece and the rest) for a pack that holds
+   * several things. A batch that records no size MUST NOT refuse a line for its size, but a Box MUST still refuse a
+   * one-container line, because it may hold several of that container. A pack that gives no size disagrees only for a
+   * line of another unit. Review and posting MUST both apply this.
    */
   private batchClash(item: any, batch: { unit: string; packSize?: number | null }, otherLine?: number) {
     const unit = this.mapUnitType(item.packUnitType, item.packSize);
     if (!sameStockUnit(batch.unit, unit)) {
       return { field: 'packUnitType', message: this.stockUnitConflict(item, batch.unit, otherLine), advice: STOCK_UNIT_CONFLICT_ADVICE };
     }
-    if (doseRule(batch.unit) !== 'pack' || !batch.packSize) return undefined;
-    const size = this.extractPackSize(item.packSize, batch.unit);
-    const otherSize = size !== batch.packSize && (size !== undefined || unit !== batch.unit);
-    const oneOfSeveral = doseRule(unit) !== 'pack' && unit !== 'BOTTLES' && batch.packSize > 1 && !holdsOneItem(item.packSize ?? '');
+    if (doseRule(batch.unit) !== 'pack') return undefined;
+    const label: string = item.packSize ?? '';
+    const saved = batch.packSize;
+    const fits = saved ? fitsSavedPack(label, saved, batch.unit) : true;
+    const otherSize = fits === false || (fits === undefined && unit !== batch.unit);
+    // One container such as a vial, as against the box or pack it may come in.
+    const container = doseRule(unit) !== 'pack' && unit !== 'BOTTLES';
+    const oneOfSeveral = container && (saved ? saved > 1 && !holdsOneItem(label) : batch.unit === 'BOXES');
     if (!otherSize && !oneOfSeveral) return undefined;
     const already = `${this.lineLabel(item)}: batch ${item.batchNumber.trim()} ${otherLine === undefined ? 'is already in stock' : `on line ${otherLine} is counted`}`;
+    const recorded = saved ? `with a pack size of ${saved}` : `as a ${stockUnitLabel(batch.unit)} with no pack count`;
     return otherSize
       ? { field: 'packSize', advice: PACK_CONFLICT_ADVICE,
-          message: `${already} with a pack size of ${batch.packSize}, but this line's pack is "${item.packSize ?? ''}". Correct line ${item.lineNumber}'s pack size if it is wrong.` }
+          message: `${already} ${recorded}, but this line's pack is "${label}". Correct line ${item.lineNumber}'s pack size if it is wrong.` }
       : { field: 'packUnitType', advice: PACK_CONFLICT_ADVICE,
-          message: `${already} with a pack size of ${batch.packSize}, but this line says ${stockUnitLabel(unit)}, a single item. If line ${item.lineNumber}'s quantity counts whole packs, set its stock unit to Bottle/Tube (pick "Choose a unit" first if it already shows Bottle/Tube).` };
+          message: `${already} ${recorded}, but this line says ${stockUnitLabel(unit)}, a single item. If line ${item.lineNumber}'s quantity counts whole packs, set its stock unit to Bottle/Tube (pick "Choose a unit" first if it already shows Bottle/Tube).` };
   }
 
   private stockUnitConflict(item: any, otherUnit: string, otherLine?: number): string {
@@ -2549,16 +2559,6 @@ export class PharmacyPurchaseInvoiceService {
     if (normalized.includes('box')) return 'BOXES';
     if (normalized.includes('pack')) return 'PACKS';
     return 'PIECES';
-  }
-
-  private extractPackSize(packSize: string | undefined, stockUnit: string): number | undefined {
-    const label = String(packSize ?? '');
-    const multiplier = readPackMultiplier(label, stockUnit);
-    if (multiplier) return multiplier.unitsPerStockUnit;
-    const match = label.match(/\d+/);
-    if (!match) return undefined;
-    const parsed = Number(match[0]);
-    return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
   }
 
   private buildStockCommitReference(invoice: any): string {

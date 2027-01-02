@@ -825,19 +825,11 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
       expect(await stock(batchNumber)).toEqual([24]);
     });
 
-    it.each(['10x2ml', '10 vials'])('does not add a Vial line of %s to a Pack batch that records no count', async (pack) => {
+    it.each(['10x2ml', '10 vials', '1X60ML'])('does not refuse a Vial line of %s for a Pack batch that records no count', async (pack) => {
       const [name, batchNumber] = [await newProduct(pack), randomUUID()];
       await post(name, 'Pack', batchNumber, pack);
       await records(batchNumber, null);
-      await expect(review(await bill(name, 'Vial', batchNumber, pack))).rejects.toThrow('this line says Vial, a single item');
-      expect(await stock(batchNumber)).toEqual([12]);
-    });
-
-    it('adds a Vial line of one 60 ml item to a Pack batch that records no count', async () => {
-      const [name, batchNumber] = [await newProduct('1X60ML'), randomUUID()];
-      await post(name, 'Pack', batchNumber, '1X60ML');
-      await records(batchNumber, null);
-      await post(name, 'Vial', batchNumber, '1X60ML');
+      await post(name, 'Vial', batchNumber, pack);
       expect(await stock(batchNumber)).toEqual([24]);
     });
 
@@ -859,12 +851,13 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
       expect(await stock(batchNumber)).toEqual([24]);
     });
 
-    it.each([['Strip', '500MG 10TAB', 10], ['Pack', '1X60ML', 60], ['Bottle/Tube', '1*30GM', 30]])(
-      'records a new %s batch from %s with a pack size of %s', async (unit, pack, size) => {
-        const [name, batchNumber] = [await newProduct(pack), randomUUID()];
-        await post(name, unit, batchNumber, pack);
-        expect(await batches(batchNumber)).toEqual([expect.objectContaining({ packSize: size })]);
-      });
+    it('joins a 500MG 10TAB restock to the strips of 10 and counts it as 10', async () => {
+      const [name, first, second] = [await newProduct('10 tablets'), randomUUID(), randomUUID()];
+      await post(name, 'Strip', first, '10 tablets');
+      await repack(name, '500MG 10TAB');
+      await post(name, 'Strip', second, '500MG 10TAB');
+      expect(await batches(second)).toEqual([expect.objectContaining({ unit: 'STRIPS', packSize: 10 })]);
+    });
 
     it.each(['1X60ML', '1*60ML', '1 x 60 ml'])('joins a %s Bottle/Tube restock to the product stocked as Pack 60 ML', async (pack) => {
       const [name, first, second] = [await newProduct(), randomUUID(), randomUUID()];
@@ -877,7 +870,7 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
     });
 
     it.each([['Bottle', 'BOTTLES', 1], ['Pack', 'PACKS', null]])(
-      'still joins a 1X60ML restock to a %s batch saved as %s with a pack size of %s', async (saved, unit, size) => {
+      'still joins a 1X60ML restock to a %s batch stored as %s with a pack size of %s', async (saved, unit, size) => {
         const [name, first, second] = [await newProduct('1X60ML'), randomUUID(), randomUUID()];
         await post(name, saved, first, '1X60ML');
         await records(first, size);

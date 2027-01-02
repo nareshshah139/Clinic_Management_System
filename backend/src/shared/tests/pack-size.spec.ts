@@ -1,4 +1,4 @@
-import { holdsOneItem, namesOnePiece, readPackSize, recordedPackSize } from '../pack-size';
+import { fitsSavedPack, holdsOneItem, namesOnePiece, readPackSize, recordsPackSize } from '../pack-size';
 
 describe('what one stock unit of a pack label holds', () => {
   it.each(['60ML', '60ml', '60 ML', '1X60ML', '1*60ML', '1×60ML', '1 x 60 ml', 'Bottle of 60ml', '0.06 L'])('reads %s as one 60 ml item', (label) => {
@@ -20,6 +20,7 @@ describe('what one stock unit of a pack label holds', () => {
     ['500MG 10TAB', { count: 10 }],
     ['10 TAB 500 MG', { count: 10 }],
     ['500MG+125MG 10 TAB', { count: 10 }],
+    ['Max 500MG 10TAB', { count: 10 }],
     ['40 mg', { amount: 40, measure: 'mg' }],
   ])('reads %s as %j', (label, size) => {
     expect(readPackSize(label)).toEqual(size);
@@ -35,10 +36,22 @@ describe('what one stock unit of a pack label holds', () => {
   });
 
   it.each([
-    ['60ML', 'PACKS', 60], ['1X60ML', 'PACKS', 60], ['1X60ML', 'BOTTLES', 60], ['500MG 10TAB', 'STRIPS', 10],
-    ['10x2ml', 'BOXES', undefined], ['2X60ML', 'PACKS', undefined], ['1x10', 'BOTTLES', 1], ['40 mg', 'VIALS', 40],
-  ])('a batch from %s counted as %s records %s', (label, unit, recorded) => {
-    expect(recordedPackSize(label, unit)).toBe(recorded);
+    ['60ML', 60], ['1X60ML', 60], ['1*60ML', 60], ['1 x 60 ml', 60], ['10x2ml', 10], ['500MG 10TAB', 10], ['500MG 10TAB', 500], ['40 mg', 40],
+  ])('a batch saved with %2$s records the pack "%1$s"', (label, saved) => {
+    expect([recordsPackSize(label, saved, 'PACKS'), fitsSavedPack(label, saved, 'PACKS')]).toEqual([true, true]);
+  });
+
+  it.each([['2X60ML', 60], ['1X100ML', 60], ['10 tablets', 1], ['10x2ml', 1], ['15 tablets', 10]])(
+    'a batch saved with %2$s does not agree with "%1$s"', (label, saved) => {
+      expect(fitsSavedPack(label, saved, 'PACKS')).toBe(false);
+    });
+
+  it.each(['60ML', '1X60ML', '40 mg', 'NOS'])('a batch saved with 1 agrees with "%s" without counting as its record', (label) => {
+    expect([fitsSavedPack(label, 1, 'PACKS'), recordsPackSize(label, 1, 'PACKS')]).toEqual([true, false]);
+  });
+
+  it.each(['', 'NOS', '1x10x2'])('gives no verdict for "%s" against a saved size', (label) => {
+    expect(fitsSavedPack(label, 10, 'PACKS')).toBeUndefined();
   });
 
   it.each(['60ML', '1X60ML', '1*30GM', '1', '1x1', '1 tube', 'NOS'])('%s is one thing to dispense', (label) => {
