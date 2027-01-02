@@ -11,8 +11,8 @@ import { extractWithCodexOAuth } from '../../../shared/codex/codex-oauth';
 const COPY_FLAG = 'duplicate_invoice_copy_ignored';
 
 const row = (changes: Record<string, unknown> = {}) => ({
-  serialNumber: 1, productName: 'Synthetic Hair Serum 60ML', packSize: '60ML', packUnitType: 'Bottle', hsnCode: '33059011',
-  batchNumber: 'SYN0001', expiryMonth: 7, expiryYear: 2028, quantityPurchased: 10, freeQuantity: 0, mrp: 900,
+  serialNumber: 1, productName: 'Synthetic Face Gel 30G', packSize: '30G', packUnitType: 'Tube', hsnCode: '30049099',
+  batchNumber: 'SYN0001', expiryMonth: 3, expiryYear: 2029, quantityPurchased: 10, freeQuantity: 0, mrp: 900,
   purchaseRate: 500, taxableAmount: 5000, gstPercent: 18, ocrConfidence: 0.99, ocrFlags: [], ...changes,
 });
 // The office copy of the same bill is narrower: it prints no HSN, rate or value column.
@@ -23,7 +23,7 @@ const bill = (items: unknown[], totals: Record<string, unknown> = {}) => ({
   invoiceDate: '2026-12-01', billType: 'CASH', taxableAmount: 5000, totalGst: 900, rounding: 0, netPayable: 5900, ocrFlags: [], items, ...totals,
 });
 
-const located = (regions: Record<string, unknown>) => ({ productName: 'Synthetic Hair Serum 60ML', batchNumber: 'SYN0001', packSize: '60ML', sourceRegions: regions });
+const located = (regions: Record<string, unknown>) => ({ productName: 'Synthetic Face Gel 30G', batchNumber: 'SYN0001', packSize: '30G', sourceRegions: regions });
 
 describe('A scanned file that holds more than one printed copy of a bill', () => {
   const service = new PharmacyPurchaseInvoiceService({} as any);
@@ -48,7 +48,7 @@ describe('A scanned file that holds more than one printed copy of a bill', () =>
     const { draft } = await scan(bill([officeRow, row({ serialNumber: 2 })], { cashDiscount: 0 }), [row()]);
 
     expect(draft.items).toHaveLength(1);
-    expect(draft.items[0]).toMatchObject({ serialNumber: 1, quantityPurchased: 10, hsnCode: '33059011', purchaseRate: 500, taxableAmount: 5000, ocrFlags: [] });
+    expect(draft.items[0]).toMatchObject({ serialNumber: 1, quantityPurchased: 10, hsnCode: '30049099', purchaseRate: 500, taxableAmount: 5000, ocrFlags: [] });
     expect(draft.ocrFlags).toEqual([COPY_FLAG]);
     expect(draft.netPayable).toBe(5900);
   });
