@@ -123,6 +123,7 @@ describe('A scanned file that holds more than one printed copy of a bill', () =>
     ['a discount below the rows brings the subtotal down to one of them', [row(), row()], { tradeDiscount: 5000 }],
     ['the two rows print different GST amounts', [row({ gstAmount: 900 }), row({ gstAmount: 600 })], {}],
     ['the two rows print different line totals', [row({ lineTotal: 5900 }), row({ lineTotal: 5600 })], {}],
+    ['the two rows print line totals 80 paise apart', [row({ lineTotal: 5900.8 }), row({ lineTotal: 5900 })], {}],
     ['the two rows split GST differently', [row({ gstPercent: null, cgstPercent: 9, sgstPercent: 9 }), row({ gstPercent: null, igstPercent: 18 })], {}],
   ] as const)('keeps every row when %s', async (_, items, totals) => {
     const { draft } = await scan(bill([...items], totals));
