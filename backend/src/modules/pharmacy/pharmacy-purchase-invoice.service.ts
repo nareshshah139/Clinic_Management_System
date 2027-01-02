@@ -34,7 +34,7 @@ import sharp from 'sharp';
 import type { Express } from 'express';
 import { permissionGrants, userGrants } from '../../shared/access/permission-grants';
 import { PrismaService } from '../../shared/database/prisma.service';
-import { holdsOneItem, readPackMultiplier } from '../../shared/pack-size';
+import { holdsOneItem, namesOnePiece, readPackMultiplier } from '../../shared/pack-size';
 import { doseRule } from './pharmacy-billing-quantity';
 import { STOCK_UNITS, STOCK_UNIT_CHOICES, sameStockUnit, stockUnitChoice, stockUnitFor, stockUnitLabel } from '../../common/stock-unit';
 import { clinicDayOf, clinicDayRange, clinicDayStart } from './register-utils';
@@ -113,6 +113,7 @@ type MasterMatchDrug = {
 
 const PURCHASE_SUPPLIER = { id: true, name: true, gstNumber: true, creditDays: true, updatedAt: true } as const;
 const STOCK_UNIT_CONFLICT_ADVICE = 'If it does not, or that unit is wrong, do not add stock; report it. If the review is already saved, reopen it first.';
+const PACK_CONFLICT_ADVICE = 'Otherwise do not add stock; report it. If the review is already saved, reopen it first.';
 
 @Injectable()
 export class PharmacyPurchaseInvoiceService {
@@ -1491,11 +1492,12 @@ export class PharmacyPurchaseInvoiceService {
     }
 
     // A bill against an inward challan adds no stock; its units are compared with the challan below.
-    const conflicts = invoice.workflowReceiptId ? [] : await this.batchUnitConflicts(prismaAny, lines, branchId);
+    const conflicts = invoice.workflowReceiptId ? [] : await this.batchConflicts(prismaAny, lines, branchId);
     if (conflicts.length) {
+      const advice = [...new Set(conflicts.map(conflict => conflict.advice))];
       throw new BadRequestException({ code: 'PURCHASE_REVIEW_REQUIRED',
-        message: `${conflicts.map(conflict => conflict.message).join(' ')} ${STOCK_UNIT_CONFLICT_ADVICE}`,
-        issues: conflicts.map(({ lineNumber, message }) => ({ lineNumber, field: 'packUnitType', message: `${message} ${STOCK_UNIT_CONFLICT_ADVICE}` })) });
+        message: [...conflicts.map(conflict => conflict.message), ...advice].join(' '),
+        issues: conflicts.map(({ lineNumber, field, message, advice }) => ({ lineNumber, field, message: `${message} ${advice}` })) });
     }
 
     await this.validateLinkedReceipt(prismaAny, invoice);
@@ -2196,9 +2198,8 @@ export class PharmacyPurchaseInvoiceService {
 
     if (existingBatch) {
       const unit = this.mapUnitType(item.packUnitType, item.packSize);
-      if (!sameStockUnit(existingBatch.unit, unit)) {
-        throw new BadRequestException(`${this.stockUnitConflict(item, existingBatch.unit)} ${STOCK_UNIT_CONFLICT_ADVICE}`);
-      }
+      const clash = this.batchClash(item, existingBatch);
+      if (clash) throw new BadRequestException(`${clash.message} ${clash.advice}`);
       if (existingBatch.status !== 'ACTIVE') {
         throw new BadRequestException(
           `${this.lineLabel(item)}: matching inventory batch is not active`,
@@ -2278,8 +2279,14 @@ export class PharmacyPurchaseInvoiceService {
   }
 
   /**
-   * A new batch takes the single unit its product is already stocked in, because the counter treats two unit kinds of
-   * one product as two products. It keeps its own where borrowing would change how many doses one stock unit covers.
+   * @cc [owner:nareshshah139,label:product;calculation] new-batch-joins-stocked-unit
+   * The counter treats two unit kinds of one product as two products, so a new batch MUST take the single unit its
+   * product is already stocked in when the line's pack reads as that stock's pack size and either rule holds.
+   * A Bottle line, which is what Bottle/Tube stores, names no way of counting a dose: the batch is counted like the
+   * stock beside it, measured packs such as "100 ml" included. A loose Piece is counted below its pack, so it MUST
+   * be taken only where the pack names no more than one piece.
+   * A line naming another unit that reads the same size MUST take it only where the pack is one thing to dispense or
+   * both units count a dose alike.
    */
   private async newBatchUnit(tx: any, drugId: string, branchId: string, item: any) {
     const declared = this.mapUnitType(item.packUnitType, item.packSize);
@@ -2288,9 +2295,11 @@ export class PharmacyPurchaseInvoiceService {
       select: { id: true, unit: true, packSize: true, packUnit: true, status: true, createdAt: true },
     });
     const sizeAs = (unit: string) => this.extractPackSize(item.packSize, unit) ?? null;
+    const countsAs = (unit: string) => declared === 'BOTTLES'
+      ? unit !== 'PIECES' || namesOnePiece(item.packSize ?? '')
+      : sizeAs(unit) === sizeAs(declared) && (holdsOneItem(item.packSize ?? '') || doseRule(unit) === doseRule(declared));
     const alike = batches.filter(batch => sameStockUnit(batch.unit, declared)
-      && batch.packSize === sizeAs(batch.unit) && batch.packSize === sizeAs(declared)
-      && (holdsOneItem(item.packSize ?? '') || doseRule(batch.unit) === doseRule(declared)));
+      && batch.packSize === sizeAs(batch.unit) && countsAs(batch.unit));
     const active = alike.filter(batch => batch.status === 'ACTIVE');
     const pool = active.length ? active : alike;
     const [kin] = pool.some(batch => batch.unit === declared) ? []
@@ -2326,6 +2335,7 @@ export class PharmacyPurchaseInvoiceService {
         status: true,
         metadata: true,
         unit: true,
+        packSize: true,
         packUnit: true,
       },
       orderBy: { createdAt: 'asc' },
@@ -2334,23 +2344,46 @@ export class PharmacyPurchaseInvoiceService {
     return candidates.find((candidate: any) => this.isSamePurchaseBatch(candidate, item, expiryDate));
   }
 
-  /** Lines whose batch is counted in another unit, in saved stock or on an earlier line of this bill. */
-  private async batchUnitConflicts(tx: any, lines: { item: any; drugId: string }[], branchId: string) {
-    const conflicts: { lineNumber: number; message: string }[] = [];
-    const billed = new Map<string, { lineNumber: number; unit: string }>();
+  /** Lines that cannot add to their batch, as saved in stock or as an earlier line of this bill will start it. */
+  private async batchConflicts(tx: any, lines: { item: any; drugId: string }[], branchId: string) {
+    const conflicts: ({ lineNumber: number } & NonNullable<ReturnType<PharmacyPurchaseInvoiceService['batchClash']>>)[] = [];
+    const billed = new Map<string, any>();
     for (const { item, drugId } of lines) {
-      const unit = this.mapUnitType(item.packUnitType, item.packSize);
       const saved = await this.savedPurchaseBatch(tx, drugId, branchId, item);
       const key = JSON.stringify([drugId, item.batchNumber.trim(), this.getExpiryDate(item).getTime(), this.money(item.mrp)]);
       const earlier = billed.get(key);
-      if (saved && !sameStockUnit(saved.unit, unit)) {
-        conflicts.push({ lineNumber: item.lineNumber, message: this.stockUnitConflict(item, saved.unit) });
-      } else if (!saved && earlier && !sameStockUnit(earlier.unit, unit)) {
-        conflicts.push({ lineNumber: item.lineNumber, message: this.stockUnitConflict(item, earlier.unit, earlier.lineNumber) });
-      }
-      if (!earlier) billed.set(key, { lineNumber: item.lineNumber, unit });
+      const batch = saved ?? (earlier && await this.newBatchUnit(tx, drugId, branchId, earlier));
+      const clash = batch && this.batchClash(item, batch, saved ? undefined : earlier.lineNumber);
+      if (clash) conflicts.push({ lineNumber: item.lineNumber, ...clash });
+      if (!earlier) billed.set(key, item);
     }
     return conflicts;
+  }
+
+  /**
+   * @cc [owner:nareshshah139,label:product;calculation] batch-line-counts-same-doses
+   * A line MUST NOT add to a batch across Strip and single unit. A Strip, Box or Pack batch counts its pack size as
+   * doses, so where it records one, a line MUST NOT add to it when the line's pack reads as another size under the
+   * batch's unit, or when the line names one container other than Bottle/Tube (Vial, Tube, Piece and the rest) for a
+   * pack that holds several things. A pack that gives no size counts as another size only for a line of another unit.
+   * Review and posting MUST both apply this.
+   */
+  private batchClash(item: any, batch: { unit: string; packSize?: number | null }, otherLine?: number) {
+    const unit = this.mapUnitType(item.packUnitType, item.packSize);
+    if (!sameStockUnit(batch.unit, unit)) {
+      return { field: 'packUnitType', message: this.stockUnitConflict(item, batch.unit, otherLine), advice: STOCK_UNIT_CONFLICT_ADVICE };
+    }
+    if (doseRule(batch.unit) !== 'pack' || !batch.packSize) return undefined;
+    const size = this.extractPackSize(item.packSize, batch.unit);
+    const otherSize = size !== batch.packSize && (size !== undefined || unit !== batch.unit);
+    const oneOfSeveral = doseRule(unit) !== 'pack' && unit !== 'BOTTLES' && batch.packSize > 1 && !holdsOneItem(item.packSize ?? '');
+    if (!otherSize && !oneOfSeveral) return undefined;
+    const already = `${this.lineLabel(item)}: batch ${item.batchNumber.trim()} ${otherLine === undefined ? 'is already in stock' : `on line ${otherLine} is counted`}`;
+    return otherSize
+      ? { field: 'packSize', advice: PACK_CONFLICT_ADVICE,
+          message: `${already} with a pack size of ${batch.packSize}, but this line's pack is "${item.packSize ?? ''}". Correct line ${item.lineNumber}'s pack size if it is wrong.` }
+      : { field: 'packUnitType', advice: PACK_CONFLICT_ADVICE,
+          message: `${already} with a pack size of ${batch.packSize}, but this line says ${stockUnitLabel(unit)}, a single item. If line ${item.lineNumber}'s quantity counts whole packs, set its stock unit to Bottle/Tube (pick "Choose a unit" first if it already shows Bottle/Tube).` };
   }
 
   private stockUnitConflict(item: any, otherUnit: string, otherLine?: number): string {
@@ -2487,10 +2520,10 @@ export class PharmacyPurchaseInvoiceService {
    * @cc [owner:nareshshah139,label:product;calculation] purchase-declared-stock-unit-precedence
    * A recognized explicit stock unit MUST determine the inventory unit before pack-size
    * inference. Pack contents such as ML or GM MUST NOT override Pack, Tube, Vial, Box,
-   * or another declared unit, except that a new batch takes the single unit its product is
-   * already stocked in when one stock unit covers as many doses either way. Mapping MUST NOT
-   * rescale paid/free quantities or rewrite historical batches; a strip line for a
-   * single-unit batch, or the reverse, remains a blocking error.
+   * or another declared unit, except where a new batch takes the single unit its product is
+   * already stocked in (new-batch-joins-stocked-unit). Mapping MUST NOT rescale paid/free
+   * quantities or rewrite historical batches; a strip line for a single-unit batch, or the
+   * reverse, remains a blocking error.
    */
   private mapUnitType(packUnitType?: string, packSize?: string): string {
     const declared = stockUnitFor(packUnitType);

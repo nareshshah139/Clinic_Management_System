@@ -31,3 +31,9 @@ export function holdsOneItem(label: string): boolean {
   const [, amount, word] = first;
   return !more.length && (Number(amount) === 1 || MEASURE_WORDS.has(word.toLowerCase()));
 }
+
+/** Whether this pack names no more than one piece: one thing to dispense, "1x1", or a bare strength such as "40 mg". */
+export function namesOnePiece(label: string): boolean {
+  return holdsOneItem(label) || readPackMultiplier(label, 'PACKS')?.unitsPerStockUnit === 1
+    || /^\s*\d+(?:\.\d+)?\s*(?:mg|mcg|iu)\s*$/i.test(label);
+}

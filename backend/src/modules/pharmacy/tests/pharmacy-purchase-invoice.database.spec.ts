@@ -697,7 +697,7 @@ databaseTests('Automatic purchase intake with real PostgreSQL', () => {
       expect(await batches(second)).toEqual([expect.objectContaining({ unit: 'BOTTLES', packUnit: 'Bottle' })]);
     });
 
-    it.each(['1x1', '100 ml'])('counts a Bottle/Tube pack of %s as the pieces it is already stocked in', async (pack) => {
+    it.each(['1x1', '100 ml', '40 mg'])('counts a Bottle/Tube pack of %s as the pieces it is already stocked in', async (pack) => {
       const [name, first, second] = [await newProduct(pack), randomUUID(), randomUUID()];
       await post(name, 'Piece', first, pack);
       await post(name, 'Bottle', second, pack);
